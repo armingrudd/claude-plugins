@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+# analysis output names songs; keep it local
+levels.csv
+ladders.csv
+*.local.*
+.bsmapper/
+# eval run output
+evals/results/

@@ -1,0 +1,58 @@
+name: beat-saber-mapper checks
+
+# Free checks on every push and pull request that touches the plugin:
+# no credentials, no model calls.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/beat-saber-mapper/**"
+      - ".claude-plugin/marketplace.json"
+      - ".github/workflows/beat-saber-mapper-checks.yml"
+  pull_request:
+    paths:
+      - "plugins/beat-saber-mapper/**"
+      - ".claude-plugin/marketplace.json"
+      - ".github/workflows/beat-saber-mapper-checks.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: plugins/beat-saber-mapper
+
+jobs:
+  selftest:
+    name: Self-test (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the two Python libraries the scripts need
+        run: pip install -r requirements.txt
+      - name: Every script compiles
+        run: python -m compileall -q skills tools
+      - name: Build a song from a synthetic drum track and check every promise
+        run: python tools/selftest.py
+
+  validate:
+    name: Plugin and marketplace manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Claude Code (validation needs no sign-in)
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: claude plugin validate --strict (plugin)
+        run: claude plugin validate --strict .
+      - name: claude plugin validate --strict (marketplace)
+        working-directory: .
+        run: claude plugin validate --strict .

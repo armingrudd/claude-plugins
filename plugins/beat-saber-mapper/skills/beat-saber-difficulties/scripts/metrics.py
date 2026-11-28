@@ -1,0 +1,238 @@
+"""Measure a level: density, spacing, flow, layout, obstacles and audio fit."""
+from __future__ import annotations
+
+import math
+from statistics import median
+
+from bsmap import Level, Note, Song, jump_distance, reaction_time_ms, swing_parity, wall_covers
+
+SWING_MERGE_S = 0.07     # same-hand notes closer than this are one swing (stack, window, slider)
+DOUBLE_S = 0.02          # both hands within this = a double
+
+
+def swings(notes: list[Note]) -> list[list[Note]]:
+    """Group notes into swings per hand. Returns swings sorted by time; each is a list of notes."""
+    out: list[list[Note]] = []
+    for c in (0, 1):
+        cur: list[Note] = []
+        for n in (n for n in notes if n.c == c):
+            if cur and n.t - cur[-1].t <= SWING_MERGE_S:
+                cur.append(n)
+            else:
+                if cur:
+                    out.append(cur)
+                cur = [n]
+        if cur:
+            out.append(cur)
+    out.sort(key=lambda s: (s[0].t, s[0].c))
+    return out
+
+
+def swing_dir(sw: list[Note]) -> int:
+    for n in sw:
+        if n.d != 8:
+            return n.d
+    return 8
+
+
+def subdivision(b: float, phase: float = 0.0) -> str:
+    b = b - phase
+    for name, step in (("1", 1.0), ("1/2", 0.5), ("1/4", 0.25), ("1/3", 1 / 3), ("1/8", 0.125), ("1/6", 1 / 6)):
+        if abs(b / step - round(b / step)) < 0.02:
+            return name
+    return "other"
+
+
+def metrical_weight(b: float, phase: float = 0.0) -> float:
+    """How 'strong' a beat position is: beat > off-beat > 1/4 > finer.
+
+    (Bar downbeats are not used: old maps rarely put bar 1 on beat 0.)
+    """
+    s = subdivision(b, phase)
+    return {"1": 1.0, "1/2": 0.55, "1/4": 0.25, "1/3": 0.25, "1/8": 0.1, "1/6": 0.1}.get(s, 0.05)
+
+
+def grid_phase(notes: list[Note]) -> float:
+    """Many older maps sit on a beat grid shifted by a constant (e.g. every note at x.42).
+
+    Return the shift that puts the most notes on whole and half beats.
+    """
+    if not notes:
+        return 0.0
+    cands = {round(n.b % 1.0, 3) for n in notes}
+    if len(cands) > 200:
+        cands = {round(i / 200, 3) for i in range(200)}
+    def score(ph: float) -> float:
+        total = 0.0
+        for n in notes:
+            s = subdivision(n.b, ph)
+            total += 1.0 if s == "1" else 0.6 if s == "1/2" else 0.2 if s == "1/4" else 0.0
+        return total
+
+    cands.add(0.0)
+    scored = {ph: score(ph) for ph in cands}
+    best = max(scored, key=scored.get)
+    # keep "no shift" unless a shift is clearly better
+    return best if scored[best] > scored[0.0] * 1.05 + 1 else 0.0
+
+
+def parity_breaks(sws: list[list[Note]], max_gap: float = 2.0) -> int:
+    """Same hand swinging the same way twice in a row (forehand then forehand)."""
+    breaks = 0
+    for c in (0, 1):
+        prev_p, prev_t = None, None
+        for sw in (s for s in sws if s[0].c == c):
+            p = swing_parity(c, swing_dir(sw))
+            if p is None:  # a dot can be hit either way
+                prev_p = None if prev_p is None else ("back" if prev_p == "fore" else "fore")
+                prev_t = sw[0].t
+                continue
+            if prev_p is not None and p == prev_p and prev_t is not None and sw[0].t - prev_t < max_gap:
+                breaks += 1
+            prev_p, prev_t = p, sw[0].t
+    return breaks
+
+
+def _spearman(a: list[float], b: list[float]) -> float | None:
+    if len(a) < 5:
+        return None
+
+    def ranks(v):
+        order = sorted(range(len(v)), key=lambda i: v[i])
+        r = [0.0] * len(v)
+        for rank, i in enumerate(order):
+            r[i] = rank
+        return r
+
+    ra, rb = ranks(a), ranks(b)
+    ma, mb = sum(ra) / len(ra), sum(rb) / len(rb)
+    num = sum((x - ma) * (y - mb) for x, y in zip(ra, rb))
+    den = math.sqrt(sum((x - ma) ** 2 for x in ra) * sum((y - mb) ** 2 for y in rb))
+    return num / den if den else None
+
+
+def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
+    notes = lvl.notes
+    m: dict = {"difficulty": lvl.difficulty, "version": lvl.version, "notes": len(notes)}
+    if len(notes) < 2:
+        return m
+    t0, t1 = notes[0].t, notes[-1].t
+    dur = max(t1 - t0, 1.0)
+    sws = swings(notes)
+    m["duration_s"] = round(dur, 1)
+    m["nps"] = len(notes) / dur
+    m["sps"] = len(sws) / dur
+    njs = lvl.njs or 10
+    m["njs"] = njs
+    m["offset"] = lvl.offset
+    m["reaction_ms"] = reaction_time_ms(song.bpm, njs, lvl.offset)
+    m["jump_distance"] = jump_distance(song.bpm, njs, lvl.offset)
+
+    # spacing between swings of the same hand
+    gaps = []
+    for c in (0, 1):
+        ts = [s[0].t for s in sws if s[0].c == c]
+        gaps += [b - a for a, b in zip(ts, ts[1:])]
+    gaps.sort()
+    if gaps:
+        m["hand_gap_p5_s"] = gaps[int(0.05 * (len(gaps) - 1))]
+        m["hand_gap_p10_s"] = gaps[int(0.10 * (len(gaps) - 1))]
+        m["hand_gap_med_s"] = median(gaps)
+    any_gaps = sorted(b[0].t - a[0].t for a, b in zip(sws, sws[1:]) if b[0].t - a[0].t > DOUBLE_S)
+    if any_gaps:
+        m["any_gap_p10_s"] = any_gaps[int(0.10 * (len(any_gaps) - 1))]
+
+    # doubles = both hands at once
+    times_red = [s[0].t for s in sws if s[0].c == 0]
+    times_blue = [s[0].t for s in sws if s[0].c == 1]
+    j = dbl = 0
+    crossed = 0
+    blue_by_t = {round(s[0].t, 3): s for s in sws if s[0].c == 1}
+    for s in sws:
+        if s[0].c != 0:
+            continue
+        while j < len(times_blue) and times_blue[j] < s[0].t - DOUBLE_S:
+            j += 1
+        if j < len(times_blue) and abs(times_blue[j] - s[0].t) <= DOUBLE_S:
+            dbl += 1
+            other = None
+            for k in (round(times_blue[j], 3),):
+                other = blue_by_t.get(k)
+            if other and s[0].x > other[0].x:
+                crossed += 1
+    moments = len(sws) - dbl
+    m["doubles_frac"] = dbl / moments if moments else 0.0
+    m["crossed_doubles"] = crossed
+
+    dirs = [swing_dir(s) for s in sws]
+    m["dot_frac"] = sum(d == 8 for d in dirs) / len(dirs)
+    m["diag_frac"] = sum(d in (4, 5, 6, 7) for d in dirs) / len(dirs)
+    m["side_frac"] = sum(d in (2, 3) for d in dirs) / len(dirs)
+    m["stack_frac"] = sum(len(s) > 1 for s in sws) / len(sws)
+    m["parity_breaks_per100"] = 100.0 * parity_breaks(sws) / len(sws)
+    m["lane_cross_frac"] = sum((s[0].c == 0 and s[0].x >= 2) or (s[0].c == 1 and s[0].x <= 1) for s in sws) / len(sws)
+    m["far_cross_frac"] = sum((s[0].c == 0 and s[0].x == 3) or (s[0].c == 1 and s[0].x == 0) for s in sws) / len(sws)
+    for yv in (0, 1, 2):
+        m[f"layer{yv}_frac"] = sum(n.y == yv for n in notes) / len(notes)
+    phase = grid_phase(notes)
+    m["grid_phase"] = phase
+    subs: dict[str, int] = {}
+    for s in sws:
+        k = subdivision(s[0].b, phase)
+        subs[k] = subs.get(k, 0) + 1
+    for k in ("1", "1/2", "1/4", "1/3", "1/8", "1/6", "other"):
+        m[f"sub_{k}_frac"] = subs.get(k, 0) / len(sws)
+
+    # busiest 4-second stretch
+    ts = [s[0].t for s in sws]
+    best, a = 0, 0
+    for b in range(len(ts)):
+        while ts[b] - ts[a] > 4.0:
+            a += 1
+        best = max(best, b - a + 1)
+    m["peak_sps_4s"] = best / 4.0
+
+    minutes = dur / 60.0
+    m["bombs_per_min"] = len(lvl.bombs) / minutes
+    m["walls_per_min"] = len(lvl.walls) / minutes
+    m["wall_seconds_per_min"] = sum(max(w.t_end - w.t, 0) for w in lvl.walls) / minutes
+    m["arcs"] = lvl.arcs
+    m["chains"] = lvl.chains
+
+    # notes inside walls (the wall covers the note's lane while it passes)
+    inside = 0
+    for n in notes:
+        for w in lvl.walls:
+            if w.t <= n.t <= w.t_end and wall_covers(w, n.x, n.y):
+                inside += 1
+                break
+    m["notes_in_walls"] = inside
+
+    if audio is not None:
+        hits = [audio.nearest_onset(s[0].t + song.song_offset) <= 0.05 for s in sws]
+        m["onset_hit_frac"] = sum(hits) / len(hits)
+        m["onset_pct_mean"] = sum(audio.percentile(s[0].t + song.song_offset) for s in sws) / len(sws)
+        # the same numbers for random moments in the song, to compare against
+        import random
+        rnd = random.Random(7)
+        rt = [rnd.uniform(t0, t1) for _ in range(400)]
+        m["onset_hit_random"] = sum(audio.nearest_onset(x + song.song_offset) <= 0.05 for x in rt) / len(rt)
+        m["onset_pct_random"] = sum(audio.percentile(x + song.song_offset) for x in rt) / len(rt)
+        # does note density follow loudness? (2-second windows)
+        dens, loud = [], []
+        w = 2.0
+        t = t0
+        k = 0
+        while t < t1:
+            c = 0
+            while k < len(ts) and ts[k] < t + w:
+                if ts[k] >= t:
+                    c += 1
+                k += 1
+            dens.append(c)
+            loud.append(audio.loudness(t + song.song_offset, t + w + song.song_offset))
+            t += w
+        r = _spearman(dens, loud)
+        if r is not None:
+            m["density_loudness_corr"] = r
+    return m

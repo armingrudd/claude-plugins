@@ -1,0 +1,483 @@
+"""Read and write Beat Saber custom levels (Info.dat v2/v4, beatmap v2/v3/v4).
+
+Everything is converted into one simple in-memory model so the analysis,
+generator and checker never have to care which file version a map uses.
+Only the standard library is used here.
+
+The formats in short:
+  v2  Info.dat: _difficultyBeatmapSets[] (one per mode) with _difficultyBeatmaps[].
+      Level: _notes (type 0/1 cube, 3 bomb), _obstacles, _events (lights) in one file.
+  v3  Same Info.dat. Level: colorNotes, bombNotes, obstacles, sliders (arcs), burstSliders
+      (chains), bpmEvents (tempo changes, per level), basicBeatmapEvents (lights).
+  v4  Info.dat: song{}, audio{}, one flat difficultyBeatmaps[] list; every level names its
+      beatmapDataFilename and a (shared) lightshowDataFilename.
+      Level: every object is split in two: a list of moments (colorNotes: beat b, rotation
+      r, index i) pointing into a table of shapes (colorNotesData: x, y, c, d, a). The same
+      for bombNotes/bombNotesData, obstacles/obstaclesData (d = length in beats, w, h),
+      arcs/arcsData (head and tail beats hb/tb, hi/ti = indices into colorNotesData,
+      ai -> {m, tm, a}), chains/chainsData (hb, tb, i = head cube, ci -> {tx, ty, c = links,
+      s = squish}). Lights live in the lightshow file (basicEvents/basicEventsData).
+      Tempo lives in AudioData.dat: bpmData regions {si, ei (sample range), sb, eb (beat
+      range)}, shared by all levels.
+  Official files (v3/v4) leave out every field whose value is 0.
+"""
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DIFFS = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
+DIFF_RANK = {"Easy": 1, "Normal": 3, "Hard": 5, "Expert": 7, "ExpertPlus": 9}
+
+# Cut directions: 0 up, 1 down, 2 left, 3 right, 4 up-left, 5 up-right,
+# 6 down-left, 7 down-right, 8 any (dot)
+DIR_NAMES = ["up", "down", "left", "right", "up-left", "up-right", "down-left", "down-right", "dot"]
+FLIP = {0: 1, 1: 0, 2: 3, 3: 2, 4: 6, 6: 4, 5: 7, 7: 5, 8: 8}  # reverse the swing
+
+
+def swing_parity(color: int, direction: int) -> str | None:
+    """'fore' or 'back' for a swing, None for a dot.
+
+    Down-ish swings are forehands for both hands. For sideways swings the
+    right hand (blue, color 1) moves left on a forehand, the left hand
+    (red, color 0) moves right on a forehand.
+    """
+    if direction in (1, 6, 7):
+        return "fore"
+    if direction in (0, 4, 5):
+        return "back"
+    if direction == 2:
+        return "fore" if color == 1 else "back"
+    if direction == 3:
+        return "back" if color == 1 else "fore"
+    return None
+
+
+DIR_VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
+
+
+def entry_cells(x: int, y: int, d: int) -> set[tuple[int, int]]:
+    """Grid cells the saber passes through just before cutting a cube at (x, y) in direction d:
+    the side the swing enters from. A down cut enters from above, a left cut from the right;
+    a diagonal from the corner and its two neighbours. Dots have no fixed side."""
+    if d not in DIR_VEC:
+        return set()
+    dx, dy = DIR_VEC[d]
+    cells = {(x - dx, y - dy)}
+    if dx and dy:
+        cells |= {(x - dx, y), (x, y - dy)}
+    return {(cx, cy) for cx, cy in cells if 0 <= cx <= 3 and 0 <= cy <= 2}
+
+
+def entry_window(njs: float) -> float:
+    """How long after a cube another cube still counts as being in the way of its swing (s).
+    Cubes that arrive together always count; a cube that follows counts while it is within
+    about 2.4 m (0.2 s at the easy levels' speed, less on fast levels). Cubes that came
+    earlier never count: they have been cut already."""
+    return 0.2 if not njs or njs <= 12 else max(0.1, 2.4 / njs)
+
+
+def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
+    """Pairs (a, b) where cube b sits on the side cube a's swing enters from, arriving with a
+    or up to `window` seconds after it."""
+    out = []
+    srt = sorted(notes, key=lambda n: n.t)
+    for i, a in enumerate(srt):
+        cells = entry_cells(a.x, a.y, a.d)
+        if not cells:
+            continue
+        for b in srt[max(0, i - 3):i + 8]:
+            if b is not a and -0.02 <= b.t - a.t <= window and (b.x, b.y) in cells:
+                out.append((a, b))
+    return out
+
+
+def clear_entry_sides(notes: list, window: float = 0.2) -> int:
+    """Fix cubes whose swing would enter through another cube: first try another direction
+    with the same forehand/backhand (so the hand's flow is unchanged) whose entry side is free,
+    else move the other cube one lane away. Returns how many were fixed."""
+    fixed = 0
+    srt = sorted(notes, key=lambda n: n.t)
+    for _ in range(8):
+        bad = blocked_entry(srt, window)
+        if not bad:
+            break
+        for a, b in bad:
+            if (b.x, b.y) not in entry_cells(a.x, a.y, a.d):
+                continue                                   # already fixed in this pass
+            near = [(n.x, n.y) for n in srt if n is not a and -0.02 <= n.t - a.t <= window]
+            par = swing_parity(a.c, a.d)
+            options = [d for d in range(8) if swing_parity(a.c, d) == par and not (entry_cells(a.x, a.y, d) & set(near))]
+            if options:
+                # closest direction to the original
+                a.d = min(options, key=lambda d: (DIR_VEC[d][0] - DIR_VEC[a.d][0]) ** 2 + (DIR_VEC[d][1] - DIR_VEC[a.d][1]) ** 2)
+            else:
+                taken = set(near) | {(a.x, a.y)}
+                for nx in (b.x + (1 if b.x >= a.x else -1), b.x - (1 if b.x >= a.x else -1)):
+                    if 0 <= nx <= 3 and (nx, b.y) not in taken:
+                        b.x = nx
+                        break
+            fixed += 1
+    return fixed
+
+
+@dataclass
+class Note:
+    b: float      # time in beats
+    x: int        # lane 0..3 (left to right)
+    y: int        # layer 0..2 (bottom to top)
+    c: int        # 0 red/left hand, 1 blue/right hand
+    d: int        # cut direction (see DIR_NAMES)
+    a: int = 0    # angle offset (v3+)
+    t: float = 0.0  # time in seconds (filled by Level.timeline)
+
+
+@dataclass
+class Bomb:
+    b: float
+    x: int
+    y: int
+    t: float = 0.0
+
+
+@dataclass
+class Wall:
+    b: float
+    x: int
+    y: int
+    d: float      # duration in beats
+    w: int
+    h: int
+    t: float = 0.0
+    t_end: float = 0.0
+    src: dict | None = None   # the original JSON object (written back unchanged)
+
+
+def wall_covers(w: Wall, x: int, y: int) -> bool:
+    """Does the wall cover grid cell (x, y)? Negative widths/heights extend left/down (vanilla draws
+    them that way, e.g. width -3 at lane 0 sits outside the lanes); zero width covers nothing."""
+    x0, x1 = sorted((w.x, w.x + w.w))
+    y0, y1 = sorted((w.y, w.y + w.h))
+    return x0 <= x < x1 and y0 <= y < y1
+
+
+def mod_positioned(src: dict | None) -> bool:
+    """A wall placed by Noodle Extensions / Mapping Extensions: the unmodded game ignores that
+    placement and draws it at its plain x/y instead, usually right in the lanes."""
+    if not src:
+        return False
+    cd = src.get("customData") or src.get("_customData") or {}
+    if "coordinates" in cd or "_position" in cd:
+        return True
+    return src.get("_type", 0) >= 1000 or src.get("_width", 0) >= 1000
+
+
+@dataclass
+class Level:
+    """One difficulty of one song."""
+    difficulty: str
+    characteristic: str
+    filename: str
+    version: str
+    njs: float
+    offset: float
+    notes: list[Note] = field(default_factory=list)
+    bombs: list[Bomb] = field(default_factory=list)
+    walls: list[Wall] = field(default_factory=list)
+    arcs: int = 0
+    chains: int = 0
+    raw: dict = field(default_factory=dict)   # the original JSON, for lighting etc.
+    # tempo changes belong to each level file (v3 bpmEvents); None = use the song's single BPM
+    bpm_changes: list | None = None
+
+    @property
+    def generated(self) -> bool:
+        """Made by this tool (never learn from or compare against these)."""
+        return self.filename.endswith(".generated.dat")
+
+
+@dataclass
+class Song:
+    folder: Path
+    info_path: Path
+    info: dict
+    info_version: str
+    title: str
+    artist: str
+    bpm: float
+    song_file: str
+    song_offset: float           # seconds (v2 _songTimeOffset)
+    levels: list[Level] = field(default_factory=list)
+    bpm_changes: list[tuple[float, float]] = field(default_factory=list)  # (beat, bpm)
+    # v4 AudioData.dat tempo regions, shared by all levels: (sec0, sec1, beat0, beat1)
+    regions: list[tuple[float, float, float, float]] = field(default_factory=list)
+
+    # ---- time conversion -------------------------------------------------
+    def beat_to_sec(self, beat: float, changes: list | None = None) -> float:
+        if not changes and self.regions:
+            r = next((r for r in self.regions if beat < r[3]), self.regions[-1])
+            return r[0] + (beat - r[2]) * (r[1] - r[0]) / (r[3] - r[2])
+        changes = changes or [(0.0, self.bpm)]
+        sec, last_b, last_bpm = 0.0, 0.0, self.bpm
+        for cb, cbpm in changes:
+            if cb > beat:
+                break
+            sec += (cb - last_b) * 60.0 / last_bpm
+            last_b, last_bpm = cb, cbpm
+        return sec + (beat - last_b) * 60.0 / last_bpm
+
+    def sec_to_beat(self, sec: float) -> float:
+        """Beat number of a moment for a level without tempo events of its own (the song's
+        single BPM, or the v4 tempo regions)."""
+        if self.regions:
+            r = next((r for r in self.regions if sec < r[1]), self.regions[-1])
+            return r[2] + (sec - r[0]) * (r[3] - r[2]) / (r[1] - r[0])
+        return sec * self.bpm / 60.0
+
+    def timeline(self, lvl: Level) -> Level:
+        ch = lvl.bpm_changes
+        for n in lvl.notes:
+            n.t = self.beat_to_sec(n.b, ch)
+        for o in lvl.bombs:
+            o.t = self.beat_to_sec(o.b, ch)
+        for w in lvl.walls:
+            w.t = self.beat_to_sec(w.b, ch)
+            w.t_end = self.beat_to_sec(w.b + max(w.d, 0), ch)
+        lvl.notes.sort(key=lambda n: (n.b, n.c, n.x, n.y))
+        lvl.bombs.sort(key=lambda o: o.b)
+        lvl.walls.sort(key=lambda w: w.b)
+        return lvl
+
+    def level(self, difficulty: str, characteristic: str = "Standard") -> Level | None:
+        for lv in self.levels:
+            if lv.difficulty == difficulty and lv.characteristic == characteristic:
+                return lv
+        return None
+
+
+def _find_info(folder: Path) -> Path:
+    for name in ("Info.dat", "info.dat"):
+        p = folder / name
+        if p.exists():
+            return p
+    for p in folder.iterdir():
+        if p.name.lower() == "info.dat":
+            return p
+    raise FileNotFoundError(f"No Info.dat in {folder}")
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def _version_of(d: dict) -> str:
+    return str(d.get("version") or d.get("_version") or "2.0.0")
+
+
+def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], int, int, list[tuple[float, float]]]:
+    ver = _version_of(data)
+    notes: list[Note] = []
+    bombs: list[Bomb] = []
+    walls: list[Wall] = []
+    arcs = chains = 0
+    bpm_events: list[tuple[float, float]] = []
+    major = ver.split(".")[0]
+    if major == "2":
+        for n in data.get("_notes", []):
+            typ = n.get("_type", 0)
+            if typ in (0, 1):
+                notes.append(Note(float(n["_time"]), int(n["_lineIndex"]), int(n["_lineLayer"]), int(typ), int(n.get("_cutDirection", 8))))
+            elif typ == 3:
+                bombs.append(Bomb(float(n["_time"]), int(n["_lineIndex"]), int(n["_lineLayer"])))
+        for o in data.get("_obstacles", []):
+            typ = o.get("_type", 0)
+            y, h = (0, 5) if typ == 0 else (2, 3)
+            walls.append(Wall(float(o["_time"]), int(o["_lineIndex"]), y, float(o.get("_duration", 0)), int(o.get("_width", 1)), h, src=o))
+        arcs = len(data.get("_sliders", []))
+    elif major == "3":
+        # Official files leave out every field whose value is 0, so a missing field means 0
+        # (a missing "d" is an UP cut, not a dot).
+        for n in data.get("colorNotes", []):
+            notes.append(Note(float(n.get("b", 0)), int(n.get("x", 0)), int(n.get("y", 0)), int(n.get("c", 0)), int(n.get("d", 0)), int(n.get("a", 0))))
+        for o in data.get("bombNotes", []):
+            bombs.append(Bomb(float(o.get("b", 0)), int(o.get("x", 0)), int(o.get("y", 0))))
+        for o in data.get("obstacles", []):
+            walls.append(Wall(float(o.get("b", 0)), int(o.get("x", 0)), int(o.get("y", 0)), float(o.get("d", 0)), int(o.get("w", 0)), int(o.get("h", 0)), src=o))
+        arcs = len(data.get("sliders", []))
+        chains = len(data.get("burstSliders", []))
+        bpm_events = [(float(e.get("b", 0)), float(e.get("m", 0))) for e in data.get("bpmEvents", []) if e.get("m")]
+    elif major == "4":
+        nd = data.get("colorNotesData", [])
+        for n in data.get("colorNotes", []):
+            m = nd[n.get("i", 0)] if nd else {}
+            notes.append(Note(float(n.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0)), int(m.get("c", 0)), int(m.get("d", 0)), int(m.get("a", 0))))
+        bd = data.get("bombNotesData", [])
+        for o in data.get("bombNotes", []):
+            m = bd[o.get("i", 0)] if bd else {}
+            bombs.append(Bomb(float(o.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0))))
+        od = data.get("obstaclesData", [])
+        for o in data.get("obstacles", []):
+            m = od[o.get("i", 0)] if od else {}
+            walls.append(Wall(float(o.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0)), float(m.get("d", 0)), int(m.get("w", 0)), int(m.get("h", 0)),
+                              src={"b": o.get("b", 0), "r": o.get("r", 0), **{k: m.get(k, 0) for k in ("x", "y", "d", "w", "h")}}))
+        arcs = len(data.get("arcs", []))
+        chains = len(data.get("chains", []))
+    else:
+        raise ValueError(f"Unsupported beatmap version {ver}")
+    return ver, notes, bombs, walls, arcs, chains, bpm_events
+
+
+def arc_ends(data: dict) -> list[tuple[float, int, float]]:
+    """(head beat, colour, tail beat) of every arc in a level file of any version."""
+    major = _version_of(data).split(".")[0]
+    if major == "2":
+        return [(float(s.get("_headTime", 0)), int(s.get("_colorType", 0)), float(s.get("_tailTime", 0))) for s in data.get("_sliders", [])]
+    if major == "3":
+        return [(float(s.get("b", 0)), int(s.get("c", 0)), float(s.get("tb", 0))) for s in data.get("sliders", [])]
+    nd = data.get("colorNotesData", [])
+    return [(float(s.get("hb", 0)), int((nd[s.get("hi", 0)] if nd else {}).get("c", 0)), float(s.get("tb", 0))) for s in data.get("arcs", [])]
+
+
+def read_tempo_regions(folder: Path, info: dict) -> list[tuple[float, float, float, float]]:
+    """v4: the tempo regions in AudioData.dat as (sec0, sec1, beat0, beat1)."""
+    name = info.get("audio", {}).get("audioDataFilename")
+    p = folder / name if name else None
+    if not p or not p.exists():
+        return []
+    ad = read_json(p)
+    freq = float(ad.get("songFrequency", 44100)) or 44100.0
+    out = []
+    for r in ad.get("bpmData", []):
+        s0, s1, b0, b1 = float(r.get("si", 0)) / freq, float(r.get("ei", 0)) / freq, float(r.get("sb", 0)), float(r.get("eb", 0))
+        if s1 > s0 and b1 > b0:
+            out.append((s0, s1, b0, b1))
+    return sorted(out)
+
+
+def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: float, label: str, like: str | None = None) -> None:
+    """Add (or replace) a Standard level in the song's Info.dat data, v2 or v4. Colours,
+    environment and lightshow are copied from the existing level `like` (a difficulty name),
+    else from any existing level. Nothing is written to disk here."""
+    info = song.info
+    if song.info_version.startswith("4"):
+        ents = info.setdefault("difficultyBeatmaps", [])
+        std = [e for e in ents if e.get("characteristic") == "Standard"]
+        src = next((e for e in std if e.get("difficulty") == like), None) or (std[-1] if std else (ents[0] if ents else {}))
+        e = json.loads(json.dumps(src))
+        e.update({"characteristic": "Standard", "difficulty": diff, "noteJumpMovementSpeed": njs,
+                  "noteJumpStartBeatOffset": offset, "beatmapDataFilename": filename})
+        e["beatmapAuthors"] = {"mappers": [label], "lighters": list(src.get("beatmapAuthors", {}).get("lighters", []))}
+        ents[:] = [x for x in ents if not (x.get("characteristic") == "Standard" and x.get("difficulty") == diff)]
+        ents.append(e)
+        modes = []
+        for x in ents:
+            if x.get("characteristic") not in modes:
+                modes.append(x.get("characteristic"))
+        ents.sort(key=lambda x: (modes.index(x.get("characteristic")), DIFF_RANK.get(x.get("difficulty"), 0)))
+        return
+    sets = info.setdefault("_difficultyBeatmapSets", [])
+    std_set = next((s for s in sets if s.get("_beatmapCharacteristicName") == "Standard"), None)
+    if std_set is None:                                     # the song only has other modes (e.g. One Saber)
+        std_set = {"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": []}
+        sets.insert(0, std_set)
+    ents = std_set["_difficultyBeatmaps"]
+    anyone = [e for s in sets for e in s.get("_difficultyBeatmaps", [])]
+    src = next((e for e in ents if e.get("_difficulty") == like), None) or (ents[-1] if ents else (anyone[0] if anyone else {}))
+    e = json.loads(json.dumps(src))
+    e.update({"_difficulty": diff, "_difficultyRank": DIFF_RANK[diff], "_beatmapFilename": filename,
+              "_noteJumpMovementSpeed": njs, "_noteJumpStartBeatOffset": offset})
+    cd = e.setdefault("_customData", {})
+    for k in ("_requirements", "_suggestions", "_warnings", "_information"):
+        cd.pop(k, None)                                     # a generated level needs no mods
+    cd["_difficultyLabel"] = label
+    ents[:] = [x for x in ents if x.get("_difficulty") != diff]
+    ents.append(e)
+    ents.sort(key=lambda x: x.get("_difficultyRank", 0))
+
+
+def load_song(folder: str | Path, with_levels: bool = True) -> Song:
+    folder = Path(folder)
+    info_path = _find_info(folder)
+    info = read_json(info_path)
+    iver = _version_of(info)
+    if iver.startswith("4"):
+        song = Song(folder, info_path, info, iver, info.get("song", {}).get("title", ""),
+                    info.get("song", {}).get("author", ""), float(info.get("audio", {}).get("bpm", 120)),
+                    info.get("audio", {}).get("songFilename", ""), 0.0)
+        entries = [(b.get("characteristic", "Standard"), b.get("difficulty"), b.get("beatmapDataFilename"),
+                    float(b.get("noteJumpMovementSpeed", 0)), float(b.get("noteJumpStartBeatOffset", 0)))
+                   for b in info.get("difficultyBeatmaps", [])]
+        song.regions = read_tempo_regions(folder, info)
+        if len(song.regions) > 1:
+            song.bpm_changes = [(r[2], (r[3] - r[2]) / (r[1] - r[0]) * 60.0) for r in song.regions]   # "has tempo changes"
+    else:
+        song = Song(folder, info_path, info, iver, info.get("_songName", ""), info.get("_songAuthorName", ""),
+                    float(info.get("_beatsPerMinute", 120)), info.get("_songFilename", ""),
+                    float(info.get("_songTimeOffset", 0) or 0))
+        entries = []
+        for s in info.get("_difficultyBeatmapSets", []):
+            for b in s.get("_difficultyBeatmaps", []):
+                entries.append((s.get("_beatmapCharacteristicName", "Standard"), b.get("_difficulty"), b.get("_beatmapFilename"),
+                                float(b.get("_noteJumpMovementSpeed", 0)), float(b.get("_noteJumpStartBeatOffset", 0))))
+    if not with_levels:
+        return song
+    for ch, diff, fn, njs, off in entries:
+        p = folder / fn
+        if not p.exists():
+            continue
+        raw = read_json(p)
+        ver, notes, bombs, walls, arcs, chains, bpm_ev = parse_beatmap(raw)
+        changes = None
+        if bpm_ev:
+            uniq = {round(m, 3) for _, m in bpm_ev}
+            if len(uniq) > 1 or abs(list(uniq)[0] - song.bpm) > 1e-3:
+                changes = sorted(bpm_ev)
+                if not changes or changes[0][0] > 0:
+                    changes = [(0.0, song.bpm)] + changes
+                if not song.bpm_changes:
+                    song.bpm_changes = changes   # "this song has tempo changes" (first level found)
+        if changes is None and iver.startswith("4") and info.get("audio", {}).get("bpmChanges"):
+            # v4 keeps the tempo map in the audio data, shared by all levels
+            changes = sorted((float(b), float(m)) for b, m in info["audio"]["bpmChanges"])
+            if changes[0][0] > 0:
+                changes = [(0.0, song.bpm)] + changes
+            song.bpm_changes = song.bpm_changes or changes
+        lvl = Level(diff, ch, fn, ver, njs, off, notes, bombs, walls, arcs, chains, raw, changes)
+        song.levels.append(lvl)
+    for lvl in song.levels:
+        song.timeline(lvl)
+    return song
+
+
+# ---- game timing --------------------------------------------------------
+def default_njs(difficulty: str) -> float:
+    return {"Easy": 10, "Normal": 10, "Hard": 10, "Expert": 12, "ExpertPlus": 16}.get(difficulty, 10)
+
+
+def half_jump_beats(bpm: float, njs: float, offset: float) -> float:
+    """Beat Saber's half jump duration (in beats), as the game computes it."""
+    if njs <= 0.01:
+        njs = 10
+    beat_sec = 60.0 / bpm
+    hj = 4.0
+    while njs * beat_sec * hj > 17.999:
+        hj /= 2.0
+    hj += offset
+    return max(hj, 0.25)
+
+
+def reaction_time_ms(bpm: float, njs: float, offset: float) -> float:
+    return half_jump_beats(bpm, njs, offset) * 60.0 / bpm * 1000.0
+
+
+def jump_distance(bpm: float, njs: float, offset: float) -> float:
+    return njs * (60.0 / bpm) * half_jump_beats(bpm, njs, offset) * 2.0
+
+
+def offset_for_reaction(bpm: float, njs: float, target_ms: float) -> float:
+    """Pick the note offset that gives roughly the wanted reaction time."""
+    base = half_jump_beats(bpm, njs, 0.0)
+    want = target_ms / 1000.0 * bpm / 60.0
+    return round(want - base, 3)

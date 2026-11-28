@@ -1,0 +1,67 @@
+name: beat-saber-mapper evals
+
+# Behaviour tests (plugins/beat-saber-mapper/evals/): real Claude sessions with and without the plugin.
+# They cost money, so they only run when started by hand from the Actions tab,
+# and only if the repository has an ANTHROPIC_API_KEY secret.
+on:
+  workflow_dispatch:
+    inputs:
+      max_cost_usd:
+        description: Stop when the run has cost this much (USD, list price)
+        default: "10"
+      runs:
+        description: Runs per case and arm
+        default: "3"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: plugins/beat-saber-mapper
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install what the cases need (Python libraries, sandbox tools)
+        run: |
+          pip install -r requirements.txt
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat
+          # GitHub's Ubuntu runners block the unprivileged user namespaces the shell
+          # sandbox is built on; allow them on this throwaway machine.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Install Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run the eval suite
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MAX_COST: ${{ inputs.max_cost_usd }}
+          RUNS: ${{ inputs.runs }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "Add an ANTHROPIC_API_KEY secret to this repository first (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          claude plugin eval . \
+            --scaffold --allow-tools Bash \
+            --trust-plugin --no-publish \
+            --runs "$RUNS" --max-cost-usd "$MAX_COST" \
+            --json results.json --report report.html
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            plugins/beat-saber-mapper/results.json
+            plugins/beat-saber-mapper/report.html
+          if-no-files-found: ignore

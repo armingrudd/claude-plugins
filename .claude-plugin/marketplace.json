@@ -1,0 +1,22 @@
+{
+  "name": "armingrudd",
+  "description": "Claude Code plugins by Armin Ghassemi Rudd.",
+  "owner": {
+    "name": "Armin Ghassemi Rudd",
+    "url": "https://github.com/armingrudd"
+  },
+  "plugins": [
+    {
+      "name": "beat-saber-mapper",
+      "source": "./plugins/beat-saber-mapper",
+      "description": "Make Beat Saber custom songs and levels: a whole song (Easy to Expert+) from an audio file, the missing levels of a song you already have (easier and harder ones), merging duplicate maps of a song, and checking or fixing levels. Built on what human mappers do, measured from 826 hand-made levels.",
+      "category": "games",
+      "tags": [
+        "beat-saber",
+        "vr",
+        "rhythm-game",
+        "mapping"
+      ]
+    }
+  ]
+}

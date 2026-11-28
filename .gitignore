@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.venv/
+*.local.*
+# Each plugin keeps its own extra rules in plugins/<name>/.gitignore

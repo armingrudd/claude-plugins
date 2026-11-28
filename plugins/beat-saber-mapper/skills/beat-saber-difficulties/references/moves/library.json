@@ -1,0 +1,70 @@
+{
+  "about": "General dance moves by type of music, used when a song has no dance of its own (no music video, or no dancing in it). Each move is a short pattern of hits; each step is one hit moment. Step: {\"L\": [x, y, dir], \"R\": [x, y, dir]} (one hand or both). x = lane 0-3 (left to right), y = row 0-2 (bottom to top), dir: 0 up, 1 down, 2 left, 3 right, 4 up-left, 5 up-right, 6 down-left, 7 down-right. Directions are flipped automatically when a hand's swing flow needs the other way.",
+  "families": {
+    "standard": {
+      "about": "Standard Beat Saber flow patterns that suit any song; mixed into every level so it plays naturally.",
+      "moves": {
+        "down_up": {"about": "the basic: hands alternate down, then up, in front of you", "steps": [{"L": [1, 0, 1]}, {"R": [2, 0, 1]}, {"L": [1, 1, 0]}, {"R": [2, 1, 0]}]},
+        "wide_down_up": {"about": "the same, out at the sides", "steps": [{"L": [0, 0, 1]}, {"R": [3, 0, 1]}, {"L": [0, 1, 0]}, {"R": [3, 1, 0]}]},
+        "outward_diagonals": {"about": "both hands cut down and out, then back up", "steps": [{"L": [0, 0, 6], "R": [3, 0, 7]}, {"L": [1, 1, 5]}, {"R": [2, 1, 4]}]},
+        "inward_flicks": {"about": "diagonal flicks towards the middle and back out", "steps": [{"L": [0, 1, 7]}, {"R": [3, 1, 6]}, {"L": [1, 0, 4]}, {"R": [2, 0, 5]}]},
+        "staircase": {"about": "climbing across: each hit one step further over", "steps": [{"L": [0, 0, 1]}, {"R": [2, 0, 1]}, {"L": [1, 1, 0]}, {"R": [3, 1, 0]}, {"L": [0, 0, 1]}, {"R": [2, 0, 1]}]},
+        "zigzag": {"about": "one hand zigzags while the other answers", "steps": [{"R": [2, 0, 1]}, {"R": [3, 1, 0]}, {"L": [1, 0, 1]}, {"R": [2, 0, 1]}, {"L": [0, 1, 0]}, {"R": [3, 1, 0]}]},
+        "side_cuts": {"about": "sideways cuts, each hand to its own side and back", "steps": [{"L": [0, 1, 2]}, {"R": [3, 1, 3]}, {"L": [1, 1, 3]}, {"R": [2, 1, 2]}]},
+        "accent_pair": {"about": "both hands down together on the accent, then answer one by one", "steps": [{"L": [1, 0, 1], "R": [2, 0, 1]}, {"L": [0, 1, 0]}, {"R": [3, 1, 0]}]}
+      }
+    },
+    "pop": {
+      "about": "Mainstream pop: mid tempo, clear beat, not every beat kicked.",
+      "moves": {
+        "disco_point": {"about": "point up high to one side, then down across", "steps": [{"R": [3, 2, 5]}, {"R": [2, 0, 6]}, {"L": [0, 2, 4]}, {"L": [1, 0, 7]}]},
+        "clap": {"about": "hands meet in the middle, then open", "steps": [{"L": [1, 1, 3], "R": [2, 1, 2]}, {"L": [0, 1, 2], "R": [3, 1, 3]}]},
+        "step_touch": {"about": "step and touch to each side", "steps": [{"L": [0, 0, 1]}, {"L": [0, 1, 0]}, {"R": [3, 0, 1]}, {"R": [3, 1, 0]}]},
+        "arm_roll": {"about": "rolling arms in front of the chest", "steps": [{"L": [1, 1, 1]}, {"R": [2, 1, 1]}, {"L": [1, 1, 0]}, {"R": [2, 1, 0]}]},
+        "hip_sway": {"about": "both arms swing low to one side and back", "steps": [{"L": [0, 0, 6], "R": [2, 0, 6]}, {"L": [1, 0, 5], "R": [3, 0, 5]}]},
+        "jazz_hands": {"about": "hands up and out, then in and down", "steps": [{"L": [0, 2, 4], "R": [3, 2, 5]}, {"L": [1, 1, 7], "R": [2, 1, 6]}]}
+      }
+    },
+    "four_on_floor": {
+      "about": "Disco, house, dance-pop, EDM: a kick on (almost) every beat, 110-140 BPM.",
+      "moves": {
+        "fist_pump": {"about": "right fist punching up on the beat", "steps": [{"R": [3, 2, 0]}, {"R": [3, 1, 1]}, {"R": [3, 2, 0]}, {"L": [0, 0, 1]}]},
+        "running_man": {"about": "fast alternating low steps", "steps": [{"L": [1, 0, 1]}, {"R": [2, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 0, 0]}]},
+        "hands_up_drop": {"about": "both hands up, then drop", "steps": [{"L": [1, 2, 0], "R": [2, 2, 0]}, {"L": [1, 0, 1], "R": [2, 0, 1]}]},
+        "wave": {"about": "a wave travelling left to right and back", "steps": [{"L": [0, 1, 3]}, {"R": [2, 1, 3]}, {"L": [1, 1, 2]}, {"R": [3, 1, 2]}]},
+        "pump": {"about": "both arms pumping at the sides", "steps": [{"L": [0, 1, 1], "R": [3, 1, 1]}, {"L": [0, 2, 0], "R": [3, 2, 0]}]},
+        "disco_point": {"about": "the classic disco point, up high and down across", "steps": [{"R": [3, 2, 5]}, {"L": [0, 0, 7]}, {"R": [2, 0, 6]}, {"L": [1, 1, 4]}]}
+      }
+    },
+    "hiphop": {
+      "about": "Hip-hop / rap: 80-105 BPM (or double), strong snare on the off-beats, syncopated.",
+      "moves": {
+        "bounce": {"about": "both hands down on the beat, back up one at a time", "steps": [{"L": [1, 0, 1], "R": [2, 0, 1]}, {"L": [1, 1, 0]}, {"R": [2, 1, 0]}]},
+        "arm_wave": {"about": "a wave rolling through each arm", "steps": [{"L": [0, 1, 5]}, {"L": [1, 1, 6]}, {"R": [2, 1, 5]}, {"R": [3, 1, 6]}]},
+        "pop_lock": {"about": "sharp hits frozen at the sides", "steps": [{"R": [3, 1, 1]}, {"L": [0, 1, 1]}, {"R": [3, 1, 0]}, {"L": [0, 1, 0]}]},
+        "chest_pop": {"about": "both hands pop in to the chest and out", "steps": [{"L": [1, 1, 3], "R": [2, 1, 2]}, {"L": [1, 1, 2], "R": [2, 1, 3]}]},
+        "dougie": {"about": "hand swiping past the head, each side", "steps": [{"R": [3, 2, 2]}, {"R": [2, 2, 3]}, {"L": [0, 2, 3]}, {"L": [1, 2, 2]}]},
+        "running_man": {"about": "alternating low steps", "steps": [{"L": [1, 0, 1]}, {"R": [2, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 0, 0]}]}
+      }
+    },
+    "rock": {
+      "about": "Rock: loud and bright all the way, guitars and full drums.",
+      "moves": {
+        "headbang": {"about": "both down hard on the beat, back up", "steps": [{"L": [1, 0, 1], "R": [2, 0, 1]}, {"L": [1, 1, 0], "R": [2, 1, 0]}]},
+        "air_guitar": {"about": "right hand strumming low, left on the neck", "steps": [{"R": [2, 0, 1]}, {"R": [2, 0, 0]}, {"R": [2, 0, 1]}, {"L": [0, 1, 0]}]},
+        "fist_pump": {"about": "fist punching up", "steps": [{"R": [3, 2, 0]}, {"R": [3, 1, 1]}, {"L": [0, 2, 0]}, {"L": [0, 1, 1]}]},
+        "power_chord": {"about": "big diagonal strikes", "steps": [{"R": [3, 2, 7]}, {"L": [0, 1, 1]}, {"R": [3, 0, 4]}, {"L": [0, 0, 0]}]},
+        "drum_hit": {"about": "drumming on the toms", "steps": [{"L": [1, 0, 1]}, {"R": [2, 0, 1]}, {"L": [0, 0, 0]}, {"R": [3, 0, 0]}]}
+      }
+    },
+    "ballad": {
+      "about": "Ballads and slow songs: below ~85 BPM or soft drums.",
+      "moves": {
+        "slow_wave": {"about": "long slow waves out and in", "steps": [{"L": [0, 1, 5]}, {"R": [3, 1, 4]}, {"L": [1, 0, 6]}, {"R": [2, 0, 7]}]},
+        "sway": {"about": "swaying side to side together", "steps": [{"L": [0, 1, 2], "R": [2, 1, 2]}, {"L": [1, 1, 3], "R": [3, 1, 3]}]},
+        "reach_up": {"about": "reaching up, one arm at a time", "steps": [{"R": [3, 2, 0]}, {"L": [0, 2, 0]}, {"R": [2, 1, 1]}, {"L": [1, 1, 1]}]},
+        "heart_hands": {"about": "hands come together up high, then part", "steps": [{"L": [1, 2, 3], "R": [2, 2, 2]}, {"L": [0, 1, 2], "R": [3, 1, 3]}]}
+      }
+    }
+  }
+}

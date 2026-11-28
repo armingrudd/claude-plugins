@@ -1,0 +1,231 @@
+# beat-saber-mapper
+
+A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
+
+- **Song from audio only**: give it an `.ogg`/`.egg`/`.mp3`/`.wav`/`.flac` and get a
+  complete custom song folder with Easy to Expert+ (or only the levels you ask for), in
+  the file format you choose (v2, v3 or v4).
+- **Fill in missing levels** of a song you already have, easier and harder ones: a song
+  that only has Expert+ gets Easy to Expert, and one that stops at Hard gets Expert and
+  Expert+. Each new level is built from the audio and tuned so it rates between the levels
+  the song already has. (If you would rather have an easier level that stays close to the
+  mapper's original, a second method thins the song's hardest human level instead.)
+- **Merge** several maps of the same song into one song: the recordings are
+  lined up (even different edits), every level is rated and relabelled in
+  order, and your scores move with them.
+- **Check / rate** any level.
+- **Fix walls** in human-made levels that cover cubes (e.g. mod-only wall art that the
+  unmodded game draws across the lanes).
+
+Everything is based on what human mappers do, measured from 826 hand-made levels of 189
+songs (official Beat Games maps and custom maps) and their audio.
+
+## How a level is built
+
+1. **Rhythm.** Hits are chosen on the beat grid, bar by bar: beat 1 first, then 3, then 2
+   and 4, then half and quarter beats, each only where something really sounds. Easy keeps
+   a steady pulse, harder levels add the music's syncopation; loud sections get more hits.
+2. **Moves.** Every bar plays a short move: one of the song's own (Claude looks at the
+   song's official video and writes a small moves file for it, which stays with your copy
+   of the song), general moves for its type of music, or an *idiom*, a 4-hit pattern that
+   many human maps share. The plugin ships the method, not moves for particular songs.
+3. **Accents.** The strongest beats get both hands at once, swinging the same way on the
+   very strongest.
+4. **Spots.** Every cube goes on a spot human mappers use for that hand and swing at that
+   difficulty: down cuts in the bottom row, nothing at eye height in the middle below
+   Expert, no top row on Easy/Normal.
+5. **Elements.** Arcs where a sound is held, chains on fast runs, a few bombs and walls
+   where nothing needs reaching.
+6. **Safety.** Strict forehand/backhand flow, never crossed hands or hands swinging into
+   each other, never a cube on the side another cube's swing enters from, nothing hidden
+   behind a wall.
+7. **Order.** When a level is added to a song that already has some, it is made denser and
+   faster, or sparser and slower, until the rating model puts it above every easier level
+   of that song and below every harder one. Mappers label difficulty very differently, so
+   the song's own levels are the yardstick, not the label.
+
+What the human maps look like, in numbers:
+[`difficulty-rules.md`](skills/beat-saber-difficulties/references/difficulty-rules.md);
+mapping guides, official vs custom maps and player ratings:
+[`mapping-research.md`](skills/beat-saber-difficulties/references/mapping-research.md).
+Raw aggregates: [`corpus-stats.json`](skills/beat-saber-difficulties/references/corpus-stats.json)
+and the rating model [`difficulty-model.json`](skills/beat-saber-difficulties/references/difficulty-model.json)
+(no map content, no song names).
+
+## How good is it?
+
+Scripts are in `tools/`; the generator never sees the level it is compared with.
+
+**Does it play like a human map?** (`tools/audit.py`) About 50 features of each generated
+level (swing directions, rows and lanes, rhythm, two-hand shapes, hand travel, variety,
+arcs/chains/bombs/walls) are compared with 138 official songs. All five levels were built
+for each of 47 test songs (`--simulate`, nothing written); the table counts the features
+whose median over those levels falls inside the official 10th-90th percentile range:
+
+| | Easy | Normal | Hard | Expert | Expert+ |
+|---|---|---|---|---|---|
+| Features inside the range (of 51) | 50 | 50 | 50 | 51 | 50 |
+
+The ones outside are marginal or on purpose: a little more straight-down on Easy and
+straight-up on Normal, no cubes at eye height in the middle on Hard, no stacked cubes on
+Expert+. Before the generator was rebuilt around this comparison, 7-21 features per
+difficulty were outside.
+
+**Whole songs from audio only** (`tools/eval_from_audio.py`, 135 human levels of 47 custom
+songs; the generator gets nothing but the audio file):
+
+| median | Generated | Naive (strongest sounds) | Human |
+|---|---|---|---|
+| Generated swings at a moment a human used | **68%** | 58% | – |
+| Swings per second | 3.25 | 3.17 | 3.31 |
+| Levels with errors (`check.py`) | **0** | 7 | – |
+| Levels of each song rated in the right order | **88/88** | – | – |
+
+Generated levels rate about half a step easier than custom maps with the same label
+(2.8 vs 3.5 on the 1-5 scale): they follow the official maps' note speeds and patterns,
+and custom mappers label harder.
+
+**The second method, easier levels thinned from the hardest one** (`tools/evaluate.py`,
+62 human Easy/Normal/Hard levels):
+
+| median | Generated | Naive (every n-th note) | Human |
+|---|---|---|---|
+| Swings at a moment the human also used | **81%** | 63% | – |
+| Flow breaks per 100 swings | **0** | 30 | 3.1 |
+| Swings that land on a sound in the music | **91%** | 87% | 91% |
+| Swings on whole beats | **85%** | 54% | 81% |
+
+**Beat finding** (`tools/eval_beats.py`): tempo right (or exactly double/half) on 47/47
+songs; 84% of human notes sit within 35 ms of the tracked half-beat grid.
+
+**Difficulty rating** (`difficulty.py`, held out song by song): levels of a song put in
+the right order 99.7% of the time.
+
+**Self-test** (`tools/selftest.py`): builds a whole song from a synthetic drum track and
+checks every level and every promise above, writes it in all three file formats and reads
+each back, and fills a two-level song with the three missing levels and checks their order.
+Uses no real music; run it after any change.
+
+Caveats: numbers cannot say whether a level is *fun*; play one before trusting it for many
+songs. The Easy to Hard rules mostly describe Beat Games' house style, because few custom
+songs have those levels.
+
+## Install
+
+### As a Claude Code plugin
+
+It is part of the [armingrudd marketplace](../../README.md):
+
+```
+claude plugin marketplace add armingrudd/claude-plugins
+claude plugin install beat-saber-mapper@armingrudd
+```
+
+or, inside a session: `/plugin marketplace add armingrudd/claude-plugins`, then
+`/plugin install beat-saber-mapper@armingrudd`.
+
+Then ask Claude things like *"make a Beat Saber song from this mp3"*, *"this custom
+song has no Expert, add the missing levels"* or *"I have three versions of the same
+song, merge them"*. It needs Python 3.10+ with `numpy` and `soundfile` on the computer
+that holds the songs, so use it in Claude Code or the Claude desktop app, not in a
+browser-only chat.
+
+### Just the scripts
+
+```
+git clone https://github.com/armingrudd/claude-plugins
+cd claude-plugins/plugins/beat-saber-mapper
+pip install -r requirements.txt
+cd skills/beat-saber-difficulties/scripts
+
+python create_song.py "song.mp3" --out "<CustomLevels>"                 # whole song from audio
+python create_song.py "song.mp3" --out "<CustomLevels>" --difficulties Hard --format v4   # one level, newest file format
+python create_song.py --into "<CustomLevels>/<song>" --dry-run           # plan every missing level, easier and harder
+python create_song.py --into "<CustomLevels>/<song>"                     # add them, built from the audio (undo: restore.py)
+python create_song.py --into "<CustomLevels>/<song>" --moves moves.json  # with this song's own moves
+python generate.py    "<CustomLevels>/<song>" --dry-run                  # the second method: plan easier levels thinned from the hardest map
+python generate.py    "<CustomLevels>/<song>"                            # add them (undo: restore.py)
+python merge.py --find "<CustomLevels>"                                  # find duplicates
+python merge.py "<CustomLevels>/<song A>" "<CustomLevels>/<song B>" --dry-run
+python merge.py "<CustomLevels>/<song A>" "<CustomLevels>/<song B>"      # merge (undo: unmerge.py)
+python check.py       "<CustomLevels>/<song>"                            # check
+python difficulty.py rate "<CustomLevels>/<song>"                        # rate 1-5
+python fix_walls.py   "<CustomLevels>/<song>" --dry-run                  # walls that cover cubes (undo: --undo)
+```
+
+Close Beat Saber first. Human-made levels are never overwritten; every change
+can be undone (`restore.py`, `unmerge.py`).
+
+## What it runs and touches
+
+So you know exactly what installing it means:
+
+- **It is one skill and a set of Python scripts.** No hooks, no background processes, no
+  MCP servers, nothing that runs by itself. The scripts run only when Claude (or you) run
+  them.
+- **No network access.** The scripts never download or upload anything. For a song's own
+  moves, the skill tells Claude to *watch* the official music video in your browser and
+  write down what the dancers do; it never downloads a video.
+- **Files it reads and writes:** the song folders you point it at, inside Beat Saber's
+  `CustomLevels`. It adds level files, edits `Info.dat`, and keeps a backup of everything
+  it changes in a `.bsmapper` folder inside the song (`restore.py` puts it back).
+  `merge.py` also moves scores between songs in the game's `PlayerData.dat`, after backing
+  it up, and moves the merged originals to a folder next to `CustomLevels`.
+- **No personal data, no telemetry, no credentials.**
+- **Not included:** any music, any map, or any content from the game. Only aggregate
+  numbers measured from maps (`corpus-stats.json`).
+
+Not affiliated with or endorsed by Beat Games or Meta. "Beat Saber" is their trademark and
+is used here only to say what the tool is for.
+
+## Tests
+
+```
+python tools/selftest.py                               # builds a song from a synthetic drum track, checks every promise
+claude plugin validate --strict .                      # manifest and layout
+claude plugin eval . --scaffold --allow-tools Bash     # behaviour: three cases in evals/ (uses your Claude account)
+```
+
+The eval cases: adding easier levels to a hard-only song, finding a cube inside a wall,
+and staying out of an unrelated request. Their fixture is a tiny synthetic song written
+by each case's `fixture.sh` (no real music). The first two run the scripts, so they need
+a shell that Claude Code can sandbox: run them on macOS, Linux or WSL (on plain Windows
+the run is refused), with `claude` signed in and a working `python` on the PATH.
+
+## Supported
+
+- PC Beat Saber custom songs with `Info.dat` v2 (beatmaps v2 or v3) or `Info.dat` v4
+  (beatmaps v4, tempo in `AudioData.dat`, shared lightshow file), including songs with
+  tempo changes; audio in anything libsndfile reads. Merging takes v2/v3 songs only.
+- New songs can be written in any of the three formats (`--format v2|v3|v4`, default v3);
+  v2 has no arcs or chains because the format has none. Levels added to an existing song
+  follow that song's format.
+- Not supported: official/DLC songs, Quest standalone
+  installs, 360°/90° and One Saber modes (only Standard).
+
+## Plugin layout
+
+```
+.claude-plugin/          plugin manifest and icon
+skills/beat-saber-difficulties/
+  SKILL.md               instructions Claude follows
+  references/            learned rules, aggregate stats, rating model, song-moves.md
+                         (how to give a song its own moves), moves/ (moves by type of music)
+  scripts/               bsmap.py (read/write maps), audio.py (onsets, beats, alignment),
+                         metrics.py, analyze_corpus.py, difficulty.py,
+                         placement.py (rhythm, moves, spots), elements.py (arcs, chains,
+                         bombs, walls), create_song.py, generate.py, merge.py, unmerge.py,
+                         check.py, fix_walls.py, restore.py
+tools/                   audit.py (compare with human maps), show.py (read a level as text),
+                         selftest.py, evaluations against human maps
+```
+
+## Thanks
+
+To the mappers whose levels taught it: nothing of their maps is included here,
+only aggregate numbers. Get custom songs from [BeatSaver](https://beatsaver.com).
+Only map music you have the right to use.
+
+## License
+
+MIT

@@ -1,0 +1,115 @@
+"""Rate how hard a level is, on the scale Easy=1 ... Expert+=5.
+
+The score is a linear model on a few measured features, fitted on human-made
+levels whose mappers labelled them (`fit`). It is used to order levels from
+different maps of the same song (merge.py) and to sanity-check generated ones.
+
+    python difficulty.py fit <levels.csv> [--out ../references/difficulty-model.json]
+    python difficulty.py rate <song folder>
+"""
+from __future__ import annotations
+
+import csv
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+MODEL_PATH = Path(__file__).resolve().parent.parent / "references" / "difficulty-model.json"
+RANK = {"Easy": 1, "Normal": 2, "Hard": 3, "Expert": 4, "ExpertPlus": 5}
+LABELS = {v: k for k, v in RANK.items()}
+
+
+def features(m: dict) -> list[float] | None:
+    try:
+        sps = max(float(m["sps"]), 0.05)
+        peak = max(float(m["peak_sps_4s"]), 0.05)
+        gap = max(float(m["hand_gap_p5_s"]), 0.05)
+        react = max(float(m["reaction_ms"]), 200.0)
+        njs = float(m["njs"]) or 10.0
+        offbeat = float(m.get("sub_1/2_frac", 0) or 0) + float(m.get("sub_1/4_frac", 0) or 0)
+        diag = float(m.get("diag_frac", 0) or 0)
+        cross = float(m.get("lane_cross_frac", 0) or 0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return [math.log(sps), math.log(peak), -math.log(gap), -math.log(react / 1000.0), njs / 10.0, offbeat, diag, cross]
+
+
+NAMES = ["log swings/s", "log busiest 4s", "-log fastest hand gap", "-log reaction", "njs/10", "off-beat share", "diagonal share", "crossover share"]
+
+
+def score(m: dict, model: dict | None = None) -> float | None:
+    model = model or json.loads(MODEL_PATH.read_text(encoding="utf-8"))
+    f = features(m)
+    if f is None:
+        return None
+    z = [(x - mu) / sd for x, mu, sd in zip(f, model["mean"], model["std"])]
+    return model["bias"] + sum(w * x for w, x in zip(model["weights"], z))
+
+
+def label_for(s: float) -> str:
+    return LABELS[min(5, max(1, int(round(s))))]
+
+
+def _fit(rows):
+    import numpy as np
+    X = np.array([features(r) for r in rows], dtype=float)
+    y = np.array([RANK[r["difficulty"]] for r in rows], dtype=float)
+    mu, sd = X.mean(0), X.std(0) + 1e-9
+    Z = (X - mu) / sd
+    A = np.hstack([Z, np.ones((len(Z), 1))])
+    lam = 1.0  # small ridge penalty: features are correlated
+    w = np.linalg.solve(A.T @ A + lam * np.diag([1] * Z.shape[1] + [0]), A.T @ y)
+    return {"weights": w[:-1].tolist(), "bias": float(w[-1]), "mean": mu.tolist(), "std": sd.tolist()}
+
+
+def fit(levels_csv: str, out: Path):
+    rows = [r for r in csv.DictReader(open(levels_csv, encoding="utf-8")) if r.get("difficulty") in RANK and features(r)]
+    model = _fit(rows)
+    # leave-one-song-out check: within each song, are the levels put in the right order?
+    songs = sorted({r["song"] for r in rows})
+    pairs = right = exact = n = 0
+    for s in songs:
+        train = [r for r in rows if r["song"] != s]
+        test = [r for r in rows if r["song"] == s]
+        mdl = _fit(train)
+        sc = [(score(r, mdl), RANK[r["difficulty"]]) for r in test]
+        for i in range(len(sc)):
+            n += 1
+            exact += int(min(5, max(1, round(sc[i][0]))) == sc[i][1])
+            for j in range(i + 1, len(sc)):
+                if sc[i][1] != sc[j][1]:
+                    pairs += 1
+                    right += int((sc[i][0] - sc[j][0]) * (sc[i][1] - sc[j][1]) > 0)
+    model["features"] = NAMES
+    model["validation"] = {"levels": n, "songs": len(songs), "same_song_order_correct": right / pairs if pairs else None,
+                           "exact_label": exact / n if n else None, "method": "leave-one-song-out"}
+    out.write_text(json.dumps(model, indent=1), encoding="utf-8")
+    print(json.dumps(model["validation"], indent=1))
+    for nm, w in sorted(zip(NAMES, model["weights"]), key=lambda t: -abs(t[1])):
+        print(f"  {nm:24} {w:+.2f}")
+
+
+def main():
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(__doc__)
+        return
+    if len(sys.argv) >= 3 and sys.argv[1] == "fit":
+        out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else MODEL_PATH
+        fit(sys.argv[2], out)
+    elif len(sys.argv) >= 3 and sys.argv[1] == "rate":
+        from bsmap import DIFF_RANK, load_song
+        from metrics import level_metrics
+        song = load_song(sys.argv[2])
+        for lv in sorted(song.levels, key=lambda l: DIFF_RANK.get(l.difficulty, 0)):
+            if lv.characteristic == "Standard" and lv.notes:
+                s = score(level_metrics(song, lv))
+                print(f"{lv.difficulty:10} rated {s:.2f} (plays like {label_for(s)})")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
