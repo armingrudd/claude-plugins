@@ -13,6 +13,8 @@ a ribbon of arcs, is fine: the ribbon's last arc needs the cube.) For each one, 
              the hand's flow still alternating (the cube before it and after it swing the other
              way): a cube of its colour at the arc's end, cut the way the arc arrives.
   4. drop  - else the arc goes (an arc to nowhere is worse than none).
+In a level this plugin made (*.generated.dat), an arc with a cube in its way (on its curve, or the
+hand's next cube crowding where it lands, as the preview marks) also goes ("crowd"); its cubes stay.
 Works on v3 and v4 level files. Each changed file is first copied to
 <song>/.bsmapper/<file>.before-fix_arcs; --undo puts it back.
 """
@@ -80,6 +82,17 @@ def plan(lvl, song) -> list[tuple]:
             out.append((arc, "land", nxt))
             continue
         out.append((arc, "add" if _fits(arc, lvl, spb) else "drop", None))
+    if lvl.generated:
+        # (a level this plugin made promises no marks: an arc with a cube in its way, on its curve
+        # or crowding where it lands, goes; its cubes stay)
+        from elements import arc_path_clear
+        by_beat = {(round(n.b, 3), n.c): n for n in notes}
+        done = {id(a_["src"]) for a_, _, _ in out}
+        for arc in arcs:
+            hb = float(arc["src"].get("hb", arc["src"].get("b", 0)))
+            head, tail = by_beat.get((round(hb, 3), arc["c"])), by_beat.get((round(arc["tb"], 3), arc["c"]))
+            if id(arc["src"]) not in done and head is not None and tail is not None and not arc_path_clear(head, tail, notes):
+                out.append((arc, "crowd", None))
     return out
 
 
@@ -224,7 +237,7 @@ def main(argv=None):
             if (want and lvl.difficulty not in want) or not lvl.raw or lvl.version.startswith("2"):
                 continue
             # (in rounds: an arc dropped from a ribbon's end leaves the one before it loose)
-            counts = {"snap": 0, "land": 0, "add": 0, "drop": 0}
+            counts = {"snap": 0, "land": 0, "add": 0, "drop": 0, "crowd": 0}
             cur, data = lvl, None
             for _ in range(12):
                 steps = plan(cur, song)

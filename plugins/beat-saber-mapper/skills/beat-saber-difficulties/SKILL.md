@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Beat Saber difficulties
@@ -293,7 +293,7 @@ python scripts/create_song.py "<audio file>" --out "<CustomLevels>" [--moves <fi
   held-note arc on one chorus and not on its repeat reads as a stray arc.
 - **No wall on a cube's swing side** (built in): a wall right beside a cube on the side its
   swing comes from (a "->" cube with a wall on its left) is cut short around that cube; the
-  check reports any. `fix_walls.py --generated` does the same to songs made before this rule.
+  check reports any. `fix_walls.py --only-generated` does the same to songs made before this rule.
 - **The other hand keeps clear of an arc** (built in): while one saber follows the voice on an
   arc, the other plays at least a lane beyond it on its own side.
 - **Arced bursts only on a syllable sung again** (built in): a voice running on one note is
@@ -510,12 +510,17 @@ swing the same way, use `fix_cubes.py`
 (dry run first) instead of building it again: an approved song stays the song the user liked.
 It runs the same passes a new build runs, but keeps two-hand hits whole: a single cube in the
 way of a double moves, and between two doubles the later one moves as one piece (shape, row
-and cut directions kept). Arcs and chains move with their cubes; a cube with no free spot is
-taken out (it says how many). Moved cubes may land by a wall, so run `fix_walls.py --generated`
-after it and check again. Changing an approved song needs the user's OK.
+and cut directions kept). Arcs and chains move with their cubes. A cube the passes take out
+goes back on the nearest spot of its hand's grid that breaks no rule and leaves the flow no
+worse (taking the up out of down-up-down leaves down-down); only one with no such spot is taken
+out (it says how many). A two-hand hit left side by side with a hand cutting towards the other
+is parted. v2 and v3 files (v4: not yet). Moved cubes may land by a wall, so run
+`fix_walls.py --only-generated` after it (it leaves every human level as it is: hidden and
+swing-side walls there are the mapper's style) and check again. Changing an approved song
+needs the user's OK.
 ```
 python scripts/fix_cubes.py "<song folder>" --dry-run   # then without --dry-run
-python scripts/fix_walls.py "<song folder>" --generated --keep-mod-walls
+python scripts/fix_walls.py "<song folder>" --only-generated --keep-mod-walls
 python scripts/fix_cubes.py "<song folder>" --undo      # put the levels back as they were
 ```
 Arcs that end with no cube of their colour read as broken (check.py reports them; in a
@@ -526,7 +531,9 @@ past the beat); else a cube is added at its end where one fits (on the map's bea
 from its own cubes there; the hand free, the spot free, the flow still alternating); else the arc
 goes. An arc that runs on into another arc of its colour (a ribbon of arcs) is fine; dropping a
 ribbon's last arc is redone until the ribbon lands or goes. In v4 files an arc has its first
-cube's colour (its end shape may name another). Changing a human-made level needs the user's OK.
+cube's colour (its end shape may name another). In a level this plugin made it also takes out an
+arc with a cube in its way (on its curve, or the hand's next cube crowding where it lands: the
+preview's "arc" mark); its cubes stay. Changing a human-made level needs the user's OK.
 ```
 python scripts/fix_arcs.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_arcs.py "<song folder>" --undo      # put the levels back as they were

@@ -484,6 +484,16 @@ def main() -> int:
         acts = [a_ for _, a_, _ in FA.plan(lvA, types_.SimpleNamespace(bpm=60.0))]
         if acts != ["snap", "land", "drop", "add"]:
             fails.append(f"fix_arcs: planned {acts}, expected snap, land, drop, add")
+        # fix_arcs: in a generated level, a short arc with the hand's next cube crowding where it lands
+        # goes (its cubes stay); the same arc in a human level is the mapper's
+        nc_ = [na_(50.0, 1, 0, 0, 1), na_(50.15, 0, 1, 0, 0), na_(50.28, 1, 0, 0, 1)]
+        rc_ = {"version": "3.3.0", "colorNotes": [{"b": n.b, "x": n.x, "y": n.y, "c": n.c, "d": n.d} for n in nc_],
+               "sliders": [arc_(50.0, 0, 1, 0, 1, 50.15, 0, 1, 0)]}
+        for fn_, want_ in (("ExpertPlusStandard.generated.dat", ["crowd"]), ("ExpertPlusStandard.dat", [])):
+            lvC = LevelA("ExpertPlus", "Standard", fn_, "3.3.0", 18.0, 0.0, nc_, [], [], 1, 0, rc_)
+            got_ = [a_ for _, a_, _ in FA.plan(lvC, types_.SimpleNamespace(bpm=60.0))]
+            if got_ != want_:
+                fails.append(f"fix_arcs: a crowded arc in {fn_} planned {got_}, expected {want_}")
         if not create_song.move_flow_notes({"stiff": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 1, 1]}]}}) or                 create_song.move_flow_notes({"flows": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 1, 3]}, {"R": [3, 0, 2]}]}}):
             fails.append("moves: move_flow_notes does not tell a stiff move from a flowing one")
         if not hasattr(a, "sing") or not 0 <= float(a.sing.max()) <= 1:
@@ -664,6 +674,26 @@ def main() -> int:
                 fails.append(f"fix_cubes: the arc did not move with its head cube: {sl} vs {r1}")
             if (cn[(12.2, 0)]["x"], cn[(12.2, 1)]["x"]) != (1, 2):
                 fails.append("fix_cubes: moved the double at 12.2 instead of the single cube before it")
+        # fix_cubes: a two-hand hit side by side with a hand cutting towards the other is parted
+        cl = [nt(20.0, 1, 1, 0, 3), nt(20.0, 2, 1, 1, 0)]
+        FC.part_clashes(cl, "Hard", 10.0)
+        if FC._clashes(cl):
+            fails.append(f"fix_cubes: a clashing double was not parted: {[(n.x, n.y, n.d) for n in cl]}")
+        # fix_cubes: a cube the passes took out of down-up-down comes back on a free spot (its own is
+        # taken), so the hand does not cut down twice
+        up = nt(30.4, 1, 1, 0, 0)
+        rs = [nt(30.0, 1, 0, 0, 1), nt(30.4, 1, 1, 1, 1), nt(30.8, 1, 0, 0, 1)]
+        if FC.rescue(rs, [(up, (1, 1))], "Hard", 10.0) != 1 or up not in rs or (up.x, up.y) == (1, 1):
+            fails.append(f"fix_cubes: the taken-out cube did not come back on a free spot: {(up.x, up.y)}")
+        # fix_cubes: v2 files (a song whose levels are v2 gets v2 levels) are fixed too
+        v2n = [nt(40.0, 1, 0, 0, 1), nt(40.1, 2, 0, 0, 1)]
+        v2n[1].c, v2n[1].x = 1, 0                                  # blue on red's far side right after it
+        raw2 = {"_version": "2.0.0", "_notes": [{"_time": n.b, "_lineIndex": n.x, "_lineLayer": n.y, "_type": n.c,
+                                                 "_cutDirection": n.d} for n in v2n], "_obstacles": [], "_events": []}
+        lv2 = Level("Hard", "Standard", "HardStandard.generated.dat", "2.0.0", 10.0, 0.0, v2n, [], [], 1, 0, raw2)
+        d2, s2 = FC.fix_level(lv2)
+        if d2 is None or any(s2.get("after", {"x": 1}).values()) or len(d2["_notes"]) != 2:
+            fails.append(f"fix_cubes: a v2 level was not fixed: {s2}")
         # no 4 s stretch busier than the busiest human maps of its difficulty (a run of doubles)
         from metrics import level_metrics as lm_
         for lv in song.levels:

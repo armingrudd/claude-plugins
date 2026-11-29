@@ -16,7 +16,8 @@ What it changes (cubes, arcs, bombs and lights are never touched):
      left: the saber would have to come through the wall) is cut SIDE_S around that cube.
 
 Each changed level file is first copied to <song>/.bsmapper/<file>.original; restore.py puts it back.
-Levels this tool generated (*.generated.dat) are left alone unless --generated is given. Works on
+Levels this tool generated (*.generated.dat) are left alone unless --generated is given;
+--only-generated fixes those and leaves every human level as it is. Works on
 v2, v3 and v4 level files.
 """
 from __future__ import annotations
@@ -103,6 +104,8 @@ def main(argv=None):
     ap.add_argument("--keep-mod-walls", action="store_true", help="do not remove Noodle/Mapping Extensions walls")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--generated", action="store_true", help="also fix levels this plugin generated")
+    ap.add_argument("--only-generated", action="store_true",
+                    help="fix only the levels this plugin generated (human levels' hidden and side walls are style)")
     ap.add_argument("--undo", action="store_true", help="put back the original level files this tool changed (generated levels stay)")
     args = ap.parse_args(argv)
     want = set(args.levels.split(",")) if args.levels else None
@@ -128,7 +131,7 @@ def main(argv=None):
     for folder in map(Path, args.songs):
         song = load_song(folder)
         for lvl in song.levels:
-            if (lvl.generated and not args.generated) or (want and lvl.difficulty not in want):
+            if (lvl.generated and not (args.generated or args.only_generated)) or (args.only_generated and not lvl.generated)                     or (want and lvl.difficulty not in want):
                 continue
             walls, stats = fix_level(song, lvl, args.keep_mod_walls)
             if walls is None:
