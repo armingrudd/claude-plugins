@@ -53,15 +53,13 @@ level before you play it:
   Claude can drive it to review its own levels before you play.
 
 ```
-python preview.py "<CustomLevels>/<song>" --serve        # http://127.0.0.1:8765/, on this computer only
+python preview.py "<CustomLevels>/<song>" --serve --open # opens http://127.0.0.1:8765/ (this computer only)
 python preview.py "<CustomLevels>/<song>" --out song.html # one file with the audio packed in
 ```
 
-Ask Claude *"show me the levels"* after it makes them. In the Claude desktop app it opens
-the preview in its own browser pane.
-
-Everything is based on what human mappers do, measured from 826 hand-made levels of 189
-songs (official Beat Games maps and custom maps) and their audio.
+Or ask Claude to *"show me the levels"* of any song in your library, generated or
+human-made (it also offers to after making levels). In the Claude desktop app the preview
+opens in Claude's browser pane; in a terminal, in your default browser.
 
 ## How a level is built
 
