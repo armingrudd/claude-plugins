@@ -57,9 +57,9 @@ python preview.py "<CustomLevels>/<song>" --serve --open # opens http://127.0.0.
 python preview.py "<CustomLevels>/<song>" --out song.html # one file with the audio packed in
 ```
 
-Or ask Claude to *"show me the levels"* of any song in your library, generated or
-human-made (it also offers to after making levels). In the Claude desktop app the preview
-opens in Claude's browser pane; in a terminal, in your default browser.
+Or just ask Claude: *"show me the levels of &lt;song&gt;"*. It works for any song, generated or
+human-made, and Claude offers it on its own after making levels. The preview opens in
+Claude's browser pane in the desktop app, or in your default browser from a terminal.
 
 ## How a level is built
 
