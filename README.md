@@ -17,8 +17,13 @@ Then install any plugin from it by name, `<plugin>@armingrudd`:
 claude plugin install beat-saber-mapper@armingrudd
 ```
 
-`/plugin` inside a session lists everything in the marketplace. To get newer versions,
-run `claude plugin marketplace update armingrudd`.
+`/plugin` inside a session lists everything in the marketplace. To get a newer version,
+refresh the marketplace, then update the plugin, and restart Claude:
+
+```
+claude plugin marketplace update armingrudd
+claude plugin update beat-saber-mapper@armingrudd
+```
 
 ## Plugins
 
