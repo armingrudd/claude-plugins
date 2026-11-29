@@ -1,0 +1,175 @@
+"""Give long stretches without cubes (a spoken intro, a quiet break) something to do: walls on
+the beat, so the player dodges and leans instead of waiting.
+
+Usage:
+    python idle_walls.py "<song folder>" [--min-gap 8] [--levels Easy,Hard] [--dry-run]
+    python idle_walls.py "<song folder>" --undo
+
+What it does, per Standard level (v2 and v3 files):
+  1. Finds stretches of at least --min-gap seconds with no cubes or bombs: the start of the
+     song before the first cube, and breaks between cubes (not the end of the song).
+  2. Counts the bars back from the cube that ends the stretch, so the walls fall on the bars
+     the level's own beat grid sets, and leaves the last ~2 beats before that cube clear.
+  3. Places walls bar by bar, as the difficulty allows: Easy a side wall every other bar;
+     Normal one every bar (sometimes both sides, a corridor); Hard a side wall and a centre
+     wall (lean) per bar; Expert and Expert+ also a duck wall every fourth bar. Bars where the
+     music is silent stay empty. Stretches the mapper already filled with walls (a quarter of the
+     time or more) are left alone, and new walls keep clear of the mapper's own.
+  4. Backs up each changed file to .bsmapper/<file>.original (restore.py or --undo puts it back).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from bsmap import load_song  # noqa: E402
+
+BACKUP_DIR = ".bsmapper"
+LEAD_S = 2.5        # no walls in the first seconds of the song
+CLEAR_BEATS = 2.0   # beats kept clear before the cube that ends the stretch
+
+# per bar: (beat in the bar, kind, lane side, length in beats); "alt" = left/right in turn,
+# "opp" = the other side than this bar's side wall
+PATTERNS = {
+    "Easy": [[(0, "side", "alt", 2)], []],
+    "Normal": [[(0, "side", "alt", 2)], [(0, "side", "alt", 2)], [(0, "side", "alt", 2)],
+               [(0, "side", "L", 3), (0, "side", "R", 3)]],
+    "Hard": [[(0, "side", "alt", 1.5), (2, "centre", "opp", 1.5)]],
+    "Expert": [[(0, "side", "alt", 1.5), (2, "centre", "opp", 1.5)]] * 3 + [[(0, "side", "alt", 1.5), (2, "duck", "", 1.5)]],
+}
+PATTERNS["ExpertPlus"] = PATTERNS["Expert"]
+
+
+def wall(kind: str, side: str, b: float, d: float, v2: bool) -> dict:
+    x, w = {"side": (0 if side == "L" else 3, 1), "centre": (1 if side == "L" else 2, 1), "duck": (0, 4)}[kind]
+    if v2:
+        return {"_time": round(b, 4), "_lineIndex": x, "_type": 1 if kind == "duck" else 0, "_duration": d, "_width": w}
+    y, h = (2, 3) if kind == "duck" else (0, 5)
+    return {"b": round(b, 4), "x": x, "y": y, "d": d, "w": w, "h": h}
+
+
+def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
+    """New walls for one level and the stretches they fill (seconds)."""
+    v2 = lvl.version.startswith("2")
+    bpm = song.bpm
+    spb = 60.0 / bpm
+    objs = sorted([(n.t, n.b) for n in lvl.notes] + [(o.t, o.b) for o in lvl.bombs])
+    if not objs:
+        return [], []
+    gaps = [(0.0, None, objs[0])]
+    gaps += [(p[0], p, q) for p, q in zip(objs, objs[1:]) if q[0] - p[0] >= min_gap]
+    pat = PATTERNS.get(lvl.difficulty, PATTERNS["Hard"])
+    out, filled = [], []
+    loud_ref = a.loudness(0, a.duration) if a else None
+    for g0, prev, (t_end, b_end) in gaps:
+        if t_end - g0 < min_gap:
+            continue
+        # the mapper already filled this stretch with walls (a quarter of it or more): leave it
+        covered = sum(max(0.0, min(w.t_end, t_end) - max(w.t, g0)) for w in lvl.walls)
+        if covered >= 0.25 * (t_end - g0):
+            continue
+        start_t = max(LEAD_S, g0 + 1.5 if prev else LEAD_S)
+        last_b = b_end - CLEAR_BEATS                          # walls end by here
+        bars = []
+        k = 1
+        while True:
+            bb = b_end - 4 * k
+            if bb * spb + song.song_offset < start_t:
+                break
+            bars.append(bb)
+            k += 1
+        bars.reverse()
+        side = "L"
+        added = 0
+        for i, bb in enumerate(bars):
+            t0 = bb * spb
+            if a and a.loudness(t0, t0 + 4 * spb) < 0.1 * loud_ref:    # silence: nothing to move to
+                continue
+            for off, kind, s, d in pat[i % len(pat)]:
+                sd = side if s == "alt" else ("R" if side == "L" else "L") if s == "opp" else s
+                b = bb + off
+                d = min(d, last_b - b)
+                if d < 0.5:
+                    continue
+                t0w, t1w = b * spb, (b + d) * spb
+                if any(t0w < w.t_end + 0.3 and w.t < t1w + 0.3 for w in lvl.walls):   # clear of the mapper's walls
+                    continue
+                out.append(wall(kind, sd, b, d, v2))
+                added += 1
+            if any(s == "alt" for _, _, s, _ in pat[i % len(pat)]):
+                side = "R" if side == "L" else "L"
+        if added:
+            filled.append([round(g0, 1), round(t_end, 1)])
+    return out, filled
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("song")
+    ap.add_argument("--min-gap", type=float, default=8.0, help="seconds without cubes that count as idle (default 8)")
+    ap.add_argument("--levels", help="comma list of difficulties (default: every Standard level)")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--undo", action="store_true", help="put back the level files this tool changed")
+    args = ap.parse_args(argv)
+    folder = Path(args.song)
+    bdir = folder / BACKUP_DIR
+    mpath = bdir / "manifest.json"
+    if args.undo:
+        man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
+        keep = []
+        for e in man.get("edited", []):
+            src = bdir / e["backup"]
+            if e.get("what") == "idle_walls" and src.exists():
+                shutil.copy2(src, folder / e["file"])
+                src.unlink()
+                print(f"put back the original {e['file']}")
+            else:
+                keep.append(e)
+        if man:
+            man["edited"] = keep
+            mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+        return 0
+    song = load_song(folder)
+    try:
+        import audio as A
+        a = A.analyze(folder / song.song_file)
+    except Exception:  # noqa: BLE001  (no audio libraries: every bar gets its walls)
+        a = None
+    want = set(args.levels.split(",")) if args.levels else None
+    report = {}
+    for lvl in song.levels:
+        if lvl.characteristic != "Standard" or not lvl.notes or (want and lvl.difficulty not in want):
+            continue
+        if lvl.version.startswith("4") or lvl.bpm_changes or song.regions:
+            report[lvl.difficulty] = "skipped (v4 file or tempo changes)"
+            continue
+        walls, filled = plan(song, lvl, a, args.min_gap)
+        report[lvl.difficulty] = {"walls_added": len(walls), "stretches_s": filled}
+        if args.dry_run or not walls:
+            continue
+        bdir.mkdir(exist_ok=True)
+        orig = bdir / (lvl.filename + ".original")
+        if not orig.exists():
+            shutil.copy2(folder / lvl.filename, orig)
+        data = json.loads((folder / lvl.filename).read_text(encoding="utf-8-sig"))
+        key = "_obstacles" if lvl.version.startswith("2") else "obstacles"
+        tk = "_time" if key == "_obstacles" else "b"
+        data[key] = sorted(list(data.get(key, [])) + walls, key=lambda o: o.get(tk, 0))
+        (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
+        ed = [e for e in man.get("edited", []) if not (e["file"] == lvl.filename and e.get("what") == "idle_walls")]
+        ed.append({"file": lvl.filename, "backup": orig.name, "what": "idle_walls", "stats": report[lvl.difficulty],
+                   "when": datetime.now().isoformat(timespec="seconds")})
+        man["edited"] = ed
+        mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    print(json.dumps(report, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

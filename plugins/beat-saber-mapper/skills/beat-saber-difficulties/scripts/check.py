@@ -45,6 +45,12 @@ def check_level(song, lvl, stats, audio) -> dict:
     near = sum(1 for b in lvl.bombs if any(abs(n.t - b.t) < 0.1 and max(abs(n.x - b.x), abs(n.y - b.y)) <= 1 for n in lvl.notes))
     if near and lvl.generated:
         warnings.append(f"{near} bombs right next to a note (hard to avoid)")
+    # a wall right beside a cube on the side its swing comes from (the saber would go through it)
+    import elements as EW
+    wb = EW.wall_entry_blocks(lvl.notes, lvl.walls)
+    if wb:
+        (problems if lvl.generated else warnings).append(
+            f"{len(wb)} cubes with a wall on the side their swing comes from (e.g. at {wb[0][0].t:.1f} s)")
     # two hands side by side swinging into each other (the sabers collide)
     clash = 0
     by_t: dict = {}
@@ -64,13 +70,61 @@ def check_level(song, lvl, stats, audio) -> dict:
     if ends:
         import elements as E
         bad_arcs = 0
+        # (the cubes of one chain of arcs, each arc's tail the next one's head, never block each other)
+        linked = {(round(b_, 3), c_) for hb_, c_, tb_ in ends for b_ in (hb_, tb_)}
         for hb, c, tb in ends:
             head = next((n for n in lvl.notes if abs(n.b - hb) < 2e-3 and n.c == c), None)
             tail = next((n for n in lvl.notes if abs(n.b - tb) < 2e-3 and n.c == c), None)
-            if head is not None and tail is not None and E.arc_blocked(head, tail, lvl.notes):
+            others = [n for n in lvl.notes if n is head or n is tail or (round(n.b, 3), n.c) not in linked]
+            if head is not None and tail is not None and not E.arc_path_clear(head, tail, others):
                 bad_arcs += 1
         if bad_arcs:
-            (problems if lvl.generated else warnings).append(f"{bad_arcs} arcs land next to another cube on the side they arrive from")
+            (problems if lvl.generated else warnings).append(f"{bad_arcs} arcs with a cube in their way (on the curve, or crowding where they land)")
+        # an arc that ends in the air (no cube of its colour where it ends) reads as broken
+        # (one that runs on into another arc of its colour, a ribbon of arcs, is fine)
+        loose = [tb for hb, c, tb in ends if not any(abs(n.b - tb) < 2e-3 and n.c == c for n in lvl.notes)
+                 and not any(c2 == c and abs(hb2 - tb) < 2e-3 for hb2, c2, _ in ends)]
+        if loose:
+            sec = 60.0 / song.bpm
+            (problems if lvl.generated else warnings).append(
+                f"{len(loose)} arcs that end with no cube (e.g. at {loose[0] * sec:.1f} s)"
+                + ("" if lvl.generated else "; fix_arcs.py ends each on a cube or takes it out"))
+    # a stretch with no cubes while the music plays on at about its usual loudness (quiet intros
+    # and breaks may rest)
+    if audio is not None and len(lvl.notes) > 10:
+        import numpy as np
+        ts = sorted({n.t for n in lvl.notes})
+        loud = 0.8 * float(np.median(audio.rms))
+        empty = [(x, y) for x, y in zip(ts, ts[1:]) if y - x >= 2.0 and audio.loudness(x + 0.3, y - 0.3) >= loud]
+        if empty:
+            warnings.append(f"{len(empty)} stretches of 2 s or more with no cubes while the music plays on "
+                            f"(e.g. {empty[0][0]:.1f}-{empty[0][1]:.1f} s)")
+    # a quick crossover: the other hand's cube on this hand's side right after it
+    import placement as PLX
+    cx = PLX.crossovers(lvl.notes, PLX.CROSS_S.get(d, 0.2))
+    if cx:
+        (problems if lvl.generated else warnings).append(
+            f"{len(cx)} quick crossovers (arms crossing within {PLX.CROSS_S.get(d, 0.2):.2f} s, e.g. at {cx[0][1].t:.1f} s)")
+    # an arc from a cube to one that swings the same way (down, then down): the saber must come
+    # back along the arc with nothing to cut
+    import elements as ELX
+    from bsmap import arc_ends
+    sw = ELX.same_way_arcs(lvl.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in arc_ends(lvl.raw)])
+    if sw:
+        (problems if lvl.generated else warnings).append(
+            f"{len(sw)} arcs whose two cubes swing the same way (e.g. at {sw[0]['b'] * 60.0 / song.bpm:.1f} s)")
+    # a bomb in the middle or top row where a hand reaches up for a cube in that row a lane from
+    # it, up to 1.2 s later
+    reach = ELX.bombs_in_reach(lvl.notes, lvl.bombs)
+    if reach:
+        (problems if lvl.generated else warnings).append(
+            f"{len(reach)} bombs where a hand reaches for its next cube (e.g. at {reach[0][0].t:.1f} s)")
+    # a cube right behind a cube of the other colour on the same spot (hidden until late)
+    import placement as PL
+    vb = PL.vision_blocks(lvl.notes, PL.VISION_S.get(d, 0.3))
+    if vb:
+        (problems if lvl.generated else warnings).append(
+            f"{len(vb)} cubes right behind a cube of the other colour on the same spot (hidden until late, e.g. at {vb[0][1].t:.1f} s)")
     # a cube on the side another cube's swing enters from (blocks the swing)
     from bsmap import blocked_entry, entry_window
     blocked = len(blocked_entry(lvl.notes, entry_window(lvl.njs)))
@@ -167,6 +221,24 @@ def check_level(song, lvl, stats, audio) -> dict:
             "feels_like": feels, "problems": problems, "warnings": warnings}
 
 
+def add_voice_onsets(audio, path) -> int:
+    """With the song's voice separated already (vocals.py cache; nothing is separated here), the
+    syllables it starts count as sounds too: a cube on a sung syllable the mix buries (a loud
+    chorus) lands on a sound. Returns how many were added."""
+    try:
+        import vocals
+        stem = vocals.cached_stem(path)
+        if stem is None:
+            return 0
+        import numpy as np
+        import audio as audio_mod
+        starts = list(audio_mod.analyze(stem).onsets)       # the voice's own syllable attacks
+        audio.onsets = np.array(sorted(set(np.round(np.concatenate([audio.onsets, starts]), 4))))
+        return len(starts)
+    except Exception:
+        return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("song")
@@ -180,6 +252,7 @@ def main(argv=None):
     if not args.no_audio and (song.folder / song.song_file).exists():
         import audio as audio_mod
         audio = audio_mod.analyze(song.folder / song.song_file)
+        add_voice_onsets(audio, song.folder / song.song_file)
 
     results, info_problems = [], []
     if song.song_file and not (song.folder / song.song_file).exists():

@@ -133,6 +133,51 @@ def track_beats(a: "Audio", bpm: float, tightness: float = 120.0) -> np.ndarray:
     return beats
 
 
+def refine_tempo(beats: np.ndarray, bpm: float) -> float:
+    """The tempo the tracked beats really keep. A beat interval is a whole number of analysis
+    frames (11.6 ms), so the median interval rounds the tempo (128 BPM comes out 129.2); a
+    straight line through all the beats (each counted from the one before, so a skipped or
+    doubled beat does not throw it, outliers dropped) gives it to a few hundredths."""
+    bt = np.asarray(beats, dtype=float)
+    if len(bt) < 16:
+        return float(bpm)
+    ibi = 60.0 / bpm
+    k = np.concatenate([[0.0], np.cumsum(np.maximum(1.0, np.round(np.diff(bt) / ibi)))])
+    keep = np.ones(len(bt), bool)
+    slope = ibi
+    for _ in range(4):
+        slope, icpt = np.polyfit(k[keep], bt[keep], 1)
+        res = np.abs(bt - (icpt + slope * k))
+        keep = res < max(0.03, float(np.percentile(res, 80)))
+    fit = 60.0 / slope
+    return float(fit) if abs(fit - bpm) / bpm < 0.03 else float(bpm)
+
+
+def comb_score(a: "Audio", bpm: float) -> float:
+    """How well a steady grid at this tempo (at its best phase) lands on the song's sounds."""
+    t = np.arange(len(a.flux)) * a.hop_s
+    ibi = 60.0 / bpm
+    g = np.arange(0.0, a.duration - ibi, ibi)
+    return max(float(np.interp(g + ph, t, a.flux).mean()) for ph in np.arange(0.0, ibi, 0.006))
+
+
+def comb_tempo(a: "Audio", bpm: float, span: float = 0.015) -> float:
+    """The steady tempo (within +-span of bpm) whose beat grid, at its best phase, lands on the
+    strongest sounds over the whole song. Beat tracking can lose its place for a few beats; a
+    grid over the whole song cannot, and finds the tempo to ~0.03%."""
+    t = np.arange(len(a.flux)) * a.hop_s
+    best = (-1.0, bpm)
+    for b in bpm * (1 + np.linspace(-span, span, 121)):
+        ibi = 60.0 / b
+        g = np.arange(0.0, a.duration - ibi, ibi)
+        if len(g) < 16:
+            return float(bpm)
+        sc = max(float(np.interp(g + ph, t, a.flux).mean()) for ph in np.arange(0.0, ibi, 0.006))
+        if sc > best[0]:
+            best = (sc, float(b))
+    return best[1]
+
+
 def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
     """Tempo + beat times. Tries tempos related by 3:2 / 4:3 (the usual mistakes
     with swung or triplet-feel music) and keeps the one whose beats land on the
@@ -156,7 +201,16 @@ def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
         if best is None or s > best[0]:
             ibi = np.median(np.diff(beats))
             best = (s, 60.0 / ibi, beats)
-    return best[1], best[2]
+    bpm, beats = refine_tempo(best[2], best[1]), best[2]
+    exact = comb_tempo(a, bpm)
+    exact = comb_tempo(a, exact, span=0.0004)              # then finer, around it (~0.001%)
+    if abs(exact - best[1]) / best[1] > 0.003:           # tracked at a period that was off: track again
+        beats = track_beats(a, exact)
+    # a whole BPM (as songs are made at) when it fits practically as well as the best
+    whole = float(round(exact))
+    if abs(exact - whole) < 0.02 or (abs(exact - whole) < 0.05 and comb_score(a, whole) >= 0.98 * comb_score(a, exact)):
+        exact = whole
+    return round(exact, 3), beats
 
 
 def music_profile(a: "Audio", beats: np.ndarray, bpm: float) -> dict:
@@ -259,6 +313,31 @@ def _band_feat(a: "Audio") -> np.ndarray:
     return np.stack([np.convolve(b[:, i], k, mode="same") for i in range(b.shape[1])], axis=1)
 
 
+def sound_similarity(a: "Audio", t_ref: float, times, length: float = 0.4) -> np.ndarray:
+    """How much the sound starting at each of `times` is like the one starting at t_ref (-1..1):
+    the melody-range band energies (about 200 Hz - 4 kHz) over `length` seconds, with the overall
+    swell of loudness taken out. A sung word that comes back (a chorus's hook, a chant) scores high
+    wherever it is sung again, over other drums too; the same backing bar without the word scores
+    low."""
+    F = getattr(a, "_sim_feat", None)
+    if F is None:
+        F = _band_feat(a)[:, 4:14]
+        F = F - np.convolve(F.mean(axis=1), np.ones(101) / 101, mode="same")[:, None]
+        a._sim_feat = F
+    n = max(1, int(round(length / a.hop_s)))
+
+    def vec(t):
+        f = a.frame(t)
+        v = F[f:f + n]
+        if len(v) < n:
+            v = np.vstack([v, np.zeros((n - len(v), F.shape[1]))])
+        v = v.ravel() - v.mean()
+        return v / (np.linalg.norm(v) + 1e-9)
+
+    ref = vec(t_ref)
+    return np.array([float(ref @ vec(t)) for t in times])
+
+
 def align_pieces(base: "Audio", other: "Audio", win_s: float = 4.0, hop_s: float = 1.0) -> list[dict]:
     """Line up two recordings of the same song, piece by piece (handles different edits).
 
@@ -294,13 +373,24 @@ def align_pieces(base: "Audio", other: "Audio", win_s: float = 4.0, hop_s: float
         FC = np.fft.rfft(chunk[::-1], nfft, axis=0)
         c = np.fft.irfft(FB * FC, nfft, axis=0).sum(axis=1)[W - 1:W - 1 + len(base_var)]
         ncc = c / (np.sqrt(np.maximum(base_var, 1e-9) * e_o))
+        def refined(j):
+            frac = 0.0
+            if 0 < j < len(ncc) - 1:
+                den = ncc[j - 1] - 2 * ncc[j] + ncc[j + 1]
+                if den:
+                    frac = 0.5 * (ncc[j - 1] - ncc[j + 1]) / den
+            return (j + frac - s) * hop
         j = int(np.argmax(ncc))
-        frac = 0.0
-        if 0 < j < len(ncc) - 1:
-            den = ncc[j - 1] - 2 * ncc[j] + ncc[j + 1]
-            if den:
-                frac = 0.5 * (ncc[j - 1] - ncc[j + 1]) / den
-        out.append({"other_t": (s + W / 2) * hop, "shift_s": (j + frac - s) * hop, "corr": float(ncc[j])})
+        # the next-best places too (a repeated chorus matches in several places): the five
+        # strongest peaks at least a second apart
+        cands, sep, work = [], int(1.0 / hop), ncc.copy()
+        for _ in range(5):
+            k = int(np.argmax(work))
+            if not np.isfinite(work[k]) or work[k] < 0.25:
+                break
+            cands.append((refined(k), float(ncc[k])))
+            work[max(0, k - sep):k + sep + 1] = -np.inf
+        out.append({"other_t": (s + W / 2) * hop, "shift_s": refined(j), "corr": float(ncc[j]), "cands": cands})
     return out
 
 
@@ -401,4 +491,33 @@ def analyze(path: str | Path) -> Audio:
                       for lo, hi in zip(edges[:-1], edges[1:])], axis=1).astype(np.float32)
     au = Audio(sr, dur, hop_s, flux, flux_low, flux_high, rms, onsets, np.sort(flux), centroid)
     au.bands = bands
+    au.tonal = _tonal_hold(logmag, freqs)
+    au.sing = _melody_onsets(diff, freqs, au.tonal)
     return au
+
+
+def _melody_onsets(diff: np.ndarray, freqs: np.ndarray, tonal: np.ndarray) -> np.ndarray:
+    """Per frame, 0..1: a sung or played note starting (a voice's syllable, a violin's note):
+    a rise in the melody range (250 Hz - 4 kHz) that becomes a steady tone right after. A drum
+    hit rises too, but it is noise, not a tone, so it scores low."""
+    m = (freqs >= 250) & (freqs < 4000)
+    rise = _norm(diff[:, m].sum(axis=1))
+    after = np.concatenate([tonal[3:], np.zeros(3, dtype=tonal.dtype)])    # ~35 ms later: a tone?
+    raw = rise * np.clip((after - 0.35) / 0.4, 0.0, 1.0)
+    top = float(np.percentile(raw, 99.5)) if len(raw) else 0.0
+    return np.clip(raw / top, 0.0, 1.0) if top > 1e-6 else raw   # relative to the song: its clearest sung notes = 1
+
+
+def _tonal_hold(logmag: np.ndarray, freqs: np.ndarray) -> np.ndarray:
+    """Per frame, 0..1: a note held in the melody range (a sung or bowed tone, 250 Hz - 4 kHz):
+    the spectrum there stays the same shape from one moment to the next (~45 ms later), as it
+    does while a voice or a violin holds a note and does not over drums, strums or speech."""
+    m = (freqs >= 250) & (freqs < 4000)
+    x = logmag[:, m].astype(np.float32)
+    x = x - x.mean(axis=1, keepdims=True)
+    x /= (np.linalg.norm(x, axis=1, keepdims=True) + 1e-6)
+    lag = 4
+    sim = np.zeros(len(x), dtype=np.float32)
+    sim[lag:] = (x[lag:] * x[:-lag]).sum(axis=1)
+    sim = np.convolve(sim, np.ones(5) / 5, mode="same")
+    return np.clip(sim, 0.0, 1.0)

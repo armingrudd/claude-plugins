@@ -1,0 +1,254 @@
+"""Even out a song's ladder: Easy to Expert+ should each be a step harder than the one before.
+
+Usage:
+    python ladder.py "<song folder>"                 # the plan, changes nothing
+    python ladder.py "<song folder>" --apply [--keep Hard,Expert] [--rebuild Easy]
+    python ladder.py "<song folder>" --undo
+
+Songs from BeatSaver often have a squeezed or flat ladder: an "Easy" that plays like a Hard,
+Hard and Expert the same level, a top level labelled Expert. Every Standard level is rated
+(difficulty.py, 1 = Easy ... 5 = Expert+) and then:
+
+  1. A human level far from what its label usually rates (more than 0.6 off) moves to the
+     label that fits it clearly better (by 0.5 or more), when that slot is free or holds an AI level
+     ("Normal" rating 3.1 becomes the Hard, an "Expert" rating 5.1 the Expert+).
+  2. Of two human levels closer than MIN_STEP, the one further from its label's usual rating
+     is set aside; so is a human level still more than 1.0 off its label, and an Easy above
+     1.6. The hardest human level always stays. (--keep / --rebuild override.)
+  3. AI levels (this tool's own) are made again when they are out of order, too close to a
+     neighbour, or far off their label.
+  4. The free slots are made from the song's audio (create_song.py --into), tuned to fall
+     evenly between the levels that stay, with the song's own moves when it has them.
+
+Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat; --undo puts them back.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).parent))
+from bsmap import DIFF_RANK, DIFFS, load_song  # noqa: E402
+
+TYPICAL = {"Easy": 1.0, "Normal": 1.9, "Hard": 2.8, "Expert": 3.7, "ExpertPlus": 4.6}   # a level's usual rating
+MIN_STEP = 0.35          # neighbours closer than this are "the same level"
+FAR_OFF = 0.6            # a label this far from the level's rating (and another one clearly closer) is wrong
+EASY_MAX = 1.6
+
+
+def ratings(song) -> dict:
+    import difficulty
+    from metrics import level_metrics
+    return {lv.difficulty: (difficulty.score(level_metrics(song, lv)) or 0.0, lv)
+            for lv in song.levels if lv.characteristic == "Standard" and lv.notes}
+
+
+def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) -> dict:
+    """{relabel: {from: to}, set_aside: [...], remake: [...], keep: [...], notes: [...]}"""
+    rated = ratings(song)
+    human = {d: r for d, (r, lv) in rated.items() if not lv.generated}
+    ai = {d: r for d, (r, lv) in rated.items() if lv.generated}
+    notes = []
+    slot = {}                                    # human level -> label it ends up with
+    taken = set()
+    for d in sorted(human, key=lambda d: -DIFF_RANK[d]):            # hardest first
+        r = human[d]
+        best = d
+        if abs(r - TYPICAL[d]) > FAR_OFF and d not in keep:
+            for cand in sorted(DIFFS, key=lambda x: abs(r - TYPICAL[x])):
+                if cand == d:
+                    break                                           # its own label fits best of what is left
+                if cand in taken or (cand in human and cand not in rebuild):
+                    continue                                        # another human level sits there
+                if abs(r - TYPICAL[cand]) < abs(r - TYPICAL[d]) - 0.5:
+                    best = cand
+                break
+        if best != d:
+            notes.append(f"the human {d} rates {r:.2f}, like a {best}: it becomes the {best}")
+        slot[d] = best
+        taken.add(best)
+    displaced = sorted((d for d in ai if d in taken), key=lambda x: DIFF_RANK[x])   # AI levels a human level moves into
+    # set aside human levels that make the ladder flat or are far off their label
+    kept = {slot[d]: (human[d], d) for d in human}
+    top = max(human, key=lambda d: DIFF_RANK[slot[d]]) if human else None
+    aside = set()
+    for d in human:
+        lab, r = slot[d], human[d]
+        if d in keep or d == top:
+            continue
+        if d in rebuild or abs(r - TYPICAL[lab]) > 1.0 + 1e-9 or (lab == "Easy" and r > EASY_MAX):
+            aside.add(d)
+            notes.append(f"the human {d} rates {r:.2f}: too far from a {lab}")
+    changed = True
+    while changed:
+        changed = False
+        order = sorted((slot[d] for d in human if d not in aside), key=lambda x: DIFF_RANK[x])
+        for lo, hi in zip(order, order[1:]):
+            rlo, dlo = kept[lo]
+            rhi, dhi = kept[hi]
+            if rhi - rlo < MIN_STEP:
+                cands = [x for x in (dlo, dhi) if x not in keep and x != top]
+                if not cands:
+                    continue
+                drop = max(cands, key=lambda x: abs(human[x] - TYPICAL[slot[x]]))
+                aside.add(drop)
+                notes.append(f"the human {dlo} ({rlo:.2f}) and {dhi} ({rhi:.2f}) are the same level: {drop} is made again")
+                changed = True
+                break
+    final = {slot[d]: human[d] for d in human if d not in aside}
+    # AI levels: made again when they don't fit between the levels that stay
+    remake = set()
+    for d, r in ai.items():
+        if d in final or d in displaced:
+            continue
+        if d in keep:
+            final[d] = r
+            continue
+        lower = [final[x] for x in final if DIFF_RANK[x] < DIFF_RANK[d]]
+        upper = [final[x] for x in final if DIFF_RANK[x] > DIFF_RANK[d]]
+        bad = (d in rebuild or abs(r - TYPICAL[d]) > 1.0
+               or (lower and r - max(lower) < MIN_STEP) or (upper and min(upper) - r < MIN_STEP))
+        if bad:
+            remake.add(d)
+        else:
+            final[d] = r
+    # the AI levels that stay must still be in order with each other
+    order = sorted(final, key=lambda x: DIFF_RANK[x])
+    for lo, hi in zip(order, order[1:]):
+        if final[hi] - final[lo] < MIN_STEP:
+            for x in (hi, lo):
+                if x in ai and x not in slot.values() and x not in keep:
+                    remake.add(x)
+                    final.pop(x, None)
+                    break
+    free = [d for d in DIFFS if d not in final]
+    return {"ratings": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
+            "made_by": {d: ("AI" if lv.generated else "human") for d, (_, lv) in rated.items()},
+            "relabel": {d: slot[d] for d in human if slot[d] != d and d not in aside},
+            "set_aside": sorted(aside, key=lambda x: DIFF_RANK[x]),
+            "displaced": displaced,
+            "remake": sorted(set(free), key=lambda x: DIFF_RANK[x]),
+            "stays": {d: round(final[d], 2) for d in sorted(final, key=lambda x: DIFF_RANK[x])},
+            "notes": notes, "already_even": not (aside or remake or free or any(slot[d] != d for d in human))}
+
+
+def _entries(info: dict) -> list[dict]:
+    if str(info.get("version", "")).startswith("4"):
+        return [e for e in info.get("difficultyBeatmaps", []) if e.get("characteristic") == "Standard"]
+    return [e for s in info.get("_difficultyBeatmapSets", []) if s.get("_beatmapCharacteristicName") == "Standard"
+            for e in s.get("_difficultyBeatmaps", [])]
+
+
+def apply(folder: Path, p: dict) -> dict:
+    song = load_song(folder)
+    v4 = song.info_version.startswith("4")
+    dkey, fkey = ("difficulty", "beatmapDataFilename") if v4 else ("_difficulty", "_beatmapFilename")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    bdir = folder / ".bsmapper" / f"ladder-{stamp}"
+    bdir.mkdir(parents=True)
+    shutil.copy2(song.info_path, bdir / song.info_path.name)
+    info = json.loads(song.info_path.read_text(encoding="utf-8-sig"))
+    by_diff = {e[dkey]: e for e in _entries(info)}
+    # the levels set aside, the AI levels made again and those a human level moves into
+    gone = set(p["set_aside"]) | set(p.get("displaced", [])) | {d for d in p["remake"] if d in by_diff and d not in p["relabel"]}
+    moved = []
+    for d in gone:
+        if d in p["relabel"]:
+            continue
+        e = by_diff.get(d)
+        if e is None:
+            continue
+        f = folder / e[fkey]
+        if f.exists():
+            shutil.move(str(f), str(bdir / f.name))
+            moved.append(f.name)
+    keep_entries = []
+    for e in _entries(info):
+        d = e[dkey]
+        if d in p["relabel"]:
+            new = p["relabel"][d]
+            e[dkey] = new
+            if not v4:
+                e["_difficultyRank"] = DIFF_RANK[new]
+            cd = e.get("_customData") or e.get("customData") or {}
+            for k in ("_difficultyLabel", "difficultyLabel"):
+                if str(cd.get(k, "")).lower().startswith(d.lower()):
+                    cd.pop(k)
+            keep_entries.append(e)
+        elif d not in gone:
+            keep_entries.append(e)
+    keep_entries.sort(key=lambda e: DIFF_RANK[e[dkey]])
+    if v4:
+        info["difficultyBeatmaps"] = [e for e in info["difficultyBeatmaps"] if e.get("characteristic") != "Standard"] + keep_entries
+    else:
+        for s in info.get("_difficultyBeatmapSets", []):
+            if s.get("_beatmapCharacteristicName") == "Standard":
+                s["_difficultyBeatmaps"] = keep_entries
+    song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+    created = []
+    if p["remake"]:
+        from create_song import add_into
+        before = {x.name for x in folder.iterdir()}
+        args = SimpleNamespace(replace=False, format="v4" if v4 else None, seed=1, derived=False, no_elements=False,
+                               style="dance", moves=None, look=None, dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            add_into(folder, args, p["remake"])
+        created = sorted({x.name for x in folder.iterdir()} - before)
+    (bdir / "ladder.json").write_text(json.dumps({"plan": p, "moved": moved, "created": created, "info": song.info_path.name},
+                                                 indent=1), encoding="utf-8")
+    after = load_song(folder)
+    import preview
+    rated = ratings(after)
+    return {"song": folder.name, "backup": bdir.name, "now": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
+            "made_by": {d: ("AI" if lv.generated else "human") for d, (_, lv) in rated.items()},
+            "problems": {d: sum(x["sev"] == "error" for x in preview.find_problems(lv)) for d, (_, lv) in rated.items()}}
+
+
+def undo(folder: Path) -> dict:
+    bdirs = sorted((folder / ".bsmapper").glob("ladder-*"))
+    if not bdirs:
+        return {"song": folder.name, "undo": "nothing to undo"}
+    bdir = bdirs[-1]
+    man = json.loads((bdir / "ladder.json").read_text(encoding="utf-8"))
+    for name in man["created"]:
+        f = folder / name
+        if f.is_file():
+            f.unlink()
+    for name in man["moved"]:
+        shutil.move(str(bdir / name), str(folder / name))
+    shutil.copy2(bdir / man["info"], folder / man["info"])
+    shutil.rmtree(bdir)
+    return {"song": folder.name, "undo": f"put back the ladder from before {bdir.name}"}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("song")
+    ap.add_argument("--apply", action="store_true", help="carry out the plan (default: show it)")
+    ap.add_argument("--keep", default="", help="levels to keep as they are, e.g. Hard,Expert")
+    ap.add_argument("--rebuild", default="", help="levels to make again anyway")
+    ap.add_argument("--undo", action="store_true")
+    args = ap.parse_args(argv)
+    folder = Path(args.song)
+    if args.undo:
+        print(json.dumps(undo(folder), indent=1))
+        return 0
+    keep = {x for x in args.keep.split(",") if x}
+    rebuild = {x for x in args.rebuild.split(",") if x}
+    p = plan(load_song(folder), keep, rebuild)
+    if not args.apply or p["already_even"]:
+        print(json.dumps(p, indent=1))
+        return 0
+    print(json.dumps({"plan": p, "result": apply(folder, p)}, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

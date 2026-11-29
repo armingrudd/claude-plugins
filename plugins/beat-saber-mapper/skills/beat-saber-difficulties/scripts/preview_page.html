@@ -1,0 +1,2158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__ - level preview</title>
+<script type="importmap">__IMPORTMAP__</script>
+<!-- Made by beat-saber-mapper's preview.py. Self-contained: nothing is loaded from the internet. -->
+<style>
+  /* ---- design tokens: surfaces get lighter as they rise; colour is kept for meaning ---- */
+  :root {
+    --bg:#07080b; --s1:#0e1016; --s2:#141720; --s3:#1b1f2a; --s4:#252a37;
+    --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.13);
+    --text:#eef1f6; --text2:#b4bccb; --dim:#7f8898;
+    --accent:#f2c14e; --accent-ink:#1d1606; --warn:#ffb020; --style:#9fb0c8;
+    --easy:#3ccf8e; --normal:#59b0f4; --hard:#ff9f43; --expert:#ff5a6e; --expertplus:#b479ff;
+    --r1:6px; --r2:10px; --r3:14px;
+    --glass:rgba(13,15,21,.74); --shadow:0 14px 40px rgba(0,0,0,.5);
+    --font:"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+    /* kept for the drawing code */
+    --panel:var(--s2); --panel2:var(--s3); --red:#e8434a; --blue:#3b8cf0;
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.45 var(--font); -webkit-font-smoothing:antialiased; }
+  body { overflow:hidden; }
+  button { font:inherit; color:inherit; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:var(--r1); }
+  .spacer { flex:1; }
+  svg.ico { width:18px; height:18px; flex:none; display:block; }
+  kbd { display:inline-block; min-width:16px; padding:0 4px; border:1px solid var(--line2); border-bottom-width:2px; border-radius:4px;
+    font:600 10px/14px ui-monospace, "Cascadia Mono", Consolas, monospace; color:var(--dim); text-align:center; background:rgba(255,255,255,.03); }
+
+  .wrap { display:flex; height:100%; }
+  main { position:relative; flex:1; min-width:0; overflow:hidden; }
+  canvas#view, canvas#gl { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  canvas#gl { visibility:hidden; }
+
+  /* ---- buttons ---- */
+  .btn, .tg, .ddBtn { display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 11px; border-radius:var(--r2); cursor:pointer;
+    background:rgba(255,255,255,.06); border:1px solid var(--line); color:var(--text); white-space:nowrap; transition:background .15s, border-color .15s; }
+  .btn:hover, .tg:hover, .ddBtn:hover { background:rgba(255,255,255,.1); border-color:var(--line2); }
+  .iconbtn { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:34px; min-width:34px; padding:0 8px; border-radius:var(--r2);
+    background:none; border:1px solid transparent; color:var(--text2); cursor:pointer; transition:background .15s, color .15s; }
+  .iconbtn:hover { background:rgba(255,255,255,.08); color:var(--text); }
+  .iconbtn.on { color:var(--accent); }
+
+  /* ---- top bar: a slim overlay on a soft scrim ---- */
+  .topbar { position:absolute; left:0; right:0; top:0; z-index:10; display:flex; align-items:center; gap:10px; padding:12px 14px 26px;
+    background:linear-gradient(to bottom, rgba(5,6,9,.82), rgba(5,6,9,.45) 60%, transparent); transition:opacity .35s; }
+  .song { display:flex; align-items:center; gap:10px; min-width:0; max-width:42%; }
+  .song img { width:38px; height:38px; border-radius:8px; object-fit:cover; flex:none; box-shadow:0 2px 10px rgba(0,0,0,.5); background:var(--s3); }
+  .song img[hidden] { display:none; }
+  .song .meta { min-width:0; display:flex; flex-direction:column; }
+  .song .t { font-size:14px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing:.1px; }
+  .song .s { font-size:12px; color:var(--text2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .status { display:inline-flex; align-items:center; gap:7px; height:26px; padding:0 10px; border-radius:13px; font-size:12px; color:var(--text2);
+    background:rgba(255,255,255,.06); border:1px solid var(--line); }
+  .status[hidden] { display:none; }
+  .spin { width:12px; height:12px; border-radius:50%; border:2px solid rgba(255,255,255,.18); border-top-color:var(--accent); animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  /* ---- dropdowns: the level list and the view switches ---- */
+  .dd { position:relative; }
+  .ddBtn { background:rgba(20,23,31,.7); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); }
+  .ddBtn::after { content:""; width:6px; height:6px; border-right:1.5px solid var(--dim); border-bottom:1.5px solid var(--dim); transform:translateY(-2px) rotate(45deg); margin-left:3px; }
+  .dd.open .ddBtn { border-color:var(--line2); background:var(--s3); }
+  .ddBtn b { font-weight:650; }
+  .ddBtn small, .ddMenu small { font-size:11px; color:var(--dim); font-weight:500; font-variant-numeric:tabular-nums; }
+  .ddBtn .bad, .ddMenu .bad { color:var(--warn); font-weight:650; }
+  .ddBtn .vs { color:var(--text2); font-size:12px; }
+  .ddBtn small.cnt, .ddMenu small.cnt { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; }
+  .ddMenu { display:none; position:absolute; top:calc(100% + 6px); left:0; min-width:270px; background:var(--s2); border:1px solid var(--line2);
+    border-radius:var(--r3); padding:6px; z-index:30; box-shadow:var(--shadow); }
+  .dd.right .ddMenu { left:auto; right:0; }
+  .dd.open .ddMenu { display:block; animation:pop .12s ease-out; }
+  @keyframes pop { from { opacity:0; transform:translateY(-4px); } }
+  .ddMenu .row { display:flex; align-items:center; gap:9px; padding:7px 9px; border-radius:var(--r2); cursor:pointer; color:var(--text); font-size:13px; }
+  .ddMenu .row:hover { background:var(--s3); }
+  .ddMenu .row.on { background:rgba(242,193,78,.1); }
+  .ddMenu .row.on .lab { color:var(--accent); font-weight:650; }
+  .ddMenu .grow { flex:1; }
+  .ddMenu .cmpb { display:inline-flex; align-items:center; gap:4px; height:24px; border:1px solid var(--line); background:none; color:var(--dim); border-radius:7px; font-size:12px; padding:0 6px; cursor:pointer; }
+  .ddMenu .cmpb:hover { color:var(--text); border-color:var(--line2); }
+  .ddMenu .cmpb.on { color:var(--text); border-color:var(--text2); background:var(--s4); }
+  .ddMenu .modeHead { color:var(--dim); font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; padding:10px 9px 4px; border-top:1px solid var(--line); margin-top:4px; }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; background:var(--dim); box-shadow:0 0 0 3px rgba(255,255,255,.04); }
+  .d-easy { --d:var(--easy); } .d-normal { --d:var(--normal); } .d-hard { --d:var(--hard); } .d-expert { --d:var(--expert); } .d-expertplus { --d:var(--expertplus); }
+  .dot[class*="d-"] { background:var(--d); }
+
+  /* ---- switches ---- */
+  .switch { -webkit-appearance:none; appearance:none; flex:none; margin:0; width:34px; height:20px; border-radius:10px; background:var(--s4); border:1px solid var(--line2);
+    position:relative; cursor:pointer; transition:background .15s, border-color .15s; }
+  .switch::after { content:""; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:var(--text2); transition:transform .18s, background .15s; }
+  .switch:checked { background:var(--accent); border-color:var(--accent); }
+  .switch:checked::after { transform:translateX(14px); background:var(--accent-ink); }
+
+  /* ---- messages over the scene ---- */
+  #banner { position:absolute; left:14px; top:68px; z-index:5; display:flex; flex-direction:column; gap:6px; pointer-events:none; align-items:flex-start; max-width:min(560px, 70%); }
+  #banner div { display:flex; gap:8px; align-items:baseline; background:rgba(28,22,6,.82); border:1px solid rgba(255,176,32,.45); color:#ffd27a;
+    border-radius:var(--r2); padding:5px 10px; font-size:12.5px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
+  #banner div.style { background:rgba(16,20,28,.8); border-color:rgba(159,176,200,.35); color:#cbd5e3; }
+  .toast { position:absolute; left:50%; bottom:118px; z-index:12; transform:translateX(-50%) translateY(6px); max-width:80%; padding:8px 14px;
+    border-radius:20px; background:var(--glass); border:1px solid var(--line2); color:var(--text); font-size:12.5px; text-align:center;
+    backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); box-shadow:var(--shadow); opacity:0; pointer-events:none; transition:opacity .25s, transform .25s; }
+  .toast.show { opacity:1; transform:translateX(-50%); }
+
+  /* ---- the player dock: a floating frosted card ---- */
+  .dock { position:absolute; left:12px; right:12px; bottom:12px; z-index:10; padding:10px 12px 8px; border-radius:var(--r3);
+    background:var(--glass); border:1px solid var(--line2); box-shadow:var(--shadow);
+    backdrop-filter:blur(18px) saturate(1.3); -webkit-backdrop-filter:blur(18px) saturate(1.3); transition:opacity .35s, transform .35s; }
+  .trackwrap { position:relative; }
+  #track { display:block; width:100%; height:30px; cursor:pointer; touch-action:none; }
+  .tip { position:absolute; bottom:calc(100% + 6px); transform:translateX(-50%); padding:3px 8px; border-radius:7px; background:var(--s4); border:1px solid var(--line2);
+    color:var(--text); font-size:11.5px; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; opacity:0; transition:opacity .12s; }
+  .tip.show { opacity:1; }
+  .ctrls { display:flex; align-items:center; gap:6px; margin-top:6px; }
+  .playbtn { width:40px; height:40px; border-radius:50%; border:0; background:var(--accent); color:var(--accent-ink); cursor:pointer; display:grid; place-items:center; flex:none;
+    box-shadow:0 4px 14px rgba(242,193,78,.25); transition:transform .12s, box-shadow .15s; }
+  .playbtn:hover { transform:scale(1.05); box-shadow:0 6px 18px rgba(242,193,78,.35); }
+  .playbtn .i-pause { display:none; }
+  .playbtn.playing .i-pause { display:block; } .playbtn.playing .i-play { display:none; }
+  .kgrp { display:inline-flex; align-items:center; gap:4px; }
+  #time { display:flex; align-items:baseline; gap:6px; margin-left:6px; font-variant-numeric:tabular-nums; color:var(--dim); font-size:12px; white-space:nowrap; }
+  #time b { color:var(--text); font-size:14px; font-weight:600; }
+  #time .beat { color:var(--dim); font-size:11.5px; padding-left:8px; border-left:1px solid var(--line2); }
+  .ctl { display:inline-flex; align-items:center; gap:7px; height:34px; padding:0 8px; border-radius:var(--r2); color:var(--text2); }
+  .ctl:hover { background:rgba(255,255,255,.05); }
+  select { background:var(--s3); color:var(--text); border:1px solid var(--line2); border-radius:8px; height:26px; padding:0 6px; font:inherit; cursor:pointer; }
+  input[type=range] { accent-color:var(--accent); }
+  #vol { width:84px; }
+  #fullBtn[hidden], .sep[hidden] { display:none; }
+  .sep { width:1px; height:22px; background:var(--line2); margin:0 4px; }
+  .rgrp { display:flex; align-items:center; gap:4px; }
+  /* the dock adapts to its own width: one row when wide, then less, then two rows */
+  .dock { container-type:inline-size; }
+  @container (max-width: 900px) { #time .beat { display:none; } #vol { width:64px; } .ctl { padding:0 5px; gap:5px; } }
+  @container (max-width: 720px) {
+    .ctrls { flex-wrap:wrap; row-gap:4px; }
+    .ctrls > .spacer { display:none; }
+    .rgrp { width:100%; justify-content:space-between; }
+  }
+  @container (max-width: 400px) { .dock kbd { display:none; } }
+
+  /* while playing and nobody touches anything, the bars step aside for the scene */
+  body.idle .topbar, body.idle .dock { opacity:0; pointer-events:none; }
+  body.idle .dock { transform:translateY(8px); }
+  body.idle main { cursor:none; }
+
+  /* ---- review panel: an inspector beside the scene ---- */
+  aside { width:330px; flex:none; background:var(--s1); border-left:1px solid var(--line); overflow:auto; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  aside.hide { display:none; }
+  .card { background:var(--s2); border:1px solid var(--line); border-radius:var(--r3); padding:14px; }
+  .lvlhead { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  .lvlhead h2 { margin:0; font-size:16px; font-weight:650; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .lvlhead .dot { width:11px; height:11px; }
+  .badge { display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:11px; font-size:11.5px; font-weight:600; background:var(--s4); color:var(--text2); }
+  .badge.gen { background:rgba(89,176,244,.14); color:#8ec9f7; }
+  .badge[hidden] { display:none; }
+  .badge.icon { width:24px; height:24px; padding:0; justify-content:center; border-radius:50%; }
+  .ai { display:inline-flex; align-items:center; justify-content:center; color:#8ec9f7; flex:none; }
+  .badge .ai svg { width:14px; height:14px; }
+  .tiles { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .tile { background:var(--s3); border-radius:var(--r2); padding:9px 11px; }
+  .tile .v { font-size:19px; font-weight:650; font-variant-numeric:tabular-nums; line-height:1.15; }
+  .tile .v small { font-size:12px; color:var(--dim); font-weight:500; margin-left:2px; }
+  .tile .k { font-size:11px; color:var(--dim); margin-top:2px; }
+  .tile.wide { grid-column:1 / -1; }
+  .meter { height:6px; border-radius:3px; background:var(--s4); margin-top:7px; overflow:hidden; }
+  .meter i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg, var(--easy), var(--normal) 25%, var(--hard) 50%, var(--expert) 75%, var(--expertplus)); }
+  dl { display:grid; grid-template-columns:auto minmax(0, max-content); justify-content:space-between; gap:6px 14px; margin:14px 0 0; font-size:12.5px; }
+  dt { color:var(--dim); } dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; color:var(--text2); }
+  dd.mono { font:11.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  .sechead { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+  .sechead h3 { margin:0; font-size:13px; font-weight:650; flex:1; }
+  .count { display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 8px; border-radius:11px; font-size:11.5px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .count.err { background:rgba(255,176,32,.14); color:var(--warn); }
+  .count.sty { background:rgba(159,176,200,.12); color:var(--style); }
+  .count.ok { background:rgba(60,207,142,.12); color:var(--easy); }
+  .pnav { display:flex; gap:6px; margin-bottom:8px; }
+  .pnav .tg { flex:1; justify-content:center; height:30px; font-size:12px; }
+  #plist { list-style:none; margin:0 -6px; padding:0; font-size:12.5px; }
+  #plist li { padding:7px 8px; border-radius:var(--r2); cursor:pointer; display:flex; gap:9px; align-items:baseline; color:var(--text); }
+  #plist li:hover { background:var(--s3); }
+  #plist li.cur { background:rgba(242,193,78,.1); box-shadow:inset 2px 0 0 var(--accent); }
+  #plist .sev { width:7px; height:7px; border-radius:50%; background:var(--warn); flex:none; transform:translateY(-1px); }
+  #plist li.style { color:var(--text2); }
+  #plist li.style .sev { background:var(--style); }
+  #plist .tm { color:var(--dim); font-variant-numeric:tabular-nums; flex:none; min-width:42px; font-size:11.5px; }
+  #plist .none { color:var(--dim); cursor:default; justify-content:center; }
+
+  /* ---- smaller windows (e.g. a side pane) ---- */
+  @media (max-width: 900px) {
+    .wrap { flex-direction:column; }
+    main { min-height:58%; }
+    aside { width:auto; max-height:42%; border-left:0; border-top:1px solid var(--line); flex-direction:row; flex-wrap:wrap; }
+    aside .card { flex:1 1 280px; }
+    .song { max-width:48%; }
+  }
+  @media (max-width: 900px), (max-height: 700px) {
+    .topbar { padding:8px 10px 20px; gap:8px; }
+    .song img { width:32px; height:32px; }
+    .dock { left:8px; right:8px; bottom:8px; padding:8px 10px 6px; }
+    .playbtn { width:34px; height:34px; }
+    #banner { top:56px; }
+    .toast { bottom:100px; }
+  }
+  @media (max-width: 620px), (max-height: 520px) {
+    .song .s, .ddBtn small:not(.bad), .ddBtn .vs, label.vol, .dock kbd, #time .beat, .viewlab { display:none; }
+    .song { max-width:34%; }
+    #time { margin-left:2px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main>
+    <canvas id="gl"></canvas>
+    <canvas id="view"></canvas>
+    <header class="topbar">
+      <div class="song" id="title"><img id="cover" alt="" hidden><div class="meta"><span class="t" id="songTitle"></span><span class="s" id="songSub"></span></div></div>
+      <div class="dd" id="lvlDD">
+        <button class="ddBtn" id="lvlBtn" aria-haspopup="true" title="Level (keys 1-9, 0). Compare two side by side: ⇆ in the list, or Shift with the level's key"></button>
+        <div class="ddMenu" id="levels"></div>
+      </div>
+      <div class="spacer"></div>
+      <span class="status" id="status" hidden><span class="spin"></span>Reading the music…</span>
+      <div class="dd right tools" id="viewDD">
+        <button class="ddBtn" id="viewBtn" aria-haspopup="true" title="What to show"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span class="viewlab">View</span></button>
+        <div class="ddMenu" id="viewMenu">
+          <label class="row" title="The map's lights, the environment and cut effects; off: the plain review look (E)"><span class="grow">Effects</span><kbd>E</kbd><input type="checkbox" role="switch" class="switch" id="tgFx" checked></label>
+          <label class="row" title="Two sabers swinging through every cut (H)"><span class="grow">Sabers</span><kbd>H</kbd><input type="checkbox" role="switch" class="switch" id="tgSabers" checked></label>
+          <label class="row" title="The view leans and ducks out of the walls' way, and the sabers steer around bombs, as a player does (D)"><span class="grow">Dodge</span><kbd>D</kbd><input type="checkbox" role="switch" class="switch" id="tgDodge" checked></label>
+          <label class="row" title="Also mark what human mappers do on purpose against the strict rules (Y)"><span class="grow">Style notes</span><kbd>Y</kbd><input type="checkbox" role="switch" class="switch" id="tgStyle" checked></label>
+          <label class="row" title="Stats and problems (S)"><span class="grow">Review panel</span><kbd>S</kbd><input type="checkbox" role="switch" class="switch" id="tgPanel" checked></label>
+        </div>
+      </div>
+    </header>
+    <div id="banner"></div>
+    <div id="msg" class="toast" role="status"></div>
+    <footer class="dock" id="dock">
+      <div class="trackwrap"><canvas id="track" title="Click or drag to jump. Marks: problems (yellow), style notes (grey), walls (red)."></canvas><div class="tip" id="tip"></div></div>
+      <div class="ctrls">
+        <span class="kgrp"><button class="playbtn" id="play" title="Play / pause (Space)" aria-label="Play"><svg class="ico i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg><svg class="ico i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5.5" width="3.8" height="13" rx="1.2" fill="currentColor"/><rect x="13.7" y="5.5" width="3.8" height="13" rx="1.2" fill="currentColor"/></svg></button><kbd>Space</kbd></span>
+        <span class="kgrp" title="Back / forward 5 s (with Shift: 1 beat)"><button class="iconbtn" id="back5" aria-label="Back 5 seconds"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7l-6 5 6 5zM19 7l-6 5 6 5z" fill="currentColor"/></svg></button><button class="iconbtn" id="fwd5" aria-label="Forward 5 seconds"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l6 5-6 5zM13 7l6 5-6 5z" fill="currentColor"/></svg></button><kbd>&larr;</kbd><kbd>&rarr;</kbd></span>
+        <div id="time"><b id="tCur">0:00</b><span>/ <span id="tDur">0:00</span></span><span class="beat" id="tBeat"></span></div>
+        <div class="spacer"></div>
+        <div class="rgrp">
+        <label class="ctl" title="Playback speed (− slower, + faster)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16a8 8 0 1 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 16l4.5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="16" r="1.7" fill="currentColor"/></svg><select id="speed" aria-label="Playback speed"><option value="0.25">0.25&times;</option><option value="0.5">0.5&times;</option><option value="0.75">0.75&times;</option><option value="1" selected>1&times;</option></select><kbd>&minus;</kbd><kbd>+</kbd></label>
+        <label class="ctl" title="Hit sounds: a sound on every cut (T)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="11" rx="7.5" ry="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 11v5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 3.5l3 5.5M16 3.5l-3 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input type="checkbox" role="switch" class="switch" id="hits" aria-label="Hit sounds" checked><kbd>T</kbd></label>
+        <label class="ctl vol" title="Volume"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5l5 4v-13l-5 4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input type="range" id="vol" min="0" max="1" step="0.05" value="0.8" aria-label="Volume"></label>
+        <span class="sep"></span>
+        <button class="iconbtn" id="fullBtn" title="Full screen (F)" aria-label="Full screen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><kbd>F</kbd></button>
+        </div>
+      </div>
+    </footer>
+  </main>
+  <aside id="panel">
+    <section class="card">
+      <div class="lvlhead"><span class="dot" id="pDot"></span><h2 id="statsHead">Level</h2><span class="badge" id="pBadge"></span></div>
+      <div class="tiles" id="tiles"></div>
+      <dl id="stats"></dl>
+    </section>
+    <section class="card">
+      <div class="sechead"><h3 id="probHead">Problems</h3><span id="probCounts"></span></div>
+      <div class="pnav"><button class="tg" id="probPrev" title="Previous problem (B)">&lsaquo; Previous <kbd>B</kbd></button><button class="tg" id="probNext" title="Next problem (N)">Next &rsaquo; <kbd>N</kbd></button></div>
+      <ul id="plist"></ul>
+    </section>
+  </aside>
+</div>
+<script id="audio" type="text/plain">__AUDIO__</script>
+<script>
+"use strict";
+const SONG = /*__DATA__*/null;
+
+// ---------- world layout (metres) ----------
+const LANE_W = 0.6, ROW_H = 0.55, ROW0 = 0.8, CUBE = 0.44;
+const laneX = x => (x - 1.5) * LANE_W;
+const rowY = y => ROW0 + y * ROW_H;
+const wallY = v => v <= 0 ? 0 : ROW0 - ROW_H / 2 + v * ROW_H;   // layer boundary v (0 = floor)
+const CAM = { y: 1.7, z: -2.3, pitch: 0.11 };
+// cut direction -> unit vector in the wall plane (x right, y up)
+const DIR_VEC = [[0, 1], [0, -1], [-1, 0], [1, 0], [-0.7071, 0.7071], [0.7071, 0.7071], [-0.7071, -0.7071], [0.7071, -0.7071], [0, 0]];
+const COLORS = [[232, 67, 74], [59, 140, 240]];
+const rgb = (c, k = 1, a = 1) => `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${a})`;
+const KIND = { flow: "Flow break", wall: "Cube in a wall", spot: "Two cubes on one spot", clash: "Hands swing into each other", crossed: "Crossed hands", blocked: "Swing blocked by a cube", bomb: "Bomb on a cube", hidden: "Hidden behind a wall", reach: "Out of reach behind a wall", arc: "Arc through a cube", arcbomb: "Bomb on an arc path" };
+
+const $ = id => document.getElementById(id);
+// the usual difficulty colours (as on BeatSaver): Easy green, Normal blue, Hard orange, Expert red, Expert+ purple
+const DIFF_CLASS = { "Easy": "d-easy", "Normal": "d-normal", "Hard": "d-hard", "Expert": "d-expert", "Expert+": "d-expertplus" };
+const diffClass = lv => DIFF_CLASS[lv.label] || "";
+const view = $("view"), ctx = view.getContext("2d");
+const track = $("track"), tctx = track.getContext("2d");
+let W = 0, H = 0, F = 0, DPR = 1;
+let level = null, cmpLevel = null;
+let playing = false, time = 0, duration = 1, rate = 1;
+let lastWall = 0, lastAudioT = -1, lastAudioWall = 0;
+// every view option starts on (an address setting such as #sabers=0 turns one off)
+let showPaths = false, showSabers = true, showStyle = true, strip = 0, curProblem = -1, loop = null;
+// the problems on show: errors always; style notes (human levels breaking the strict rules on purpose) when wanted
+const shown = lv => showStyle ? lv.problems : lv.problems.filter(p => p.sev === "error");
+
+$("songTitle").textContent = SONG.title;
+$("songSub").textContent = [SONG.artist, SONG.mapper ? "mapped by " + SONG.mapper : "", Math.round(SONG.bpm) + " BPM"].filter(Boolean).join("  ·  ");
+$("title").title = SONG.folder;
+if (SONG.cover) { const c = $("cover"); c.onerror = () => { c.hidden = true; }; c.src = SONG.cover; c.hidden = false; }
+
+// precompute per level: problem marks per cube (an error wins over a style note), each hand's next cube, stats
+for (const lv of SONG.levels) {
+  lv.name = lv.mode ? `${lv.mode} ${lv.label}` : lv.label;   // e.g. "One Saber Expert" 
+  lv.problems.forEach(p => { p.sev = p.sev || "error"; });
+  lv.flag = new Map();
+  lv.problems.forEach(p => p.notes.forEach(k => { if (lv.flag.get(k) !== "error") lv.flag.set(k, p.sev); }));
+  lv.nErr = lv.problems.filter(p => p.sev === "error").length;
+  lv.nStyle = lv.problems.length - lv.nErr;
+  lv.next = new Array(lv.notes.length).fill(-1);
+  const last = [-1, -1];
+  lv.notes.forEach((n, i) => { const c = n[3]; if (last[c] >= 0 && n[0] - lv.notes[last[c]][0] > 0.03) lv.next[last[c]] = i; if (last[c] < 0 || n[0] - lv.notes[last[c]][0] > 0.03) last[c] = i; });
+  lv.stats = levelStats(lv);
+}
+function levelStats(lv) {
+  const ts = lv.notes.map(n => n[0]);
+  const len = ts.length ? ts[ts.length - 1] - ts[0] : 0;
+  const beat = 60 / SONG.bpm;
+  const peak = k => {           // most cubes in any k-beat window, per second
+    let best = 0, j = 0;
+    for (let i = 0; i < ts.length; i++) { while (ts[i] - ts[j] >= k * beat) j++; best = Math.max(best, i - j + 1); }
+    return best / (k * beat);
+  };
+  let sw = 0;
+  for (const c of [0, 1]) { let lt = -9; for (const n of lv.notes) if (n[3] === c) { if (n[0] - lt > 0.06) sw++; lt = n[0]; } }
+  return { cubes: ts.length, nps: len > 0 ? ts.length / len : 0, p16: peak(16), p8: peak(8), p4: peak(4), sps: len > 0 ? sw / len : 0 };
+}
+
+// ---------- audio ----------
+const audio = new Audio();
+audio.preload = "auto";
+audio.volume = 0.8;
+if (SONG.audio) {
+  if (SONG.audioUrl) audio.src = SONG.audioUrl;     // served by preview.py --serve
+  else {
+    const bin = atob($("audio").textContent.trim()), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    audio.src = URL.createObjectURL(new Blob([buf], { type: "audio/ogg" }));
+  }
+  audio.addEventListener("loadedmetadata", () => { duration = Math.max(duration, audio.duration || 0); drawTrack(); });
+  audio.addEventListener("ended", () => setPlaying(false));
+  audio.addEventListener("error", () => { say("This browser cannot play the song's audio; playing silently."); SONG.audio = false; });
+}
+$("audio").remove();
+
+// ---------- how hard the music hits at each moment (it shapes the sabers' swings) ----------
+// The song is decoded once in the background into an onset curve: how sharply the loudness jumps
+// at each moment, mostly in the low end where kicks and snares sit, scaled 0-1 for this song,
+// plus how loud the part is. When it is ready the levels' swings are worked out again.
+let ONSET = null;
+async function analyseSong() {
+  try {
+    const data = await (await fetch(audio.src)).arrayBuffer();
+    const buf = await new OfflineAudioContext(1, 2, 22050).decodeAudioData(data);
+    const sr = buf.sampleRate, a = buf.getChannelData(0), b = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
+    const HOP = 256, n = Math.floor(a.length / HOP), all = new Float32Array(n), low = new Float32Array(n);
+    const k = 1 - Math.exp(-2 * Math.PI * 160 / sr);
+    let lp = 0;
+    for (let f = 0; f < n; f++) {
+      let ea = 0, el = 0;
+      for (let i = f * HOP; i < (f + 1) * HOP; i++) { const v = b ? (a[i] + b[i]) * 0.5 : a[i]; lp += k * (v - lp); ea += v * v; el += lp * lp; }
+      all[f] = Math.log(1e-7 + ea / HOP); low[f] = Math.log(1e-7 + el / HOP);
+    }
+    const env = new Float32Array(n);
+    for (let f = 4; f < n; f++) {
+      const ma = (all[f - 1] + all[f - 2] + all[f - 3] + all[f - 4]) / 4, ml = (low[f - 1] + low[f - 2] + low[f - 3] + low[f - 4]) / 4;
+      env[f] = 0.4 * Math.max(0, all[f] - ma) + 0.6 * Math.max(0, low[f] - ml);
+    }
+    const pct = (arr, q) => { const c = Float32Array.from(arr).sort(); return c[Math.min(c.length - 1, Math.floor(q * c.length))]; };
+    const top = pct(env, 0.985) || 1, quiet = pct(all, 0.1), loud = pct(all, 0.99);
+    for (let f = 0; f < n; f++) { env[f] = Math.min(1, env[f] / top); all[f] = Math.max(0, Math.min(1, (all[f] - quiet) / (loud - quiet || 1))); }
+    ONSET = { env, loud: all, dt: HOP / sr };
+    for (const lv of SONG.levels) lv.cuts = null;           // swings again, now with the music's strength
+  } catch (e) { console.warn("No beat strength from the audio; the swings use the map's own accents.", e); }
+}
+// the music's hit at time t, 0-1 (null without the audio)
+function musicHit(t) {
+  if (!ONSET) return null;
+  const f0 = Math.max(0, Math.floor((t - 0.05) / ONSET.dt)), f1 = Math.min(ONSET.env.length - 1, Math.ceil((t + 0.035) / ONSET.dt));
+  let on = 0, ld = 0;
+  for (let f = f0; f <= f1; f++) { on = Math.max(on, ONSET.env[f]); ld = Math.max(ld, ONSET.loud[f]); }
+  return 0.75 * on + 0.25 * ld;
+}
+if (SONG.audio) { $("status").hidden = false; analyseSong().finally(() => { $("status").hidden = true; }); }
+// ---------- hit sounds: made here from noise and filters (not the game's own sound files) ----------
+// A cut is a drum hit, like a beat in the music: a drum-machine kick and a crisp snare, with a
+// short sword cut (a whoosh into the cube and the edge's schwing) and a little more of a sword's sound on top (grains of bright noise sweeping down, a short crack, a metallic
+// ring, a low body), panned to the cube's side and a little different every time; harder cuts hit
+// harder. HIT is the mix, tuned by ear. The sounds are scheduled ahead on the audio clock, so each
+// lands on its cube's moment.
+const HIT = { volume: 0.5, sword: 1, slice: 0.35, bright: 0.75, crack: 0.4, ring: 0.2, ringLen: 1, body: 0.4, thump: 3, smash: 1.6,
+  length: 1, room: 0.6, spread: 1, vary: 1 };
+let actx = null, hitBus = null, hitRoom = null, noiseBuf = null, schedT = 0;
+const pending = [];
+function hitOut() {
+  if (hitBus) return hitBus;
+  const comp = actx.createDynamicsCompressor();        // dense streams stay clean
+  comp.threshold.value = -16; comp.ratio.value = 2.5; comp.knee.value = 10; comp.attack.value = 0.003; comp.release.value = 0.12;   // evens soft and hard hits
+  // a soft saturation at the end: the loudest hits round off instead of clipping (peaks stay under 0.9)
+  const pre = actx.createGain(); pre.gain.value = 0.55;   // (make-up after the leveller)
+  const shape = actx.createWaveShaper(), curve = new Float32Array(2049);
+  for (let i = 0; i < curve.length; i++) { const u = i / 1024 - 1; curve[i] = 0.9 * Math.tanh(2 * u) / Math.tanh(2); }
+  shape.curve = curve; shape.oversample = "4x";
+  hitBus = actx.createGain(); hitBus.gain.value = 1.6; hitBus.connect(comp).connect(pre).connect(shape).connect(actx.destination);
+  const sr = actx.sampleRate;
+  noiseBuf = actx.createBuffer(1, Math.round(sr * 0.5), sr);
+  const d = noiseBuf.getChannelData(0);
+  let s = 12345;
+  for (let i = 0; i < d.length; i++) { s = s * 16807 % 2147483647; d[i] = s / 1073741823.5 - 1; }
+  // a very short room: two channels of softened noise dying away over ~0.2 s
+  const ir = actx.createBuffer(2, Math.round(sr * 0.22), sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const r = ir.getChannelData(ch); let lp = 0;
+    for (let i = 0; i < r.length; i++) { s = s * 16807 % 2147483647; lp += 0.35 * ((s / 1073741823.5 - 1) - lp); r[i] = lp * Math.exp(-i / (sr * 0.045)) * (i < sr * 0.004 ? 0 : 1); }
+  }
+  hitRoom = actx.createConvolver(); hitRoom.buffer = ir; hitRoom.connect(hitBus);
+  return hitBus;
+}
+function env(g, when, peak, attack, decay) {
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), when + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + attack + decay);
+}
+const hitVolume = () => (SONG.audio ? audio.volume : +$("vol").value) || 0;
+function noiseThrough(when, at, len, rateK, filters, gain, peak, attack, decay, dest, nodes) {
+  const n = actx.createBufferSource(); n.buffer = noiseBuf; n.loop = true; n.playbackRate.value = rateK;
+  let x = n; for (const f of filters) x = x.connect(f);
+  const g = actx.createGain(); env(g, when, peak * gain, attack, decay);
+  x.connect(g).connect(dest); n.start(when, at); n.stop(when + attack + decay + 0.02); nodes.push(n);
+}
+function filt(type, f, q) { const b = actx.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q != null) b.Q.value = q; if (type === "peaking") b.gain.value = 6; return b; }
+function cutSound(when, pan, k, vary, hard = 0.5, kick = true) {
+  const out = hitOut(), H = HIT, nodes = [], rnd = () => (Math.random() * 2 - 1) * H.vary;
+  const vol = (0.8 + 0.3 * (k - 1)) * hitVolume() * H.volume * (1 + 0.12 * rnd()) + 0.0002, L = H.length;
+  const panner = actx.createStereoPanner(); panner.pan.value = Math.max(-1, Math.min(1, pan * H.spread)); panner.connect(out);
+  if (H.room > 0) { const send = actx.createGain(); send.gain.value = H.room; panner.connect(send).connect(hitRoom); }
+  const p = (1 + vary * 0.05) * (1 + 0.04 * rnd()), br = H.bright * p;
+  // the sword cut: the swing's whoosh rising into the cube, cut off by the hit, then the bright
+  // "schwing" of the edge. A soft cut is a quick light swish; a strong one starts earlier, is lower
+  // and heavier and rings longer
+  if (H.sword > 0) {
+    const sw = H.sword * (0.7 + 0.6 * hard), pre = 0.03 + 0.05 * hard, t0 = Math.max(actx.currentTime, when - pre);
+    const wb = filt("bandpass", 600 * br, 1.3);
+    wb.frequency.setValueAtTime((700 - 250 * hard) * br, t0); wb.frequency.exponentialRampToValueAtTime((2800 - 600 * hard) * br, when);
+    const wn = actx.createBufferSource(); wn.buffer = noiseBuf; wn.loop = true;
+    const wg = actx.createGain(); wg.gain.setValueAtTime(0, t0); wg.gain.linearRampToValueAtTime(sw * 0.7 * vol + 0.0002, when);   // heard building up
+    wg.gain.exponentialRampToValueAtTime(0.0001, when + 0.025);
+    wn.connect(wb).connect(wg).connect(panner); wn.start(t0, Math.random() * 0.3); wn.stop(when + 0.04); nodes.push(wn);
+    noiseThrough(when, Math.random() * 0.3, 0, 1, [filt("bandpass", 5200 * br, 3)], sw * 0.9, vol, 0.0015, 0.035 + 0.05 * hard, panner, nodes);
+    for (const [f, gk] of [[3150, 1], [4730, 0.6]]) noiseThrough(when, Math.random() * 0.3, 0, 1, [filt("bandpass", f * br, 30), filt("bandpass", f * br, 10)],
+      sw * gk * 5, vol, 0.002, 0.05 + 0.1 * hard, panner, nodes);
+  }
+  // the slice: three grains a few milliseconds apart, each a band of noise sweeping down
+  if (H.slice > 0) [[0, 1], [0.004 + 0.003 * Math.random(), 0.55], [0.011 + 0.004 * Math.random(), 0.3]].forEach(([dt, gk], j) => {
+    const bp = filt("bandpass", 7500 * br, 0.7 + 0.2 * j);
+    bp.frequency.setValueAtTime(7500 * br * (1 + 0.1 * rnd()), when + dt);
+    bp.frequency.exponentialRampToValueAtTime(1800 * br, when + dt + 0.1 * L);
+    noiseThrough(when + dt, Math.random() * 0.3, 0, p, [bp], H.slice * gk, vol, 0.002, 0.12 * L, panner, nodes);
+  });
+  // the crack: a very short burst of high noise
+  if (H.crack > 0) noiseThrough(when, Math.random() * 0.3, 0, 1.3 * p, [filt("highpass", 4000 * br)], H.crack, 0.9 * vol, 0.0008, 0.022, panner, nodes);
+  // the ring: a short noise burst exciting a few narrow inharmonic resonances, like a blade
+  if (H.ring > 0) {
+    const f0 = 2350 * br * (1 + 0.03 * rnd());
+    [[1, 1], [1.53, 0.8], [2.27, 0.6], [3.41, 0.45], [4.9, 0.3]].forEach(([m, gk]) => {
+      noiseThrough(when, Math.random() * 0.3, 0, 1, [filt("bandpass", f0 * m, 38), filt("bandpass", f0 * m, 12)], H.ring * gk * 9, vol, 0.002, (0.16 - 0.02 * m) * H.ringLen * L, panner, nodes);
+    });
+  }
+  // the body: noise through a falling low-pass, the weight of the hit
+  if (H.body > 0) {
+    const lp = filt("lowpass", 1500); lp.frequency.setValueAtTime(1500, when); lp.frequency.exponentialRampToValueAtTime(350, when + 0.08 * L);
+    noiseThrough(when, Math.random() * 0.3, 0, 0.8 * p, [lp], H.body, vol, 0.002, 0.08 * L, panner, nodes);
+  }
+  // the bass: a kick, like a drum in the music. A deep tone sweeping down fast, a short click of
+  // the beater and a low thud; harder cuts hit harder. It stays near the middle and dry (no room),
+  // so the low end stays tight
+  // the kick: like a drum machine's. A deep tone dropping fast from a punchy start into a solid low
+  // body, a short sub under it and a click on the attack; in the middle and dry, so it hits hard
+  const dry = actx.createStereoPanner(); dry.pan.value = pan * 0.2; dry.connect(out);
+  if (H.thump > 0 && kick) {
+    const bk = H.thump * (0.8 + 0.45 * hard);           // (weak beats must still be heard)
+    const o = actx.createOscillator(); o.type = "sine";
+    o.frequency.setValueAtTime(165 * p, when); o.frequency.exponentialRampToValueAtTime(52, when + 0.05);
+    const g = actx.createGain(); env(g, when, bk * 0.95 * vol, 0.0015, 0.17);
+    o.connect(g).connect(dry); o.start(when); o.stop(when + 0.2); nodes.push(o);
+    const sub = actx.createOscillator(); sub.type = "sine"; sub.frequency.value = 50;
+    const gsub = actx.createGain(); env(gsub, when + 0.01, bk * 0.45 * vol, 0.01, 0.11);
+    sub.connect(gsub).connect(dry); sub.start(when); sub.stop(when + 0.15); nodes.push(sub);
+    const ck = actx.createOscillator(); ck.type = "triangle";
+    ck.frequency.setValueAtTime(1400 * p, when); ck.frequency.exponentialRampToValueAtTime(400, when + 0.01);
+    const gc = actx.createGain(); env(gc, when, bk * 0.35 * vol, 0.0005, 0.012);
+    ck.connect(gc).connect(dry); ck.start(when); ck.stop(when + 0.025); nodes.push(ck);
+  }
+  // the snare: a crisp crack of bright noise over a short two-tone drum body (with a touch of room);
+  // harder cuts crack harder
+  if (H.smash > 0) {
+    const sk = H.smash * (0.65 + 0.7 * hard);
+    noiseThrough(when, Math.random() * 0.3, 0, 1, [filt("highpass", 1700), filt("peaking", 4200, 0.8)], sk, vol, 0.001, 0.13, panner, nodes);
+    noiseThrough(when, Math.random() * 0.3, 0, 1, [filt("bandpass", 2400, 1.2)], sk * 0.6, vol, 0.0008, 0.035, dry, nodes);
+    for (const [f, gk] of [[185, 0.5], [330, 0.32]]) {
+      const tn = actx.createOscillator(); tn.type = "triangle";
+      tn.frequency.setValueAtTime(f * 1.12 * p, when); tn.frequency.exponentialRampToValueAtTime(f * p, when + 0.02);
+      const gt = actx.createGain(); env(gt, when, sk * gk * vol, 0.001, 0.07);
+      tn.connect(gt).connect(dry); tn.start(when); tn.stop(when + 0.1); nodes.push(tn);
+    }
+  }
+  return nodes;
+}
+// schedule the sounds of the cuts between the last scheduled moment and a little ahead of t
+function scheduleHits(t) {
+  const AHEAD = 0.12;
+  if (!$("hits").checked || !actx || !playing || actx.state !== "running") { schedT = t; return; }   // a stopped clock: wait
+  const until = t + AHEAD * rate;
+  if (until <= schedT) return;
+  const notes = level.notes, i0 = lowerBound(notes, schedT + 1e-6), i1 = lowerBound(notes, until + 1e-6);
+  const near = (a, b) => Math.abs(notes[a][0] - notes[b][0]) <= 0.01;
+  for (let i = i0; i < i1; i++) {
+    const nt = notes[i][0], c = notes[i][3];
+    let first = true, both = false;                   // one sound per hand and moment
+    for (let j = i - 1; j >= 0 && near(i, j); j--) { if (notes[j][3] === c) first = false; else both = true; }
+    for (let j = i + 1; j < notes.length && near(i, j); j++) if (notes[j][3] !== c) both = true;
+    if (!first) continue;
+    const when = Math.max(actx.currentTime, actx.currentTime + (nt - t) / rate);
+    if (actx.currentTime + (nt - t) / rate < actx.currentTime - 0.01) continue;
+    const pan = (c === 0 ? -0.3 : 0.3) + (notes[i][1] - 1.5) * 0.12;
+    const hard = level.noteS ? level.noteS[i] : 0.5;     // a hard cut sounds harder: more kick, snare and sword
+    // both hands at once: one kick only (two identical kicks together would double it), each hand a little softer
+    pending.push(...cutSound(when, pan, both ? 0.85 : 1, ((i * 7919) % 13) / 6 - 1, hard, !(both && c === 1)));
+  }
+  schedT = until;
+  if (pending.length > 600) pending.splice(0, pending.length - 600);
+}
+// pausing or jumping drops the sounds already scheduled ahead
+function dropHits() {
+  const now = actx ? actx.currentTime : 0;
+  for (const nd of pending.splice(0)) { try { nd.stop(now); } catch (e) { /* already done */ } }
+}
+let msgTimer = 0;
+const say = s => {                                     // a short message over the scene, fading after a while
+  const m = $("msg"); m.textContent = s || ""; m.classList.toggle("show", !!s);
+  clearTimeout(msgTimer); if (s) msgTimer = setTimeout(() => m.classList.remove("show"), 6000);
+};
+
+// ---------- levels ----------
+duration = (() => {
+  let end = 0;
+  for (const lv of SONG.levels) {
+    if (lv.notes.length) end = Math.max(end, lv.notes[lv.notes.length - 1][0]);
+    for (const w of lv.walls) end = Math.max(end, w[1]);
+  }
+  return end + 2;
+})();
+// a level's short facts: AI-generated or not, its 1-5 rating, problems (⚠) and style notes (·)
+// the AI-generated mark: a small sparkle icon, "AI-generated" on hover
+function aiIcon() {
+  const s = document.createElement("span");
+  s.className = "ai"; s.title = "AI-generated"; s.setAttribute("aria-label", "AI-generated"); s.setAttribute("role", "img");
+  s.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M7 1.2l1.5 3.9 3.9 1.5-3.9 1.5L7 12 5.5 8.1 1.6 6.6l3.9-1.5z" fill="currentColor"/><path d="M12.6 9.6l.75 1.75 1.75.75-1.75.75-.75 1.75-.75-1.75-1.75-.75 1.75-.75z" fill="currentColor"/></svg>';
+  return s;
+}
+function levelBits(lv) {
+  const out = [];
+  const add = (t, cls) => { const s = document.createElement("small"); s.textContent = t; if (cls) s.className = cls; out.push(s); };
+  if (lv.generated) out.push(aiIcon());
+  if (lv.rated != null) add(lv.rated.toFixed(1));
+  // a count with its mark (⚠ problems, · style notes), kept a small, even step apart
+  const count = (mark, n, cls) => { const s = document.createElement("small"), m = document.createElement("span");
+    s.className = "cnt" + (cls ? " " + cls : ""); m.textContent = mark; s.append(m, String(n)); out.push(s); };
+  if (lv.nErr) count("⚠", lv.nErr, "bad");
+  if (lv.nStyle) count("·", lv.nStyle);
+  return out;
+}
+SONG.levels.forEach((lv, i) => {
+  if (lv.mode !== (i ? SONG.levels[i - 1].mode : "")) {   // a heading where another mode starts (e.g. One Saber)
+    const h = document.createElement("div"); h.className = "modeHead"; h.textContent = lv.mode || "Standard"; $("levels").append(h);
+  }
+  const row = document.createElement("div"), lab = document.createElement("span"), cmp = document.createElement("button");
+  row.className = "row";
+  lab.className = "lab grow"; lab.textContent = lv.label;
+  const key = i < 10 ? String((i + 1) % 10) : "";            // keys 1-9 and 0 for the first ten levels
+  cmp.className = "cmpb"; cmp.title = "Compare side by side with the level you are on" + (key ? " (Shift+" + key + ")" : "");
+  cmp.append("⇆");
+  if (key) { const kc = document.createElement("kbd"); kc.textContent = "⇧" + key; cmp.append(kc); }
+  const k = document.createElement("kbd"); k.textContent = key || "0"; if (!key) k.style.visibility = "hidden";
+  const dot = document.createElement("span"); dot.className = "dot " + diffClass(lv);
+  row.append(dot, lab, ...levelBits(lv), k, cmp);
+  row.title = `${lv.file}${lv.generated ? " (AI-generated by beat-saber-mapper)" : ""}${lv.rated != null ? `, rated ${lv.rated.toFixed(2)} of 5` : ""}`
+    + `. ${lv.nErr} problems${lv.nStyle ? `, ${lv.nStyle} style notes` : ""}.`;
+  row.onclick = e => { if (e.shiftKey) setCompare(cmpLevel === lv ? null : lv); else selectLevel(lv); closeMenus(); };
+  cmp.onclick = e => { e.stopPropagation(); setCompare(cmpLevel === lv ? null : lv); closeMenus(); };
+  $("levels").append(row);
+});
+function markButtons() {
+  [...$("levels").querySelectorAll(".row")].forEach((r, j) => {
+    r.classList.toggle("on", SONG.levels[j] === level);
+    const c = r.querySelector(".cmpb"); c.classList.toggle("on", SONG.levels[j] === cmpLevel); c.style.visibility = SONG.levels[j] === level ? "hidden" : "";
+  });
+  const b = $("lvlBtn"), name = document.createElement("b"), dot = document.createElement("span");
+  name.textContent = level.name; dot.className = "dot " + diffClass(level);
+  b.replaceChildren(dot, name, ...levelBits(level));
+  if (cmpLevel) { const v = document.createElement("span"); v.className = "vs"; v.textContent = "vs " + cmpLevel.name; b.append(v); }
+}
+// the dropdowns open on their button and close on a click elsewhere or Escape
+function closeMenus(except) { for (const d of document.querySelectorAll(".dd.open")) if (d !== except) d.classList.remove("open"); }
+for (const d of document.querySelectorAll(".dd")) {
+  d.querySelector(".ddBtn").onclick = e => { e.stopPropagation(); const open = !d.classList.contains("open"); closeMenus(); d.classList.toggle("open", open); };
+  d.querySelector(".ddMenu").addEventListener("click", e => e.stopPropagation());
+}
+document.addEventListener("click", () => closeMenus());
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenus(); });
+function selectLevel(lv) {
+  level = lv;
+  if (cmpLevel === lv) cmpLevel = null;
+  curProblem = -1;
+  markButtons(); fillPanel(); drawTrack();
+  dropHits(); schedT = time;
+}
+function setCompare(lv) { cmpLevel = lv === level ? null : lv; markButtons(); }
+
+function fillPanel() {
+  const s = level.stats, f = (v, d = 2) => v.toFixed(d);
+  $("pDot").className = "dot " + diffClass(level);
+  $("statsHead").textContent = level.name;
+  // a label only when it is certain: a level this tool made is AI-generated; any other gets none
+  $("pBadge").replaceChildren(...(level.generated ? [aiIcon()] : [])); $("pBadge").hidden = !level.generated;
+  $("pBadge").title = "AI-generated (made by beat-saber-mapper; its file name ends in .generated.dat)";
+  $("pBadge").className = "badge icon" + (level.generated ? " gen" : "");
+  const tile = (v, unit, k, wide, meter) => `<div class="tile${wide ? " wide" : ""}"><div class="v">${v}${unit ? `<small>${unit}</small>` : ""}</div>`
+    + `<div class="k">${k}</div>${meter != null ? `<div class="meter"><i style="width:${meter.toFixed(0)}%"></i></div>` : ""}</div>`;
+  $("tiles").innerHTML = [
+    tile(level.rated != null ? f(level.rated, 1) : "–", "/ 5", "Difficulty (1 Easy – 5 Expert+)", true,
+      level.rated != null ? Math.max(2, Math.min(100, (level.rated - 0.5) / 4.5 * 100)) : null),
+    tile(s.cubes, "", "Cubes"), tile(f(s.nps, 1), "/s", "Cubes per second"),
+    tile(f(s.sps, 1), "/s", "Swings per second"), tile(+level.njs, "", "Note speed"),
+    tile(Math.round(level.hj * 1000), "ms", "Time to react"), tile(f(s.p4, 1), "/s", "Busiest 4 beats"),
+  ].join("");
+  const rows = [
+    ["Busiest 16 / 8 / 4 beats", `${f(s.p16, 1)} / ${f(s.p8, 1)} / ${f(s.p4, 1)}`],
+    ...(level.move && level.move.turn != null ? [
+      ["Cut turns", `${Math.round(level.move.turn)}°`,
+       "How far, on average, a hand's next cut turns away from swinging straight back (down then up 0°, down then right 90°, down then down 180°). Wrist work; part of the difficulty rating."],
+      ["Saber travel", `${f(level.move.travel, 1)} cells/s`,
+       "How far the hands move between their cubes, in lanes and rows a second (both hands). Shown for comparison; not part of the rating (in human maps it follows density)."]] : []),
+    ["Arcs / chains", `${level.arcs.length} / ${level.chains.length}`],
+    ["Bombs / walls", `${level.bombs.length} / ${level.walls.length}`],
+    ["Environment", (level.environment || "-").replace(/Environment$/, "") + (window.GL3D && GL3D.ok ? ` · ${GL3D.family(GL3D.opts.env || level.environment)} scene` : "")],
+    ["File", level.file.replace(/([._])/g, "$1\u200b")],   // (may break after a dot)
+  ];
+  $("stats").replaceChildren(...rows.flatMap(([k, v, tip]) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = k; dd.textContent = v; if (k === "File") dd.className = "mono";
+    if (tip) dt.title = dd.title = tip;
+    return [dt, dd];
+  }));
+  $("probHead").textContent = level.nStyle ? "Problems & style notes" : "Problems";
+  const counts = [];
+  const chip = (cls, text, title) => { const c = document.createElement("span"); c.className = "count " + cls; c.textContent = text; c.title = title; counts.push(c); };
+  if (level.nErr) chip("err", "⚠ " + level.nErr, `${level.nErr} problems`); else chip("ok", "✓ none", "No problems found");
+  if (level.nStyle) chip("sty", "· " + level.nStyle + (showStyle ? "" : " hidden"), `${level.nStyle} style notes${showStyle ? "" : " (hidden: View › Style notes)"}`);
+  $("probCounts").replaceChildren(...counts);
+  const items = [];
+  level.problems.forEach((p, i) => {
+    if (!showStyle && p.sev !== "error") return;
+    const li = document.createElement("li"), dot = document.createElement("span"), tm = document.createElement("span"), tx = document.createElement("span");
+    li.dataset.i = i; li.title = p.sev === "style" ? "Style note: a strict rule a human mapper may break on purpose" : "Problem";
+    if (p.sev === "style") li.className = "style";
+    dot.className = "sev"; tm.className = "tm"; tm.textContent = fmt(p.t, true); tx.className = "tx"; tx.textContent = p.text;
+    li.append(dot, tm, tx); li.onclick = () => gotoProblem(i);
+    items.push(li);
+  });
+  if (!items.length) { const li = document.createElement("li"); li.className = "none"; li.textContent = "Nothing to look at here."; items.push(li); }
+  $("plist").replaceChildren(...items);
+}
+// i: index into level.problems
+function gotoProblem(i) {
+  const ps = level.problems;
+  if (!ps.length) return;
+  curProblem = ((i % ps.length) + ps.length) % ps.length;
+  setPlaying(false);
+  seek(ps[curProblem].t - 0.02);
+  for (const li of $("plist").children) li.classList.toggle("cur", +li.dataset.i === curProblem);
+  [...$("plist").children].find(li => +li.dataset.i === curProblem)?.scrollIntoView({ block: "nearest" });
+}
+// Full screen (F). Some windows do not allow it (e.g. an app's built-in browser pane), and may not
+// say so until asked: the first refusal is explained once and the button goes away (hiding the
+// review panel, S, is what is left to do there).
+let noFull = false;
+async function toggleFull() {
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  if (noFull) { say("This window does not allow full screen. Open the preview in a browser for that (S hides the review panel)."); return; }
+  try {
+    if (!document.fullscreenEnabled || !document.documentElement.requestFullscreen) throw new Error("no full screen here");
+    // (some windows neither allow nor refuse: no answer within a moment counts as a no)
+    await Promise.race([document.documentElement.requestFullscreen(),
+      new Promise((_, no) => setTimeout(() => (document.fullscreenElement ? _() : no(new Error("no answer"))), 400))]);
+  } catch (e) {
+    noFull = true;
+    $("fullBtn").hidden = true; document.querySelector(".dock .sep").hidden = true;
+    say("This window does not allow full screen. Open the preview in a browser for that (S hides the review panel).");
+  }
+}
+document.addEventListener("fullscreenchange", () => $("fullBtn").classList.toggle("on", !!document.fullscreenElement));
+$("fullBtn").onclick = () => toggleFull();
+$("probPrev").onclick = () => stepProblem(-1);
+$("probNext").onclick = () => stepProblem(1);
+function stepProblem(dir) {
+  const ps = shown(level); if (!ps.length) return;
+  const t = now();
+  let p = dir > 0 ? ps.find(p => p.t > t + 0.05) : [...ps].reverse().find(p => p.t < t - 0.05);
+  if (!p) p = dir > 0 ? ps[0] : ps[ps.length - 1];
+  gotoProblem(level.problems.indexOf(p));
+}
+
+// ---------- clock ----------
+function now() {
+  if (playing && SONG.audio) {
+    const t = audio.currentTime, w = performance.now();
+    if (t !== lastAudioT) { lastAudioT = t; lastAudioWall = w; return t; }
+    return t + Math.min(0.25, (w - lastAudioWall) / 1000) * rate;
+  }
+  return time;
+}
+function setPlaying(p) {
+  if (p === playing) return;
+  playing = p;
+  $("play").classList.toggle("playing", p); $("play").setAttribute("aria-label", p ? "Pause" : "Play");
+  if (p) poke(); else document.body.classList.remove("idle");
+  if (p) {
+    if (!actx) { try { actx = new AudioContext(); } catch (e) { actx = null; } }
+    if (actx && actx.state === "suspended") actx.resume();
+    if (time >= duration - 0.05) seek(0);
+    dropHits(); schedT = time; lastWall = performance.now();
+    if (SONG.audio) { audio.currentTime = time; audio.playbackRate = rate; audio.play().catch(() => say("Click play again to start the sound.")); lastAudioT = -1; }
+  } else if (SONG.audio) { audio.pause(); time = audio.currentTime; }
+  if (!p) dropHits();
+}
+function seek(t) {
+  if (loop && (t < loop.a - 0.01 || t > loop.b + 0.01)) setLoop(false);   // jumping away ends the loop
+  time = Math.max(0, Math.min(duration, t));
+  dropHits(); schedT = time;
+  if (SONG.audio) { audio.currentTime = time; lastAudioT = -1; }
+}
+
+// ---------- 3D ----------
+const cp = Math.cos(CAM.pitch), sp = Math.sin(CAM.pitch);
+// the view follows the player's head (HEAD: sideways lean, height change, tilt), set per scene
+let HEAD = { x: 0, dy: 0, roll: 0 };
+function project(X, Y, Z) {
+  const rx = X - HEAD.x, ry = Y - CAM.y - HEAD.dy, rz = Z - CAM.z;
+  const zc = -ry * sp + rz * cp, yc = ry * cp + rz * sp;
+  if (zc < 0.15) return null;
+  let dx = F * rx / zc, dy = -F * yc / zc;
+  if (HEAD.roll) { const c = Math.cos(HEAD.roll), s = Math.sin(HEAD.roll); [dx, dy] = [dx * c - dy * s, dx * s + dy * c]; }
+  return [W / 2 + dx, H * 0.52 + dy, F / zc];
+}
+
+// ---------- dodging walls: the player leans out of a wall's way or ducks under it ----------
+// A wall reaches the head about a metre in front of the cutting plane. At each moment the head
+// takes the smallest move that keeps it out of every wall there (a lean of up to 0.75 m to either
+// side, a step of up to 1 m, or a duck under a wall above), easing in before the wall arrives and
+// back out once it has passed the view.
+const HEAD_Z = -0.9, HEAD_Y = 1.7, HEAD_R = 0.35, LEAN_MAX = 0.75,   // HEAD_R: head and shoulders clear the wall
+  DODGE_DT = 0.02, DODGE_EASE = 0.32;
+let dodge = true;
+function dodgePath(lv) {
+  if (lv._dodge) return lv._dodge;
+  const n = Math.ceil((duration + 2) / DODGE_DT), rx = new Float32Array(n), rd = new Float32Array(n);
+  const boxes = lv.walls.map(w => {
+    const [t0, t1, x, y, wd, h] = w, lag = -HEAD_Z / lv.njs;   // while it passes the head
+    return { a: t0 + lag, b: t1 + lag, xa: (Math.min(x, x + wd) - 2) * LANE_W, xb: (Math.max(x, x + wd) - 2) * LANE_W,
+             ya: wallY(Math.min(y, y + h)), yb: wallY(Math.max(y, y + h)) };
+  }).filter(b => b.xb - b.xa > 0.01 && b.yb - b.ya > 0.01).sort((p, q) => p.a - q.a);
+  const hits = (bx, x, y, r) => x + r > bx.xa && x - r < bx.xb && y + 0.12 > bx.ya && y - 0.25 < bx.yb;
+  // A player also looks ahead: the head does not step where a wall arrives in a moment, and it
+  // stays out of a wall until the wall has passed the viewpoint too. Those are wishes (the view
+  // first); the walls at the head itself are a must.
+  const AHEAD = 0.3, PAST = Math.max(0, (HEAD_Z - CAM.z) / lv.njs);
+  // the head moves on from where it is: it never passes through a wall at the head on its way,
+  // and of two equal dodges it takes the nearer one
+  const crosses = (b, x0, x, y, r) => !hits(b, x0, y, r) && y + 0.12 > b.ya && y - 0.25 < b.yb &&
+    Math.max(x0, x) + r > b.xa && Math.min(x0, x) - r < b.xb;
+  function place(must, passing, ahead, x0) {
+    for (const set of [must.concat(passing, ahead), must.concat(passing), must]) {
+      if (!set.length) return null;
+      // a lean with head and shoulders clear is best; squeezing the head through a narrow gap or
+      // stepping further to the side costs more, and passing through a wall on the way far more
+      let best = null;
+      for (const r of [HEAD_R, 0.25, 0.15]) {
+        const xs = [0], ys = [HEAD_Y];
+        for (const b of set) { xs.push(b.xa - r - 0.03, b.xb + r + 0.03); if (b.ya > 0.85) ys.push(Math.max(1.0, b.ya - 0.28)); }
+        // the middle of each free gap between walls
+        const edges = set.flatMap(b => [b.xa, b.xb]).sort((p, q) => p - q);
+        for (let k = 0; k + 1 < edges.length; k++) xs.push((edges[k] + edges[k + 1]) / 2);
+        for (const x of xs) for (const y of ys) {
+          if (Math.abs(x) > 1.0 || set.some(b => hits(b, x, y, r))) continue;
+          const cost = Math.abs(x) + 1.3 * (HEAD_Y - y) + 0.3 * Math.abs(x - x0) + 4 * (HEAD_R - r) +
+            (Math.abs(x) > LEAN_MAX ? 1 : 0) +
+            (must.some(b => crosses(b, x0, x, y, r)) ? 5 : 0) + (passing.some(b => crosses(b, x0, x, y, 0)) ? 2 : 0);
+          if (!best || cost < best[2]) best = [x, y, cost];
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+  let j = 0, live = [];
+  for (let i = 0; i < n; i++) {
+    const t = i * DODGE_DT;
+    while (j < boxes.length && boxes[j].a <= t + AHEAD) live.push(boxes[j++]);
+    live = live.filter(b => b.b + PAST > t);
+    const must = live.filter(b => b.a <= t && b.b > t);   // a wall that ends now gives way to the next one
+    const wish = live.filter(b => !must.includes(b));
+    if (!live.some(b => hits(b, 0, HEAD_Y, HEAD_R))) continue;
+    // passing: past the head, still going by the view; ahead: about to reach the head
+    const best = place(must, wish.filter(b => b.a <= t), wish.filter(b => b.a > t), i ? rx[i - 1] : 0);
+    if (best) { rx[i] = best[0]; rd[i] = HEAD_Y - best[1]; }
+  }
+  // turn the needed positions into a path the way a player moves: hold each dodge for as long as
+  // its wall is there; with time to spare, ease in before it and back out after it; between two
+  // walls close together, move straight across the gap; and when one wall gives way to another
+  // on the other side, switch quickly right at the change
+  const E = Math.round(DODGE_EASE / DODGE_DT), Q = Math.max(1, Math.round(0.05 / DODGE_DT));
+  const ease = u => u * u * (3 - 2 * u);
+  // when there is time, a dodge is held until its wall has also passed the viewpoint behind the head
+  const V = Math.round((HEAD_Z - CAM.z) / lv.njs / DODGE_DT);
+  function path(req) {
+    const out = new Float32Array(n), segs = [];
+    for (let i = 0; i < n; i++) {
+      if (!req[i]) continue;
+      const v = Math.round(req[i] * 100) / 100, last = segs[segs.length - 1];
+      if (last && last.i1 === i - 1 && last.v === v) last.i1 = i; else segs.push({ i0: i, i1: i, v });
+    }
+    const blend = (i0, i1, v0, v1) => {               // ease from v0 at i0 to v1 at i1
+      for (let i = Math.max(0, i0); i <= Math.min(n - 1, i1); i++) out[i] = v0 + (v1 - v0) * ease(i1 > i0 ? (i - i0) / (i1 - i0) : 1);
+    };
+    segs.forEach((sg, k) => {
+      for (let i = sg.i0; i <= sg.i1; i++) out[i] = sg.v;
+      const prev = segs[k - 1], gap = prev ? sg.i0 - prev.i1 - 1 : Infinity;
+      const hold = prev ? Math.min(prev.i1 + V, sg.i0 - 1) : -1;
+      if (!prev || sg.i0 - hold - 1 >= 2 * E + 2 * Q) {   // time to spare: hold, ease out, ease in, in place a moment early
+        blend(sg.i0 - E - Q, sg.i0 - Q, 0, sg.v);
+        for (let i = Math.max(0, sg.i0 - Q); i < sg.i0; i++) out[i] = sg.v;
+        if (prev) { for (let i = prev.i1; i <= hold; i++) out[i] = prev.v; blend(hold + Q, hold + Q + E, prev.v, 0); }
+      } else if (gap > 0) {                            // a short gap: straight across it
+        blend(prev.i1, sg.i0, prev.v, sg.v);
+      } else {                                         // back to back: a quick switch at the change
+        blend(sg.i0 - Q, sg.i0 + Q, prev.v, sg.v);
+      }
+    });
+    const last = segs[segs.length - 1];
+    if (last) { for (let i = last.i1; i <= Math.min(n - 1, last.i1 + V); i++) out[i] = last.v; blend(last.i1 + V + Q, last.i1 + V + Q + E, last.v, 0); }
+    return out;
+  }
+  const x = path(rx), d = path(rd);
+  return (lv._dodge = { x, d });
+}
+// a hard hit puts the body into it: the head dips a few centimetres and tilts toward that hand
+function punchAt(lv, t) {
+  const L = lv && lv.punch;
+  if (!L || !L.length) return [0, 0];
+  let dy = 0, roll = 0;
+  for (let i = lowerBound(L, t - 0.4); i < L.length && L[i][0] < t + 0.2; i++) {
+    const d = t - L[i][0], k = d < 0 ? Math.exp(-((d / 0.09) ** 2)) : Math.exp(-((d / 0.2) ** 2));
+    dy -= 0.045 * L[i][1] * k; roll -= 0.03 * L[i][1] * k * L[i][2];
+  }
+  return [Math.max(-0.07, dy), Math.max(-0.05, Math.min(0.05, roll))];
+}
+function headAt(lv, t) {
+  const [pd, pr] = punchAt(lv, t);
+  if (!dodge || !lv || !lv.walls.length) return { x: 0, dy: pd, roll: pr };
+  const P = dodgePath(lv), f = Math.max(0, t) / DODGE_DT, i = Math.min(P.x.length - 2, Math.floor(f)), u = Math.min(1, f - i);
+  const x = P.x[i] + (P.x[i + 1] - P.x[i]) * u, d = P.d[i] + (P.d[i + 1] - P.d[i]) * u;
+  return { x, dy: -d + pd, roll: -x * 0.22 + pr };          // a lean tilts the head a little
+}
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  const r = view.getBoundingClientRect();
+  view.width = r.width * DPR; view.height = r.height * DPR;
+  const tr = track.getBoundingClientRect();
+  track.width = tr.width * DPR; track.height = tr.height * DPR; tctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawTrack();
+}
+window.addEventListener("resize", resize);
+function poly(pts) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); }
+const line = (p, q) => { ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); };
+const WHITE = [255, 255, 255];
+const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+
+// the colours on screen right now (set per scene from the level: the map's own colours)
+let COL = COLORS, WALLC = [255, 48, 48];
+let fx = true;          // lights, environment and effects (E); off: the plain review look
+
+// ---------- the level's look: its colours and its own lightshow ----------
+function look(lv) {
+  if (lv._look) return lv._look;
+  const c = lv.colors || {};
+  const L = { hands: [vivid(c.left || COLORS[0]), vivid(c.right || COLORS[1])], envL: vivid(c.envLeft || [200, 20, 20]),
+              envR: vivid(c.envRight || [48, 152, 255]), walls: c.walls || [255, 48, 48], by: {} };   // walls keep their colour (dark ones stay dark)
+  for (const e of lv.lights || []) (L.by[e[1]] = L.by[e[1]] || []).push(e);
+  // a level that lights its environment itself; otherwise the lights pulse with the hits
+  L.own = [0, 1, 2, 3, 4].some(k => (L.by[k] || []).length >= 4);
+  for (const k of [12, 13]) {                       // laser speed events -> how far the lasers have turned
+    let ang = 0, lt = 0, spd = 0;
+    L["las" + k] = (L.by[k] || []).map(e => { ang += spd * (e[0] - lt); lt = e[0]; spd = e[2]; return [e[0], ang, spd]; });
+  }
+  return (lv._look = L);
+}
+// one light group at time t from the map's events: colour and brightness (1 = fully on)
+// values: 0 off; 1-4 right colour, 5-8 left colour, 9-12 white; each as on / flash / fade / transition
+function lightAt(L, k, t) {
+  const ev = L.by[k], off = { br: 0, col: L.envR };
+  if (!ev || !ev.length) return off;
+  const i = lowerBound(ev, t + 1e-6) - 1;
+  if (i < 0) return off;
+  const [te, , v, f] = ev[i], dt = t - te;
+  if (v === 0) return off;
+  let col, kind;
+  if (v >= 2000000000) { const n = v - 2000000000; col = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; kind = 1; }
+  else { col = v <= 4 ? L.envR : v <= 8 ? L.envL : WHITE; kind = (v - 1) % 4 + 1; }
+  let br = f == null ? 1 : f;
+  if (kind === 2) br *= 1 + 0.8 * Math.exp(-dt / 0.12);            // flash: bright, then on
+  else if (kind === 3) br *= Math.max(0, 1 - dt / 1.2) ** 2;      // fade out
+  return { br, col };
+}
+// no lightshow of its own: the rings flash in the colour of the hand that hit, the rest breathes with the bars
+function hitLight(lv, L, k, t) {
+  const i = lowerBound(lv.notes, t + 1e-6) - 1, bar = Math.floor(t * SONG.bpm / 240);
+  if (i < 0) return { br: 0.15, col: L.envR };
+  const n = lv.notes[i], dt = t - n[0];
+  const both = i > 0 && lv.notes[i - 1][0] > n[0] - 0.02 && lv.notes[i - 1][3] !== n[3];
+  const col = both ? mix(L.envL, L.envR, 0.5) : n[3] === 0 ? L.envL : L.envR, pulse = Math.exp(-dt / 0.3);
+  if (k === 1) return { br: 0.2 + 0.9 * pulse, col };
+  if (k === 4) return { br: 0.45 + 0.4 * pulse, col };
+  if (k === 0) return { br: 0.25 + 0.6 * pulse, col: bar % 2 ? L.envL : L.envR };
+  return { br: 0.55, col: (bar + k) % 2 ? L.envL : L.envR };
+}
+const lightOf = (lv, L, k, t) => L.own ? lightAt(L, k, t) : hitLight(lv, L, k, t);
+// ring rotation events turn the rings a step, eased; ring zoom events pull them together or apart
+function ringTwist(L, t) {
+  const ev = L.by[8] || [];
+  if (!ev.length) return t * 0.05;
+  const k = lowerBound(ev, t - 1.0);
+  let a = k * 0.25;
+  for (let i = k; i < ev.length && ev[i][0] <= t; i++) a += 0.25 * (1 - (1 - Math.min(1, (t - ev[i][0]) / 1.0)) ** 3);
+  return a;
+}
+function ringGap(L, t) {
+  const ev = L.by[9] || [], i = lowerBound(ev, t + 1e-6), near = i % 2 === 1;
+  const u = i ? Math.min(1, (t - ev[i - 1][0]) / 1.0) : 1, e = 1 - (1 - u) ** 3;
+  const from = near ? 5 : 3, to = near ? 3 : 5;
+  return from + (to - from) * e;
+}
+function laserTurn(L, k, t) {
+  const ev = L["las" + k];
+  if (!ev || !ev.length) return t * 0.5;
+  const i = lowerBound(ev, t + 1e-6) - 1;
+  return i < 0 ? 0 : (ev[i][1] + ev[i][2] * (t - ev[i][0])) * 0.35;
+}
+
+// a beam of light: a wide soft glow, a narrower one and a bright core (draw with "lighter")
+function glow(p, q, col, br, w) {
+  if (!p || !q || br <= 0.02) return;
+  const a = Math.min(1, br);
+  ctx.lineCap = "round";
+  ctx.strokeStyle = rgb(col, 1, 0.1 * a); ctx.lineWidth = w * 7; line(p, q);
+  ctx.strokeStyle = rgb(col, 1, 0.28 * a); ctx.lineWidth = w * 2.6; line(p, q);
+  ctx.strokeStyle = rgb(mix(col, WHITE, 0.55), 1, 0.95 * a); ctx.lineWidth = w; line(p, q);
+}
+
+// ---------- the scene around the track ----------
+function drawEnvironment(lv, t, far) {
+  const L = look(lv);
+  const back = lightOf(lv, L, 0, t), ring = lightOf(lv, L, 1, t), left = lightOf(lv, L, 2, t), right = lightOf(lv, L, 3, t), cen = lightOf(lv, L, 4, t);
+  ctx.fillStyle = "#04060a"; ctx.fillRect(0, 0, W, H);
+  // the end of the tunnel glows in the colour of the back and centre lights
+  const vp = project(0, 1.7, 140) || [W / 2, H / 2], amt = Math.min(1, 0.12 + 0.5 * back.br + 0.35 * cen.br), gc = mix(back.col, cen.col, 0.5);
+  const g = ctx.createRadialGradient(vp[0], vp[1], 0, vp[0], vp[1], Math.max(W, H) * 0.75);
+  g.addColorStop(0, rgb(gc, 1, 0.34 * amt)); g.addColorStop(0.3, rgb(gc, 1, 0.09 * amt)); g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const hz = ctx.createLinearGradient(0, vp[1] - H * 0.22, 0, vp[1] + H * 0.22);   // haze along the horizon
+  hz.addColorStop(0, rgb(gc, 1, 0)); hz.addColorStop(0.5, rgb(gc, 1, 0.14 * amt + 0.03)); hz.addColorStop(1, rgb(gc, 1, 0));
+  ctx.fillStyle = hz; ctx.fillRect(0, vp[1] - H * 0.22, W, H * 0.44);
+  drawRings(L, ring, t);
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 5; i++) {                                    // back lasers: a fan at the far end
+    const x = (i - 2) * 8, a = (i - 2) * 0.24;
+    glow(project(x, -3, 100), project(x + Math.sin(a) * 90, 87, 100), back.col, back.br, 1.5);
+  }
+  for (const [side, st, k] of [[-1, left, 12], [1, right, 13]]) {  // rotating lasers on both sides
+    const turn = laserTurn(L, k, t);
+    for (let j = 0; j < 4; j++) {
+      const z = 16 + j * 12, bx = side * (8 + j * 1.6), lean = -side * (0.15 + 0.4 * (0.5 + 0.5 * Math.sin(turn + j * 0.9)));
+      glow(project(bx, -1, z), project(bx + Math.sin(lean) * 70, -1 + Math.cos(lean) * 70, z + 8), st.col, st.br, 1.3);
+    }
+  }
+  ctx.restore();
+  drawPlatform(cen, far);
+  drawDust(t, PLAT_NJS, mix(gc, WHITE, 0.3));
+}
+// rings of lit segments around the track, twisting and pulling together with the ring events
+function drawRings(L, st, t) {
+  const twist = ringTwist(L, t), gap = ringGap(L, t), N = 14, SEG = 18, br = Math.min(1.3, st.br), step = 2 * Math.PI / SEG;
+  const col = mix([18, 21, 28], st.col, Math.min(1, br)), segs = [];
+  for (let r = N - 1; r >= 0; r--) {
+    const z = 10 + r * gap * 1.6, fog = Math.exp(-z / 38), rot = twist * (1 + r * 0.12) + r * 0.04;
+    ctx.fillStyle = rgb(col, (0.3 + 0.75 * Math.min(1, br)) * fog);
+    for (let s = 0; s < SEG; s++) {
+      const a0 = rot + s * step, a1 = a0 + step * 0.62, pts = [];
+      for (const [rad, from, to] of [[8.2, a0, a1], [8.6, a1, a0]])
+        for (let q = 0; q <= 2; q++) { const a = from + (to - from) * q / 2; pts.push(project(Math.cos(a) * rad, 1.7 + Math.sin(a) * rad, z)); }
+      if (!pts.every(Boolean)) continue;
+      poly(pts); ctx.fill();
+      segs.push([pts, fog]);
+    }
+  }
+  if (br > 0.25) {                                   // lit rings glow
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (const [pts, fog] of segs) {
+      ctx.strokeStyle = rgb(st.col, 1, 0.3 * Math.min(1, br) * fog); ctx.lineWidth = Math.max(1, pts[0][2] * 0.12);
+      poly(pts); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+// the platform the player stands on, with light strips along its edges (the centre lights)
+let PLAT_T = 0, PLAT_NJS = 10;
+function drawPlatform(cen, far) {
+  const zf = Math.max(far, 6) + 8, xl = -2 * LANE_W - 0.3, xr = 2 * LANE_W + 0.3;
+  const a = project(xl, 0, -1.2), b = project(xr, 0, -1.2), c = project(xr, 0, zf), d = project(xl, 0, zf);
+  if (a && b && c && d) {
+    const g = ctx.createLinearGradient(0, a[1], 0, d[1]);
+    g.addColorStop(0, "#151922"); g.addColorStop(1, "#0a0c11");
+    ctx.fillStyle = g; poly([a, b, c, d]); ctx.fill();
+    const e = project(xl, -0.35, -1.2), f = project(xr, -0.35, -1.2);        // its front edge
+    if (e && f) { ctx.fillStyle = "#07080c"; poly([a, b, f, e]); ctx.fill(); }
+    // a soft reflection of the centre lights down the middle
+    const m0 = project(0, 0, -1.2), m1 = project(0, 0, zf);
+    const rg = ctx.createLinearGradient(m0[0], m0[1], m1[0], m1[1]);
+    rg.addColorStop(0, rgb(cen.col, 1, 0)); rg.addColorStop(1, rgb(cen.col, 1, 0.12 * Math.min(1, cen.br)));
+    ctx.fillStyle = rg; poly([a, b, c, d]); ctx.fill();
+  }
+  if (a && b && c && d) {                               // stripes coming at you at the note speed
+    ctx.strokeStyle = "rgba(255,255,255,0.035)"; ctx.lineWidth = 1;
+    const ph = (PLAT_T * PLAT_NJS) % 2;
+    for (let zz = 2 - ph; zz < zf; zz += 2) { const p = project(xl, 0.001, zz), q = project(xr, 0.001, zz); if (p && q) line(p, q); }
+  }
+  ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,0.05)";
+  for (let i = 1; i < 4; i++) { const p = project((i - 2) * LANE_W, 0.001, -1.2), q = project((i - 2) * LANE_W, 0.001, zf); if (p && q) line(p, q); }
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  const br = 0.35 + 0.8 * Math.min(1, cen.br), sc = mix(cen.col, WHITE, 0.45);
+  glow(project(xl + 0.06, 0.01, -1.2), project(xl + 0.06, 0.01, zf), sc, br, 1.6);
+  glow(project(xr - 0.06, 0.01, -1.2), project(xr - 0.06, 0.01, zf), sc, br, 1.6);
+  ctx.restore();
+  drawCutGrid(0.06);
+}
+function drawCutGrid(a) {                                   // the 4 x 3 grid where cubes are cut
+  ctx.lineWidth = 1; ctx.strokeStyle = `rgba(255,255,255,${a})`;
+  for (let x = 0; x < 4; x++) for (let y = 0; y < 3; y++) {
+    const cx = laneX(x), cy = rowY(y), h = CUBE / 2;
+    const p = [project(cx - h, cy - h, 0), project(cx + h, cy - h, 0), project(cx + h, cy + h, 0), project(cx - h, cy + h, 0)];
+    if (p.every(Boolean)) { poly(p); ctx.stroke(); }
+  }
+}
+// the plain review look (contact sheets, or E): no lights, lane lines, the cutting grid
+function drawPlainStage(far) {
+  const xl = -2 * LANE_W - 0.25, xr = 2 * LANE_W + 0.25;
+  const a = project(xl, 0, -0.8), b = project(xr, 0, -0.8), c = project(xr, 0, far), d = project(xl, 0, far);
+  if (a && b && c && d) {
+    const g = ctx.createLinearGradient(0, a[1], 0, d[1]);
+    g.addColorStop(0, "#1b202b"); g.addColorStop(1, "#0c0f15");
+    ctx.fillStyle = g; poly([a, b, c, d]); ctx.fill();
+  }
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const p = project((i - 2) * LANE_W, 0, -0.8), q = project((i - 2) * LANE_W, 0, far);
+    ctx.strokeStyle = i === 0 || i === 4 ? "rgba(242,193,78,0.25)" : "rgba(255,255,255,0.06)";
+    if (p && q) line(p, q);
+  }
+  drawCutGrid(0.09);
+}
+
+function fadeFor(z, far) {
+  const inF = Math.min(1, (far - z) / (far * 0.12 + 0.01));
+  const outF = z < 0 ? Math.max(0, 1 + z / 0.3) : 1;     // a cut cube is gone quickly
+  return Math.max(0, Math.min(inF, outF));
+}
+// cubes and bombs rise from low into their row over the first part of their flight, as in the game
+const FLOOR_Y = 0.35;
+const riseK = (z, far) => { const q = Math.max(0, Math.min(1, (far - z) / (far * 0.35 + 0.01))); return 1 - Math.pow(1 - q, 3); };
+const rise = (Y, z, far) => FLOOR_Y + (Y - FLOOR_Y) * riseK(z, far);
+// one light for all objects: from above, a little left, from behind the player
+const LIGHT = (() => { const v = [0.35, -0.75, 0.55], m = Math.hypot(...v); return v.map(x => x / m); })();
+const faceLight = (nx, ny, nz) => 0.38 + 0.8 * Math.max(0, -(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]));
+const cutAngle = (d, a) => (d === 8 ? 0 : Math.atan2((DIR_VEC[d] || [0, -1])[1], (DIR_VEC[d] || [0, -1])[0]) + Math.PI / 2) + (a || 0) * Math.PI / 180;
+
+// a cube: a rounded box turned to its cut direction, lit from one side, with the game's flat
+// arrow at the edge the saber comes in from (or a dot). Once cut it splits (drawCut).
+// mark: undefined, "error" (pulsing ring) or "style" (quiet dashed ring, when style notes are on)
+function drawCube(n, z, far, mark, idx, njs) {
+  const [, x, y, c, d, a] = n;
+  const col = COL[c] || COL[0];
+  if (z < 0 && fx) { drawCut(n, z, idx, njs); return; }
+  if (z < 0) {                                                  // plain look: a ring flashes out where it was
+    const k = Math.min(1, -z / 0.6), p = project(laneX(x), rowY(y), 0);
+    if (p && k < 1) {
+      ctx.save(); ctx.globalAlpha = 0.8 * (1 - k);
+      ctx.strokeStyle = rgb(col); ctx.lineWidth = Math.max(1.5, 0.025 * p[2]);
+      ctx.beginPath(); ctx.arc(p[0], p[1], (0.16 + 0.32 * k) * p[2], 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  const alpha = fadeFor(z, far);
+  if (alpha <= 0) return;
+  const e = riseK(z, far), h = CUBE / 2;
+  const cx = laneX(x), cy = FLOOR_Y + (rowY(y) - FLOOR_Y) * e;
+  const ang = cutAngle(d, a) * (fx ? 0.25 + 0.75 * e : 1);       // turns into its direction as it arrives
+  const cs = Math.cos(ang), sn = Math.sin(ang);
+  const P = (u, w2, zz) => project(cx + u * cs - w2 * sn, cy + u * sn + w2 * cs, zz);
+  const corners = [[-h, -h], [h, -h], [h, h], [-h, h]];
+  const front = corners.map(([u, w2]) => P(u, w2, z - h)), back = corners.map(([u, w2]) => P(u, w2, z + h));
+  if (![...front, ...back].every(Boolean)) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.lineJoin = "round";
+  const near = Math.max(0, Math.min(1, 1 - z / 6));                // 1 when the cube is at you
+  const cp = P(0, 0, z);
+  if (fx && cp) {
+    const hr = CUBE * cp[2] * 1.5, hg = ctx.createRadialGradient(cp[0], cp[1], 0, cp[0], cp[1], hr);
+    hg.addColorStop(0, rgb(col, 1, 0.16 + 0.12 * near)); hg.addColorStop(1, rgb(col, 1, 0));
+    ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = hg; ctx.fillRect(cp[0] - hr, cp[1] - hr, hr * 2, hr * 2);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  const R = Math.max(1, front[0][2] * 0.06);                       // rounding of the edges, in pixels
+  const sideN = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  for (let i = 0; i < 4; i++) {                                     // the sides, each lit by where it faces
+    const j = (i + 1) % 4, [u, w2] = sideN[i];
+    const k = faceLight(u * cs - w2 * sn, u * sn + w2 * cs, 0) * 0.72;
+    poly([front[i], front[j], back[j], back[i]]);
+    ctx.fillStyle = rgb(col, k); ctx.fill();
+    if (fx) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = R; ctx.stroke(); }
+  }
+  // the face toward you: lit from the top left, a lighter rim, a soft sheen
+  const xs = front.map(p => p[0]), ys = front.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), kf = faceLight(0, 0, -1);
+  const gr = ctx.createLinearGradient(x0, y0, x1, y1);
+  gr.addColorStop(0, rgb(mix(col, WHITE, 0.2), kf * 1.2)); gr.addColorStop(1, rgb(col, kf * 0.7));
+  poly(front); ctx.fillStyle = gr; ctx.fill();
+  if (fx) {
+    ctx.strokeStyle = gr; ctx.lineWidth = R; ctx.stroke();
+    poly(corners.map(([u, w2]) => P(u * 0.84, w2 * 0.84, z - h - 0.001)));
+    ctx.strokeStyle = "rgba(255,255,255,0.1)"; ctx.lineWidth = Math.max(1, R * 0.4); ctx.stroke();
+    const sx = x0 + (x1 - x0) * 0.3, sy = y0 + (y1 - y0) * 0.25, sh = ctx.createRadialGradient(sx, sy, 0, sx, sy, (x1 - x0) * 0.6);
+    sh.addColorStop(0, "rgba(255,255,255,0.22)"); sh.addColorStop(1, "rgba(255,255,255,0)");
+    poly(front); ctx.fillStyle = sh; ctx.fill();
+    const gl = ctx.createLinearGradient(0, y0, 0, y1);              // a glossy reflection across the top
+    gl.addColorStop(0, "rgba(255,255,255,0.28)"); gl.addColorStop(0.42, "rgba(255,255,255,0.06)"); gl.addColorStop(0.45, "rgba(255,255,255,0)");
+    poly(front); ctx.fillStyle = gl; ctx.fill();
+    ctx.globalCompositeOperation = "lighter";                       // the glowing rim of the face
+    poly(front); ctx.strokeStyle = rgb(mix(col, WHITE, 0.4), 1, 0.18 + 0.32 * near); ctx.lineWidth = Math.max(1, R * (0.6 + 0.5 * near)); ctx.stroke();
+    ctx.globalCompositeOperation = "source-over";
+  } else { ctx.strokeStyle = rgb(col, 1, 0.9); ctx.lineWidth = 1; ctx.stroke(); }
+  // the arrow: a wide flat chevron at the edge the saber comes in from, pointing along the cut
+  ctx.fillStyle = "#fff";
+  if (fx) { ctx.shadowColor = rgb(mix(col, WHITE, 0.5), 1, 1); ctx.shadowBlur = Math.max(3, R * 2.2); }
+  const zf = z - h - 0.002;
+  if (d === 8) { const p = P(0, 0, zf); ctx.beginPath(); ctx.arc(p[0], p[1], 0.07 * p[2], 0, Math.PI * 2); ctx.fill(); }
+  else { poly([P(-h * 0.62, h * 0.66, zf), P(h * 0.62, h * 0.66, zf), P(0, h * 0.28, zf)]); ctx.fill(); }
+  ctx.shadowBlur = 0;
+  if (mark === "error" || (mark === "style" && showStyle)) {
+    const big = corners.map(([u, w2]) => P(u * 1.35, w2 * 1.35, z - h));
+    ctx.globalAlpha = Math.min(1, alpha + 0.2);
+    ctx.lineWidth = Math.max(2, 0.03 * front[0][2]);
+    if (mark === "error") {
+      const pulse = 0.55 + 0.45 * Math.sin(performance.now() / 160);
+      ctx.strokeStyle = `rgba(255,176,32,${0.5 + 0.5 * pulse})`;
+    } else {
+      ctx.strokeStyle = "rgba(160,180,210,0.75)"; ctx.setLineDash([4, 4]);
+    }
+    poly(big); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// a cut cube: a flash along the cut, two halves flying apart (on along the cut, sideways, down)
+// and sparks. Everything follows from the time since the cut, so scrubbing shows the same.
+function drawCut(n, z, idx, njs) {
+  const s = -z / njs, life = 0.4;
+  if (s > life) return;
+  const [, x, y, c, d, a] = n, col = COL[c] || COL[0], h = CUBE / 2, fade = 1 - s / life;
+  const ang = cutAngle(d, a), cs = Math.cos(ang), sn = Math.sin(ang), cx = laneX(x), cy = rowY(y);
+  const W3 = (u, w2, dy, zz) => project(cx + u * cs - w2 * sn, cy + u * sn + w2 * cs - dy, zz);
+  ctx.save();
+  for (const side of [-1, 1]) {
+    // they drift a little away from you as they part, so they never fill the view
+    const off = side * (0.05 + 0.9 * s), along = 1.2 * s, drop = 3.5 * s * s, spin = side * s * 2.6, zz = -h + 0.8 * s;
+    const shrink = 1 - 0.55 * s / life;                // they shrink away as they fly
+    const Q = ([u, w2]) => {
+      u *= shrink; w2 *= shrink;
+      const ru = u * Math.cos(spin) - w2 * Math.sin(spin), rw = u * Math.sin(spin) + w2 * Math.cos(spin);
+      return W3(ru + off, rw - along, drop, zz);
+    };
+    const pts = [[0, -h], [side * h, -h], [side * h, h], [0, h]].map(Q);
+    if (!pts.every(Boolean)) continue;
+    ctx.globalAlpha = 0.9 * fade * fade;
+    const ys = pts.map(q => q[1]), hg = ctx.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys));
+    hg.addColorStop(0, rgb(mix(col, WHITE, 0.25), 1.05)); hg.addColorStop(1, rgb(col, 0.55));
+    poly(pts); ctx.fillStyle = hg; ctx.fill();
+    ctx.strokeStyle = rgb(mix(col, WHITE, 0.7)); ctx.lineWidth = Math.max(1, pts[0][2] * 0.02); line(pts[0], pts[3]);   // the cut face
+  }
+  ctx.globalCompositeOperation = "lighter";
+  if (s < 0.12) glow(W3(0, h * 1.4, 0, 0), W3(0, -h * 1.4, 0, 0), WHITE, 1 - s / 0.12, 2);
+  let seed = (idx * 7919 + 13) % 2147483647 || 1;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const sc = mix(col, WHITE, 0.55);
+  for (let i = 0; i < 12; i++) {
+    const side = rnd() < 0.5 ? -1 : 1, q = (rnd() - 0.35) * 1.3, spd = 1.5 + rnd() * 3;
+    const vu = side * Math.cos(q) * spd, vw = -Math.sin(q) * spd, u0 = (rnd() - 0.5) * h;
+    const at = tt => W3(u0 + vu * tt, vw * tt, 3 * tt * tt, -tt * 2);
+    const p = at(s), p0 = at(Math.max(0, s - 0.035));
+    if (!p || !p0) continue;
+    ctx.strokeStyle = rgb(sc, 1, 0.9 * fade); ctx.lineWidth = Math.max(1, p[2] * 0.012); ctx.lineCap = "round"; line(p0, p);
+  }
+  ctx.restore();
+}
+
+function drawBomb(o, z, far) {
+  const p = project(laneX(o[1]), rise(rowY(o[2]), z, far), z);
+  if (!p) return;
+  const r = 0.2 * p[2], alpha = fadeFor(z, far);
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "#3d424c"; ctx.lineCap = "round"; ctx.lineWidth = Math.max(1, r * 0.2);
+  for (let i = 0; i < 6; i++) { const an = i * Math.PI / 6 + 0.3; line([p[0] - Math.cos(an) * r * 1.4, p[1] - Math.sin(an) * r * 1.4], [p[0] + Math.cos(an) * r * 1.4, p[1] + Math.sin(an) * r * 1.4]); }
+  const g = ctx.createRadialGradient(p[0] - r * 0.35, p[1] - r * 0.4, r * 0.05, p[0], p[1], r);
+  g.addColorStop(0, "#6d7380"); g.addColorStop(0.45, "#24272e"); g.addColorStop(1, "#08090c");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill();
+  if (fx) { ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.beginPath(); ctx.arc(p[0] - r * 0.38, p[1] - r * 0.42, r * 0.12, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+
+function drawWall(w, z0, z1, far) {
+  const [, , x, y, wd, h] = w;
+  z0 = Math.max(z0, -0.6); z1 = Math.min(z1, far);
+  if (z1 <= z0) return;
+  const xa = (Math.min(x, x + wd) - 2) * LANE_W, xb = (Math.max(x, x + wd) - 2) * LANE_W;
+  const ya = wallY(Math.min(y, y + h)), yb = wallY(Math.max(y, y + h));
+  const n = [project(xa, ya, z0), project(xb, ya, z0), project(xb, yb, z0), project(xa, yb, z0)];
+  const f = [project(xa, ya, z1), project(xb, ya, z1), project(xb, yb, z1), project(xa, yb, z1)];
+  if (![...n, ...f].every(Boolean)) return;
+  const faces = [[n[0], n[1], f[1], f[0]], [n[3], n[2], f[2], f[3]], [n[0], n[3], f[3], f[0]], [n[1], n[2], f[2], f[1]], n];
+  ctx.save();
+  if (!fx) {
+    ctx.fillStyle = rgb(WALLC, 0.9, 0.1); ctx.strokeStyle = rgb(mix(WALLC, WHITE, 0.3), 1, 0.8); ctx.lineWidth = 1.5;
+    for (const fc of faces) { poly(fc); ctx.fill(); ctx.stroke(); }
+  } else {
+    ctx.fillStyle = rgb(WALLC, 1, 0.07);
+    for (const fc of faces) { poly(fc); ctx.fill(); }
+    ctx.globalCompositeOperation = "lighter";                       // glowing edges, like the game's
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; glow(n[i], n[j], WALLC, 0.9, 1.4); glow(f[i], f[j], WALLC, 0.5, 1); glow(n[i], f[i], WALLC, 0.75, 1.2); }
+  }
+  ctx.restore();
+}
+
+const bez = (p0, p1, p2, p3, u) => { const v = 1 - u; return v * v * v * p0 + 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u * p3; };
+function drawArc(a, t, njs, far) {
+  const hx = laneX(a.x), hy = rowY(a.y), tx = laneX(a.tx), ty = rowY(a.ty);
+  const dh = DIR_VEC[a.d] || [0, 0], dt = DIR_VEC[a.tc] || [0, 0], L = 1.3;
+  const c1x = hx + dh[0] * a.mu * L, c1y = hy + dh[1] * a.mu * L, c2x = tx - dt[0] * a.tmu * L, c2y = ty - dt[1] * a.tmu * L;
+  const col = COL[a.c] || COL[0], pts = [];
+  for (let i = 0; i <= 32; i++) {
+    const u = i / 32, ts = a.t + (a.tt - a.t) * u, z = (ts - t) * njs;
+    pts.push(z > far || z < -0.6 ? null : [project(bez(hx, c1x, c2x, tx, u), Math.max(0.05, bez(hy, c1y, c2y, ty, u)), z), z]);
+  }
+  ctx.save(); ctx.lineCap = "round";
+  if (fx) ctx.globalCompositeOperation = "lighter";
+  for (const [wk, ak, cc] of fx ? [[0.14, 0.18, col], [0.045, 0.75, mix(col, WHITE, 0.4)]] : [[0.05, 0.6, col]]) {
+    for (let i = 1; i < pts.length; i++) {
+      const A = pts[i - 1], B = pts[i];
+      if (!A || !B || !A[0] || !B[0]) continue;
+      ctx.globalAlpha = ak * fadeFor(B[1], far);
+      ctx.strokeStyle = rgb(cc); ctx.lineWidth = Math.max(1.5, wk * B[0][2]);
+      line(A[0], B[0]);
+    }
+  }
+  ctx.restore();
+}
+function chainLinks(ch) {
+  const out = [], n = Math.max(2, ch.n | 0), s = ch.s || 1;
+  for (let i = 1; i < n; i++) { const f = i / (n - 1); out.push([ch.t + (ch.tt - ch.t) * f, ch.x + (ch.tx - ch.x) * f * s, ch.y + (ch.ty - ch.y) * f * s, ch.c]); }
+  return out;
+}
+function drawLink(k, z, far, ang) {
+  if (z < 0 && fx) return;
+  const p = project(laneX(k[1]), rise(rowY(k[2]), z, far), z);
+  if (!p) return;
+  const s = CUBE * p[2], alpha = fadeFor(z, far), col = COL[k[3]] || COL[0];
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(p[0], p[1]); ctx.rotate(ang);
+  const g = ctx.createLinearGradient(0, -s * 0.13, 0, s * 0.13);
+  g.addColorStop(0, rgb(mix(col, WHITE, 0.2), 1.1)); g.addColorStop(1, rgb(col, 0.6));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(-s / 2, -s * 0.13, s, s * 0.26, s * 0.06); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fillRect(-s * 0.3, -s * 0.03, s * 0.6, s * 0.06);
+  ctx.restore();
+}
+// the hand's way from one cube to its next one
+function drawPath(lv, i, t, far) {
+  const j = lv.next[i];
+  if (j < 0) return;
+  const a = lv.notes[i], b = lv.notes[j], njs = lv.njs;
+  const za = (a[0] - t) * njs, zb = (b[0] - t) * njs;
+  if (za < 0 || za > far) return;                     // once its cube is cut, the way is gone
+  const p = project(laneX(a[1]), rowY(a[2]), za), q = project(laneX(b[1]), rowY(b[2]), Math.min(zb, far));
+  if (!p || !q) return;
+  ctx.save(); ctx.globalAlpha = 0.75 * fadeFor(Math.max(za, 0), far);
+  ctx.strokeStyle = rgb(mix(COL[a[3]], WHITE, 0.2)); ctx.setLineDash([6, 5]); ctx.lineWidth = 2;
+  line(p, q);
+  ctx.restore();
+}
+
+function lowerBound(arr, t) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m][0] < t) lo = m + 1; else hi = m; } return lo; }
+
+// ---------- sabers: each hand's blade swinging through its cuts ----------
+// One cut per hand and moment (cubes hit together are one swing through their middle), with
+// the cut's direction; a dot is swung against the hand's previous cut (or down).
+function cutsOf(lv) {
+  if (lv.cuts) return lv.cuts;
+  const cuts = [[], []], ofNote = new Array(lv.notes.length);
+  lv.notes.forEach((n, i) => {
+    const hand = cuts[n[3]];
+    if (!hand) return;
+    const X = laneX(n[1]), Y = rowY(n[2]), last = hand[hand.length - 1];
+    if (last && n[0] - last.t <= 0.03) {
+      last.k++; last.x += (X - last.x) / last.k; last.y += (Y - last.y) / last.k;
+      if (last.dot && n[4] !== 8) { [last.dx, last.dy] = DIR_VEC[n[4]]; last.dot = false; }
+      ofNote[i] = last;
+      return;
+    }
+    const v = DIR_VEC[n[4]] || [0, 0];
+    hand.push({ t: n[0], x: X, y: Y, dx: v[0], dy: v[1], dot: n[4] === 8, k: 1 });
+    ofNote[i] = hand[hand.length - 1];
+  });
+  for (const hand of cuts) hand.forEach((cut, i) => {
+    if (!cut.dot) return;
+    const p = hand[i - 1];
+    [cut.dx, cut.dy] = p ? [-p.dx, -p.dy] : [0, -1];
+    cut.dot = false;
+  });
+  cutStrengths(lv, cuts);
+  lv.noteS = Float32Array.from(ofNote, c => (c ? c.s : 0.5));
+  // how hard each cut is actually swung: its strength, as far as there is time to wind up for it;
+  // the body dips into the hardest ones
+  lv.punch = [];
+  for (const c of [0, 1]) cuts[c].forEach((cut, i) => {
+    const before = i ? cut.t - cuts[c][i - 1].t : 9;
+    cut.P = cut.s * Math.max(0.3, Math.min(1, (before - 0.15) / 0.45));
+    if (cut.P > 0.5) lv.punch.push([cut.t, cut.P, c === 0 ? -1 : 1]);
+  });
+  lv.punch.sort((p, q) => p[0] - q[0]);
+  cuts.owner = lv;
+  return (lv.cuts = cuts);
+}
+// How hard each cut is hit, 0 (a light flick) to 1 (smashing the cube). From the music when its
+// audio is there (how sharply it hits at that moment), and from the map: the bar's first beat and
+// the beats over off-beats, both hands at once, a light flashing with it, time to wind up. Ranked
+// within the level, so every level has its few smashes and its soft touches.
+function cutStrengths(lv, cuts) {
+  const beatLen = 60 / SONG.bpm, list = [];
+  for (const c of [0, 1]) cuts[c].forEach((cut, i) => {
+    const b = cut.t / beatLen, fr = b - Math.round(b), on = Math.abs(fr) < 0.07;
+    const metric = on && ((Math.round(b) % 4) + 4) % 4 === 0 ? 1 : on ? 0.65 : Math.abs(Math.abs(fr) - 0.5) < 0.07 ? 0.35 : 0.15;
+    const both = cuts[1 - c].some(o => Math.abs(o.t - cut.t) <= 0.03) ? 1 : 0;
+    const gap = i ? Math.min(1, (cut.t - cuts[c][i - 1].t) / 0.8) : 1;
+    let light = 0;
+    const L = lv.lights || [];
+    for (let j = lowerBound(L, cut.t - 0.03); j < L.length && L[j][0] <= cut.t + 0.03; j++) if (L[j][1] <= 4 && [1, 2, 5, 6, 9, 10].includes(L[j][2])) light = 1;
+    const m = musicHit(cut.t);
+    cut.raw = m != null ? 0.5 * m + 0.2 * metric + 0.12 * both + 0.08 * gap + 0.1 * light
+                        : 0.45 * metric + 0.2 * both + 0.15 * gap + 0.2 * light;
+    list.push(cut);
+  });
+  list.sort((p, q) => p.raw - q.raw);
+  list.forEach((cut, r) => {
+    const rank = list.length > 1 ? r / (list.length - 1) : 0.5;
+    cut.s = Math.pow(Math.max(0, Math.min(1, (rank - 0.3) / 0.62)), 1.4);
+  });
+}
+// where the blade's tip is at time t: through each cut in its direction, a smooth swing between
+// cuts (out past the cube and back for the next one), a wind-up before the first, a settle after the last
+function tipAt(hand, t) {
+  if (!hand.length) return null;
+  let lo = 0, hi = hand.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (hand[m].t <= t) lo = m + 1; else hi = m; }
+  let x, y;
+  if (lo === 0) {
+    const c = hand[0], u = Math.max(0, Math.min(1, 1 - (c.t - t) / 0.4)), e = u * u;
+    const rx = c.x - c.dx * 0.45, ry = c.y - c.dy * 0.45;
+    x = rx + (c.x - rx) * e; y = ry + (c.y - ry) * e;
+  } else if (lo === hand.length) {
+    const c = hand[lo - 1], k = Math.min(1, (t - c.t) / 0.5), e = 1 - (1 - k) * (1 - k);
+    x = c.x + c.dx * 0.45 * e; y = c.y + c.dy * 0.45 * e;
+  } else {
+    const a = hand[lo - 1], b = hand[lo], dt = b.t - a.t, u = (t - a.t) / dt;
+    const L = Math.max(0.5, Math.min(2.0, dt * 2.4));
+    const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2;
+    x = h00 * a.x + h10 * a.dx * L + h01 * b.x + h11 * b.dx * L;
+    y = h00 * a.y + h10 * a.dy * L + h01 * b.y + h11 * b.dy * L;
+  }
+  return [Math.max(-1.8, Math.min(1.8, x)), Math.max(0.12, Math.min(2.6, y))];
+}
+const TIP_Z = 0, HAND_Z = -0.75, BLADE = 1.15;   // the blade (constant length) crosses the cutting plane
+const lerp3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+const EASE = { in: u => u * u, out: u => 1 - (1 - u) * (1 - u), both: u => u * u * (3 - 2 * u) };
+
+// ---------- saber motion, like a player's ----------
+// As real players move (studied frame by frame in mixed-reality footage): the hands stay close to
+// the body, the elbows bent, and a swing is mostly the blade turning about the hand (forearm and
+// wrist). For a down cut the blade starts raised (pointing up, for a hard hit even past upright,
+// behind the head), points straight at the cube as it cuts it, and ends pointing down along the
+// cut: a sweep of 130° for a light cut to almost 200° for a smash. The hand travels only a short
+// way along the cut. Between cuts the blade stays where the last cut left it and turns the short
+// way to the next wind-up, bowing outward rather than through the middle; with time to spare
+// the blades relax, held low and forward.
+function norm3(v) { const m = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / m, v[1] / m, v[2] / m]; }
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// relaxed: hand at the waist, the blade pointing forward, a little down and out
+const restKey = (c, t) => ({ t, rest: true, hand: [c === 0 ? -0.3 : 0.3, 0.92], hz: 0, dir: norm3([c === 0 ? -0.3 : 0.3, -0.32, 0.9]) });
+// the blade's direction in a cut's swing plane: th = 0 points at the cube, th > 0 is turned back
+// against the cut (wound up), th < 0 on along it (followed through)
+function swingDir(cube, d, th, hand) {
+  const f = norm3([cube[0] - hand[0], cube[1] - hand[1], TIP_Z - hand[2]]);
+  let e = [-d[0], -d[1], 0];
+  const k = dot3(e, f);
+  e = norm3([e[0] - k * f[0], e[1] - k * f[1], e[2] - k * f[2]]);
+  const cs = Math.cos(th), sn = Math.sin(th);
+  return [cs * f[0] + sn * e[0], cs * f[1] + sn * e[1], cs * f[2] + sn * e[2]];
+}
+const keyHand = k => [k.hand[0], k.hand[1], HAND_Z + (k.hz || 0)];
+const keyDir = k => k.dir || swingDir(k.cube, k.d, k.th, keyHand(k));
+// turning one direction into another along the shorter way (through `via` when they are opposite)
+function slerp3(a, b, u, via) {
+  const w = Math.acos(Math.max(-1, Math.min(1, dot3(a, b))));
+  if (w > 2.9 && via) return u < 0.5 ? slerp3(a, via, u * 2) : slerp3(via, b, u * 2 - 1);
+  if (w < 1e-3) return norm3([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]);
+  const s = Math.sin(w), ka = Math.sin((1 - u) * w) / s, kb = Math.sin(u * w) / s;
+  return norm3([ka * a[0] + kb * b[0], ka * a[1] + kb * b[1], ka * a[2] + kb * b[2]]);
+}
+function swingKeys(cuts, c) {
+  // (stored as `swing`, not `keys`: every array already has a built-in keys(), shared by all of them)
+  if (!Object.prototype.hasOwnProperty.call(cuts, "swing")) cuts.swing = [];
+  if (cuts.swing[c]) return cuts.swing[c];
+  const list = cuts[c] || [], keys = [], sx = c === 0 ? -0.28 : 0.28, sy = 1.0, deg = Math.PI / 180;
+  // 1. each cut's own swing: how long and how far it winds up and follows through, where the hand is
+  const S = list.map((cut, i) => {
+    const before = i ? cut.t - list[i - 1].t : 9, after = i < list.length - 1 ? list[i + 1].t - cut.t : 9;
+    const P = cut.P ?? 0.5;                              // how hard (strength, as far as there is time to wind up)
+    // a person never swings the same way twice: a little different each time (fixed per cut, so replays match)
+    const rr = k => { const v = Math.sin(cut.t * 12.9898 + c * 78.233 + k * 37.719) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+    const vx = cut.dx, vy = cut.dy, hw = 0.1 + 0.22 * P, hf = 0.12 + 0.14 * P;
+    // the hand: in front of the chest, toward the cube's side and height, travelling a little along the cut
+    const hx = sx + 0.35 * (cut.x - sx) + 0.02 * rr(3), hy = sy + 0.3 * (cut.y - sy) + 0.02 * rr(4);
+    return { cut, P, before, after, vx, vy, hx, hy, hw, hf,
+      dw: Math.min(0.3 + 0.14 * P, 0.48 * before) * (1 + 0.06 * rr(1)),               // time to wind up
+      df: Math.min(0.24 + 0.08 * P, 0.42 * after),                                    // time to follow through
+      // how far the blade turns back before the cube and on after it (a quick cut in a stream is shorter)
+      thW: Math.min((75 + 35 * P) * deg * (1 + 0.06 * rr(2)), (40 + 170 * before) * deg),
+      thF: Math.min((55 + 35 * P) * deg, (35 + 150 * after) * deg) };
+  });
+  const windHand = x => [x.hx - x.vx * x.hw, x.hy - x.vy * x.hw, HAND_Z - 0.05 - 0.15 * x.P];
+  const followHand = x => [x.hx + x.vx * x.hf, x.hy + x.vy * x.hf, HAND_Z + 0.1 * x.P];
+  // 2. between two cuts the blade has to turn from one's follow-through to the next one's wind-up;
+  //    give that turn the time it needs (a reset after two cuts the same way is a big one) by
+  //    shortening the follow-through and wind-up around it, in time and then in angle
+  const TURN = 9;                                        // rad/s: a quick but unhurried turn between cuts
+  for (let i = 0; i + 1 < S.length; i++) {
+    const A = S[i], B = S[i + 1], gap = B.cut.t - A.cut.t;
+    for (let it = 0; it < 4; it++) {
+      const da = swingDir([A.cut.x, A.cut.y], [A.vx, A.vy], -A.thF, followHand(A));
+      const db = swingDir([B.cut.x, B.cut.y], [B.vx, B.vy], B.thW, windHand(B));
+      const need = Math.max(0.04, Math.acos(Math.max(-1, Math.min(1, dot3(da, db)))) / TURN);
+      if (gap - A.df - B.dw >= need) break;
+      const k = Math.max(0.4, (gap - need) / (A.df + B.dw));
+      A.df *= k; B.dw *= k;
+      if (gap - A.df - B.dw >= need) break;
+      A.thF *= 0.75; B.thW *= 0.75;
+    }
+  }
+  // 3. the poses
+  S.forEach((x, i) => {
+    const { cut, P, vx, vy, hx, hy, hw, hf, dw, df } = x;
+    // speed: the blade accelerates into the cube (pw), and leaves it turning as fast as it arrived,
+    // slowing from there (q matches the two, so there is no jolt at the cube); a wrist turns at
+    // most ~1500°/s, so with little time the swing is a shorter one
+    const MAXW = 26, pw = 2.1 + 1.6 * P, thW = Math.min(x.thW, MAXW * dw / pw);
+    const q = Math.max(1.3, Math.min(6, pw * (thW / dw) * (df / x.thF))), thF = Math.min(x.thF, MAXW * df / q);
+    const base = { cube: [cut.x, cut.y], d: [vx, vy], s: P };
+    // a long gap: the blades relax in between, held low and forward
+    if (i && x.before > 1.4) {
+      const r0 = Math.max(keys.length ? keys[keys.length - 1].t + 0.4 : -9, list[i - 1].t + 0.6), r1 = cut.t - dw - 0.35;
+      if (r1 > r0 + 0.2) { keys.push(restKey(c, r0)); keys.push(restKey(c, r1)); }
+    }
+    keys.push({ ...base, t: cut.t - dw, th: thW, hand: [hx - vx * hw, hy - vy * hw], hz: -0.05 - 0.15 * P, k: "wind", pw });
+    const om = Math.min(MAXW, (2 + P) * thW / dw, 2.6 * thF / df);   // how fast the blade turns through the cube (rad/s)
+    keys.push({ ...base, t: cut.t, th: 0, hand: [hx + vx * 0.05 * P, hy + vy * 0.05 * P], hz: 0.25 * P, k: "cut", q, om });
+    const follow = { ...base, t: cut.t + df, th: -thF, hand: [hx + vx * hf, hy + vy * hf], hz: 0.1 * P, k: "follow" };
+    keys.push(follow);
+    // a hard hit springs back a little as the blade's weight is caught
+    const nextWind = i + 1 < S.length ? S[i + 1].cut.t - S[i + 1].dw : Infinity;
+    if (P > 0.4 && follow.t + 0.11 + 0.12 < nextWind) keys.push({ ...base, t: follow.t + 0.11, th: -thF + 18 * deg * P,
+      hand: [follow.hand[0] - vx * 0.04 * P, follow.hand[1] - vy * 0.04 * P], hz: 0.05 * P, k: "rebound" });
+  });
+  return (cuts.swing[c] = keys);
+}
+// The blade's path: one smooth curve through all its poses (a cubic Hermite curve in the blade's
+// direction and in the hand's position), so it carries its momentum from cut to cut like a real
+// swing instead of stopping at every pose and moving on in a straight line. It comes to rest only
+// where it really turns back (the top of a wind-up, the bottom of a down-up pendulum); through a
+// cube it passes at the swing's own speed and direction, exactly on the cube.
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+function swingTrack(cuts, c) {
+  if (!Object.prototype.hasOwnProperty.call(cuts, "track")) cuts.track = [];
+  if (cuts.track[c]) return cuts.track[c];
+  const side = c === 0 ? -1 : 1, out = norm3([side, 0.15, 0.6]);
+  const M = swingKeys(cuts, c).map(k => ({ t: k.t, k: k.k || "rest", dir: keyDir(k), hand: [k.hand[0], k.hand[1], k.hz || 0],
+    cube: k.cube, d: k.d, om: k.om || 0 }));
+  // a follow-through and the next wind-up that nearly coincide are one turning point (a pendulum)
+  const N = [];
+  for (let i = 0; i < M.length; i++) {
+    const a = M[i], b = M[i + 1];
+    const gap = b ? b.t - a.t : 9, ang = b ? Math.acos(Math.max(-1, Math.min(1, dot3(a.dir, b.dir)))) : 9;
+    // (close in time they are one turn even when they differ more: there is no time for two)
+    if (b && (a.k === "follow" || a.k === "rebound") && b.k === "wind" && ((gap < 0.45 && ang < 0.6) || (gap < 0.25 && ang < 1.75))) {
+      N.push({ t: (a.t + b.t) / 2, k: "turn", dir: norm3([a.dir[0] + b.dir[0], a.dir[1] + b.dir[1], a.dir[2] + b.dir[2]]),
+        hand: a.hand.map((v, j) => (v + b.hand[j]) / 2) });
+      i++;
+    } else N.push(a);
+  }
+  // a big turn between two poses goes round the outside, not straight through the middle
+  const K = [];
+  N.forEach((a, i) => {
+    K.push(a);
+    const b = N[i + 1];
+    if (b && Math.acos(Math.max(-1, Math.min(1, dot3(a.dir, b.dir)))) > 1.75) {
+      const m = slerp3(a.dir, b.dir, 0.5, out);
+      K.push({ t: (a.t + b.t) / 2, k: "via", dir: norm3([m[0] + 0.35 * side, m[1] + 0.05, m[2] + 0.1]),
+        hand: a.hand.map((v, j) => (v + b.hand[j]) / 2) });
+    }
+  });
+  // how fast and which way each pose is passed
+  const tang = (prev, cur, next, v) => {                 // through the pose, or at rest where the motion turns back
+    if (!prev || !next) return [0, 0, 0];
+    const d1 = sub3(v(cur), v(prev)), d2 = sub3(v(next), v(cur));
+    if (dot3(d1, d2) <= 0) return [0, 0, 0];
+    const dt = next.t - prev.t, g = sub3(v(next), v(prev));
+    return [g[0] / dt * 0.85, g[1] / dt * 0.85, g[2] / dt * 0.85];
+  };
+  K.forEach((a, i) => {
+    if (a.k === "cut") {                                 // through the cube: along the cut, at the swing's speed
+      let e = [-a.d[0], -a.d[1], 0];
+      const k = dot3(e, a.dir);
+      e = norm3([e[0] - k * a.dir[0], e[1] - k * a.dir[1], e[2] - k * a.dir[2]]);
+      a.tv = [-e[0] * a.om, -e[1] * a.om, -e[2] * a.om];
+    } else {
+      const tv = tang(K[i - 1], a, K[i + 1], x => x.dir), r = dot3(tv, a.dir);
+      a.tv = [tv[0] - r * a.dir[0], tv[1] - r * a.dir[1], tv[2] - r * a.dir[2]];
+    }
+    a.th = tang(K[i - 1], a, K[i + 1], x => x.hand);
+  });
+  return (cuts.track[c] = K);
+}
+function poseAt(cuts, c, t) {
+  const K = swingTrack(cuts, c);
+  if (!K.length) return null;
+  let lo = 0, hi = K.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (K[m].t <= t) lo = m + 1; else hi = m; }
+  const rest = tt => { const r = restKey(c, tt); return { t: tt, dir: r.dir, hand: [r.hand[0], r.hand[1], 0], tv: [0, 0, 0], th: [0, 0, 0] }; };
+  const a = lo === 0 ? rest(K[0].t - 0.6) : K[lo - 1], b = lo === K.length ? rest(K[K.length - 1].t + 0.7) : K[lo];
+  const T = Math.max(1e-4, b.t - a.t), u = Math.max(0, Math.min(1, (t - a.t) / T));
+  const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2;
+  // (an end's speed is held to what the stretch allows, so the curve never swings past its pose and back)
+  const chord = Math.hypot(...sub3(b.dir, a.dir)) + 1e-6;
+  const lim = v => { const m = Math.hypot(...v) * T; return m > 2.2 * chord ? 2.2 * chord / m : 1; };
+  const s0 = lim(a.tv), s1 = lim(b.tv);
+  const dir = norm3([0, 1, 2].map(i => h00 * a.dir[i] + h10 * T * s0 * a.tv[i] + h01 * b.dir[i] + h11 * T * s1 * b.tv[i]));
+  const hv = [0, 1, 2].map(i => h00 * a.hand[i] + h10 * T * a.th[i] + h01 * b.hand[i] + h11 * T * b.th[i]);
+  // near a cut: what is needed to re-aim from where the hand really is (when the body dodges), so the
+  // blade still cuts its cube exactly
+  const cut = Math.abs(t - a.t) <= Math.abs(t - b.t) ? a : b;
+  const fix = cut.k === "cut" && Math.abs(t - cut.t) < 0.15 ? { cube: cut.cube, d: cut.d, dir0: cut.dir, w: 1 - Math.abs(t - cut.t) / 0.15 } : null;
+  return { hand: [hv[0], hv[1]], hz: hv[2], dir, fix };
+}
+// where a saber is at time t: the hand, the blade from it along its direction, the hilt behind it
+// Arcs: from its head cube to its tail the blade follows the arc, pointing at the spot where the
+// arc crosses the cutting plane at that moment, the hand going along. An arc that ends in the air
+// lets go over a moment; one that ends on a cube hands over to that cube's cut.
+const ARC_OUT = 0.18;
+function arcsOf(cuts, c) {
+  if (!Object.prototype.hasOwnProperty.call(cuts, "arcList")) {
+    cuts.arcList = [[], []];
+    for (const a of (cuts.owner && cuts.owner.arcs) || []) {
+      if (!(a.tt > a.t + 0.02) || !cuts.arcList[a.c]) continue;
+      const hand = cuts[a.c] || [], tail = hand.find(k => Math.abs(k.t - a.tt) < 0.03) || null;
+      const next = hand.find(k => k.t > a.tt + 0.03);   // the hand's next cut after the arc
+      cuts.arcList[a.c].push({ ...a, tail, next: next ? next.t : Infinity });
+    }
+    for (const l of cuts.arcList) l.sort((p, q) => p.t - q.t);
+  }
+  return cuts.arcList[c];
+}
+function arcAt(cuts, c, t) {
+  for (const a of arcsOf(cuts, c)) {
+    if (t < a.t) break;
+    // (letting go of an arc that ends in the air is over before the hand's next cut)
+    // (an arc onto a cube hands over to that cube's own cut right there)
+    const out = a.tail ? 0 : Math.max(0.02, Math.min(ARC_OUT, (a.next - a.tt) * 0.5)), end = a.tt + out;
+    if (t > end) continue;
+    const u = Math.min(1, (t - a.t) / (a.tt - a.t)), L = 1.3;
+    const hx = laneX(a.x), hy = rowY(a.y), tx = laneX(a.tx), ty = rowY(a.ty);
+    const dh = DIR_VEC[a.d] || [0, 0], dt = DIR_VEC[a.tc] || [0, 0];
+    const P = [bez(hx, hx + dh[0] * a.mu * L, tx - dt[0] * a.tmu * L, tx, u),
+               Math.max(0.05, bez(hy, hy + dh[1] * a.mu * L, ty - dt[1] * a.tmu * L, ty, u))];
+    // onto the arc over a moment after its head cube, off it after its tail (no jump of the hand)
+    const w = EASE.both(Math.min(1, (t - a.t) / 0.08)) * (t <= a.tt ? 1 : 1 - EASE.both((t - a.tt) / out));
+    // the last stretch leads onto the tail's cube itself (an arc's end can sit off the cube cut there)
+    const lead = a.tail ? EASE.both(Math.max(0, Math.min(1, 1 - (a.tt - t) / 0.12))) : 0;
+    if (lead) { P[0] += (a.tail.x - P[0]) * lead; P[1] += (a.tail.y - P[1]) * lead; }
+    return { P, w, lead };
+  }
+  return null;
+}
+// Dodging bombs (with Dodge on): the sabers only, the body stays. Where a blade would cross the
+// cutting plane too near a bomb as it arrives, the hand eases the blade aside, away from the
+// bomb, over a moment around it, and back. Near the hand's own cuts it does not (the cube is cut
+// exactly; a mapper keeps bombs off a swing's path).
+const BOMB_CLEAR = 0.3, BOMB_WIN = 0.25;          // m from a bomb's centre to the blade; s to ease aside and back
+function bombShifts(cuts, c) {
+  if (!Object.prototype.hasOwnProperty.call(cuts, "bombShift")) cuts.bombShift = [];
+  if (cuts.bombShift[c]) return cuts.bombShift[c];
+  const out = [], lv = cuts.owner, njs = (lv && +lv.njs) || 16;
+  for (const b of (lv && lv.bombs) || []) {
+    // the bomb flies at the player; the blade reaches from the hand (behind the cutting plane) to
+    // in front of it: look over the stretch where they can meet for the blade's nearest point
+    const bx = laneX(b[1]), by = rowY(b[2]);
+    let best = null;
+    for (let k = 0; k <= 14; k++) {
+      const t = b[0] - 0.5 / njs + k * (1.3 / njs) / 14, bz = (b[0] - t) * njs;
+      const S = saberRaw(cuts, c, t);
+      if (!S) continue;
+      const h = S.hand, u = S.u;
+      const s = Math.max(0.04, Math.min(BLADE, (bx - h[0]) * u[0] + (by - h[1]) * u[1] + (bz - h[2]) * u[2]));
+      const qx = h[0] + u[0] * s, qy = h[1] + u[1] * s, qz = h[2] + u[2] * s;
+      const d = Math.hypot(qx - bx, qy - by, qz - bz);
+      if (!best || d < best.d) best = { t, d, dx: qx - bx, dy: qy - by };
+    }
+    if (!best || best.d >= BOMB_CLEAR) continue;
+    let { dx, dy } = best;
+    const L = Math.hypot(dx, dy);
+    if (L < 1e-3) { dx = c === 0 ? -1 : 1; dy = 0; } else { dx /= L; dy /= L; }  // (dead on: to its own side)
+    const k = BOMB_CLEAR - best.d;
+    out.push({ t: best.t, sx: dx * k, sy: dy * k });
+  }
+  return (cuts.bombShift[c] = out);
+}
+function saberAt(cuts, c, t) {
+  const S = saberRaw(cuts, c, t);
+  if (!S || !dodge) return S && S.draw;
+  // (the strongest one at the moment: a cluster of bombs is one thing to keep clear of, not many
+  // pushes adding up)
+  let sx = 0, sy = 0, best = 0;
+  for (const s of bombShifts(cuts, c)) {
+    const g = Math.abs(t - s.t) / BOMB_WIN;
+    if (g >= 1) continue;
+    const w = 0.5 + 0.5 * Math.cos(Math.PI * g), m = w * Math.hypot(s.sx, s.sy);   // (in and out smoothly)
+    if (m > best) { best = m; sx = s.sx * w; sy = s.sy * w; }
+  }
+  if (!sx && !sy) return S.draw;
+  const keep = 1 - (S.fix || 0);                          // (a cut close by: the blade is on its cube)
+  const dx = sx * keep, dy = sy * keep, m = v => [v[0] + dx, v[1] + dy, v[2]];
+  return { hand: m(S.draw.hand), base: m(S.draw.base), end: m(S.draw.end), pommel: m(S.draw.pommel) };
+}
+function saberRaw(cuts, c, t) {
+  const p = poseAt(cuts, c, t);
+  if (!p) return null;
+  const body = headAt(cuts.owner, t);                     // the hands go with the body when it dodges
+  const arc = arcAt(cuts, c, t), sx = c === 0 ? -0.28 : 0.28;
+  let hx = p.hand[0], hy = p.hand[1], hz = p.hz || 0;
+  if (arc) {                                              // on an arc the hand goes along with it
+    // (near a tail cube the hand comes to where that cube's cut has it, so the handover is seamless)
+    const w = arc.w * (1 - arc.lead), ax = sx + 0.35 * (arc.P[0] - sx), ay = 1.0 + 0.3 * (arc.P[1] - 1.0);
+    hx += (ax - hx) * w; hy += (ay - hy) * w; hz *= 1 - w;
+  }
+  const hand = [hx + body.x * 0.85, hy + body.dy * 0.85, HAND_Z + hz];
+  // in a swing the blade is turned about the line from where the hand is now to the cube, so it
+  // cuts through the cube's spot exactly
+  let u = p.dir;
+  if (p.fix) {                                            // re-aimed from where the hand really is
+    const want = swingDir(p.fix.cube, p.fix.d, 0, hand), w = p.fix.w, d0 = p.fix.dir0;
+    u = norm3([u[0] + (want[0] - d0[0]) * w, u[1] + (want[1] - d0[1]) * w, u[2] + (want[2] - d0[2]) * w]);
+  }
+  if (arc) {
+    const toP = norm3([arc.P[0] - hand[0], Math.max(0.1, arc.P[1]) - hand[1], TIP_Z - hand[2]]), w = arc.w;
+    u = norm3([u[0] + (toP[0] - u[0]) * w, u[1] + (toP[1] - u[1]) * w, u[2] + (toP[2] - u[2]) * w]);
+  }
+  const at = k => [hand[0] + u[0] * k, hand[1] + u[1] * k, hand[2] + u[2] * k];
+  return { hand, u, fix: p.fix ? p.fix.w : 0, draw: { hand, base: at(0.04), end: at(BLADE), pommel: at(-0.2) } };
+}
+// a tube between two screen points of different widths, with round ends
+function tube(p, q, wp, wq) {
+  const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l;
+  ctx.beginPath();
+  ctx.moveTo(p[0] + nx * wp / 2, p[1] + ny * wp / 2); ctx.lineTo(q[0] + nx * wq / 2, q[1] + ny * wq / 2);
+  ctx.arc(q[0], q[1], wq / 2, Math.atan2(ny, nx), Math.atan2(-ny, -nx), true);
+  ctx.lineTo(p[0] - nx * wp / 2, p[1] - ny * wp / 2);
+  ctx.arc(p[0], p[1], wp / 2, Math.atan2(-ny, -nx), Math.atan2(ny, nx), true);
+  ctx.closePath(); ctx.fill();
+}
+// sabers drawn like the game's: a glowing tube (white-hot core in a saturated glow, a bright tip),
+// a dark hilt in the saber's colour with a white end cap, and a fading ribbon where the blade just was
+function drawSabers(lv, t) {
+  const cuts = cutsOf(lv), P = v => project(v[0], v[1], v[2]);
+  ctx.save();
+  for (const c of [0, 1]) {
+    const S = saberAt(cuts, c, t);
+    if (!S) continue;
+    const col = COL[c] || COL[0];
+    if (fx) {                                            // the trail
+      ctx.globalCompositeOperation = "lighter";
+      let prev = null;
+      for (let i = 12; i >= 0; i--) {
+        const s = saberAt(cuts, c, t - i * 0.011);
+        const a = s && P(lerp3(s.base, s.end, 0.3)), b = s && P(s.end);
+        if (a && b && prev) {
+          const k = 1 - i / 13;
+          poly([prev[0], prev[1], b, a]); ctx.fillStyle = rgb(mix(col, WHITE, 0.5 * k), 1, 0.3 * k * k); ctx.fill();
+        }
+        prev = a && b ? [a, b] : null;
+      }
+      ctx.globalCompositeOperation = "source-over";
+    }
+    const a = P(S.base), b = P(S.end), h0 = P(S.pommel), h1 = P(S.hand);
+    if (!a || !b) continue;
+    const ra = 0.022 * a[2], rb = 0.022 * b[2];          // blade radius 2.2 cm, in perspective
+    if (fx) {
+      ctx.globalCompositeOperation = "lighter";
+      for (const [k, al] of [[10, 0.05], [5.5, 0.1], [3, 0.25]]) { ctx.fillStyle = rgb(col, 1, al); tube(a, b, ra * k, rb * k); }
+      ctx.globalCompositeOperation = "source-over";
+    }
+    ctx.fillStyle = rgb(col, 1.1); tube(a, b, ra * 1.6, rb * 1.6);                 // the coloured tube
+    ctx.fillStyle = rgb(mix(col, WHITE, 0.88)); tube(a, b, ra * 0.75, rb * 0.75);  // white-hot core
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(b[0], b[1], rb * 1.1, 0, Math.PI * 2); ctx.fill();   // the tip
+    if (h0 && h1) {                                      // the hilt
+      const r0 = 0.03 * h0[2], r1 = 0.032 * h1[2];
+      ctx.fillStyle = rgb(col, 0.28); tube(h0, h1, r0 * 2, r1 * 2);
+      ctx.fillStyle = rgb(col, 0.6, 0.8); tube(h0, h1, r0 * 0.5, r1 * 0.5);
+      ctx.strokeStyle = "#e9edf2"; ctx.lineWidth = Math.max(1, r0 * 0.35); ctx.beginPath(); ctx.arc(h0[0], h0[1], r0 * 0.8, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// ---------- bloom: the bright parts of the picture bleed light, like the game's glow ----------
+const bloomA = document.createElement("canvas"), bloomB = document.createElement("canvas");
+const bA = bloomA.getContext("2d"), bB = bloomB.getContext("2d");
+function bloom() {
+  const bw = Math.max(1, Math.round(view.width / 4)), bh = Math.max(1, Math.round(view.height / 4));
+  if (bloomA.width !== bw || bloomA.height !== bh) { bloomA.width = bloomB.width = bw; bloomA.height = bloomB.height = bh; }
+  bA.filter = "none"; bA.globalCompositeOperation = "copy"; bA.drawImage(view, 0, 0, bw, bh);
+  // keep only what is bright (a soft threshold), then blur it
+  bB.globalCompositeOperation = "copy"; bB.filter = "brightness(0.75) contrast(3.2) blur(2px)"; bB.drawImage(bloomA, 0, 0);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = 0.4; ctx.drawImage(bloomB, 0, 0, view.width, view.height);
+  bA.filter = "blur(7px)"; bA.drawImage(bloomB, 0, 0);                 // and a wide soft halo
+  ctx.globalAlpha = 0.38; ctx.drawImage(bloomA, 0, 0, view.width, view.height);
+  ctx.restore();
+}
+// colours as they look glowing in the game: the same hue, brightened toward full strength
+// a colour as the game shows it; only a very dark one is lifted a little so it stays visible
+const vivid = c => { const m = Math.max(c[0], c[1], c[2], 1), k = m < 140 ? Math.min(1.6, 140 / m) : 1; return c.map(v => Math.min(255, v * k)); };
+// specks of dust drifting toward you through the light
+const DUST = Array.from({ length: 150 }, (_, i) => {
+  let s = i * 7919 + 17;
+  const r = () => (s = s * 16807 % 2147483647) / 2147483647;
+  return [r() * 16 - 8, r() * 6 - 0.5, r() * 60, 0.35 + r() * 0.65];
+});
+function drawDust(t, njs, col) {
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  for (const [x, y, z0, b] of DUST) {
+    const z = ((z0 - t * njs * 0.5) % 60 + 60) % 60 - 1, p = project(x, y, z);
+    if (!p) continue;
+    const a = b * Math.min(1, (59 - z) / 20) * Math.min(1, (z + 1) / 2) * 0.55, r = Math.max(0.7, 0.014 * p[2]);
+    ctx.fillStyle = rgb(col, 1, a); ctx.fillRect(p[0] - r / 2, p[1] - r / 2, r, r);
+  }
+  ctx.restore();
+}
+let LABELS = [];                                       // scene labels, drawn after the bloom so text stays crisp
+
+// a problem's ring around a cube (the 3D view draws the cube itself)
+function drawMark(n, z, far, mark) {
+  if (z < 0 || !(mark === "error" || (mark === "style" && showStyle))) return;
+  const [, x, y, , d, a] = n, e = riseK(z, far), h = CUBE / 2 * 1.35;
+  const cx = laneX(x), cy = FLOOR_Y + (rowY(y) - FLOOR_Y) * e, ang = cutAngle(d, a) * (0.25 + 0.75 * e), cs = Math.cos(ang), sn = Math.sin(ang);
+  const big = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([u, w2]) => project(cx + u * cs - w2 * sn, cy + u * sn + w2 * cs, z - CUBE / 2));
+  if (!big.every(Boolean)) return;
+  ctx.save(); ctx.lineWidth = Math.max(2, 0.03 * big[0][2]);
+  if (mark === "error") ctx.strokeStyle = `rgba(255,176,32,${0.5 + 0.5 * (0.55 + 0.45 * Math.sin(performance.now() / 160))})`;
+  else { ctx.strokeStyle = "rgba(160,180,210,0.75)"; ctx.setLineDash([4, 4]); }
+  poly(big); ctx.stroke(); ctx.restore();
+}
+let GL_USED = false;
+// one view of a level at time t into the rectangle (ox, oy, vw, vh) of the canvas
+function drawScene(lv, t, ox, oy, vw, vh, label) {
+  const sW = W, sH = H, sF = F;
+  W = vw; H = vh; F = Math.min(vh * 1.0, vw * 0.85);
+  ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, vw, vh); ctx.clip(); ctx.translate(ox, oy);
+  const L = look(lv), sCOL = COL, sWALL = WALLC;
+  HEAD = strip > 0 && !playing ? { x: 0, dy: 0, roll: 0 } : headAt(lv, t);
+  COL = L.hands; WALLC = L.walls;
+  const full = fx && !(strip > 0 && !playing);       // contact sheets keep the plain look
+  const sfx = fx; fx = full;
+  try {
+    const njs = lv.njs, far = lv.hj * njs, t0 = t - 0.6 / njs, t1 = t + lv.hj;
+    PLAT_T = t; PLAT_NJS = njs;
+    // the main picture in 3D (three.js) when the browser can; the 2D drawing then adds only the review marks
+    if (full && window.GL3D && ox === 0 && oy === 0 && vw === sW && vh === sH) {
+      try { GL3D.render(lv, t, vw, vh, DPR, F); GL_USED = true; } catch (e) { console.error("3D view failed; using 2D", e); window.GL3D = null; }
+    }
+    if (GL_USED) {
+      if (showPaths) for (let i = lowerBound(lv.notes, t - 1.5); i < lv.notes.length && lv.notes[i][0] <= t1; i++) drawPath(lv, i, t, far);
+      for (let i = lowerBound(lv.notes, t); i < lv.notes.length && lv.notes[i][0] <= t1; i++) {
+        const m = lv.flag.get(i);
+        if (m) drawMark(lv.notes[i], (lv.notes[i][0] - t) * njs, far, m);
+      }
+      const v = ctx.createRadialGradient(vw / 2, vh * 0.5, Math.min(vw, vh) * 0.4, vw / 2, vh * 0.5, Math.max(vw, vh) * 0.8);
+      v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.4)");
+      ctx.fillStyle = v; ctx.fillRect(0, 0, vw, vh);
+      if (label) LABELS.push([label, ox + 10, oy < 60 ? oy + 66 : oy + 8]);
+      return;
+    }
+    if (full) drawEnvironment(lv, t, far); else drawPlainStage(Math.max(far, 6));
+    const items = [];
+    for (let i = lowerBound(lv.notes, t0); i < lv.notes.length && lv.notes[i][0] <= t1; i++) items.push([(lv.notes[i][0] - t) * njs, 1, i]);
+    for (let i = lowerBound(lv.bombs, t0); i < lv.bombs.length && lv.bombs[i][0] <= t1; i++) items.push([(lv.bombs[i][0] - t) * njs, 2, lv.bombs[i]]);
+    for (const wl of lv.walls) if (wl[0] <= t1 && wl[1] >= t0) items.push([Math.max((wl[0] - t) * njs, -0.6), 3, wl]);
+    for (const a of lv.arcs) if (a.t <= t1 && a.tt >= t0) items.push([Math.max((a.t - t) * njs, -0.6), 4, a]);
+    for (const ch of lv.chains) if (ch.t <= t1 && ch.tt >= t0) {
+      const ang = Math.atan2(-(ch.ty - ch.y), ch.tx - ch.x) + Math.PI / 2;
+      for (const k of chainLinks(ch)) if (k[0] >= t0 && k[0] <= t1) items.push([(k[0] - t) * njs, 5, k, ang]);
+    }
+    items.sort((a, b) => b[0] - a[0]);
+    if (showPaths) for (let i = lowerBound(lv.notes, t - 1.5); i < lv.notes.length && lv.notes[i][0] <= t1; i++) drawPath(lv, i, t, far);
+    for (const it of items) {
+      if (it[1] === 1) drawCube(lv.notes[it[2]], it[0], far, lv.flag.get(it[2]), it[2], njs);
+      else if (it[1] === 2) drawBomb(it[2], it[0], far);
+      else if (it[1] === 3) drawWall(it[2], (it[2][0] - t) * njs, (it[2][1] - t) * njs, far);
+      else if (it[1] === 4) drawArc(it[2], t, njs, far);
+      else drawLink(it[2], it[0], far, it[3]);
+    }
+    if (showSabers) drawSabers(lv, t);
+    if (full) {                                         // a soft vignette
+      const v = ctx.createRadialGradient(vw / 2, vh * 0.5, Math.min(vw, vh) * 0.35, vw / 2, vh * 0.5, Math.max(vw, vh) * 0.8);
+      v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.5)");
+      ctx.fillStyle = v; ctx.fillRect(0, 0, vw, vh);
+    }
+    if (label) LABELS.push([label, ox + 10, oy < 60 ? oy + 66 : oy + 8]);
+  } finally { ctx.restore(); W = sW; H = sH; F = sF; COL = sCOL; WALLC = sWALL; fx = sfx; HEAD = { x: 0, dy: 0, roll: 0 }; }
+}
+const lvLabel = lv => `${lv.name}${lv.generated ? " (AI-generated)" : ""}${lv.rated != null ? `  ·  rated ${lv.rated.toFixed(1)}` : ""}`;
+
+function hitMoments(lv, t, n) {
+  const out = [];
+  for (let i = lowerBound(lv.notes, t - 1e-4); i < lv.notes.length && out.length < n; i++) {
+    const nt = lv.notes[i][0];
+    if (!out.length || nt - out[out.length - 1] > 0.01) out.push(nt);
+  }
+  return out;
+}
+function drawStrip(t) {
+  const ms = hitMoments(level, t, strip);
+  const cols = Math.max(1, Math.round(Math.sqrt(ms.length * W / H * 0.75))), rows = Math.max(1, Math.ceil(ms.length / cols));
+  const cw = W / cols, ch = H / rows;
+  ms.forEach((m, i) => {
+    const x = (i % cols) * cw, y = Math.floor(i / cols) * ch;
+    const probs = shown(level).filter(p => Math.abs(p.t - m) < 0.005);
+    drawScene(level, m, x, y, cw, ch, `#${i + 1}  ${fmt(m, true)}  beat ${(m * SONG.bpm / 60).toFixed(2)}${probs.map(p => `  ${p.sev === "error" ? "⚠" : "· style:"} ${KIND[p.kind] || p.kind}`).join("")}`);
+    ctx.strokeStyle = "#272d39"; ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+  });
+  if (!ms.length) { ctx.fillStyle = "#8b93a3"; ctx.font = "14px system-ui"; ctx.fillText("No cubes after this moment.", 20, 30); }
+}
+
+// ---------- frame ----------
+function frame() {
+  const w = performance.now();
+  if (playing && !SONG.audio) { time += (w - lastWall) / 1000 * rate; if (time >= duration) { time = duration; setPlaying(false); } }
+  lastWall = w;
+  let t = playing ? now() : time;
+  if (playing && loop && t >= loop.b) { seek(loop.a); t = loop.a; }
+  if (playing) time = t;
+  scheduleHits(t);
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  W = view.width / DPR; H = view.height / DPR;
+  ctx.clearRect(0, 0, W, H);
+  LABELS = []; GL_USED = false;
+  if (strip > 0 && !playing) drawStrip(t);
+  else if (cmpLevel) {
+    const [a, b] = SONG.levels.indexOf(cmpLevel) < SONG.levels.indexOf(level) ? [cmpLevel, level] : [level, cmpLevel];
+    drawScene(a, t, 0, 0, W / 2, H, lvLabel(a)); drawScene(b, t, W / 2, 0, W / 2, H, lvLabel(b));
+    ctx.fillStyle = "#272d39"; ctx.fillRect(W / 2 - 1, 0, 2, H);
+  } else drawScene(level, t, 0, 0, W, H, null);           // (the top bar names the level)
+  $("gl").style.visibility = GL_USED ? "visible" : "hidden";
+  if (fx && !GL_USED && !(strip > 0 && !playing)) bloom();
+  ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+  for (const [s, lx, ly] of LABELS) {
+    ctx.fillStyle = "rgba(13,15,21,0.78)"; ctx.beginPath(); ctx.roundRect(lx, ly, ctx.measureText(s).width + 20, 24, 12); ctx.fill();
+    ctx.fillStyle = "#eef1f6"; ctx.fillText(s, lx + 10, ly + 16);
+  }
+
+  // problems coming up in view (or just passed)
+  const near = shown(level).filter(p => p.t >= t - 0.4 && p.t <= t + level.hj);
+  const ban = near.slice(0, 3).map(p => [`${p.sev === "error" ? "⚠" : "·"} ${fmt(p.t, true)}  ${p.sev === "style" ? "style: " : ""}${p.text}`, p.sev]);
+  if (near.length > 3) ban.push([`+${near.length - 3} more`, "style"]);
+  const key = ban.map(b => b[0]).join("\n");
+  if ($("banner").dataset.v !== key) {
+    $("banner").dataset.v = key;
+    $("banner").replaceChildren(...ban.map(([s, sev]) => { const d = document.createElement("div"); d.textContent = s; if (sev === "style") d.className = "style"; return d; }));
+  }
+
+  $("tCur").textContent = fmt(t); $("tBeat").textContent = "beat " + (t * SONG.bpm / 60).toFixed(1);
+  if ($("tDur").dataset.d !== String(duration)) { $("tDur").dataset.d = duration; $("tDur").textContent = fmt(duration); }
+  drawCursor(t);
+  requestAnimationFrame(frame);
+}
+const fmt = (s, tenth) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${(tenth ? r.toFixed(1) : String(Math.floor(r))).padStart(tenth ? 4 : 2, "0")}`; };
+
+// ---------- timeline ----------
+let trackImg = null;
+function drawTrack() {
+  if (!level || !track.width) return;
+  const tw = track.width / DPR, th = track.height / DPR, mid = th / 2;
+  tctx.clearRect(0, 0, tw, th);
+  tctx.fillStyle = "rgba(255,255,255,0.06)"; tctx.beginPath(); tctx.roundRect(0, 4, tw, th - 8, 6); tctx.fill();
+  const bins = Math.max(1, Math.floor(tw / 3)), cnt = new Array(bins).fill(0);
+  for (const n of level.notes) cnt[Math.min(bins - 1, Math.floor(n[0] / duration * bins))]++;
+  const mx = Math.max(1, ...cnt);
+  tctx.fillStyle = "rgba(255,255,255,0.2)";
+  cnt.forEach((c, i) => { if (!c) return; const h = Math.max(1.5, (c / mx) * (th - 14)); tctx.fillRect(i * tw / bins + 0.5, mid - h / 2, Math.max(1, tw / bins - 1), h); });
+  tctx.fillStyle = "rgba(255,90,110,0.8)";                 // walls along the bottom edge
+  for (const wl of level.walls) tctx.fillRect(wl[0] / duration * tw, th - 4, Math.max(1.5, (wl[1] - wl[0]) / duration * tw), 2);
+  const marks = shown(level).slice().sort((a, b) => (a.sev === "error") - (b.sev === "error"));   // problems on top
+  for (const p of marks) {                                  // marks along the top edge
+    tctx.fillStyle = p.sev === "error" ? "#ffb020" : "rgba(159,176,200,0.8)";
+    tctx.beginPath(); tctx.arc(p.t / duration * tw, 3, p.sev === "error" ? 2.6 : 2, 0, Math.PI * 2); tctx.fill();
+  }
+  trackImg = tctx.getImageData(0, 0, track.width, track.height);
+}
+function drawCursor(t) {
+  if (!trackImg) return;
+  tctx.putImageData(trackImg, 0, 0);
+  const tw = track.width / DPR, th = track.height / DPR, x = Math.max(0, Math.min(tw, t / duration * tw)), mid = th / 2;
+  if (loop) {
+    tctx.fillStyle = "rgba(120,170,255,0.18)"; tctx.fillRect(loop.a / duration * tw, 4, (loop.b - loop.a) / duration * tw, th - 8);
+  }
+  tctx.save(); tctx.beginPath(); tctx.roundRect(0, 4, tw, th - 8, 6); tctx.clip();
+  tctx.fillStyle = "rgba(242,193,78,0.22)"; tctx.fillRect(0, 4, x, th - 8);
+  tctx.restore();
+  tctx.fillStyle = "#f2c14e"; tctx.fillRect(x - 1, 4, 2, th - 8);
+  tctx.beginPath(); tctx.arc(x, mid, 6, 0, Math.PI * 2); tctx.fillStyle = "#fff"; tctx.fill();
+  tctx.lineWidth = 2; tctx.strokeStyle = "#f2c14e"; tctx.stroke();
+}
+// hovering the timeline shows the time and beat there (and a problem, if one is right there)
+track.addEventListener("pointermove", e => {
+  const r = track.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), tt = f * duration;
+  const near = shown(level).find(p => Math.abs(p.t - tt) / duration * r.width < 5);
+  $("tip").textContent = `${fmt(tt, true)}  ·  beat ${(tt * SONG.bpm / 60).toFixed(1)}` + (near ? `  ·  ${near.sev === "error" ? "⚠" : "·"} ${near.text}` : "");
+  $("tip").style.left = Math.max(60, Math.min(r.width - 60, f * r.width)) + "px";
+  $("tip").classList.add("show");
+});
+track.addEventListener("pointerleave", () => $("tip").classList.remove("show"));
+let dragging = false;
+const trackSeek = e => { const r = track.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * duration); };
+track.addEventListener("pointerdown", e => { dragging = true; track.setPointerCapture(e.pointerId); trackSeek(e); });
+track.addEventListener("pointermove", e => { if (dragging) trackSeek(e); });
+track.addEventListener("pointerup", () => { dragging = false; });
+
+// ---------- controls ----------
+// a view switch shows its state (hand paths, the loop and the contact sheet have none: they are
+// for an agent reviewing levels, through window.preview and the address, not for the viewer)
+const mark = (id, v) => { const el = $(id); if (el) el.checked = !!v; };
+function setPaths(v) { showPaths = v; mark("tgPaths", v); }
+function setSabers(v) { showSabers = v; mark("tgSabers", v); }
+function setDodge(v) { dodge = v; mark("tgDodge", v); }
+$("tgDodge").onclick = () => setDodge(!dodge);
+function setFx(v) { fx = v; mark("tgFx", v); }
+$("tgFx").onclick = () => setFx(!fx);
+function setStyle(v) { showStyle = v; mark("tgStyle", v); fillPanel(); drawTrack(); }
+// loop [a, b) in seconds; with no range: the 4 bars starting at the bar we are in
+function setLoop(on, a, b) {
+  if (on) {
+    const bar = 4 * 60 / SONG.bpm;
+    if (a == null) a = Math.floor((now() + 1e-3) / bar) * bar;
+    if (b == null || b <= a) b = a + 4 * bar;
+    loop = { a: Math.max(0, a), b: Math.min(duration, b) };
+    if (!playing) seek(loop.a);
+  } else loop = null;
+  mark("tgLoop", loop);
+}
+$("tgSabers").onclick = () => setSabers(!showSabers);
+$("tgStyle").onclick = () => setStyle(!showStyle);
+function setStrip(n) { strip = n; mark("tgStrip", n > 0); if (n > 0) setPlaying(false); }
+function setPanel(v) { $("panel").classList.toggle("hide", !v); mark("tgPanel", v); setTimeout(resize, 0); }
+$("tgPanel").onclick = () => setPanel($("panel").classList.contains("hide"));
+$("play").onclick = () => setPlaying(!playing);
+$("back5").onclick = e => seek(now() - (e.shiftKey ? 60 / SONG.bpm : 5));
+$("fwd5").onclick = e => seek(now() + (e.shiftKey ? 60 / SONG.bpm : 5));
+// while the song plays and nobody touches anything, the top bar and the dock fade out so the scene
+// has the whole window; any move, click, key or keyboard focus brings them back
+let idleTimer = 0, overBars = false;
+function poke() {
+  document.body.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (playing && !overBars && !document.querySelector(".dd.open") && !document.querySelector(".topbar :focus-visible, .dock :focus-visible"))
+      document.body.classList.add("idle");
+  }, 2500);
+}
+for (const ev of ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, poke, { passive: true });
+for (const el of document.querySelectorAll(".dock, .topbar")) {
+  el.addEventListener("pointerenter", () => { overBars = true; });
+  el.addEventListener("pointerleave", () => { overBars = false; poke(); });
+}
+$("speed").onchange = e => { rate = parseFloat(e.target.value); audio.playbackRate = rate; dropHits(); schedT = now(); };
+// one step slower or faster (− / +)
+function stepSpeed(dir) {
+  const sel = $("speed"), i = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + dir));
+  if (i === sel.selectedIndex) return;
+  sel.selectedIndex = i; sel.dispatchEvent(new Event("change"));
+}
+$("vol").oninput = e => { audio.volume = parseFloat(e.target.value); };
+view.addEventListener("click", () => { if (strip) setStrip(0); setPlaying(!playing); });
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || (e.target.tagName === "INPUT" && e.target.type !== "checkbox")) return;
+  const beat = 60 / SONG.bpm, k = e.key.toLowerCase();
+  if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
+  else if (e.code === "ArrowLeft") { e.preventDefault(); seek(now() - (e.shiftKey ? beat : 5)); }
+  else if (e.code === "ArrowRight") { e.preventDefault(); seek(now() + (e.shiftKey ? beat : 5)); }
+  else if (k === "n") stepProblem(1);
+  else if (k === "b") stepProblem(-1);
+  else if (k === "h") setSabers(!showSabers);
+  else if (k === "d") setDodge(!dodge);
+  else if (k === "e") setFx(!fx);
+  else if (k === "y") setStyle(!showStyle);
+  else if (k === "t") { $("hits").checked = !$("hits").checked; dropHits(); schedT = time; }
+  else if (k === "s") setPanel($("panel").classList.contains("hide"));
+  else if (k === "f") toggleFull();
+  else if (e.key === "-" || e.key === "_") stepSpeed(-1);
+  else if (e.key === "+" || e.key === "=") stepSpeed(1);
+  else if (/^Digit[0-9]$/.test(e.code)) {               // 1-9 and 0: the first ten levels (Shift: compare)
+    const n = +e.code.slice(5), lv = SONG.levels[n === 0 ? 9 : n - 1];
+    if (lv) e.shiftKey ? setCompare(cmpLevel === lv ? null : lv) : selectLevel(lv);
+  }
+});
+
+// ---------- address settings: #level=Hard&t=62.5 (or beat=128) &compare=Expert &strip=12 &paths=1 &ticks=1 ----------
+function findLevel(name) {
+  const norm = s => String(s).toLowerCase().replace(/\+/g, "plus").replace(/[^a-z0-9]/g, "");
+  // a Standard level by its plain name first ("Expert"), then any level by id or full name ("OneSaber-Expert", "One Saber Expert")
+  return SONG.levels.find(l => !l.mode && (norm(l.id) === norm(name) || norm(l.label) === norm(name)))
+    || SONG.levels.find(l => norm(l.id) === norm(name) || norm(l.name) === norm(name)) || null;
+}
+function applyHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.has("level")) { const lv = findLevel(p.get("level")); if (lv) selectLevel(lv); }
+  setCompare(p.has("compare") ? findLevel(p.get("compare")) : null);
+  if (p.has("t")) seek(parseFloat(p.get("t")) || 0);
+  else if (p.has("beat")) seek((parseFloat(p.get("beat")) || 0) * 60 / SONG.bpm);
+  setStrip(p.has("strip") ? Math.max(1, Math.min(48, parseInt(p.get("strip"), 10) || 12)) : 0);
+  setPaths(p.get("paths") === "1");
+  setSabers(p.get("sabers") !== "0");
+  setDodge(p.get("dodge") !== "0");
+  setFx(p.get("fx") !== "0");
+  if (p.get("style") === "0") setStyle(false); else if (!showStyle) setStyle(true);
+  const lp = (p.get("loop") || "").split("-").map(parseFloat);
+  if (lp.length === 2 && lp.every(isFinite)) { const keep = time; setLoop(true, lp[0], lp[1]); if (p.has("t") || p.has("beat")) seek(keep); } else setLoop(false);
+  if (p.has("hits")) $("hits").checked = !["0", "off"].includes(p.get("hits"));
+  if (p.has("panel")) setPanel(p.get("panel") !== "0");
+  return p.has("t") || p.has("beat") || !!loop;
+}
+function stateHash() {
+  const p = new URLSearchParams({ level: level.id, t: now().toFixed(2) });
+  if (cmpLevel) p.set("compare", cmpLevel.id);
+  if (strip) p.set("strip", strip);
+  if (showPaths) p.set("paths", "1");
+  if (!showSabers) p.set("sabers", "0");
+  if (!dodge) p.set("dodge", "0");
+  if (!fx) p.set("fx", "0");
+  if (!showStyle) p.set("style", "0");
+  if (loop) p.set("loop", `${loop.a.toFixed(2)}-${loop.b.toFixed(2)}`);
+  if (!$("hits").checked) p.set("hits", "0");
+  if ($("panel").classList.contains("hide")) p.set("panel", "0");
+  return "#" + p.toString();
+}
+window.addEventListener("hashchange", () => { setPlaying(false); applyHash(); });
+
+// ---------- live reload (preview.py --serve): pick up regenerated levels, keep the place ----------
+if (SONG.live) {
+  let stamp = null;
+  setInterval(async () => {
+    try {
+      const s = await (await fetch("/stamp", { cache: "no-store" })).text();
+      if (stamp !== null && s !== stamp) { history.replaceState(null, "", stateHash()); location.reload(); }
+      stamp = s;
+    } catch (e) { /* server stopped: keep the page as it is */ }
+  }, 1500);
+}
+
+// ---------- for an agent driving the page ----------
+window.preview = {
+  levels: () => SONG.levels.map(l => ({ id: l.id, label: l.label, mode: l.mode || "Standard", file: l.file, generated: l.generated, rated: l.rated, cubes: l.notes.length, problems: l.nErr, styleNotes: l.nStyle, stats: l.stats })),
+  level: name => { const lv = findLevel(name); if (!lv) throw new Error("no level " + name); selectLevel(lv); return lv.id; },
+  compare: name => { setCompare(name ? findLevel(name) : null); return cmpLevel && cmpLevel.id; },
+  seek: t => { seek(t); return time; },
+  seekBeat: b => { seek(b * 60 / SONG.bpm); return time; },
+  play: () => setPlaying(true),
+  pause: () => setPlaying(false),
+  strip: n => { setStrip(n | 0); return strip; },
+  paths: on => { setPaths(!!on); return showPaths; },
+  sabers: on => { setSabers(!!on); return showSabers; },
+  dodge: on => { setDodge(!!on); return dodge; },
+  head: t => headAt(level, t == null ? now() : t),
+  effects: on => { setFx(!!on); return fx; },
+  // how hard each cut of the level is swung, 0 (a light flick) to 1 (smashing the cube); music: whether the song's audio was used
+  cutStrengths: () => { const c = cutsOf(level); return { music: !!ONSET, cuts: [0, 1].flatMap(h => c[h].map(k => ({ t: +k.t.toFixed(3), hand: h ? "right" : "left", strength: +k.s.toFixed(2) }))).sort((x, y) => x.t - y.t) }; },
+  hits: on => { if (on !== undefined) { $("hits").checked = !!on; dropHits(); schedT = time; } return $("hits").checked; },
+  // the 3D scene: an environment name (e.g. "NiceEnvironment") to look at the level there, null for the map's own
+  environment: name => { if (window.GL3D && GL3D.ok) { GL3D.opts.env = name || null; fillPanel(); return GL3D.family(name || level.environment); } return null; },
+  styleNotes: on => { setStyle(!!on); return showStyle; },
+  loop: (a, b) => { setLoop(a !== null && a !== false, a == null || a === true ? undefined : a, b); return loop; },
+  // every problem of the level, errors and style notes, with its index for gotoProblem
+  problems: () => level.problems.map((p, i) => ({ i, t: p.t, beat: +(p.t * SONG.bpm / 60).toFixed(2), sev: p.sev, kind: p.kind, text: p.text })),
+  nextProblem: () => { stepProblem(1); return curProblem; },
+  gotoProblem: i => { gotoProblem(i); return level.problems[curProblem]; },
+  nextHits: n => hitMoments(level, time, n || 8),
+  state: () => ({ level: level.id, compare: cmpLevel && cmpLevel.id, time: +now().toFixed(3), beat: +(now() * SONG.bpm / 60).toFixed(2), playing, duration: +duration.toFixed(3), strip, paths: showPaths, sabers: showSabers, dodge, effects: fx, hits: $("hits").checked, styleNotes: showStyle, loop, audio: SONG.audio, link: stateHash() }),
+};
+
+if (!SONG.audio) say("No audio in this page: only the hit sounds play.");
+resize();
+selectLevel(SONG.levels.find(l => l.id === SONG.start) || SONG.levels[SONG.levels.length - 1]);
+if (!applyHash() && level.notes.length) time = Math.max(0, level.notes[0][0] - level.hj - 0.5);
+requestAnimationFrame(frame);
+</script>
+<script type="module">
+/*__GL__*/
+</script>
+</body>
+</html>

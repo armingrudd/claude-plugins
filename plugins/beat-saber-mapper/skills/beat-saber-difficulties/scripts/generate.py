@@ -480,6 +480,14 @@ def main(argv=None):
         tg = targets_for(stats, diff, src_m["sps"], src.difficulty)
         chosen = choose_swings(song, src, tg, audio)
         notes = plan_notes(chosen, diff, tg)
+        try:                                   # the same last flow pass as the audio-made levels
+            from placement import smooth_turns
+        except ImportError:                    # (it needs numpy; without it the levels stay as planned)
+            smooth_turns = None
+        if smooth_turns:
+            for n in notes:
+                n.t = song.beat_to_sec(n.b, src.bpm_changes)
+            smooth_turns(notes, diff, tg["njs"])
         walls = choose_walls(src, notes, diff, tg)
         njs = tg["njs"]
         offset = offset_for_reaction(song.bpm, njs, tg["reaction_ms"])

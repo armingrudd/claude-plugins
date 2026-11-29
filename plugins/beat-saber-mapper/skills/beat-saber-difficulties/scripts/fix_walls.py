@@ -8,12 +8,16 @@ What it changes (cubes, arcs, bombs and lights are never touched):
      ignores where the mod would put them and draws them at their plain lane instead, usually right
      across the lanes the player is cutting in. Those that land in the four lanes are removed
      (skip with --keep-mod-walls); ones that land far outside the lanes are harmless and stay.
-  2. A wall that still covers a cube's cell while the cube passes is cut: it ends HIDE_S before the
+  2. A wall that covers a cube's cell while the cube passes, or until just before it (the cube
+     would come out from right behind it), is cut: it ends HIDE_S before the
      cube arrives (so the cube is not hidden behind it) and starts again GAP_S after the cube.
      Pieces shorter than MIN_PIECE beats are dropped.
+  3. A wall right beside a cube on the side its swing comes from (a "->" cube with a wall on its
+     left: the saber would have to come through the wall) is cut SIDE_S around that cube.
 
 Each changed level file is first copied to <song>/.bsmapper/<file>.original; restore.py puts it back.
-Levels this tool generated (*.generated.dat) are left alone. Works on v2, v3 and v4 level files.
+Levels this tool generated (*.generated.dat) are left alone unless --generated is given. Works on
+v2, v3 and v4 level files.
 """
 from __future__ import annotations
 
@@ -25,12 +29,14 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from bsmap import load_song, mod_positioned, wall_covers
+from bsmap import entry_cells, load_song, mod_positioned, wall_covers
 
 BACKUP_DIR = ".bsmapper"
-HIDE_S = 1.0      # a wall in a cube's cell must be gone this long before the cube arrives
+HIDE_S = 1.0      # a wall in a cube's cell must be gone this long before the cube arrives (check.py: 1 s)
+HIDE_PAD_S = 0.03 # ... plus this, so a cut wall never ends exactly HIDE_S before (rounding)
 GAP_S = 0.2       # ...and may come back this long after it
 MIN_PIECE = 0.5   # beats; shorter leftover pieces of a cut wall are dropped
+SIDE_S = 0.2      # a wall beside a cube on its swing's side is cut this long before and after it
 
 
 def bpm_at(beat: float, song, changes) -> float:
@@ -55,7 +61,10 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
             stats["mod_walls_removed"] += 1
             continue
         covered = [n for n in lvl.notes if wall_covers(w, n.x, n.y)]
-        if not any(w.t <= n.t <= w.t_end for n in covered):
+        beside = [n for n in lvl.notes if w.t - SIDE_S <= n.t <= w.t_end + SIDE_S
+                  and any(wall_covers(w, cx, cy) for cx, cy in entry_cells(n.x, n.y, n.d))]
+        # a cube in its cells while it passes, or up to HIDE_S after it (hidden right behind it)
+        if not any(w.t - GAP_S <= n.t <= w.t_end + HIDE_S for n in covered) and not beside:
             out.append(w.src)      # no cube passes through it: leave the mapper's wall as it is
             continue
         # windows (in beats) where this wall must not be
@@ -63,7 +72,10 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         for n in covered:
             if w.t - GAP_S <= n.t <= w.t_end + HIDE_S:
                 bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
-                blocks.append((n.b - HIDE_S * bps, n.b + GAP_S * bps))
+                blocks.append((n.b - (HIDE_S + HIDE_PAD_S) * bps, n.b + GAP_S * bps))
+        for n in beside:
+            bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
+            blocks.append((n.b - SIDE_S * bps, n.b + SIDE_S * bps))
         stats["walls_cut"] += 1
         pieces, start, end = [], w.b, w.b + w.d
         for b0, b1 in sorted(blocks):
@@ -90,6 +102,7 @@ def main(argv=None):
     ap.add_argument("--levels", help="comma list of difficulties (default: all)")
     ap.add_argument("--keep-mod-walls", action="store_true", help="do not remove Noodle/Mapping Extensions walls")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--generated", action="store_true", help="also fix levels this plugin generated")
     ap.add_argument("--undo", action="store_true", help="put back the original level files this tool changed (generated levels stay)")
     args = ap.parse_args(argv)
     want = set(args.levels.split(",")) if args.levels else None
@@ -98,9 +111,11 @@ def main(argv=None):
             mpath = folder / BACKUP_DIR / "manifest.json"
             man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
             keep = []
+            # (the level's own file: "Expert" must not also undo ExpertPlus)
+            files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
             for e in man.get("edited", []):
                 src = folder / BACKUP_DIR / e["backup"]
-                if e.get("what") == "fix_walls" and src.exists() and (not want or any(e["file"].startswith(d) for d in want)):
+                if e.get("what") == "fix_walls" and src.exists() and (files is None or e["file"] in files):
                     shutil.copy2(src, folder / e["file"])
                     src.unlink()
                     print(f"{folder.name}: put back the original {e['file']}")
@@ -113,7 +128,7 @@ def main(argv=None):
     for folder in map(Path, args.songs):
         song = load_song(folder)
         for lvl in song.levels:
-            if lvl.generated or (want and lvl.difficulty not in want):
+            if (lvl.generated and not args.generated) or (want and lvl.difficulty not in want):
                 continue
             walls, stats = fix_level(song, lvl, args.keep_mod_walls)
             if walls is None:
@@ -139,7 +154,7 @@ def main(argv=None):
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
             mpath = bdir / "manifest.json"
             man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
-            ed = [e for e in man.get("edited", []) if e["file"] != lvl.filename]
+            ed = [e for e in man.get("edited", []) if not (e["file"] == lvl.filename and e.get("what", "fix_walls") == "fix_walls")]
             ed.append({"file": lvl.filename, "backup": orig.name, "what": "fix_walls", "stats": stats,
                        "when": datetime.now().isoformat(timespec="seconds")})
             man["edited"] = ed

@@ -1,5 +1,5 @@
-"""Undo generate.py / create_song.py --into / fix_walls.py: remove the generated levels, put the
-original Info.dat back, and put back the original of any human level fix_walls.py changed.
+"""Undo generate.py / create_song.py --into / fix_walls.py / fix_arcs.py / fix_cubes.py: remove the generated levels, put the
+original Info.dat back, and put back the original of any level file those tools changed in place.
 
 Usage:
     python restore.py <song folder> [<song folder> ...]
@@ -21,11 +21,14 @@ def restore(folder: Path) -> str:
         return f"{folder.name}: nothing to restore"
     man = json.loads(man_path.read_text(encoding="utf-8"))
     removed, put_back = [], []
-    for e in man.get("edited", []):      # human levels changed in place (fix_walls.py)
+    # levels changed in place (fix_walls.py, fix_cubes.py): a file changed by both has two
+    # backups, so the oldest goes back last (the file as it was before any of them)
+    for e in sorted(man.get("edited", []), key=lambda e: e.get("when", ""), reverse=True):
         src = bdir / e["backup"]
         if src.exists():
             shutil.copy2(src, folder / e["file"])
-            put_back.append(e["file"])
+            if e["file"] not in put_back:
+                put_back.append(e["file"])
     for g in man.get("generated", []):
         p = folder / g["file"]
         if p.exists() and p.parent == folder:

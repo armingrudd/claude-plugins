@@ -1,7 +1,9 @@
 """Rate how hard a level is, on the scale Easy=1 ... Expert+=5.
 
-The score is a linear model on a few measured features, fitted on human-made
-levels whose mappers labelled them (`fit`). It is used to order levels from
+The score is a linear model on a few measured features (density, the busiest stretch, the
+fastest same-hand gap, reaction time, note speed, off-beat, diagonal and crossover shares, and
+how far cuts turn away from swinging straight back), fitted on human-made levels whose mappers
+labelled them (`fit`). It is used to order levels from
 different maps of the same song (merge.py) and to sanity-check generated ones.
 
     python difficulty.py fit <levels.csv> [--out ../references/difficulty-model.json]
@@ -32,12 +34,14 @@ def features(m: dict) -> list[float] | None:
         offbeat = float(m.get("sub_1/2_frac", 0) or 0) + float(m.get("sub_1/4_frac", 0) or 0)
         diag = float(m.get("diag_frac", 0) or 0)
         cross = float(m.get("lane_cross_frac", 0) or 0)
+        turns = float(m.get("turn_deg", 0) or 0) / 90.0     # (wrist work: cuts turning away from straight back)
     except (KeyError, TypeError, ValueError):
         return None
-    return [math.log(sps), math.log(peak), -math.log(gap), -math.log(react / 1000.0), njs / 10.0, offbeat, diag, cross]
+    return [math.log(sps), math.log(peak), -math.log(gap), -math.log(react / 1000.0), njs / 10.0, offbeat, diag, cross, turns]
 
 
-NAMES = ["log swings/s", "log busiest 4s", "-log fastest hand gap", "-log reaction", "njs/10", "off-beat share", "diagonal share", "crossover share"]
+NAMES = ["log swings/s", "log busiest 4s", "-log fastest hand gap", "-log reaction", "njs/10", "off-beat share", "diagonal share",
+         "crossover share", "turn strain"]
 
 
 def score(m: dict, model: dict | None = None) -> float | None:

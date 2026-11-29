@@ -99,11 +99,15 @@ the same (only when the hand has rested ~0.8 s or more), and never breaks flow o
 
 Mappers disagree on labels: the same density can be "Normal" for one and "Hard" for
 another. A linear model on swings per second, note speed, fastest same-hand gap,
-crossovers, diagonals and reaction time (`difficulty-model.json`, fitted on the labelled
-levels) rates any level on 1 = Easy ... 5 = Expert+. Tested song by song on songs it was
-not fitted on, it orders the levels of a song correctly 99.7% of the time; its rounded
-rating equals the mapper's label 75% of the time (the rest is mapper disagreement, mostly
-±1). Strongest factors: density, note speed, crossovers.
+crossovers, diagonals, reaction time and turn strain (`difficulty-model.json`, fitted on the
+labelled levels) rates any level on 1 = Easy ... 5 = Expert+. Turn strain is how far a hand's
+next cut turns away from swinging straight back (down then up 0°, down then right 90°, down then
+down 180°; cuts more than 1.5 s apart left out): the wrist work of "tech" levels, hard at a
+modest density. Tested song by song on songs it was not fitted on, it orders the levels of a
+song correctly 99.8% of the time; its rounded rating equals the mapper's label 76% of the time
+(the rest is mapper disagreement, mostly ±1). Strongest factors: density, note speed,
+crossovers. How far the sabers travel between cubes was tried too and left out: in human maps
+harder levels do not move further per cut, they cut more often (already counted).
 
 ## Reading note for anyone re-measuring
 

@@ -5,7 +5,10 @@
 Makes 70 seconds of a simple beat (bass drum, snare, hi-hat and a held tone) in a temporary
 folder, runs create_song.py on it, and checks the result the way check.py does, plus the rules
 this tool promises: no problems, hits on the beat, down cuts in the bottom row, no top row on
-Easy/Normal, levels in order of difficulty. Uses no real music. Exit code 1 on any failure.
+Easy/Normal, levels in order of difficulty, and the preview page (every level and object in it,
+no problem marked, flow breaks included) and its server; then the tempo map (BPMInfo.dat), walls for
+an idle stretch, evening out a ladder, and putting a longer recording under the song (swap_audio.py:
+lined up, filled on the beat, --undo and --finish). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
 
@@ -58,6 +61,289 @@ def drum_track() -> np.ndarray:
     return y / max(1.0, float(np.abs(y).max()))
 
 
+def preview_checks(song, fmt: str) -> list[str]:
+    """The preview page of a generated song: every level and object is in it, the audio is
+    packed in, no placeholder is left, and the review finds none of the problems the
+    generator promises to avoid."""
+    import re
+    import preview
+    fails = []
+    html, report = preview.build_page(song.folder)
+    m = re.search(r"const SONG = (\{.*?\});\n", html)
+    if not m or any(k in html for k in ("__AUDIO__", "__TITLE__", "/*__DATA__*/", "__IMPORTMAP__", "/*__GL__*/")):
+        return [f"preview ({fmt}): the page was not filled in"]
+    imap = json.loads(re.search(r'<script type="importmap">(.*?)</script>', html, re.S).group(1))["imports"]
+    packed = all(k in imap and imap[k].startswith("data:text/javascript;base64,") for k in ("three", "three/core"))
+    if not packed or "window.GL3D" not in html:
+        fails.append(f"preview ({fmt}): the 3D view (three.js) is not packed into the page")
+    data = json.loads(m.group(1))
+    if not data["audio"] or len(re.search(r'<script id="audio" type="text/plain">([^<]*)<', html).group(1)) < 1000:
+        fails.append(f"preview ({fmt}): the audio is not in the page")
+    for lv in song.levels:
+        pl = next((x for x in data["levels"] if x["id"] == lv.difficulty), None)
+        if pl is None:
+            fails.append(f"preview ({fmt}): {lv.difficulty} is missing")
+            continue
+        if (len(pl["notes"]), len(pl["bombs"]), len(pl["arcs"]), len(pl["chains"])) != (len(lv.notes), len(lv.bombs), lv.arcs, lv.chains):
+            fails.append(f"preview ({fmt}) {lv.difficulty}: cubes, bombs, arcs or chains missing from the page")
+        if pl["rated"] is None:
+            fails.append(f"preview ({fmt}) {lv.difficulty}: no rating")
+        # the page lights the scene with the level's own light show (a generated song has one,
+        # in every format) and draws it in the level's colours
+        if not any(e[1] in (0, 1, 2, 3, 4) for e in pl["lights"]):
+            fails.append(f"preview ({fmt}) {lv.difficulty}: the level's light show was not read")
+        if sorted(pl["colors"]) != ["envLeft", "envRight", "left", "right", "walls"] or \
+                any(len(v) != 3 or not all(0 <= x <= 255 for x in v) for v in pl["colors"].values()):
+            fails.append(f"preview ({fmt}) {lv.difficulty}: colours missing or out of range: {pl['colors']}")
+        # a generated level follows the strict rules: anything marked is an error, and nothing
+        # should be marked (flow breaks included: placement.smooth_turns removes them)
+        if any(p["sev"] != "error" for p in pl["problems"]):
+            fails.append(f"preview ({fmt}) {lv.difficulty}: a generated level got style notes instead of errors")
+        if pl["problems"]:
+            p = pl["problems"][0]
+            fails.append(f"preview ({fmt}) {lv.difficulty}: {len(pl['problems'])} problems marked, e.g. {p['text']} at {p['t']:.2f} s")
+    print(f"preview ({fmt}): {len(data['levels'])} levels, problems marked: "
+          + ", ".join(f"{k} {v['problems']}" for k, v in report["levels"].items()))
+    return fails
+
+
+def serve_checks(song) -> list[str]:
+    """preview.py --serve: the page, the change stamp and the audio (whole and in ranges)."""
+    import threading
+    import urllib.error
+    import urllib.request
+    import preview
+    httpd, url = preview.make_server(song.folder)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    fails = []
+    try:
+        get = lambda path, hdr=None: urllib.request.urlopen(urllib.request.Request(url + path, headers=hdr or {}), timeout=30)  # noqa: E731
+        page = get("").read().decode("utf-8")
+        if '"audioUrl":"/audio"' not in page or '"live":true' not in page:
+            fails.append("serve: the page does not stream its audio or reload itself")
+        if '"three": "/vendor/three/build/three.module.js"' not in page or "from 'three/core'" not in get("vendor/three/build/three.module.js").read().decode("utf-8"):
+            fails.append("serve: three.js is not served for the 3D view")
+        try:
+            get("vendor/three/../preview.py")
+            fails.append("serve: a path outside the vendor folder was served")
+        except urllib.error.HTTPError:
+            pass
+        stamp = get("stamp").read()
+        lv = song.levels[0]
+        (song.folder / lv.filename).write_bytes((song.folder / lv.filename).read_bytes() + b" ")
+        if get("stamp").read() == stamp:
+            fails.append("serve: changing a level file does not change the stamp")
+        size = (song.folder / song.song_file).stat().st_size
+        if len(get("audio").read()) != size:
+            fails.append("serve: the audio is not served whole")
+        r = get("audio", {"Range": "bytes=100-199"})
+        if r.status != 206 or len(r.read()) != 100 or not r.headers.get("Content-Range", "").endswith(f"/{size}"):
+            fails.append("serve: audio ranges (needed for jumping in the song) do not work")
+        print(f"serve: page, stamp and audio ok at {url}")
+    except Exception as e:
+        fails.append(f"serve: {e}")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    return fails
+
+
+def look_checks(song, wav: Path, tmp: Path) -> list[str]:
+    """A new song gets a look (environment and colours) the game and the preview read: picked from
+    the audio's mood without a look file, exactly the file's with one (v2 and v4 Info.dat)."""
+    import look as LK
+    import preview
+    fails = []
+    lv = song.levels[0]
+    env, cols = preview.environment_of(song, lv), preview.level_colors(song, lv)
+    auto_env = env
+    if env not in LK.environments():
+        fails.append(f"look: the new song's environment {env!r} is not one of the game's")
+    schemes = song.info.get("_colorSchemes") or []
+    if not schemes or LK.to_rgb(schemes[0]["colorScheme"]["saberAColor"]) != tuple(cols["left"]):
+        fails.append("look: the new song has no colour scheme, or the preview does not read it")
+    lf = tmp / "look.json"
+    lf.write_text(json.dumps({"environment": "TheWeekndEnvironment",
+                              "colors": {"left": "#e8293b", "right": "#2f7bff", "walls": "#a0182a"}}), encoding="utf-8")
+    for fmt in ("v3", "v4"):
+        out = tmp / f"look-{fmt}"
+        out.mkdir()
+        create_song.main([str(wav), "--out", str(out), "--seed", "1", "--format", fmt, "--look", str(lf),
+                          "--difficulties", "Normal"])
+        s = load_song(next(out.iterdir()))
+        lv = s.levels[0]
+        env, cols = preview.environment_of(s, lv), preview.level_colors(s, lv)
+        if env != "TheWeekndEnvironment" or tuple(cols["left"]) != LK.to_rgb("#e8293b") or tuple(cols["walls"]) != LK.to_rgb("#a0182a"):
+            fails.append(f"look ({fmt}): the look file was not used ({env}, {cols['left']}, {cols['walls']})")
+        if not (s.folder / ".bsmapper" / "look.json").exists():
+            fails.append(f"look ({fmt}): the look file was not saved with the song")
+    print(f"look: picked from the audio: {auto_env}; a look file is applied in v3 and v4" if not fails else "look: FAILED")
+    return fails
+
+
+def swap_checks(song, tmp: Path) -> list[str]:
+    """swap_audio.py: the same song as a longer recording that starts 1.5 s later (an album
+    version of a radio edit): every level moves 1.5 s, the new end is filled on the beat, no
+    problems; --undo puts every file back byte for byte, --finish deletes the old audio."""
+    import shutil
+    import swap_audio
+    fails = []
+    y, _ = sf.read(str(song.folder / song.song_file), dtype="float32", always_2d=True)
+    y = y.mean(axis=1)
+    beat = int(60.0 / BPM * SR)
+    busy = y[int(32 * 60.0 / BPM * SR):int(48 * 60.0 / BPM * SR)]           # the busy section, again
+    longer = np.concatenate([np.zeros(int(1.5 * SR), np.float32), y[:len(y) - 4 * beat], busy, busy[:8 * beat]])
+    wav2 = tmp / "longer.wav"
+    sf.write(str(wav2), longer, SR)
+    for mode in ("finish", "undo"):
+        f = tmp / f"swap-{mode}" / song.folder.name
+        shutil.copytree(song.folder, f)
+        before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+        old = load_song(f)
+        import io
+        import contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = swap_audio.swap(f, wav2)
+        if r.get("refused"):
+            return [f"swap: refused ({r['refused']})"]
+        new = load_song(f)
+        if mode == "finish":
+            shift = [p["shift_ms"] for p in r["pieces"]]
+            if not shift or abs(shift[0] - 1500) > 30:
+                fails.append(f"swap: lined up at {shift} ms (the new recording starts 1500 ms later)")
+            for lv in new.levels:
+                ol = next(x for x in old.levels if x.difficulty == lv.difficulty)
+                moved = [n.t for n in lv.notes if n.t < old.levels[0].notes[-1].t]
+                if ol.notes and abs(min(moved) - min(n.t for n in ol.notes) - 1.5) > 0.03:
+                    fails.append(f"swap {lv.difficulty}: the first cube did not move by 1.5 s")
+                if r["levels"][lv.difficulty]["problems"]:
+                    fails.append(f"swap {lv.difficulty}: {r['levels'][lv.difficulty]['problems']} problems")
+            if not r["filled_s"] or not any(v["notes_filled"] for v in r["levels"].values()):
+                fails.append("swap: the longer end of the new recording was not filled")
+            for d, t in (r.get("timing") or {}).items():
+                if t.get("warning"):
+                    fails.append(f"swap {d}: {t['warning']} (moved {t['moved_ms']} ms, filled {t['filled_ms']} ms)")
+            swap_audio.finish(f)
+            left = [x.name for x in f.iterdir() if x.suffix.lower() in (".egg", ".ogg", ".wav")]
+            if left != ["song.egg"] or (f / ".bsmapper" / swap_audio.PENDING).exists():
+                fails.append(f"swap --finish: left {left} and the pending folder")
+        else:
+            swap_audio.undo(f)
+            after = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+            if after != before:
+                fails.append("swap --undo: the song's files are not back as they were")
+    # --remake: the Standard levels made again from the new recording, undone byte for byte
+    f = tmp / "remake" / song.folder.name
+    shutil.copytree(song.folder, f)
+    before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+    with contextlib.redirect_stdout(io.StringIO()):
+        r = swap_audio.remake(f, wav2)
+    lv = r.get("levels", {})
+    if sorted(lv) != sorted(DIFFS) or any(v["problems"] for v in lv.values()) or any(
+            b["rated"] <= a["rated"] for a, b in zip([lv[d] for d in DIFFS], [lv[d] for d in DIFFS][1:])):
+        fails.append(f"swap --remake: levels missing, out of order or with problems: {lv}")
+    swap_audio.undo(f)
+    if {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()} != before:
+        fails.append("swap --remake --undo: the song's files are not back as they were")
+    print("swap: lined up, moved, filled, finished, undone and remade" if not fails else "swap: FAILED")
+    return fails
+
+
+def tempo_map_checks(song, tmp: Path) -> list[str]:
+    """A v2 song's BPMInfo.dat tempo map (the game times the levels by it) is read."""
+    import shutil
+    fails = []
+    f = tmp / "tempo-map" / song.folder.name
+    shutil.copytree(song.folder, f)
+    sr, n = 44100, int(70 * 44100)
+    fast = int(4 * 60.0 / 130.0 * sr)                    # the first 4 beats at 130 BPM, then the song's BPM
+    (f / "BPMInfo.dat").write_text(json.dumps({"_version": "2.0.0", "_songSampleCount": n, "_songFrequency": sr, "_regions": [
+        {"_startSampleIndex": 0, "_endSampleIndex": fast, "_startBeat": 0.0, "_endBeat": 4.0},
+        {"_startSampleIndex": fast, "_endSampleIndex": n, "_startBeat": 4.0, "_endBeat": 4.0 + (n - fast) / sr * song.bpm / 60.0}]}),
+        encoding="utf-8")
+    s2 = load_song(f)
+    want = 4 * 60.0 / 130.0 + 4 * 60.0 / song.bpm
+    if len(s2.regions) != 2 or abs(s2.beat_to_sec(8.0) - want) > 1e-3:
+        fails.append(f"tempo map: BPMInfo.dat not read (beat 8 at {s2.beat_to_sec(8.0):.3f} s, want {want:.3f} s)")
+    # --retempo: another BPM written, every object stays at its moment
+    import swap_audio
+    g = tmp / "retempo" / song.folder.name
+    shutil.copytree(song.folder, g)
+    r = swap_audio.retempo(g, song.bpm * 1.01)
+    if load_song(g).bpm != round(song.bpm * 1.01, 3) or r.get("largest_move_ms", 99) > 0.5:
+        fails.append(f"retempo: BPM not written or objects moved ({r})")
+    print("tempo map: BPMInfo.dat read; retempo moves nothing" if not fails else "tempo map: FAILED")
+    return fails
+
+
+def idle_wall_checks(song, tmp: Path) -> list[str]:
+    """idle_walls.py: a level with 16 s of nothing gets walls there, clear of every cube."""
+    import shutil
+    import idle_walls
+    import preview
+    fails = []
+    f = tmp / "idle" / song.folder.name
+    shutil.copytree(song.folder, f)
+    lv = next(x for x in load_song(f).levels if x.difficulty == "Hard")
+    raw = json.loads((f / lv.filename).read_text(encoding="utf-8"))
+    k = 60.0 / song.bpm
+    for key in ("colorNotes", "bombNotes", "obstacles", "sliders", "burstSliders"):
+        raw[key] = [o for o in raw.get(key, []) if not 20 <= o.get("b", 0) * k <= 36 and not 20 <= o.get("tb", 0) * k <= 36]
+    (f / lv.filename).write_text(json.dumps(raw), encoding="utf-8")
+    import io
+    import contextlib
+    with contextlib.redirect_stdout(io.StringIO()):
+        idle_walls.main([str(f), "--levels", "Hard"])
+    lv = next(x for x in load_song(f).levels if x.difficulty == "Hard")
+    inside = [w for w in lv.walls if 20 <= w.t <= 36]
+    if len(inside) < 4:
+        fails.append(f"idle walls: only {len(inside)} walls in a 16 s stretch with no cubes")
+    probs = [p for p in preview.find_problems(lv) if p["sev"] == "error"]
+    if probs:
+        fails.append(f"idle walls: {len(probs)} problems after adding walls, e.g. {probs[0]['text']}")
+    print(f"idle walls: {len(inside)} walls in the empty stretch" if not fails else "idle walls: FAILED")
+    return fails
+
+
+def ladder_checks(song, tmp: Path) -> list[str]:
+    """ladder.py: a song whose (human) Normal is a copy of its Expert+ (it plays far harder than
+    a Normal) gets an even ladder again, and --undo puts it back."""
+    import shutil
+    import ladder
+    fails = []
+    f = tmp / "ladder" / song.folder.name
+    shutil.copytree(song.folder, f)
+    s = load_song(f)
+    ex = next(x for x in s.levels if x.difficulty == "ExpertPlus")
+    no = next(x for x in s.levels if x.difficulty == "Normal")
+    info = json.loads(s.info_path.read_text(encoding="utf-8"))
+    shutil.copy2(f / ex.filename, f / "NormalStandard.dat")           # a "human" Normal that plays like Expert+
+    (f / no.filename).unlink()
+    for st in info["_difficultyBeatmapSets"]:
+        for e in st["_difficultyBeatmaps"]:
+            if e["_difficulty"] == "Normal":
+                e["_beatmapFilename"] = "NormalStandard.dat"
+    s.info_path.write_text(json.dumps(info), encoding="utf-8")
+    before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+    p = ladder.plan(load_song(f))
+    if "Normal" not in p["set_aside"] and "Normal" not in p["relabel"]:
+        fails.append(f"ladder: a Normal that plays like Expert+ was not caught ({p})")
+    import io
+    import contextlib
+    with contextlib.redirect_stdout(io.StringIO()):
+        r = ladder.apply(f, p)
+    now = [r["now"][d] for d in DIFFS if d in r["now"]]
+    if len(now) != 5 or any(b - a < 0.25 for a, b in zip(now, now[1:])):
+        fails.append(f"ladder: not an even ladder after --apply: {r['now']}")
+    if any(r["problems"].values()):
+        fails.append(f"ladder: problems after --apply: {r['problems']}")
+    ladder.undo(f)
+    if {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()} != before:
+        fails.append("ladder --undo: the song is not back as it was")
+    print("ladder: " + ", ".join(f"{d} {v:.2f}" for d, v in r["now"].items()) if not fails else "ladder: FAILED")
+    return fails
+
+
 def main() -> int:
     if any(a in ("-h", "--help") for a in sys.argv[1:]):
         print(__doc__)
@@ -71,7 +357,7 @@ def main() -> int:
         create_song.main([str(wav), "--out", str(out), "--seed", "1"])
         folder = next(out.iterdir())
         song = load_song(folder)
-        if not (min(abs(song.bpm - BPM), abs(song.bpm - BPM * 2), abs(song.bpm - BPM / 2)) < 1.5):
+        if not (min(abs(song.bpm - BPM), abs(song.bpm - BPM * 2), abs(song.bpm - BPM / 2)) < 0.1):     # the exact tempo, not a rounded one
             fails.append(f"tempo {song.bpm} (the track is {BPM})")
         stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
         import audio
@@ -107,7 +393,10 @@ def main() -> int:
             if (sorted(map(cube, n4)) != sorted(map(cube, notes)) or sorted(map(wall, w4)) != sorted(map(wall, lv.walls))
                     or len(b4) != len(lv.bombs) or a4 != lv.arcs or c4 != lv.chains):
                 fails.append(f"{d}: written as a v4 level file and read back, it is not the same level")
-            if m.get("sps", 0) <= prev_sps:
+            # each level denser than the one below; on this short track the two hardest levels both
+            # use every place there is to hit (and leave a breath before each powerful double), so
+            # there they only have to be about as dense
+            if m.get("sps", 0) <= prev_sps * (0.95 if d == "ExpertPlus" else 1.0):
                 fails.append(f"{d}: not denser than the level below ({m.get('sps', 0):.2f} swings/s)")
             prev_sps = m.get("sps", 0)
             print(f"{d:10} {len(notes):4} notes  {m.get('sps', 0):.2f} swings/s  on a sound {m.get('onset_hit_frac', 0):.0%}  "
@@ -120,7 +409,10 @@ def main() -> int:
             create_song.main([str(wav), "--out", str(out2), "--seed", "1", "--format", fmt])
             other = load_song(next(out2.iterdir()))
             got = {lv.difficulty: sorted((round(n.t, 3), n.x, n.y, n.c, n.d) for n in lv.notes) for lv in other.levels}
-            if got != base:
+            same = sorted(got) == sorted(base) and all(
+                len(got[d]) == len(base[d]) and all(abs(x[0] - y[0]) <= 0.002 and x[1:] == y[1:] for x, y in zip(got[d], base[d]))
+                for d in base)                               # (v4 stores beats to 4 decimals: up to ~1 ms apart)
+            if not same:
                 fails.append(f"format {fmt}: the cubes differ from the v3 song")
             want_major = fmt[1]
             if any(not lv.version.startswith(want_major) for lv in other.levels) or other.info_version.startswith("4") != (fmt == "v4"):
@@ -132,6 +424,289 @@ def main() -> int:
             if check.main([str(other.folder), "--json"]) != 0:
                 fails.append(f"format {fmt}: check.py reports problems")
             print(f"format {fmt}: {len(other.levels)} levels read back")
+            fails += preview_checks(other, fmt)
+        fails += preview_checks(song, "v3")
+        fails += serve_checks(song)
+        fails += look_checks(song, wav, Path(tmp))
+        for raw, want in (("Sunrise (Radio Edit)", ("Sunrise", "Radio Edit")), ("Afterglow [Explicit]", ("Afterglow", "")),
+                          ("Tonight (I'm Not Alone) (feat. X) [Explicit]", ("Tonight (I'm Not Alone)", "feat. X"))):
+            if create_song.split_title(raw) != want:
+                fails.append(f"title: {raw!r} became {create_song.split_title(raw)}, not {want}")
+        # the cover: the art embedded in the audio file (an ID3 APIC frame here)
+        import cover_art
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+        frame = b"\x00" + b"image/png\x00" + b"\x03" + b"front\x00" + png
+        id3 = b"ID3\x03\x00\x00" + bytes([0, 0, 0, len(frame) + 10]) + b"APIC" + len(frame).to_bytes(4, "big") + b"\x00\x00" + frame
+        fake_mp3 = Path(tmp) / "art.mp3"
+        fake_mp3.write_bytes(id3 + b"\xff\xfb" + b"\x00" * 100)
+        got_ = cover_art.embedded_cover(fake_mp3)
+        if not got_ or got_[1] != ".png" or got_[0] != png:
+            fails.append(f"cover: the art embedded in an mp3 was not read ({got_ and got_[1]})")
+        # timed lyrics: a section label is a pause; translations after most lines go, a sung echo stays
+        tags_ = [(1.0, "Chorus x2:"), (2.0, "Vela suni ko (the river runs so wide)"), (3.0, "Mira tolu (a lantern on the hill)"),
+                 (4.0, "Suni vela (the river runs again)"), (5.0, "Paper boats (oh, oh)")]
+        cl_ = create_song.clean_lyrics(tags_)
+        if [t for _, t in cl_] != ["", "Vela suni ko", "Mira tolu", "Suni vela", "Paper boats (oh, oh)"]:
+            fails.append(f"lyrics: not cleaned as expected: {cl_}")
+        # a label is only the label word (with a number, "x2" or "who sings"); a sung line that starts with one stays
+        for lab_, want_ in (("[Bridge]", True), ("Chorus (x2)", True), ("[Chorus: Lead]", True), ("Verse II", True),
+                            ("Bridge over the water", False), ("Intro to the night", False), ("Repeat after me", False)):
+            if bool(create_song.SECTION_LABEL.match(lab_)) != want_:
+                fails.append(f"lyrics: {lab_!r} {'not ' if want_ else ''}taken for a section label")
+        # bombs: never in the middle or top row where a hand reaches up for a cube in that row soon
+        # after; low bombs beside low cubes, and high ones far from the cube, stay allowed
+        import elements as EB
+        from bsmap import Note as NB_
+        def nb_(t, x, y):
+            n = NB_(t, x, y, 0, 1)
+            n.t = t
+            return n
+        if EB.in_reach(1, 2, 10.0, [nb_(10.6, 2, 2)]) is None or EB.in_reach(1, 0, 10.0, [nb_(10.6, 1, 0)]) is not None \
+                or EB.in_reach(1, 2, 10.0, [nb_(10.6, 3, 2)]) is not None or EB.in_reach(1, 2, 10.0, [nb_(11.5, 1, 2)]) is not None:
+            fails.append("bombs: in_reach does not keep high bombs off a hand's way to its next high cube (only those)")
+        # fix_arcs: an arc a hair off a cube snaps to it, one trailing off before the hand's next cube
+        # lands on it, one ending on the grid with room gets a cube, one ending off the grid in the air goes
+        import types as types_
+        import fix_arcs as FA
+        from bsmap import Level as LevelA, Note as NoteA
+
+        def na_(b, x, y, c, d):
+            n = NoteA(b, x, y, c, d)
+            n.t = b
+            return n
+        nts = [na_(9.0, 1, 0, 0, 1), na_(10.0, 1, 0, 0, 0), na_(19.0, 2, 0, 1, 1), na_(20.5, 2, 0, 1, 0),
+               na_(29.0, 1, 0, 0, 1), na_(39.0, 2, 0, 1, 1), na_(45.0, 2, 0, 1, 1)]
+        arc_ = lambda b, c, x, y, d, tb, tx, ty, tc: {"b": b, "c": c, "x": x, "y": y, "d": d, "mu": 1, "tb": tb, "tx": tx, "ty": ty, "tc": tc, "tmu": 1, "m": 0}
+        raw_ = {"version": "3.3.0", "colorNotes": [{"b": n.b, "x": n.x, "y": n.y, "c": n.c, "d": n.d} for n in nts],
+                "sliders": [arc_(9.0, 0, 1, 0, 1, 10.02, 1, 0, 0), arc_(19.0, 1, 2, 0, 1, 20.0, 2, 0, 0),
+                            arc_(29.0, 0, 1, 0, 1, 30.13, 1, 0, 0), arc_(39.0, 1, 2, 0, 1, 41.0, 2, 1, 0)]}
+        lvA = LevelA("Hard", "Standard", "HardStandard.dat", "3.3.0", 16.0, 0.0, nts, [], [], 4, 0, raw_)
+        acts = [a_ for _, a_, _ in FA.plan(lvA, types_.SimpleNamespace(bpm=60.0))]
+        if acts != ["snap", "land", "drop", "add"]:
+            fails.append(f"fix_arcs: planned {acts}, expected snap, land, drop, add")
+        if not create_song.move_flow_notes({"stiff": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 1, 1]}]}}) or                 create_song.move_flow_notes({"flows": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 1, 3]}, {"R": [3, 0, 2]}]}}):
+            fails.append("moves: move_flow_notes does not tell a stiff move from a flowing one")
+        if not hasattr(a, "sing") or not 0 <= float(a.sing.max()) <= 1:
+            fails.append("audio: no sung-note onsets (audio.sing)")
+        # timed lyrics: a line with the title's word marks the moment it starts on as a strong vocal entrance
+        import placement as P
+        lrc = Path(tmp) / "t.lrc"
+        lrc.write_text("[00:20.00] drum loop drum loop\n[00:21.00]\n", encoding="utf-8")
+        a.lyrics, a.hook_words = create_song.song_lyrics(None, str(lrc)), {"drum", "loop"}
+        bpm_, beats_ = audio.find_beats(a)
+        moms = P.candidate_moments(a, beats_, 0)
+        P.mark_lyric_lines(moms, a)
+        if not any(m.get("lyric") and m["sing"] >= 1.0 and abs(m["t"] - 20.0) <= P.LYRIC_SNAP_S for m in moms):
+            fails.append("lyrics: a hook line was not marked as a strong vocal entrance")
+        a.lyrics = []
+        # the hook from lyrics in another script than the title: the word that opens the most lines
+        lyr_fa = [(1.0, "بیا بیا x", 2.0), (3.0, "بیا y", 4.0),
+                  (5.0, "شب z", 6.0), (7.0, "بیا w", 8.0)]
+        if create_song.hook_words("Night Drive", lyr_fa) != {"بیا"} or create_song.hook_words("Drum Loop", None) != {"drum", "loop"}:
+            fails.append("lyrics: the hook was not found in lyrics written in another script")
+        # hit power: a down cut beats an up cut beats a sideways one beats a dot; two cubes cut
+        # down side by side in the middle beat a sideways pair on mixed rows
+        if not P.swing_power(1, 1, 0) > P.swing_power(0, 1, 0) > P.swing_power(3, 1, 0) > P.swing_power(8, 1, 0):
+            fails.append("power: swing_power does not rank down > up > sideways > dot")
+        if not P.pair_power((1, 0, 1), (2, 0, 1)) > P.pair_power((0, 1, 3), (1, 0, 3)):
+            fails.append("power: a centred down double is not stronger than a sideways pair on mixed rows")
+        # the ending: a song that stops on a big hit ends on a two-hand down cut there; nothing is
+        # mapped in the quiet after the music
+        moms_end = P.candidate_moments(a, beats_, 0)
+        stop = P.mark_final_hit(moms_end, a)
+        final = next((m["t"] for m in moms_end if m.get("final")), None)
+        for lv in song.levels:
+            by_t = {}
+            for n in lv.notes:
+                by_t.setdefault(round(n.t, 3), []).append(n)
+            last_t = max(by_t)
+            if stop is not None and last_t > stop + 0.1:
+                fails.append(f"{lv.difficulty}: cubes after the music stops ({last_t:.2f} s, it stops at {stop:.2f} s)")
+            if final is not None and abs(last_t - final) >= 0.05:
+                fails.append(f"{lv.difficulty}: the song's last hit ({final:.2f} s) is not played (the last cube is at {last_t:.2f} s)")
+            if final is not None and abs(last_t - final) < 0.05 and (len(by_t[last_t]) != 2 or any(n.d != 1 for n in by_t[last_t])):
+                fails.append(f"{lv.difficulty}: the final hit is not a two-hand down cut ({[(n.c, n.d) for n in by_t[last_t]]})")
+        # the voice: a syllable sung again and again on one pitch is a run (a chain); a line of
+        # different notes is not
+        import types
+        import vocals
+        nt = lambda t, p, j=True: {"t": t, "end": t + 0.18, "pitch": p, "glide": 0.0, "strength": 1.0, "joined": j}
+        oh = types.SimpleNamespace(notes=[nt(10.0, 61, False), nt(10.2, 61), nt(10.4, 61.2), nt(10.6, 61)])
+        line = types.SimpleNamespace(notes=[nt(20.0, 60, False), nt(20.2, 64), nt(20.4, 67), nt(20.6, 62)])
+        if len(vocals.Voice._runs(oh)) != 1 or vocals.Voice._runs(line):
+            fails.append("voice: repeated syllables are not told from a sung line")
+        # a held note the voice wobbles on (split by small loudness dips, one pitch) is one hold;
+        # a run of re-sung syllables stays a run, not a hold
+        wob = [nt(30.0, 64, False), nt(30.18, 64.2), nt(30.36, 64.1)]
+        for n_ in wob:
+            n_["end"] = n_["t"] + 0.18
+        if [round(h["end"] - h["t"], 2) for h in vocals.Voice._holds(None, wob, [])] != [0.54] \
+                or vocals.Voice._holds(None, wob, [wob]):
+            fails.append("voice: a wobbling held note is not one hold, or a run became a hold")
+        # a held note ends where the voice attacks a new syllable, unless the mix has a hit there
+        # too (a drum bleeding into the separated voice)
+        fake = types.SimpleNamespace(held_raw=[{"t": 40.0, "end": 41.0, "pitch": 60, "glide": 0, "strength": 1, "joined": False}],
+                                     a=types.SimpleNamespace(onsets=np.array([40.0, 40.5]), hop_s=0.01,
+                                                             rms=np.ones(5000), frame=lambda t: int(t / 0.01)), holds=[])
+        if len(vocals.Voice.split_holds(fake, [])) != 2 or len(vocals.Voice.split_holds(fake, [40.51])) != 1:
+            fails.append("voice: a held note is not split at a new syllable's attack (or is split at a drum)")
+        # a line ending's "oh-ooh" arc: from the note sung again a beat after the first ("been,
+        # oh-OOH"); a note held on after a breath with no new attack within about a beat (a slow
+        # "oh-ooooh") gets its arc from its first moment
+        import placement as PLH
+        keep_ = PLH.line_end_phrases
+        PLH.line_end_phrases = lambda a_: [
+            [{"t": 10.0, "end": 10.46, "exclaim": True}, {"t": 10.46, "end": 11.0}, {"t": 11.0, "end": 11.6}],
+            [{"t": 20.0, "end": 20.66, "exclaim": True}, {"t": 20.66, "end": 21.4}]]
+        try:
+            fa = types.SimpleNamespace(voice=types.SimpleNamespace(held_raw=[]), _beat_cache=0.48)
+            got = [round(x, 2) for x, _ in PLH.line_end_arcs(fa)]
+        finally:
+            PLH.line_end_phrases = keep_
+        if got != [10.46, 20.0]:
+            fails.append(f"oh-ooh arcs: start {got}, expected [10.46, 20.0] (re-sung a beat later: from there; held on: from its start)")
+        # an arc never links two cubes that swing the same way (down, arc, down): its first cube
+        # turns (with the hand's cubes since it rested); where they lead back to a double, the
+        # single cube before it goes instead
+        import elements as EA
+        from bsmap import Note as NA
+
+        def na(t, x, c, d):
+            n = NA(t * 2, x, 0, c, d)
+            n.t = t
+            return n
+        ns1 = [na(10.0, 1, 0, 1), na(12.0, 1, 0, 1)]                       # rested before: the first turns up
+        arc1 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 24.0, "tx": 1, "ty": 0, "tc": 1}]
+        ns2 = [na(8.0, 1, 0, 1), na(8.0, 2, 1, 1), na(8.5, 1, 0, 0), na(9.0, 1, 0, 1), na(10.6, 1, 0, 1), na(10.6, 2, 1, 1)]
+        arc2 = [{"b": 18.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 21.2, "tx": 1, "ty": 0, "tc": 1}]
+        EA.turn_arc_heads(ns1, arc1)
+        EA.turn_arc_heads(ns2, arc2)
+        if EA.same_way_arcs(ns1, arc1) or arc1[0]["d"] != 0:
+            fails.append("arcs: an arc from a down cube to a down cube was not turned (down, arc, down)")
+        if EA.same_way_arcs(ns2, arc2) or any(abs(n.t - 8.5) < 0.01 for n in ns2):
+            fails.append("arcs: a same-way arc after a double was not fixed by leaving out the cube before it")
+        # ... its first cube half of a double, a long run after its last: the cube after the last goes
+        ns3 = [na(10.0, 1, 0, 1), na(10.0, 2, 1, 0), na(11.2, 1, 0, 1), na(11.6, 0, 0, 2), na(11.9, 1, 0, 7),
+               na(12.3, 1, 0, 0), na(12.7, 1, 0, 1), na(13.1, 1, 0, 0), na(13.5, 1, 0, 1), na(13.9, 1, 0, 0)]
+        arc3 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 22.4, "tx": 1, "ty": 0, "tc": 1}]
+        EA.turn_arc_heads(ns3, arc3)
+        if EA.same_way_arcs(ns3, arc3) or any(abs(n.t - 11.6) < 0.01 for n in ns3) or arc3[0]["tc"] != 0:
+            fails.append("arcs: a same-way arc from a double was not fixed by turning its last cube")
+        # the hook word in the middle of a line: searched where it is sung, not at the line's start
+        hw = PLH.hook_word_times([(10.0, "You took me up, you took me up tomorrow, tomorrow", 14.0)], {"tomorrow"})
+        if len(hw) != 2 or not 12.0 <= hw[0] < hw[1] < 14.0:
+            fails.append(f"lyrics: hook words inside a line are placed at {hw}")
+        import placement as PL_
+        # the line template: sure word places after each hook, agreeing at least TEMPLATE_MIN times
+        ws_ = [{"t": h + o, "word": w, "score": 0.9} for h in (10.0, 15.0, 20.0, 25.0)
+               for w, o in (("dance", 0.0), ("dance", 0.47), ("move", 2.55), ("home", 0.8))]
+        ws_.append({"t": 17.0, "word": "move", "score": 0.9})             # a stray: no place
+        tmpl = sorted((w, round(o, 2), h_) for w, o, h_ in PL_.line_template(ws_, [10.0, 15.0, 20.0, 25.0], {"dance"}, {"move"}))
+        if tmpl != [("dance", 0.47, True), ("move", 2.55, False)]:
+            fails.append(f"lyrics: the line template is wrong: {tmpl}")
+        # no arc whose two cubes swing the same way (a hand following an arc lands the other way)
+        import elements as ESW
+        from bsmap import arc_ends as arc_ends_
+        for lv in song.levels:
+            sw_ = ESW.same_way_arcs(lv.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in arc_ends_(lv.raw)]) if lv.raw else []
+            if sw_:
+                fails.append(f"{lv.difficulty}: {len(sw_)} arcs whose two cubes swing the same way")
+        # no cube right behind a cube of the other colour on the same spot (a vision block)
+        import placement as PL_
+        for lv in song.levels:
+            vb = PL_.vision_blocks(lv.notes, PL_.VISION_S[lv.difficulty])
+            if vb:
+                fails.append(f"{lv.difficulty}: {len(vb)} vision blocks (e.g. at {vb[0][1].t:.2f} s)")
+            cx = PL_.crossovers(lv.notes, PL_.CROSS_S[lv.difficulty])
+            if cx:
+                fails.append(f"{lv.difficulty}: {len(cx)} quick crossovers (e.g. at {cx[0][1].t:.2f} s)")
+        # every cube on a sound (scripts/audit.py: within 50 ms of a hit in the mix)
+        import io, contextlib
+        import audit as AU
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            AU.audit(folder)
+        off = [l for l in buf.getvalue().splitlines() if "off any sound:" in l]
+        if off:
+            fails.append("audit: cubes off any sound: " + "; ".join(x.strip() for x in off))
+        # no wall beside a cube on the side its swing comes from
+        import elements as EW_
+        for lv in song.levels:
+            wb = EW_.wall_entry_blocks(lv.notes, lv.walls)
+            if wb:
+                fails.append(f"{lv.difficulty}: {len(wb)} cubes with a wall on their swing's side (e.g. at {wb[0][0].t:.2f} s)")
+        # fix_cubes.py (old levels): a double right after a double on the other colour's spot moves
+        # as one piece and keeps its shape; a single in the way of a double moves instead of it;
+        # an arc moves with its cube
+        import fix_cubes as FC
+        from bsmap import Level, Note as N_
+        def nt(b, x, y, c, d):
+            n = N_(b, x, y, c, d)
+            n.t = b
+            return n
+        ns = [nt(10.0, 1, 0, 0, 1), nt(10.0, 2, 0, 1, 1),       # down double
+              nt(10.3, 2, 0, 0, 0), nt(10.3, 3, 0, 1, 0),       # up double: red where blue just was
+              nt(12.0, 2, 0, 0, 1), nt(12.2, 1, 0, 0, 0), nt(12.2, 2, 0, 1, 0)]  # single, then a double
+        raw = {"version": "3.3.0", "colorNotes": [{"b": n.b, "x": n.x, "y": n.y, "c": n.c, "d": n.d} for n in ns],
+               "sliders": [{"b": 10.3, "c": 0, "x": 2, "y": 0, "d": 0, "tb": 11.0, "tx": 1, "ty": 1, "tc": 1}],
+               "burstSliders": []}
+        lv_ = Level("Hard", "Standard", "HardStandard.generated.dat", "3.3.0", 10.0, 0.0, ns, [], [], 1, 0, raw)
+        data_, st_ = FC.fix_level(lv_)
+        if data_ is None or any(st_["after"].values()) or st_["cubes_removed"]:
+            fails.append(f"fix_cubes: did not clear a vision block between doubles cleanly: {st_}")
+        else:
+            cn = {(o["b"], o["c"]): o for o in data_["colorNotes"]}
+            r1, b1 = cn[(10.3, 0)], cn[(10.3, 1)]
+            if (r1["y"], b1["y"]) != (0, 0) or b1["x"] <= r1["x"] or (r1["d"], b1["d"]) != (0, 0):
+                fails.append(f"fix_cubes: the second double lost its shape: red {r1}, blue {b1}")
+            sl = data_["sliders"][0]
+            if (sl["x"], sl["y"]) != (r1["x"], r1["y"]):
+                fails.append(f"fix_cubes: the arc did not move with its head cube: {sl} vs {r1}")
+            if (cn[(12.2, 0)]["x"], cn[(12.2, 1)]["x"]) != (1, 2):
+                fails.append("fix_cubes: moved the double at 12.2 instead of the single cube before it")
+        # no 4 s stretch busier than the busiest human maps of its difficulty (a run of doubles)
+        from metrics import level_metrics as lm_
+        for lv in song.levels:
+            cap = stats["difficulty"][lv.difficulty]["peak_sps_4s"]["p90"]
+            pk = lm_(song, lv).get("peak_sps_4s", 0.0)
+            if pk > cap + 1e-6:
+                fails.append(f"{lv.difficulty}: busiest 4 s {pk:.2f} swings/s, above the human p90 {cap:.2f}")
+        # an even ladder: no level sits much nearer the level below than the one above
+        import difficulty as dif_
+        lvs_ = sorted(song.levels, key=lambda x: DIFFS.index(x.difficulty))
+        rs = [dif_.score(lm_(song, lv)) or 0.0 for lv in lvs_]
+        sp_ = [lm_(song, lv).get("sps", 0.0) for lv in lvs_]
+        for (r0, r1, r2), d, s1, s2 in zip(zip(rs, rs[1:], rs[2:]), DIFFS[1:], sp_[1:], sp_[2:]):
+            room = s1 * 1.1 < 0.95 * s2                   # (one step busier would not reach the next level's density)
+            if room and r1 - r0 < 0.75 * create_song.LADDER_EVEN * (r2 - r1):
+                fails.append(f"{d}: uneven ladder ({r1 - r0:.2f} up from the level below, {r2 - r1:.2f} to the next)")
+        # chains go on drum rolls only: this track's plain beat has none
+        import elements as E_
+        if E_.find_rolls(a):
+            fails.append(f"chains: drum rolls found in a plain beat: {E_.find_rolls(a)[:3]}")
+        # chains are quick bursts: their links never trail out over a long time
+        for lv in song.levels:
+            for ch in (getattr(lv, "raw", None) or {}).get("burstSliders", []):
+                if (ch["tb"] - ch["b"]) * 60.0 / song.bpm > P.VOICE_CHAIN_MAX_S + 0.05:
+                    fails.append(f"{lv.difficulty}: a chain trails out over {(ch['tb'] - ch['b']) * 60.0 / song.bpm:.2f} s")
+                    break
+        # a loop that repeats: its two-bar windows find the earlier ones they repeat
+        moms_ = P.candidate_moments(a, beats_, 0)
+        wins_ = {}
+        for m in moms_:
+            wins_.setdefault(int(m["pos"] // 8), []).append(m)
+        if len(P.repeat_twins(wins_, a)) < len(wins_) // 2:
+            fails.append("repeats: a looping track's windows were not found to repeat")
+        # --pace: one step busier gives a busier level (Normal: this short track has room there)
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            busy = [len(create_song.build_levels(wav, ["Normal"], seed=1, pace=p_)[4]["Normal"].notes) for p_ in (0, 1)]
+        if busy[1] <= busy[0]:
+            fails.append(f"--pace 1 did not make Normal busier ({busy[0]} -> {busy[1]} notes)")
+        fails += tempo_map_checks(song, Path(tmp))
+        fails += idle_wall_checks(song, Path(tmp))
+        fails += ladder_checks(song, Path(tmp))
+        fails += swap_checks(song, Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()

@@ -93,6 +93,39 @@ def parity_breaks(sws: list[list[Note]], max_gap: float = 2.0) -> int:
     return breaks
 
 
+TURN_WINDOW_S = 1.5      # cuts of one hand this close follow each other (a longer gap: the hand starts fresh)
+_VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
+
+
+def turn_strain(sws: list[list[Note]]) -> float:
+    """How far, on average, a hand's next cut turns away from swinging straight back (degrees):
+    down then up is 0, down then right 90, down then down again 180. Wrist work: what makes a
+    "tech" level hard at a modest density. Dots and cuts after a rest are left out."""
+    turns = []
+    for c in (0, 1):
+        hand = [s for s in sws if s[0].c == c]
+        for a, b in zip(hand, hand[1:]):
+            da, db = swing_dir(a), swing_dir(b)
+            if b[0].t - a[0].t > TURN_WINDOW_S or da not in _VEC or db not in _VEC:
+                continue
+            (x0, y0), (x1, y1) = _VEC[da], _VEC[db]
+            cos = (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))
+            turns.append(180.0 - math.degrees(math.acos(max(-1.0, min(1.0, cos)))))
+    return sum(turns) / len(turns) if turns else 0.0
+
+
+def saber_travel(sws: list[list[Note]]) -> float:
+    """How far the hands move between their cubes, in grid cells (lanes and rows), both hands
+    added; a gap of over 2 s is a fresh start, not a move."""
+    total = 0.0
+    for c in (0, 1):
+        hand = [s for s in sws if s[0].c == c]
+        for a, b in zip(hand, hand[1:]):
+            if b[0].t - a[0].t <= 2.0:
+                total += math.hypot(b[0].x - a[-1].x, b[0].y - a[-1].y)
+    return total
+
+
 def _spearman(a: list[float], b: list[float]) -> float | None:
     if len(a) < 5:
         return None
@@ -172,6 +205,8 @@ def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
     m["parity_breaks_per100"] = 100.0 * parity_breaks(sws) / len(sws)
     m["lane_cross_frac"] = sum((s[0].c == 0 and s[0].x >= 2) or (s[0].c == 1 and s[0].x <= 1) for s in sws) / len(sws)
     m["far_cross_frac"] = sum((s[0].c == 0 and s[0].x == 3) or (s[0].c == 1 and s[0].x == 0) for s in sws) / len(sws)
+    m["turn_deg"] = turn_strain(sws)
+    m["travel_per_s"] = saber_travel(sws) / dur
     for yv in (0, 1, 2):
         m[f"layer{yv}_frac"] = sum(n.y == yv for n in notes) / len(notes)
     phase = grid_phase(notes)

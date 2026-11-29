@@ -40,6 +40,22 @@ A step puts one hand, or both, on the 4 x 3 grid:
 
 How to design them:
 
+- **Make them flow.** The moves that feel best are big, continuous motions from the video
+  (reaching up to the light, swimming strokes, rolling like waves, drifting through smoke): each
+  hand swings back and forth (forehand, backhand), mostly travelling to a new spot along a
+  diagonal or side to side so one hit leads into the next (a steady down-up on one spot, like
+  hooves or a strum, is fine too). The report's `move_notes` lists moves where a hand swings
+  the same way twice in a row: redesign those.
+- **Follow the singing** where the song is carried by a voice or a solo instrument: take moves
+  from what the singer does on the long notes, and keep two-hand steps for the big words.
+  (The generator already leans its hits a little towards sung notes, puts arcs on notes
+  held over a gap and arced bursts (one saber, rapid cubes linked by arcs) on syllables the
+  singer repeats quickly.)
+- **Strong steps come down.** A move's two-hand step lands on the song's strong moments, so
+  design it as a down cut side by side in the middle (or both hands down on one row): it feels
+  powerful. A step that is too weak for a strong moment (sideways, mixed rows) is replaced by a
+  stronger shape there.
+
 - **Show the shape, not every cube.** The generator bends each step to the hand's
   forehand/backhand flow and moves it to a spot human mappers use (down cuts end up in the
   bottom row, nothing at eye height in the middle on easier levels). You set where the arms

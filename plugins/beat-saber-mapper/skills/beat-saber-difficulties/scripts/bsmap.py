@@ -19,6 +19,9 @@ The formats in short:
       s = squish}). Lights live in the lightshow file (basicEvents/basicEventsData).
       Tempo lives in AudioData.dat: bpmData regions {si, ei (sample range), sb, eb (beat
       range)}, shared by all levels.
+  A v2 song may have the same tempo regions in BPMInfo.dat (_regions: _startSampleIndex,
+  _endSampleIndex, _startBeat, _endBeat), written by the official editor; the game times every
+  level of the song by them.
   Official files (v3/v4) leave out every field whose value is 0.
 """
 from __future__ import annotations
@@ -397,6 +400,25 @@ def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: fl
     ents.sort(key=lambda x: x.get("_difficultyRank", 0))
 
 
+def read_bpminfo(folder: Path) -> list[tuple[float, float, float, float]]:
+    """v2: the tempo regions in BPMInfo.dat as (sec0, sec1, beat0, beat1); [] when there is none."""
+    p = next((q for q in folder.iterdir() if q.name.lower() == "bpminfo.dat"), None) if folder.is_dir() else None
+    if p is None:
+        return []
+    try:
+        d = read_json(p)
+    except (ValueError, OSError):
+        return []
+    freq = float(d.get("_songFrequency", 44100)) or 44100.0
+    out = []
+    for r in d.get("_regions", []):
+        s0, s1 = float(r.get("_startSampleIndex", 0)) / freq, float(r.get("_endSampleIndex", 0)) / freq
+        b0, b1 = float(r.get("_startBeat", 0)), float(r.get("_endBeat", 0))
+        if s1 > s0 and b1 > b0:
+            out.append((s0, s1, b0, b1))
+    return sorted(out)
+
+
 def load_song(folder: str | Path, with_levels: bool = True) -> Song:
     folder = Path(folder)
     info_path = _find_info(folder)
@@ -421,6 +443,13 @@ def load_song(folder: str | Path, with_levels: bool = True) -> Song:
             for b in s.get("_difficultyBeatmaps", []):
                 entries.append((s.get("_beatmapCharacteristicName", "Standard"), b.get("_difficulty"), b.get("_beatmapFilename"),
                                 float(b.get("_noteJumpMovementSpeed", 0)), float(b.get("_noteJumpStartBeatOffset", 0))))
+        regions = read_bpminfo(folder)
+        # only a tempo map that says something the BPM doesn't (several tempos, or another one)
+        if regions and (len(regions) > 1 or abs((regions[0][3] - regions[0][2]) / (regions[0][1] - regions[0][0]) * 60.0 - song.bpm) > 1e-3
+                        or regions[0][0] > 1e-6 or regions[0][2] > 1e-6):
+            song.regions = regions
+            if len(regions) > 1:
+                song.bpm_changes = [(r[2], (r[3] - r[2]) / (r[1] - r[0]) * 60.0) for r in regions]   # "has tempo changes"
     if not with_levels:
         return song
     for ch, diff, fn, njs, off in entries:

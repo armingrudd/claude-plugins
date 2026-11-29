@@ -1,0 +1,317 @@
+"""A song's look: the environment it is played in and its colours.
+
+The look should fit the song. It is worked out per song, like its moves: from the song's
+music video when there is one (its setting, light and colours), else from what the song is
+(its genre, the story of its lyrics, the artist's style) and its mood in the audio. The
+skill ships no look for any particular song; a song's look file is kept with the song
+(`<song folder>/.bsmapper/look.json`, method and format in references/song-look.md).
+
+Without a look file the look is picked from the audio alone (`auto_look`): the type of music
+and its mood (major or minor key, how energetic and how bright it sounds) choose an
+environment and a colour scheme. Either way the colours are checked so the two hands stay easy
+to tell apart and the cubes stay visible (`tidy_colors`).
+"""
+from __future__ import annotations
+
+import colorsys
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+
+LOOK_FILE = "look.json"
+ENV_PATH = Path(__file__).resolve().parent.parent / "references" / "environment-colors.json"
+COLOR_KEYS = ("left", "right", "lightsLeft", "lightsRight", "boostLeft", "boostRight", "walls")
+
+_ENVS: dict | None = None
+
+
+def environments() -> dict:
+    """The game's environments by the name maps use, with their own default palettes."""
+    global _ENVS
+    if _ENVS is None:
+        _ENVS = json.loads(ENV_PATH.read_text(encoding="utf-8"))["environments"]
+    return _ENVS
+
+
+def env_name(name: str) -> str | None:
+    """A known environment's map name, from e.g. "BigMirrorEnvironment", "BigMirror" or "Big Mirror"."""
+    key = "".join(ch for ch in str(name).lower() if ch.isalnum())
+    for n, v in environments().items():
+        for cand in (n, n.removesuffix("Environment"), v.get("name", "")):
+            if key == "".join(ch for ch in cand.lower() if ch.isalnum()):
+                return n
+    return None
+
+
+# ---------------------------------------------------------------------------
+# colours
+# ---------------------------------------------------------------------------
+def to_rgb(c) -> tuple[int, int, int]:
+    """"#rrggbb", [r, g, b] (0-255 or 0-1) or {r, g, b} as 0-255 ints."""
+    if isinstance(c, str):
+        h = c.strip().lstrip("#")
+        if len(h) not in (6, 8):
+            raise ValueError(f"colour {c!r}: use #rrggbb")
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    if isinstance(c, dict):
+        c = [c["r"], c["g"], c["b"]]
+    v = [float(x) for x in c]
+    scale = 255.0 if max(v) <= 1.0 else 1.0
+    return tuple(max(0, min(255, round(x * scale))) for x in v[:3])
+
+
+def to_hex(rgb) -> str:
+    return "#%02x%02x%02x" % tuple(rgb)
+
+
+def _hls(rgb):
+    return colorsys.rgb_to_hls(*(x / 255.0 for x in rgb))
+
+
+def _from_hls(h, l, s):
+    return tuple(round(x * 255) for x in colorsys.hls_to_rgb(h % 1.0, max(0.0, min(1.0, l)), max(0.0, min(1.0, s))))
+
+
+def _hue_gap(a, b) -> float:
+    d = abs(a - b) % 1.0
+    return min(d, 1.0 - d) * 360.0
+
+
+def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
+    """Keep a scheme playable: each hand's cubes bright and coloured enough to see, the two hands
+    far enough apart to tell at a glance, the walls not the same colour as a hand. Missing light
+    and boost colours are made from the hands'. Returns the colours (as #rrggbb) and what changed."""
+    out = {k: to_rgb(v) for k, v in colors.items() if k in COLOR_KEYS and v is not None}
+    notes = []
+    for k in ("left", "right"):
+        if k not in out:
+            raise ValueError(f"a colour scheme needs '{k}' (the {'left' if k == 'left' else 'right'} hand's cubes)")
+        h, l, s = _hls(out[k])
+        l2, s2 = min(0.72, max(0.38, l)), max(0.45, s)
+        if (abs(l2 - l) > 0.01) or (abs(s2 - s) > 0.01):
+            out[k] = _from_hls(h, l2, s2)
+            notes.append(f"{k} hand made {'brighter' if l2 > l else 'darker' if l2 < l else 'more colourful'} so its cubes stay visible")
+    hl, ll, sl = _hls(out["left"])
+    hr, lr, sr = _hls(out["right"])
+    if _hue_gap(hl, hr) < 60 and abs(ll - lr) < 0.2:
+        hr = hl + (0.5 if hr >= hl else -0.5)            # the right hand to the opposite side of the colour wheel
+        out["right"] = _from_hls(hr, lr, sr)
+        notes.append("right hand moved away from the left hand's colour so the hands are easy to tell apart")
+    for side, hand in (("lightsLeft", "left"), ("lightsRight", "right")):
+        if side not in out:
+            h, l, s = _hls(out[hand])
+            out[side] = _from_hls(h, min(0.62, l + 0.04), min(1.0, s + 0.1))
+    for side, light in (("boostLeft", "lightsLeft"), ("boostRight", "lightsRight")):
+        if side not in out:
+            h, l, s = _hls(out[light])
+            out[side] = _from_hls(h + 25 / 360, l, s)
+    if "walls" not in out:
+        h, l, s = _hls(out["lightsLeft"])
+        out["walls"] = _from_hls(h, 0.5, max(0.6, s))
+    hw = _hls(out["walls"])[0]
+    for hand in ("left", "right"):
+        if _hue_gap(hw, _hls(out[hand])[0]) < 12 and abs(_hls(out["walls"])[1] - _hls(out[hand])[1]) < 0.08:
+            h, l, s = _hls(out["walls"])
+            out["walls"] = _from_hls(h, l - 0.12, s)       # a wall must not look like a cube
+            notes.append(f"walls darkened so they do not look like the {hand} hand's cubes")
+            break
+    return {k: to_hex(v) for k, v in out.items()}, notes
+
+
+# ---------------------------------------------------------------------------
+# the song's look file
+# ---------------------------------------------------------------------------
+def load_look(folder: Path | None, path: str | None = None) -> dict | None:
+    """The song's look: the file given with --look, else the one saved with the song. None = pick
+    it from the audio. The environment must be one of the game's; colours are optional (without
+    them the environment's own palette is used)."""
+    p = Path(path) if path else (Path(folder) / ".bsmapper" / LOOK_FILE if folder else None)
+    if p is None or not p.exists():
+        if path:
+            sys.exit(f"No look file at {path}")
+        return None
+    try:
+        lk = json.loads(p.read_text(encoding="utf-8"))
+        env = env_name(lk.get("environment", ""))
+        assert env, f"unknown environment {lk.get('environment')!r} (the names are in references/environment-colors.json)"
+        out = {"environment": env, "from": "this song's look file", "file": str(p),
+               "source": lk.get("source", ""), "why": lk.get("why", "")}
+        if lk.get("colors"):
+            out["colors"], out["color_notes"] = tidy_colors(lk["colors"])
+        return out
+    except (ValueError, KeyError, AssertionError, json.JSONDecodeError) as e:
+        sys.exit(f"The look file {p} cannot be used: {e}")
+
+
+def save_look(folder: Path, path: str) -> None:
+    """Keep the look given with --look in the song's folder, so later rebuilds find it."""
+    dst = Path(folder) / ".bsmapper" / LOOK_FILE
+    if Path(path).resolve() != dst.resolve():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dst)
+
+
+# ---------------------------------------------------------------------------
+# the mood in the audio, and a look picked from it
+# ---------------------------------------------------------------------------
+# Krumhansl-Kessler key profiles (how much each scale step sounds in a key)
+_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+_MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+def song_key(path: str | Path) -> dict:
+    """The song's key and whether it is major or minor, from the audio (a chroma profile matched to
+    the major and minor key profiles). `confidence` is how much better the best key fits than the
+    best of the other mode."""
+    import soundfile as sf
+    y, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    y = y.mean(axis=1)
+    n, hop = 8192, 4096
+    if len(y) < n:
+        return {"key": None, "mode": None, "confidence": 0.0}
+    frames = np.lib.stride_tricks.sliding_window_view(y, n)[::hop]
+    if len(frames) > 600:                                 # about every other second is plenty
+        frames = frames[:: len(frames) // 600 + 1]
+    mag = np.abs(np.fft.rfft(frames * np.hanning(n), axis=1))
+    f = np.fft.rfftfreq(n, 1.0 / sr)
+    use = (f > 60) & (f < 2000)
+    pc = np.round(12 * np.log2(f[use] / 440.0)).astype(int) % 12 + 9
+    chroma = np.zeros(12)
+    np.add.at(chroma, pc % 12, np.log1p(mag[:, use]).sum(axis=0))
+    chroma = (chroma - chroma.mean()) / (chroma.std() + 1e-9)
+    best = {}
+    for mode, prof in (("major", _MAJOR), ("minor", _MINOR)):
+        p = (prof - prof.mean()) / prof.std()
+        scores = [float(np.dot(chroma, np.roll(p, k)) / 12) for k in range(12)]
+        k = int(np.argmax(scores))
+        best[mode] = (scores[k], k)
+    mode = "major" if best["major"][0] >= best["minor"][0] else "minor"
+    return {"key": _NAMES[best[mode][1]] + ("m" if mode == "minor" else ""), "mode": mode,
+            "confidence": round(abs(best["major"][0] - best["minor"][0]), 3)}
+
+
+def song_vibe(path: str | Path, profile: dict) -> dict:
+    """The mood the audio suggests: its key (major sounds brighter and happier, minor darker),
+    how energetic it is (felt tempo, punch) and how bright it sounds (treble)."""
+    key = song_key(path)
+    felt = float(profile.get("felt_bpm") or profile.get("bpm") or 110)
+    punch = float(profile.get("punch", 0.12))
+    bright = float(profile.get("bright_hz", 2000))
+    energy = 0.4 * min(1, max(0, (felt - 70) / 80)) + 0.4 * min(1, punch / 0.25) + 0.2 * min(1, max(0, (bright - 1500) / 2500))
+    valence = (0.6 if key["mode"] == "major" else -0.6) * min(1.0, 0.4 + 8 * key["confidence"])
+    valence += 0.25 * (energy - 0.5) + 0.15 * min(1, max(-1, (bright - 2500) / 1500))
+    return {**key, "energy": round(energy, 2), "valence": round(max(-1, min(1, valence)), 2),
+            "music_type": profile.get("family")}
+
+
+# an environment for each type of music, for a brighter and a darker mood
+_ENV_BY_MOOD = {
+    "ballad": ("GlassDesertEnvironment", "BillieEnvironment"),
+    "hiphop": ("HipHopEnvironment", "TheWeekndEnvironment"),
+    "four_on_floor": ("EDMEnvironment", "MonstercatEnvironment"),
+    "rock": ("RockMixtapeEnvironment", "LinkinParkEnvironment"),
+    "pop": ("BigMirrorEnvironment", "TriangleEnvironment"),
+}
+
+
+def auto_look(vibe: dict) -> dict:
+    """A look from the audio's mood alone (when the song has no look file)."""
+    bright = vibe.get("valence", 0) >= 0
+    env = _ENV_BY_MOOD.get(vibe.get("music_type") or "pop", _ENV_BY_MOOD["pop"])[0 if bright else 1]
+    # the colours move with the mood: darker songs toward crimson and violet, happier ones toward
+    # orange and cyan; the key turns the wheel (by the circle of fifths, so neighbouring keys stay
+    # close), energy makes them more vivid, a bright sound makes them lighter
+    t = (vibe.get("valence", 0) + 1) / 2
+    e = vibe.get("energy", 0.5)
+    key = (vibe.get("key") or "").rstrip("m")
+    turn = (((_NAMES.index(key) * 7) % 12) - 6) * 5 if key in _NAMES else 0
+    hl, hr = (355 + 40 * t + turn) % 360, (270 - 80 * t - 0.6 * turn) % 360
+    s, l = 0.6 + 0.3 * e, 0.46 + 0.12 * t
+    hw = hl if e >= 0.6 else (hl + 40) % 360              # driving songs: walls in the left hand's heat
+    colors = {"left": _from_hls(hl / 360, l, s), "right": _from_hls(hr / 360, l, s),
+              "walls": _from_hls(hw / 360, 0.36 if hw == hl else 0.45, 0.7)}
+    colors, notes = tidy_colors(colors)
+    mood = f"{'bright' if bright else 'dark'}, {'energetic' if vibe.get('energy', 0.5) >= 0.5 else 'calm'}"
+    return {"environment": env, "colors": colors, "color_notes": notes, "from": "the music's mood (audio)",
+            "why": f"{vibe.get('music_type') or 'pop'} in {vibe.get('key') or 'an unclear key'}, {mood}"}
+
+
+# ---------------------------------------------------------------------------
+# writing it into Info.dat
+# ---------------------------------------------------------------------------
+def _scheme_v2(colors: dict) -> dict:
+    c = lambda k: {**dict(zip("rgb", (round(x / 255, 4) for x in to_rgb(colors[k])))), "a": 1.0}  # noqa: E731
+    return {"useOverride": True, "colorScheme": {
+        "colorSchemeId": "beat-saber-mapper", "saberAColor": c("left"), "saberBColor": c("right"),
+        "environmentColor0": c("lightsLeft"), "environmentColor1": c("lightsRight"), "obstaclesColor": c("walls"),
+        "environmentColor0Boost": c("boostLeft"), "environmentColor1Boost": c("boostRight")}}
+
+
+def _scheme_v4(colors: dict) -> dict:
+    c = lambda k: to_hex(to_rgb(colors[k]))[1:].upper() + "FF"  # noqa: E731
+    return {"useOverride": True, "colorSchemeName": "beat-saber-mapper",
+            "saberAColor": c("left"), "saberBColor": c("right"), "obstaclesColor": c("walls"),
+            "environmentColor0": c("lightsLeft"), "environmentColor1": c("lightsRight"),
+            "environmentColor0Boost": c("boostLeft"), "environmentColor1Boost": c("boostRight")}
+
+
+def _songcore(colors: dict) -> dict:
+    """The same colours as SongCore's per-level custom colours (for modded games reading those)."""
+    c = lambda k: dict(zip("rgb", (round(x / 255, 4) for x in to_rgb(colors[k]))))  # noqa: E731
+    return {"_colorLeft": c("left"), "_colorRight": c("right"), "_envColorLeft": c("lightsLeft"),
+            "_envColorRight": c("lightsRight"), "_envColorLeftBoost": c("boostLeft"),
+            "_envColorRightBoost": c("boostRight"), "_obstacleColor": c("walls")}
+
+
+def apply_look(info: dict, look: dict, files: list[str] | None = None) -> str:
+    """Put the look into a song's Info.dat data (v2 or v4): for every level, or only for the level
+    files `files` (when levels are added to a song that keeps its own look for the rest). Returns
+    what was done, for the report."""
+    env, colors = look["environment"], look.get("colors")
+    v4 = str(info.get("version", "")).startswith("4")
+    if not v4 and files is not None and not str(info.get("_version", "")).startswith("2.1"):
+        # an older Info.dat (2.0) has one environment for the whole song: the added levels keep it
+        # and get their colours as SongCore custom colours
+        for s in info.get("_difficultyBeatmapSets", []):
+            for e in s.get("_difficultyBeatmaps", []):
+                if e.get("_beatmapFilename") in files and colors:
+                    e.setdefault("_customData", {}).update(_songcore(colors))
+        return (f"colours on the new levels (SongCore); the environment stays {info.get('_environmentName', 'the song’s')}"
+                " (this Info.dat format has one environment per song)") if colors else "nothing (no colours given, environment is per song here)"
+    if v4:
+        names, schemes = info.setdefault("environmentNames", []), info.setdefault("colorSchemes", [])
+        ents = [e for e in info.get("difficultyBeatmaps", []) if files is None or e.get("beatmapDataFilename") in files]
+        names_key, scheme_key = "environmentNameIdx", "beatmapColorSchemeIdx"
+        scheme = _scheme_v4(colors) if colors else None
+    else:
+        if files is None:                                # a whole song: the format that has schemes (2.1.0)
+            info["_version"] = "2.1.0"
+            info["_environmentName"] = env
+        names, schemes = info.setdefault("_environmentNames", []), info.setdefault("_colorSchemes", [])
+        ents = [e for s in info.get("_difficultyBeatmapSets", []) for e in s.get("_difficultyBeatmaps", [])
+                if files is None or e.get("_beatmapFilename") in files]
+        names_key, scheme_key = "_environmentNameIdx", "_beatmapColorSchemeIdx"
+        scheme = _scheme_v2(colors) if colors else None
+    if files is None:
+        names[:] = [env]
+        schemes[:] = [scheme] if scheme else []
+        ei, si = 0, (0 if scheme else None)
+    else:
+        if env not in names:
+            names.append(env)
+        ei = names.index(env)
+        si = None
+        if scheme:
+            schemes.append(scheme)
+            si = len(schemes) - 1
+    for e in ents:
+        e[names_key] = ei
+        if si is not None:
+            e[scheme_key] = si
+        if colors and not v4:
+            e.setdefault("_customData", {}).update(_songcore(colors))
+    return f"{env}" + (" with its own colours" if colors else " in its own colours")

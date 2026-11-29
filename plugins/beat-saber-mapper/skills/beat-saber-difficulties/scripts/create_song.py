@@ -15,7 +15,7 @@ Steps:
      with the song, see --moves; else general moves for its type of music) mixed with
      idioms from human maps, two-hand hits on the strongest beats.
   3. Add arcs, chains, bombs and walls where they fit (elements.py), a simple light show,
-     a cover image, and write Info.dat + song.egg.
+     a cover image (the art embedded in the audio file, else a gradient), and write Info.dat + song.egg.
 
 Output folder: "<Artist> - <Title> (generated)"; with --into the new levels are added to
 the song (restore.py undoes it). Nothing else is touched.
@@ -43,6 +43,7 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).parent))
 import audio as A  # noqa: E402
+import look as LK  # noqa: E402
 from bsmap import DIFF_RANK, DIFFS, Level, Note, Song, offset_for_reaction  # noqa: E402
 from generate import choose_swings, load_stats, plan_notes, q, targets_for  # noqa: E402
 from metrics import level_metrics  # noqa: E402
@@ -74,7 +75,76 @@ def song_moves(folder: Path | None, path: str | None = None) -> dict | None:
     except (KeyError, ValueError, TypeError, AssertionError) as e:
         sys.exit(f"{p} is not a usable moves file ({e}). See references/song-moves.md for the format.")
     c["file"] = "this song's own moves"
+    c["notes"] = move_flow_notes(defs)
     return c
+
+
+def move_flow_notes(defs: dict) -> list[str]:
+    """What keeps a move from flowing: within one move a hand should swing back and forth
+    (forehand, backhand, forehand...). The generator bends such steps anyway; these notes say
+    which moves to redesign. (A hand going down and up on one spot is fine: it flows.)"""
+    from bsmap import swing_parity
+    notes = []
+    for name, mv in defs.items():
+        for hand, c in (("L", 0), ("R", 1)):
+            seq = [st[hand] for st in mv["steps"] if hand in st]
+            for (x0, y0, d0), (x1, y1, d1) in zip(seq, seq[1:]):
+                if swing_parity(c, d0) == swing_parity(c, d1):
+                    notes.append(f"{name}: the {'left' if c == 0 else 'right'} hand swings the same way twice in a row")
+                    break
+    return notes
+
+
+LYRICS_FILE = "lyrics.lrc"
+LRC_LINE = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)")
+
+
+def song_lyrics(folder: Path | None, path: str | None = None) -> list[tuple[float, str, float]] | None:
+    """The song's timed lyrics: the .lrc file given with --lyrics, else the one saved with the
+    song. [(start s, line, end s), ...] of the lines that have words; a line ends where the next
+    time tag starts (an empty one marks a pause), at most 10 s on. None when there are none."""
+    p = Path(path) if path else (Path(folder) / ".bsmapper" / LYRICS_FILE if folder else None)
+    if p is None or not p.exists():
+        if path:
+            sys.exit(f"No lyrics file at {path}")
+        return None
+    tags = []
+    for raw in p.read_text(encoding="utf-8-sig").splitlines():
+        m = LRC_LINE.match(raw.strip())
+        if m:
+            tags.append((int(m.group(1)) * 60 + float(m.group(2)), m.group(3).strip()))
+    tags.sort()
+    tags = clean_lyrics(tags)
+    lines = [(t, text, min(tags[i + 1][0] if i + 1 < len(tags) else t + 10.0, t + 10.0))
+             for i, (t, text) in enumerate(tags) if text]
+    return lines or None
+
+
+# a label word followed only by a number, "x2", "part 2" or a ": who sings" note, never a sung line
+SECTION_LABEL = re.compile(r"(?i)^\W*(?:chorus|chrous|verse|pre-?chorus|bridge|intro|outro|hook|refrain|repeat|instrumental)\b"
+                           r"(?:\W*(?:\d+|[ivx]+|part\s*\d+|[x×]\s*\d+)\b)*\s*(?::.*)?\W*$|^\W*[x×]\s*\d+\W*$")
+TRANSLATED_SHARE = 0.25  # this share of the lines ending in a bracketed phrase of 3+ words: those are translations
+
+
+def clean_lyrics(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
+    """What is sung, not notes about it: a section label ("Chorus x2") becomes a pause, and when
+    most lines end in a bracketed phrase of three words or more, those are translations (a sung
+    echo, "(oh, yeah)", is short and comes now and then) and go. The time tags stay."""
+    out = [(t, "" if SECTION_LABEL.match(text) else text) for t, text in tags]
+    sung = [text for _, text in out if text]
+    tail = re.compile(r"\s*\(([^()]*)\)\s*$")
+    long_tail = [x for x in sung if (m := tail.search(x)) and len(re.findall(r"[^\W_]+", m.group(1))) >= 3]
+    if sung and len(long_tail) >= TRANSLATED_SHARE * len(sung):
+        out = [(t, tail.sub("", text).strip() if (m := tail.search(text)) and len(re.findall(r"[^\W_]+", m.group(1))) >= 3
+                else text) for t, text in out]
+    return out
+
+
+def save_song_lyrics(folder: Path, path: str) -> None:
+    dst = Path(folder) / ".bsmapper" / LYRICS_FILE
+    if Path(path).resolve() != dst.resolve():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dst)
 
 
 def save_song_moves(folder: Path, path: str) -> None:
@@ -119,6 +189,7 @@ def make_lights(notes: list[Note], beats, a: A.Audio, bpm: float) -> list[dict]:
 
 FORMATS = ("v2", "v3", "v4")
 LADDER_STEP = 0.2        # a new level should rate at least this far from its neighbours (1 = one whole difficulty)
+LADDER_STEP_ONE_SIDE = 0.6   # a new level next to a kept one on one side only: this far per difficulty
 
 
 def drop_v2_extras(levels: dict) -> None:
@@ -138,7 +209,8 @@ def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0
     return level_json(lv, beats, a, bpm)
 
 
-def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, levels: dict) -> None:
+def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, levels: dict, subtitle: str = "",
+                  cover: str = "cover.png") -> None:
     """Info.dat v4, AudioData.dat (tempo), one lightshow file and the v4 level files of a new song.
     song.egg and the cover must already be in the folder."""
     import elements as E
@@ -159,10 +231,10 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
                         "noteJumpMovementSpeed": lv.njs, "noteJumpStartBeatOffset": lv.offset,
                         "beatmapDataFilename": lv.filename, "lightshowDataFilename": "Lightshow.dat"})
     info = {"version": "4.0.1",
-            "song": {"title": title, "subTitle": "", "author": artist},
+            "song": {"title": title, "subTitle": subtitle, "author": artist},
             "audio": {"songFilename": "song.egg", "songDuration": round(seconds, 3), "audioDataFilename": "AudioData.dat",
                       "bpm": bpm, "lufs": 0.0, "previewStartTime": preview_start(a), "previewDuration": 10.0},
-            "songPreviewFilename": "song.egg", "coverImageFilename": "cover.png",
+            "songPreviewFilename": "song.egg", "coverImageFilename": cover,
             "environmentNames": ["DefaultEnvironment"], "colorSchemes": [], "difficultyBeatmaps": entries}
     (folder / "Info.dat").write_text(json.dumps(info, indent=2), encoding="utf-8")
 
@@ -177,6 +249,22 @@ def level_json(lv: Level, beats, a, bpm: float) -> dict:
 # ---------------------------------------------------------------------------
 # files
 # ---------------------------------------------------------------------------
+def write_song_cover(folder: Path, src: Path, title: str) -> str:
+    """The song's cover: the art embedded in its audio file (cover_art.py: mp3, flac, m4a) when it
+    has some, else a gradient made from the title. Returns the file name written."""
+    try:
+        import cover_art
+        got = cover_art.embedded_cover(src)
+    except Exception:
+        got = None
+    if got:
+        img, ext = got
+        (folder / ("cover" + ext)).write_bytes(img)
+        return "cover" + ext
+    write_cover(folder / "cover.png", title)
+    return "cover.png"
+
+
 def write_cover(path: Path, title: str):
     """A simple 256x256 gradient PNG, coloured from the title (no external libraries)."""
     h = zlib.crc32(title.encode("utf-8"))
@@ -236,8 +324,140 @@ def preview_start(a: A.Audio) -> float:
     return round(float(np.argmax(c) * a.hop_s), 2)
 
 
+TITLE_NOTE = re.compile(r"\s*[\(\[]([^\)\]]*\b(?:edit|version|remaster(?:ed)?|mix|feat\.?|ft\.|featuring|explicit|clean|"
+                        r"from|soundtrack|live|acoustic|remix)\b[^\)\]]*)[\)\]]", re.I)
+
+
+def split_title(title: str) -> tuple[str, str]:
+    """A store's track title into (song name, subtitle): notes in brackets about the version,
+    a featured artist or the source ("(Radio Edit)", "(feat. X)", "(2012 Remaster)", "(From X
+    Soundtrack)") go to the subtitle the game shows under the name; "[Explicit]" / "[Clean]" are
+    dropped. Brackets that are part of the name ("Tonight (I'm Not Alone)") stay."""
+    notes = []
+
+    def take(m):
+        note = m.group(1).strip()
+        if not re.fullmatch(r"(explicit|clean)", note, re.I):
+            notes.append(note)
+        return ""
+    name = TITLE_NOTE.sub(take, title).strip(" -")
+    return (name or title.strip()), "; ".join(notes)
+
+
 def safe_name(s: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', "", s).strip()
+
+
+def attach_words(a: A.Audio, info: dict | None = None) -> None:
+    """When each lyric word is sung (align.py, with the separated voice and torchaudio): the hook
+    and the echo words are then placed on their own words, not estimated from the line's time."""
+    a.words = None
+    if not getattr(a, "lyrics", None) or getattr(a, "voice", None) is None:
+        return
+    try:
+        import align
+        import vocals
+        a.words = align.word_times(vocals.stem_path(Path(a.voice_src)), a.lyrics) if getattr(a, "voice_src", None) else None
+    except Exception as e:
+        print(f"word alignment skipped: {e}", file=sys.stderr)
+        a.words = None
+    if info is not None:
+        info["words"] = (f"aligned: {sum(1 for w in a.words if w['score'] >= 0.45)} of {len(a.words)} words sure"
+                         if a.words else "not aligned (the lyrics' line times are used)")
+
+
+DENSITY_CATCH_UP = 2      # at most this many steps busier (each about 10% more hits)
+LADDER_EVEN = 0.65        # a level whose step up from the level below is under this share of its
+LADDER_EVEN_MAX = 3       # step to the level above is built up to this many steps busier
+EASY_RATING_MAX = 1.6     # an Easy never rates above this (as in ladder.py)
+
+
+WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")              # a word in any script (Latin, Persian, Cyrillic...)
+
+
+HOOK_STOPWORDS = {"the", "and", "you", "your", "for", "with", "that", "this", "are", "was", "but", "not",
+                  "all", "from", "into", "its", "his", "her", "our", "out", "off", "can", "get", "got", "she",
+                  "him", "they", "them", "who", "what", "when", "where", "how", "feat"}
+HOOK_COMMON = 2.0   # a title word sung in more than this many times as many lines as the rarest one: an everyday word
+
+
+def hook_words(title: str, lyrics: list | None) -> set:
+    """The song's hook: the title's words (3+ letters), not counting little words ("the", "you")
+    nor a word the song sings in far more lines than the other title words (HOOK_COMMON): when
+    a title word is in nearly every line ("the one I see ..."), it is an everyday word there and
+    the hook is the title's other words.
+    When the lyrics never sing them (the lyrics are in another script than the title, or the
+    title is not sung), the word that opens the most lines, if it opens at least three (a chorus
+    that starts every line with it)."""
+    words = {w for w in WORD.findall(title.lower()) if len(w) >= 3} - HOOK_STOPWORDS         or {w for w in WORD.findall(title.lower()) if len(w) >= 3}
+    lines = [text for _, text, _ in (lyrics or [])]
+    sung = lambda ws: any(any(v.startswith(h) or h.startswith(v) for v in WORD.findall(x.lower()) if len(v) >= 3
+                              for h in ws) for x in lines)
+    if len(words) > 1 and lines:
+        n = {w: sum(1 for x in lines if w in WORD.findall(x.lower())) for w in words}
+        rare = min((c for c in n.values() if c), default=0)
+        if rare:
+            words = {w for w in words if n[w] <= HOOK_COMMON * rare} or words
+    if len(words) >= 3 and lines:
+        # a title phrase of three words or more ("a road full of lights") is one hook, carried by
+        # its last word: every one of them a powerful double would make a whole line of them
+        order = [w for w in WORD.findall(title.lower()) if w in words]
+        last = next((w for w in reversed(order) if sung({w})), None)
+        if last:
+            words = {last}
+    if not lines or (words and sung(words)):
+        return words
+    first = {}
+    for x in lines:
+        ws = [w for w in WORD.findall(x.lower()) if len(w) >= 3]
+        if ws:
+            first[ws[0]] = first.get(ws[0], 0) + 1
+    best = max(first.items(), key=lambda kv: kv[1], default=(None, 0))
+    return {best[0]} if best[1] >= 3 else words
+
+
+def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
+    """The song's voice on its own (vocals.py, when the Demucs separator is installed): where
+    each sung note starts becomes the generator's "sung note" signal (instead of a guess from the
+    mixed song), and its held notes and runs of re-sung syllables become arcs and chains."""
+    if hasattr(a, "voice"):
+        return
+    a.voice = None
+    try:
+        import vocals
+        if vocals.available():
+            a.voice = vocals.voice(Path(src))
+            a.voice_src = str(src)
+    except Exception as e:                                  # never let the extra stop a build
+        print(f"vocal separation skipped: {e}", file=sys.stderr)
+        a.voice = None
+    if info is not None:
+        info["voice"] = (f"separated: {len(a.voice.notes)} sung notes, {len(a.voice.holds)} held, {len(a.voice.runs)} runs"
+                         if a.voice else "not separated (install demucs to follow the voice closely)")
+    if a.voice is None:
+        return
+    a.voice.split_holds(a.onsets)                          # (a held note ends at the next syllable's attack)
+    sing = np.zeros_like(a.flux)
+    for n in a.voice.notes:
+        f = a.frame(n["t"])
+        # a phrase's first note (after a breath): up to a strong vocal entrance (a two-hand hit), but
+        # not the powerful same-way kind, which is kept for the hook and the finale; a note sung on
+        # from the one before: a plain sung note
+        v = 0.45 + 0.3 * min(n["strength"], 1.2) if not n["joined"] else min(0.6, 0.45 * n["strength"])
+        sing[max(0, f - 2):f + 3] = np.maximum(sing[max(0, f - 2):f + 3], v)
+    a.sing_mix, a.sing = getattr(a, "sing", None), sing
+    # where the voice starts a syllable at all, raspy or shouted ones too (a cube between the
+    # beats may go on one; nothing else reads this)
+    syll = np.zeros_like(a.flux)
+    # where the voice attacks a syllable (its own onsets, raspy ones too; sharp, unlike where a
+    # note's pitch settles), only inside the timed lyrics' lines: without them, or between them,
+    # a "voice" separated from an instrument (a synth line, a guitar) is no singing
+    lines = [(t0 - 0.5, (t1 or t0 + 4.0) + 0.5) for t0, _, t1 in (getattr(a, "lyrics", None) or [])]
+    for t_ in getattr(a.voice.a, "onsets", []):
+        if any(l0 <= t_ <= l1 for l0, l1 in lines):
+            syll[a.frame(t_)] = 1.0
+    a.syll = syll
+    a.voice_attacks = np.array([t_ for t_ in getattr(a.voice.a, "onsets", []) if any(l0 <= t_ <= l1 for l0, l1 in lines)])
 
 
 def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):
@@ -245,12 +465,15 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     import elements as E
     rng = random.Random(seed * 31 + DIFF_RANK[lv.difficulty])
     d = lv.difficulty
-    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats) if with_elements else []
-    lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng)
-    arcs = E.make_arcs(lv.notes, a, bpm, d, rng) if with_elements else []
-    heads = {(s["b"], s["c"]) for s in arcs}
-    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng) if with_elements else [])
-              if (ch["b"], ch["c"]) not in heads]
+    # arcs and chains first (a voice chain may move its first cube): bombs and walls then keep
+    # off their paths and cubes
+    spans = getattr(lv, "vocal_spans", None) or []
+    arcs = E.make_arcs(lv.notes, a, bpm, d, rng, spans) if with_elements else []
+    ends = {(s["b"], s["c"]) for s in arcs} | {(s["tb"], s["c"]) for s in arcs}
+    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends) if with_elements else [])
+              if (ch["b"], ch["c"]) not in ends]
+    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs) if with_elements else []
+    lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
     lv.arcs, lv.chains = len(arcs), len(chains)
     lv.version = "3.3.0"
@@ -259,7 +482,8 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
 def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: int = 1, title: str = "", artist: str = "",
                  stats: dict | None = None, a: A.Audio | None = None, independent: bool = True,
                  with_elements: bool = True, style: str = "dance", choreo: dict | None = None,
-                 beats_override=None, info: dict | None = None, neighbours: dict | None = None):
+                 beats_override=None, info: dict | None = None, neighbours: dict | None = None,
+                 lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -274,6 +498,12 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     in order whatever the human mapper's idea of "Hard" or "Expert" was."""
     stats = stats or load_stats()
     a = a or A.analyze(src)
+    # timed lyrics: where each sung line starts, and which lines carry the hook (the title's words)
+    a.lyrics = lyrics or []
+    attach_voice(a, src, info)
+    a.hook_words = hook_words(title, a.lyrics)
+    a.hook_offset = hook_offset
+    attach_words(a, info)
     if beats_override is not None:
         beats = np.asarray(beats_override, dtype=float)
     elif bpm:
@@ -290,15 +520,19 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     bar = bar_phase(a, beats, mapper_grid=beats_override is not None)
     if info is not None:
         info.update({"music_type": family, "music_profile": profile,
-                     "moves": ((choreo or {}).get("file") if choreo and choreo.get("move_defs") else f"general {family} moves")
+                     "moves": ((choreo or {}).get("file") if choreo and choreo.get("move_defs") else f"general {family} moves"),
+                     "move_notes": (choreo or {}).get("notes") or []
                      if style == "dance" else "idioms from human maps only",
                      "beat_grid": "from the existing map" if beats_override is not None else "tracked from the audio",
                      "bar_starts_on_beat": bar})
     song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", title, artist, bpm, "song.egg", 0.0)
 
     def build(d: str, push: float = 0.0):
-        """push > 0: harder than this difficulty's usual targets (denser, faster); < 0: easier."""
+        """push > 0: harder than this difficulty's usual targets (denser, faster); < 0: easier.
+        The song's pace (--pace) is added: every level of a song that feels fast (or slow) is a
+        step busier (or calmer)."""
         tg = targets_for(stats, d, q(stats, d, "sps"), d)
+        push = push + pace
         if push:
             f = 1.1 ** push
             tg["sps"] *= f
@@ -315,6 +549,8 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         rated = {DIFF_RANK[k]: v for k, v in (neighbours or {}).items()}
         fitted = {}
         built_sps = 0.0                                     # density of the densest easier level built in this run
+        unpushed: dict = {}                                 # level -> (as first built, its density), when caught up
+        pushes: dict = {}                                   # level -> how many steps busier it was built
         for d in sorted(wanted, key=lambda x: DIFF_RANK[x]):
             lv, _ = build(d)
             song.timeline(lv)
@@ -324,6 +560,22 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 hi = min((r for k, r in rated.items() if k > rank), default=None)
                 want_lo = lo + LADDER_STEP if lo is not None else -9.0
                 want_hi = hi - LADDER_STEP if hi is not None else 9.0
+                # with a kept level on one side only, keep a whole step's distance from it (about
+                # LADDER_STEP_ONE_SIDE per difficulty), not just the minimum, so the ladder stays even
+                if lo is not None and hi is None:
+                    lo_rank = max(k for k in rated if k < rank)
+                    want_lo = lo + max(LADDER_STEP, LADDER_STEP_ONE_SIDE * (rank - lo_rank) / 2)
+                if hi is not None and lo is None:
+                    hi_rank = min(k for k in rated if k > rank)
+                    want_hi = hi - max(LADDER_STEP, LADDER_STEP_ONE_SIDE * (hi_rank - rank) / 2)
+                # between two levels: near the even point (as far up the gap as the difficulty is
+                # up the ranks), not just anywhere between them
+                if lo is not None and hi is not None and want_lo <= want_hi:
+                    lo_rank = max(k for k in rated if k < rank)
+                    hi_rank = min(k for k in rated if k > rank)
+                    mid = lo + (hi - lo) * (rank - lo_rank) / (hi_rank - lo_rank)
+                    half = max(LADDER_STEP / 2, 0.3 * (hi - lo) / ((hi_rank - lo_rank) / 2))
+                    want_lo, want_hi = max(want_lo, mid - half), min(want_hi, mid + half)
                 tol = 0.02
                 if want_lo > want_hi:                       # the neighbours are close: aim between them
                     want_lo = want_hi = (lo + hi) / 2.0
@@ -351,7 +603,84 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 built_sps = max(built_sps, level_metrics(song, lv).get("sps", 0.0))
                 fitted[d] = {"rated": round(r, 2), "tuned": push,
                              "in_order": (lo is None or r > lo) and (hi is None or r < hi)}
+            else:
+                # a level the song's strong moments thinned out (breaths before powerful doubles, a
+                # saber resting through an arced burst) is built a little busier again, up to what
+                # the lighter human maps of its difficulty have
+                low = q(stats, d, "sps", "p25")
+                if low:
+                    low *= 1.1 ** pace                      # a song set to be busier keeps that floor busier too
+                sps = level_metrics(song, lv).get("sps", 0.0)
+                unpushed[d] = (lv, sps)
+                push = 0
+                while low and sps < low and push < DENSITY_CATCH_UP:
+                    push += 1
+                    lv2, _ = build(d, push)
+                    song.timeline(lv2)
+                    sps2 = level_metrics(song, lv2).get("sps", 0.0)
+                    if sps2 <= sps:
+                        break
+                    lv, sps = lv2, sps2
+                    pushes[d] = push
+                if info is not None and push:
+                    info.setdefault("density_catch_up", {})[d] = push
             levels[d] = lv
+        # the catch-up never breaks the ladder: a level made busier that is now about as busy as
+        # the next one up (a short or saturated track), or an Easy pushed past what Easy may rate,
+        # goes back to how it was built
+        if unpushed:
+            import difficulty
+            order = [d for d in sorted(levels, key=lambda x: DIFF_RANK[x])]
+            for d, nxt in zip(order, order[1:] + [None]):
+                if d not in unpushed or levels[d] is unpushed[d][0]:
+                    continue
+                m = level_metrics(song, levels[d])
+                too_busy = nxt is not None and m.get("sps", 0.0) >= 0.95 * level_metrics(song, levels[nxt]).get("sps", 0.0)
+                too_hard = d == "Easy" and (difficulty.score(m) or 0.0) > EASY_RATING_MAX
+                if too_busy or too_hard:
+                    levels[d] = unpushed[d][0]
+                    pushes[d] = 0
+                    if info is not None:
+                        info.get("density_catch_up", {}).pop(d, None)
+        # an even ladder: a level the build left much nearer the level below than the one above
+        # (a sparse song thins one difficulty more than its neighbours: few sounds between the
+        # beats to put its cubes on) is built busier, a step at a time, until it sits near the
+        # middle, never as busy as the next level up
+        if neighbours is None and len(levels) >= 3:
+            import difficulty
+
+            def rate(lv_):
+                return difficulty.score(level_metrics(song, lv_)) or 0.0
+            order = sorted(levels, key=lambda x: DIFF_RANK[x])
+            for _round in range(2):                         # (a level made busier can leave the one below it low)
+                changed = False
+                for lo_d, d, hi_d in zip(order, order[1:], order[2:]):
+                    r_lo, r, r_hi = rate(levels[lo_d]), rate(levels[d]), rate(levels[hi_d])
+                    if r_hi <= r_lo or r - r_lo >= LADDER_EVEN * (r_hi - r):
+                        continue
+                    mid = (r_lo + r_hi) / 2.0
+                    hi_sps = level_metrics(song, levels[hi_d]).get("sps", 0.0)
+                    base = pushes.get(d, 0)
+                    best = (abs(r - mid), levels[d], base)
+                    for k in range(1, LADDER_EVEN_MAX + 1):
+                        lv2, _ = build(d, base + k)
+                        song.timeline(lv2)
+                        m2 = level_metrics(song, lv2)
+                        r2 = difficulty.score(m2) or 0.0
+                        if m2.get("sps", 0.0) >= 0.95 * hi_sps or r2 >= r_hi - LADDER_STEP:
+                            break
+                        if abs(r2 - mid) < best[0]:
+                            best = (abs(r2 - mid), lv2, base + k)
+                        if r2 >= mid:
+                            break
+                    if best[1] is not levels[d]:
+                        levels[d] = best[1]
+                        pushes[d] = best[2]
+                        changed = True
+                        if info is not None:
+                            info.setdefault("ladder_evened", {})[d] = best[2]
+                if not changed:
+                    break
         if info is not None and fitted:
             info["ladder"] = fitted
     else:
@@ -394,9 +723,59 @@ def human_grid(song, a: A.Audio):
     phase = grid_phase(human[-1].notes)
     if song.regions:                                        # v4: the tempo regions of AudioData.dat (also follow tempo changes)
         n = int(song.sec_to_beat(a.duration)) + 2
-        return np.array([song.beat_to_sec(k + phase) for k in range(n)])
-    n = int(a.duration * song.bpm / 60.0) + 2
-    return (np.arange(n) + phase) * 60.0 / song.bpm
+        grid = np.array([song.beat_to_sec(k + phase) for k in range(n)])
+    else:
+        n = int(a.duration * song.bpm / 60.0) + 2
+        grid = (np.arange(n) + phase) * 60.0 / song.bpm
+    # A mapper's grid fits the recording they mapped. On a longer recording (or one whose
+    # real tempo is a hair off the BPM they typed) it can slowly drift off the beat: then it is
+    # bent back onto this recording's beat.
+    return corrected_grid(grid, a)
+
+
+GRID_DRIFT_S = 0.03      # a grid whose fit to the beat changes more than this along the song drifts
+
+
+def grid_offsets(grid, a: A.Audio, win_s: float = 30.0) -> list[tuple[float, float]]:
+    """Where the beat really is against the grid, stretch by stretch: (middle of the stretch,
+    offset in seconds that puts the grid on the strongest sounds, within a quarter beat)."""
+    grid = np.asarray(grid, dtype=float)
+    if len(grid) < 8:
+        return []
+    spb = float(np.median(np.diff(grid)))
+    ft = np.arange(len(a.flux)) * a.hop_s
+    out = []
+    for t0 in np.arange(0.0, a.duration, win_s):
+        g = grid[(grid >= t0) & (grid < t0 + win_s)]
+        if len(g) < 8:
+            continue
+        ds = np.arange(-0.25 * spb, 0.25 * spb, 0.004)
+        sc = [float(np.interp(g + d, ft, a.flux).mean()) for d in ds]
+        if max(sc) <= 1.15 * float(np.median(sc)):           # no clear beat here (a quiet part)
+            continue
+        out.append((t0 + win_s / 2, float(ds[int(np.argmax(sc))])))
+    return out
+
+
+def grid_drift(grid, a: A.Audio) -> float:
+    """How far (s) the grid's offset from the recording's beat wanders along the song."""
+    offs = [d for _, d in grid_offsets(grid, a)]
+    return max(offs) - min(offs) if len(offs) >= 2 else 0.0
+
+
+def corrected_grid(grid, a: A.Audio):
+    """The grid as it is when its offset from the beat holds along the song; else, when the
+    offset drifts steadily (the stretches lie on a straight line), moved by that line (a phase
+    and tempo correction). Offsets that jump about (busy music) leave the grid as it is."""
+    grid = np.asarray(grid, dtype=float)
+    offs = grid_offsets(grid, a)
+    if len(offs) < 3 or max(d for _, d in offs) - min(d for _, d in offs) <= GRID_DRIFT_S:
+        return grid
+    t, d = np.array(offs).T
+    slope, icpt = np.polyfit(t, d, 1)
+    if np.abs(d - (icpt + slope * t)).max() > 0.02:          # no steady drift, just busy music: keep it
+        return grid
+    return grid + icpt + slope * grid
 
 
 def remap_beats(lv: Level, song, bpm: float) -> None:
@@ -455,6 +834,9 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
                                                 title=song.title, artist=song.artist,
                                                 a=a, independent=not args.derived, with_elements=not args.no_elements,
                                                 style=args.style, choreo=song_moves(folder, args.moves),
+                                                lyrics=song_lyrics(folder, getattr(args, "lyrics", None)),
+                                                pace=getattr(args, "pace", 0.0),
+                                                hook_offset=getattr(args, "hook_offset", 0.0),
                                                 beats_override=grid, info=info,
                                                 neighbours=None if args.derived else stay)
     if fmt == "v2":
@@ -497,9 +879,18 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         if v4 and not next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn).get("lightshowDataFilename"):
             next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn)["lightshowDataFilename"] = "Lightshow.generated.dat"
         new_files.append(fn)
+    lk = LK.load_look(folder, args.look)
+    if lk:                                                  # the song's look file styles the new levels
+        report["look"] = {"applied": LK.apply_look(song.info, lk, new_files), **{k: v for k, v in lk.items() if k != "file"}}
+    else:
+        report["look"] = "the song's own (no look file for it)"
     song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
     if args.moves:
         save_song_moves(folder, args.moves)
+    if getattr(args, "lyrics", None):
+        save_song_lyrics(folder, args.lyrics)
+    if args.look:
+        LK.save_look(folder, args.look)
     write_manifest(bdir, song, new_files, report)
     print(json.dumps(report, indent=1))
     return 0
@@ -521,6 +912,17 @@ def main(argv=None):
     ap.add_argument("--moves", "--choreo", dest="moves",
                     help="a moves file written for this song (format: references/song-moves.md). It is saved with the "
                          "song, so later runs find it by themselves. Without one, general moves for the song's type of music are used")
+    ap.add_argument("--pace", type=float, default=0.0,
+                    help="make every level this many steps busier (> 0, about 10%% more hits each) or calmer (< 0): "
+                         "for a song that feels faster or slower than its density says (the user's ear decides)")
+    ap.add_argument("--hook-offset", type=float, default=0.0,
+                    help="seconds to move the hook (and the words placed after it) when the user hears its "
+                         "doubles land early (> 0 moves them later) or late (< 0)")
+    ap.add_argument("--lyrics", help="the song's timed lyrics (.lrc): each sung line's start becomes a vocal entrance, "
+                    "lines with the title's words the hook's double hits; saved with the song")
+    ap.add_argument("--look", help="a look file written for this song: its environment and colours (format: "
+                                   "references/song-look.md). Saved with the song like --moves. Without one, a new song's "
+                                   "look is picked from the music's mood, and levels added with --into keep the song's own")
     ap.add_argument("--difficulties", help="comma list (default: all five; with --into: every missing one, easier and "
                                            "harder, each tuned to rate between the levels the song already has)")
     ap.add_argument("--format", choices=FORMATS,
@@ -546,16 +948,22 @@ def main(argv=None):
     src = Path(args.audio)
     title, artist = tags(src)
     title, artist = args.title or title, args.artist or artist
+    title, subtitle = (title, "") if args.title else split_title(title)
     binfo: dict = {}
     a, bpm, beats, song, levels = build_levels(src, wanted, bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
-                                               style=args.style, choreo=song_moves(None, args.moves), info=binfo)
+                                               style=args.style, choreo=song_moves(None, args.moves), info=binfo,
+                                               lyrics=song_lyrics(None, args.lyrics), pace=args.pace,
+                                               hook_offset=args.hook_offset)
 
     fmt = args.format or "v3"
     if fmt == "v2":
         drop_v2_extras(levels)
+    vibe = LK.song_vibe(src, binfo.get("music_profile") or {})
+    lk = LK.load_look(None, args.look) or LK.auto_look(vibe)
     report = {"title": title, "artist": artist, "format": fmt, "bpm": bpm, "duration_s": round(a.duration, 1),
-              "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"), "levels": {}}
+              "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"),
+              "look": {k: v for k, v in lk.items() if k != "file"}, "mood": vibe, "levels": {}}
     for d, lv in levels.items():
         m = level_metrics(song, lv, a)
         report["levels"][d] = {"notes": len(lv.notes), "swings_per_s": round(m.get("sps", 0), 2),
@@ -574,26 +982,39 @@ def main(argv=None):
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     report["audio"] = write_audio(src, folder / "song.egg")
-    write_cover(folder / "cover.png", f"{artist}{title}")
+    try:                                                    # (the check then hears the voice too)
+        import vocals
+        vocals.alias(folder / "song.egg", src)
+    except Exception:
+        pass
+    cover = write_song_cover(folder, src, f"{artist}{title}")
     if fmt == "v4":
-        write_song_v4(folder, title, artist, bpm, a, beats, levels)
+        write_song_v4(folder, title, artist, bpm, a, beats, levels, subtitle, cover)
     entries = []
     for d, lv in levels.items() if fmt != "v4" else ():
         (folder / lv.filename).write_text(json.dumps(level_data(lv, fmt, beats, a, bpm), separators=(",", ":")), encoding="utf-8")
         entries.append({"_difficulty": d, "_difficultyRank": DIFF_RANK[d], "_beatmapFilename": lv.filename,
                         "_noteJumpMovementSpeed": lv.njs, "_noteJumpStartBeatOffset": lv.offset,
                         "_customData": {"_difficultyLabel": f"{d} (generated)"}})
-    info = {"_version": "2.0.0", "_songName": title, "_songSubName": "", "_songAuthorName": artist,
+    info = {"_version": "2.0.0", "_songName": title, "_songSubName": subtitle, "_songAuthorName": artist,
             "_levelAuthorName": "beat-saber-mapper", "_beatsPerMinute": bpm, "_songTimeOffset": 0, "_shuffle": 0,
             "_shufflePeriod": 0.5, "_previewStartTime": preview_start(a), "_previewDuration": 10,
-            "_songFilename": "song.egg", "_coverImageFilename": "cover.png", "_environmentName": "DefaultEnvironment",
+            "_songFilename": "song.egg", "_coverImageFilename": cover, "_environmentName": "DefaultEnvironment",
             "_allDirectionsEnvironmentName": "GlassDesertEnvironment",
             "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": entries}]}
     if fmt != "v4":
         (folder / "Info.dat").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    ip = folder / "Info.dat"                               # the song's environment and colours
+    info_now = json.loads(ip.read_text(encoding="utf-8"))
+    LK.apply_look(info_now, lk)
+    ip.write_text(json.dumps(info_now, indent=2), encoding="utf-8")
     (folder / ".bsmapper-created").write_text("made by beat-saber-mapper create_song.py\n", encoding="utf-8")
     if args.moves:
         save_song_moves(folder, args.moves)
+    if args.lyrics:
+        save_song_lyrics(folder, args.lyrics)
+    if args.look:
+        LK.save_look(folder, args.look)
     print(json.dumps(report, indent=1))
     return 0
 
