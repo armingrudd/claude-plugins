@@ -35,53 +35,22 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 
 <sub>A made-up demo track mapped by the plugin; rebuilt with `tools/demo/record_demo.py`.</sub>
 
-`preview.py` shows a song's levels (Standard, and One Saber, No Arrows and Lawless ones if it
-has them) flying at you with the song playing: cubes, arcs,
-chains, bombs and walls, in the map's own colours, in a scene after the map's environment
-(eight families of the plugin's own shapes: square or triangle frame tunnels, crossing
-lasers over open space, spiral stairs, ray fans, open sky, a spooky graveyard, a concert
-stage) lit by the map's own light show (or, if it has none, by lights that pulse with the hits), with the
-game's glow and haze in the lights' colours. The scene fills the window, with the song's cover
-and details, the level picker and a player dock floating over it (they fade while it plays). Cubes are glossy and glowing, rise and turn into place as they come and split
-with sparks when cut; the sabers are neon tubes with a trail, as in the game. It is built for
-judging a level, not only watching it:
+`preview.py` plays a song's levels (every mode) in 3D with the music, in the map's own
+colours, environment and lights, with sabers cutting every cube. It is made for judging a
+level before you play it:
 
-- **Problems on the level.** Flow breaks, cubes in walls, two cubes on one spot, bombs on
-  a cube, hands swinging into each other, crossed hands, swings blocked by another cube,
-  cubes hidden behind a wall or out of reach behind one, and arcs curving through a cube
-  are found for every level. The cube pulses yellow as it comes, the timeline marks each
-  one, and the review panel lists them (click one, or press N, to jump there).
-- **Problems vs. style.** A cube in a wall is wrong in any level. Most of the rest are
-  rules human mappers break on purpose, so in a human-made level they show as quiet
-  *style notes* (dashed, grey, can be hidden) and only generated levels, which promise the
-  strict rules, get them as problems.
-- **Sabers.** Both blades swing through every cut like a player's (modelled on real players: the
-  blade turns about the hand, from raised to through the cube to along the cut), as hard as the
-  beat: a strong hit in the music (or an accent in the map) is smashed, a soft one is a light swing; wound up against the cut,
-  speeding into the cube, following through, and brought back in an arc for the next one (a
-  down-up stream becomes a pendulum, a reset shows as a loop back). Drawn like the game's (a
-  white-hot core in a coloured glow, a ribbon trail), so resets, long reaches and the hands'
-  rhythm can be seen, not just guessed from the cubes.
-- **Every level's numbers.** Each level button shows the 1-5 rating and its problem count;
-  the panel shows cubes per second, the busiest 16/8/4 beats, swings per second, note
-  speed and reaction time.
-- **Dodging walls.** The view moves like a player's head: it leans left or right out of a
-  wall's way or ducks under an overhead one, starting just before the wall arrives and easing
-  back after; the hands (and sabers) go with the body. D turns it off.
-- **Two levels side by side** at the same moment (⇆ in the level list), to check the
-  step between them.
-- **For Claude when it reviews levels** (not in the page's menus): each hand's path to its
-  next cube, a contact sheet of the next 12 hit moments in one picture, and a loop over a
-  stretch, all through the page's `window.preview` and its address.
-- Speed 0.25-1, hit sounds on or off (a drum-like kick and snare with a short sword cut on every
-  cut, as hard as the cut, panned to its hand and timed on the audio clock; synthesized in the
-  page, not taken from the game), a timeline with the level's density, walls and marks; cubes rise
-  into their row as they come and flash when cut.
-- **Live.** With `--serve` the page reloads itself when the level files change, keeping its
-  place, so a regenerated level shows up while you look at it.
-- **For Claude too.** The view can be set in the address (`#level=Hard&beat=128&strip=12`)
-  and driven from `window.preview`, so Claude can look at its own levels in its browser
-  pane, find the weak spots and fix them before you play.
+- **Problems marked:** flow breaks, cubes in or hidden behind walls, cubes on one spot, bombs
+  on a cube, crossed or colliding hands, blocked swings and arcs through a cube are marked
+  on the cube and the timeline and listed in the review panel. In human-made levels, rules
+  mappers break on purpose show as quiet style notes instead.
+- **Numbers for every level:** the 1-5 rating, problem count, cubes and swings per second,
+  busiest stretches, note speed, reaction time, cut turns and saber travel.
+- **Sabers and dodging:** the sabers swing through every cut like a player's, so resets and
+  long reaches show; the view dodges walls and the sabers dodge bombs.
+- **Two levels side by side** at the same moment.
+- **Playback:** speed 0.25-1x, hit sounds, a timeline with density and marks.
+- **Live, and for Claude:** with `--serve` the page reloads when the level files change, and
+  Claude can drive it to review its own levels before you play.
 
 ```
 python preview.py "<CustomLevels>/<song>" --serve        # http://127.0.0.1:8765/, on this computer only
