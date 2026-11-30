@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 import soundfile as sf
 

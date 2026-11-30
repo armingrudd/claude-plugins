@@ -35,6 +35,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import DIFF_RANK, DIFFS, load_song  # noqa: E402
 
 TYPICAL = {"Easy": 1.0, "Normal": 1.9, "Hard": 2.8, "Expert": 3.7, "ExpertPlus": 4.6}   # a level's usual rating

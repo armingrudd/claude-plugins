@@ -20,6 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import DIFF_RANK, load_song  # noqa: E402
 
 HANDS = "LR"

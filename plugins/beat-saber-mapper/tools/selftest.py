@@ -545,6 +545,17 @@ def main() -> int:
         line = types.SimpleNamespace(notes=[nt(20.0, 60, False), nt(20.2, 64), nt(20.4, 67), nt(20.6, 62)])
         if len(vocals.Voice._runs(oh)) != 1 or vocals.Voice._runs(line):
             fails.append("voice: repeated syllables are not told from a sung line")
+        # Python started with -I (isolated) leaves out the user's packages folder, where pip often
+        # puts numpy, soundfile, Demucs and PyTorch: every script still runs (userpkgs.py adds
+        # it back), so nothing is reported missing or reinstalled
+        import subprocess
+        for script in sorted(SCRIPTS.glob("*.py")):
+            if "__main__" not in script.read_text(encoding="utf-8"):
+                continue                     # a library module: imported by a script, after its path setup
+            run_ = subprocess.run([sys.executable, "-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='probe')",
+                                   str(script)], capture_output=True, text=True)    # its imports, not its main
+            if "ModuleNotFoundError" in run_.stderr:
+                fails.append(f"{script.name} does not run under python -I: {run_.stderr.strip().splitlines()[-1]}")
         # a held note the voice wobbles on (split by small loudness dips, one pitch) is one hold;
         # a run of re-sung syllables stays a run, not a hold
         wob = [nt(30.0, 64, False), nt(30.18, 64.2), nt(30.36, 64.1)]
@@ -560,6 +571,34 @@ def main() -> int:
                                                              rms=np.ones(5000), frame=lambda t: int(t / 0.01)), holds=[])
         if len(vocals.Voice.split_holds(fake, [])) != 2 or len(vocals.Voice.split_holds(fake, [40.51])) != 1:
             fails.append("voice: a held note is not split at a new syllable's attack (or is split at a drum)")
+        # a line of just the title with no hook found (too short for the aligner, other backing):
+        # its hook goes on the strong hit the voice sings the word on from; a line whose hook word
+        # is not sung on gets none, never one on the words after it
+        import placement as PLL
+        rms_ = np.zeros(6000)
+        rms_[1050:1150] = 1.0                                # "Moonbeam" held 10.5-11.5 s
+        rms_[2135:2200] = 1.0                                # the syllables after "moon" sung on, 21.35-22.0 s
+        va_ = types.SimpleNamespace(voice=types.SimpleNamespace(a=types.SimpleNamespace(
+            rms=rms_, hop_s=0.01, frame=lambda t: int(round(t / 0.01)), onsets=np.array([]))))
+        mom = lambda t, s: {"t": t, "sub": 1.0, "sing": s, "low": s}
+        moms_ = [mom(10.5, 1.0), mom(11.0, 0.0), mom(12.0, 1.0), mom(21.35, 1.0)]
+        # ("moon" is put at 20.5-21.0 s by its syllables: 21.35 is the syllables after it)
+        lyr_ = [(9.8, "Mr Moonbeam", 0.0), (13.0, "we glide all night", 0.0),
+                (20.0, "Sweet moon ta ri ve no ki su do", 0.0), (24.5, "and on we go", 0.0)]
+        got_ = [m["t"] for m in PLL.hooks_from_lines(moms_, va_, [], lyr_, {"moonbeam"})]
+        if got_ != [10.5]:
+            fails.append(f"voice: a title-only line's hook is not on the word sung on from it ({got_}, want [10.5])")
+        if [m["t"] for m in PLL.hooks_from_lines(moms_, va_, [mom(10.2, 1.0)], lyr_, {"moonbeam"})] != [10.2]:
+            fails.append("voice: a hook line that has its hook got another one")
+        # the voice singing where the timed lyrics have no line (a skipped chorus) is reported
+        va_.lyrics = [(9.8, "Mr Moonbeam", 0.0), (13.0, "we glide all night", 0.0)]
+        rms2 = np.zeros(6000)
+        rms2[3000:4000] = 1.0                                # sung 30-40 s, no line there
+        rms2[1000:1200] = 1.0                                # sung inside the lines
+        va_.voice.a.rms = rms2
+        gaps_ = create_song.unlyriced_singing(va_)
+        if len(gaps_) != 1 or not (29.5 <= gaps_[0][0] <= 30.5 and 39.5 <= gaps_[0][1] <= 40.5):
+            fails.append(f"voice: singing with no lyric line is not reported as one gap at 30-40 s ({gaps_})")
         # a line ending's "oh-ooh" arc: from the note sung again a beat after the first ("been,
         # oh-OOH"); a note held on after a breath with no new attack within about a beat (a slow
         # "oh-ooooh") gets its arc from its first moment
@@ -639,6 +678,12 @@ def main() -> int:
         off = [l for l in buf.getvalue().splitlines() if "off any sound:" in l]
         if off:
             fails.append("audit: cubes off any sound: " + "; ".join(x.strip() for x in off))
+        # a hook word's arc is judged as one anywhere in a line that sings the hook (timed lyrics
+        # place a word late in a long line seconds off; the generator finds it by its sound)
+        lyr_ = [(10.0, "we twirl and we glide all night long, captain moonbeam", 14.0), (14.0, "spin me round", 16.0)]
+        if not (AU.in_hook_line(11.0, lyr_, {"moonbeam"}) and not AU.in_hook_line(15.0, lyr_, {"moonbeam"})
+                and not AU.in_hook_line(11.0, lyr_, set())):
+            fails.append("audit: a hook word's arc early in a long hook line is not judged as the hook's")
         # no wall beside a cube on the side its swing comes from
         import elements as EW_
         for lv in song.levels:

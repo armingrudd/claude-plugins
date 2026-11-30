@@ -36,6 +36,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import DIR_VEC, blocked_entry, clear_entry_sides, entry_window, load_song  # noqa: E402
 from metrics import swing_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402

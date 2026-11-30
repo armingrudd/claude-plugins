@@ -19,6 +19,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 
 LOOK_FILE = "look.json"

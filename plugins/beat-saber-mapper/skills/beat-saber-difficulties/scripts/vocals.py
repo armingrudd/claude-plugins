@@ -19,10 +19,11 @@ import sys
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import numpy as np
 import soundfile as sf
 
-sys.path.insert(0, str(Path(__file__).parent))
 import audio as A  # noqa: E402
 
 SR = 44100

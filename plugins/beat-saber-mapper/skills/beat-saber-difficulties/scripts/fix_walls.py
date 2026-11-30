@@ -30,6 +30,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import entry_cells, load_song, mod_positioned, wall_covers
 
 BACKUP_DIR = ".bsmapper"

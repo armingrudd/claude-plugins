@@ -12,8 +12,10 @@ the user cares about the result, and always tell them which of the two was used.
 ## 1. Look at the song's video
 
 1. Find the song's **official music video** (the artist's own channel; not fan edits,
-   lyric videos or dance covers). Use the user's browser. Never download the video; just
-   watch it.
+   lyric videos or dance covers). Never download the video; just watch it. **Which
+   browser** (see "Getting to the video" below): the user's own browser when you can drive
+   it (Claude in Chrome), since it is already past the video site's cookie wall and signed
+   in; otherwise a built-in browser pane.
 2. Look at about 10 to 30 moments spread over the whole video. A fast way: read the
    player's storyboard thumbnails and lay many of them out in one grid, then zoom into the
    parts with movement. Or pause and seek (`video.currentTime`) and look frame by frame.
@@ -22,6 +24,27 @@ the user cares about the result, and always tell them which of the two was used.
 4. No official video, or only a still image? Use an official live performance. No dancing at
    all (a story video, a car chase)? Act out what the video shows, or how the instruments
    are played, and set `"no_dance": true`. Nothing usable? Skip this step and say so.
+
+### Getting to the video
+
+A fresh browser (a built-in pane, a new profile) often stops at the video site's cookie
+page ("Before you continue"). Choose the most private option there yourself ("Reject all"):
+it declines extra tracking, agrees to nothing, and the video plays the same. Never press
+"Accept all" for the user.
+
+If the page still will not play the video (a sign-in wall, an "are you a robot" check, an age
+gate, a page that keeps coming back), do not try to get around it and do not stop silently.
+Ask the user with a multiple-choice question (your question tool, with buttons), and say in it
+exactly what you want the browser for: "to watch the official video of <song> on <site>,
+about 10 to 30 moments, for the dance moves and colours; nothing is downloaded, nothing is
+signed in to or changed in your account". Offer:
+
+- **Use my own browser**: you continue in the user's real browser (Claude in Chrome), which is
+  already past the wall. If its tools are not connected, say how to connect it.
+- **I'll get past it here**: the user clicks through (or signs in) in the built-in pane
+  themselves, then tells you to go on. Never type a password for them.
+- **Skip the video**: work out the moves and colours from the song itself (step 4, and
+  `song-look.md`'s "No video" path), and say so in the report.
 
 ## 2. Turn what you saw into moves
 

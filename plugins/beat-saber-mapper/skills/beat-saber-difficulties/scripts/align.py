@@ -18,10 +18,11 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import numpy as np
 import soundfile as sf
 
-sys.path.insert(0, str(Path(__file__).parent))
 
 PAD_S = 1.0          # a line is searched this far before its time tag and past the next one
 MIN_LINE_SCORE = 0.25  # a line the aligner fits worse than this (not sung as written there) is left out

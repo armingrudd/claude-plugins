@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 
+import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 import random
 

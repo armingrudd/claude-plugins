@@ -22,9 +22,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).parent))
 import audio as A  # noqa: E402
 import placement as P  # noqa: E402
 import vocals  # noqa: E402
@@ -56,6 +57,15 @@ def sung_share(voice, t0: float, t1: float) -> float:
     loud = float(np.percentile(voice.a.rms, 95)) or 1.0
     seg = voice.a.rms[voice.a.frame(t0):voice.a.frame(t1) + 1]
     return float(np.mean(seg >= vocals.VOICED_LOUD * loud)) if len(seg) else 0.0
+
+
+def in_hook_line(t: float, lyr: list, hooks: set) -> bool:
+    """t inside a sung line that sings a hook word. The generator finds the hook by its sound;
+    the timed lyrics only place a word by its syllables in the line, which in a long line ("we
+    twirl and we glide all night long, Captain Moonbeam") can be two seconds off, so the line
+    itself is the test."""
+    return bool(hooks) and any(t0 - 0.5 <= t <= t1 + 0.5 and any(P._is_hook(w, hooks) for w in re.findall(r"[^\W_]+", text.lower()))
+                               for t0, text, t1 in lyr)
 
 
 def audit(folder: Path, levels: list[str] | None = None, show_all: bool = False, source: Path | None = None) -> int:
@@ -141,9 +151,12 @@ def audit(folder: Path, levels: list[str] | None = None, show_all: bool = False,
                 # a hook word sung on from its double ("Go!", "to-mor-rooow"): to where it stops
                 # (an arc from a double where the lyrics sing a hook word or a shout: a double alone
                 # is no hook, a held note may start on any strong hit)
-                at_hook = any(abs(th - h) <= 1.5 for h in hook_est)     # (a lyric estimate: up to a second or so off)
-                hw = P.hook_word_spans(a, [th]) if at_hook and (len(by_t.get(round(th, 3), [])) == 2 or any(
-                    abs(t - th) < 0.02 and len(g) == 2 for t, g in by_t.items())) else []
+                at_hook = (any(abs(th - h) <= 1.5 for h in hook_est)     # (a lyric estimate: up to a second or so off)
+                           or in_hook_line(th, lyr, a.hook_words))      # (... or further, in a long line)
+                # (from a double; or from a single cube where no held note starts: a hook's double
+                # made a single where the level was too busy for two)
+                dbl_at = len(by_t.get(round(th, 3), [])) == 2 or any(abs(t - th) < 0.02 and len(g) == 2 for t, g in by_t.items())
+                hw = P.hook_word_spans(a, [th]) if at_hook and (dbl_at or h is None) else []
                 if hw:
                     if not (hw[0]["t1"] - 0.32 <= tt <= hw[0]["t1"] + P.ARC_TAIL_SLACK_S + 0.02):
                         issues["arcs that do not fit the voice"].append(

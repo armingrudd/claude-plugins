@@ -18,7 +18,7 @@ the user, and tell them where the look came from.
 ## 1. Find what the song looks like
 
 **First choice: the song's official music video** (watch it in the user's browser; never
-download it). Look at about 10 moments across the whole video and note:
+download it; a cookie or sign-in wall in the way: `song-moves.md`, "Getting to the video"). Look at about 10 moments across the whole video and note:
 
 - **The setting**: night or day, indoors or out; a city, a club, a stage, a desert, the sea,
   space, a forest, a graveyard...

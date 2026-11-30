@@ -41,6 +41,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, arc_ends, blocked_entry, default_njs,  # noqa: E402
                    entry_window, half_jump_beats, load_song, wall_covers)
 from elements import arc_path_clear  # noqa: E402

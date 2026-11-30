@@ -38,10 +38,11 @@ import sys
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import numpy as np
 import soundfile as sf
 
-sys.path.insert(0, str(Path(__file__).parent))
 import audio as A  # noqa: E402
 import look as LK  # noqa: E402
 from bsmap import DIFF_RANK, DIFFS, Level, Note, Song, offset_for_reaction  # noqa: E402
@@ -416,6 +417,44 @@ def hook_words(title: str, lyrics: list | None) -> set:
     return {best[0]} if best[1] >= 3 else words
 
 
+UNLYRICED_MIN_S = 4.0     # the voice singing this long with no lyric line over it: the lyrics leave something out
+UNLYRICED_LOUD = 0.3      # (singing: the separated voice at least this share of its loud level)
+UNLYRICED_GAP_S = 1.0     # (a breath this short does not split a stretch)
+
+
+def unlyriced_singing(a: A.Audio) -> list[tuple[float, float]]:
+    """Where the separated voice sings for UNLYRICED_MIN_S or more with no timed lyric line over
+    it. Timed lyrics often write a repeated chorus as one label line ("Chorus x2"), skip a
+    repeat, or have wrong times in a stretch; there the generator treats the singing as an
+    instrument (no vocal entrances, no hook, no arcs). Each stretch is worth a look at the
+    lyrics. (A separated "voice" can also be a lead instrument: listen before adding lines.)"""
+    v, lyr = getattr(a, "voice", None), getattr(a, "lyrics", None) or []
+    if v is None or not lyr:
+        return []
+    hop = v.a.hop_s
+    loud = float(np.percentile(v.a.rms, 95)) or 1.0
+    k = max(1, int(0.2 / hop))
+    sung = np.convolve(v.a.rms, np.ones(k) / k, mode="same") >= UNLYRICED_LOUD * loud
+    covered = np.zeros(len(sung), dtype=bool)
+    for i, (t0, _, t1) in enumerate(lyr):
+        nxt = lyr[i + 1][0] if i + 1 < len(lyr) else (t1 or t0 + 4.0)
+        end = max(t1 or 0.0, min(nxt, t0 + 8.0))          # (a line runs to the next one, 8 s at most)
+        covered[max(0, int((t0 - 1.0) / hop)):int((end + 0.5) / hop) + 1] = True
+    free = sung & ~covered
+    out: list[tuple[float, float]] = []
+    f = 0
+    while f < len(free):
+        if not free[f]:
+            f += 1
+            continue
+        g = f
+        while g < len(free) and (free[g] or free[g:g + int(UNLYRICED_GAP_S / hop)].any()):
+            g += 1
+        out.append((f * hop, g * hop))
+        f = g + 1
+    return [(round(s, 1), round(e, 1)) for s, e in out if e - s >= UNLYRICED_MIN_S]
+
+
 def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
     """The song's voice on its own (vocals.py, when the Demucs separator is installed): where
     each sung note starts becomes the generator's "sung note" signal (instead of a guess from the
@@ -458,6 +497,13 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
             syll[a.frame(t_)] = 1.0
     a.syll = syll
     a.voice_attacks = np.array([t_ for t_ in getattr(a.voice.a, "onsets", []) if any(l0 <= t_ <= l1 for l0, l1 in lines)])
+    gaps = unlyriced_singing(a)
+    if gaps and info is not None:
+        mm = lambda t: f"{int(t // 60)}:{t % 60:04.1f}"
+        info["lyrics_gaps"] = [f"{mm(s)}-{mm(e)}" for s, e in gaps]
+        print("the voice sings with no lyric line at " + ", ".join(info["lyrics_gaps"])
+              + " (a repeated chorus left out or written as a label, or wrong times): look at the lyrics there",
+              file=sys.stderr)
 
 
 def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):

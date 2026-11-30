@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.2.0"
+  version: "1.2.1"
 ---
 
 # Beat Saber difficulties
@@ -71,7 +71,10 @@ on the GPU in seconds instead of a minute or two). Its model (~80 MB) is downloa
 use; separated voices are kept in `%LOCALAPPDATA%/beat-saber-mapper/vocals` (or
 `~/.cache/beat-saber-mapper/vocals`). Without it, songs build as before from the mixed song.
 The report's `voice` line says which; tell the user. `python scripts/vocals.py "<song>"` lists
-what the voice does (held notes, runs).
+what the voice does (held notes, runs). Before saying it is not installed or offering to
+install it, check with `python -m pip show demucs torch`: `pip install` often puts them in the
+user's own packages folder, which Python leaves out when started with `-I` or `-s`. The scripts
+add that folder back themselves, so never reinstall because of an import error under `-I`.
 
 Custom songs live in `<Beat Saber>/Beat Saber_Data/CustomLevels/<song folder>/`
 (Windows/Steam: `C:\Program Files (x86)\Steam\steamapps\common\Beat Saber\Beat Saber_Data\CustomLevels`).
@@ -110,7 +113,8 @@ python scripts/create_song.py "<audio file>" --out "<CustomLevels>" [--moves <fi
   reaches on Easy/Normal.
 - **The song's own moves** (do this before generating, when the user cares how it
   plays): look at the song's official music video in the user's browser, write down what
-  the dancers do, and turn that into a small moves file for this one song. The method and
+  the dancers do (a cookie or sign-in wall in the way: `references/song-moves.md`, "Getting
+  to the video", says what to click and what to ask the user), and turn that into a small moves file for this one song. The method and
   the file format are in `references/song-moves.md`. Pass the file with `--moves <file>`;
   it is saved with the song (`<song folder>/.bsmapper/moves.json`) and found again on
   later runs. This skill ships no moves for any particular song: they are worked out per
@@ -325,6 +329,15 @@ python scripts/create_song.py "<audio file>" --out "<CustomLevels>" [--moves <fi
   three words or more, those are translations and go (a sung echo, "(oh, yeah)", is short and
   comes now and then). Look the file over anyway: other notes would mislead the word aligner and
   the hook search.
+  **Lyrics that leave singing out.** With the voice separated, the report's `lyrics_gaps` lists
+  stretches of 4 s or more where the voice sings but no line is (also printed as a warning).
+  Synced lyrics often skip a repeated chorus or write it as one label line ("Chorus 2x"), or
+  have wrong times in a stretch; there the levels treat the singing as an instrument (no
+  vocal entrances, no hook, no arcs). For each gap: if the lyrics show a skipped repeat, copy
+  that chorus's lines in with times moved to where it is sung (line the separated voice up with
+  the first chorus, `vocals.py` lists its notes), then build again; if the part is unclear, leave
+  it out and say so. A gap can also be an instrument the separator took for a voice (a sax or
+  synth lead in the intro or a solo): with no words there in the lyrics or the video, leave it.
   Lyrics in any script work; when they never sing the title's words (a title in Latin letters,
   lyrics in another script), the hook is the word that opens the most lines (a chorus that
   starts every line with it). The lyrics say where
@@ -350,7 +363,10 @@ python scripts/create_song.py "<audio file>" --out "<CustomLevels>" [--moves <fi
   near the line's time (a strong beat just before can be the last syllable of the line before).
   Where the aligner places the hook words, a hook found by its sound in that line further than
   0.4 s from them goes (a syllable before it on the same note), and a hook word it is sure of
-  gets its hook. A hook found by its sound outside the sung lines needs the voice singing there
+  gets its hook. A line that sings the hook and still has none (a line of just the title, sung
+  over other backing: too short for the aligner, unlike any other chorus by its sound) gets it
+  on the strong hit near where the line's syllables put the word (never on the words after it)
+  that the voice sings on from; no such hit, no hook. A hook found by its sound outside the sung lines needs the voice singing there
   (else an instrument sounded like it). A title of several hook words sung one after the other
   is the title, not a word sung twice: no pair of arced doubles. A hook's arc follows the voice
   over gaps of up to 0.1 s between syllables (two title words sung as one phrase). A hook moved by `--hook-offset`
@@ -390,7 +406,8 @@ python scripts/create_song.py "<audio file>" --out "<CustomLevels>" [--moves <fi
   the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
   existing song its art) and Info.dat; converts mp3/wav/flac to the Ogg that Beat Saber needs.
 - Title/artist come from the file's tags or a "Artist - Title" file name; pass
-  them if neither has them. Store notes in the title go to the game's subtitle ("Sunrise
+  them if neither has them. Tags can be misspelled: compare them with the lyrics search result
+  (or the official video) and pass `--title`/`--artist` when they differ. Store notes in the title go to the game's subtitle ("Sunrise
   (Radio Edit)" is shown as Sunrise / Radio Edit; also feat., remaster, version, soundtrack),
   "[Explicit]" is dropped. The folder is `<Artist> - <Title> (generated)`.
 - The tempo is measured exactly (a steady grid over the whole song, ~0.03%; a whole BPM when it

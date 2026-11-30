@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFF_RANK, DIFFS, FLIP, Level, Note, Song, Wall, load_song,  # noqa: E402
                    offset_for_reaction, swing_parity)
 from metrics import grid_phase, level_metrics, metrical_weight, swing_dir, swings  # noqa: E402

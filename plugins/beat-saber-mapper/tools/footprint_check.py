@@ -24,6 +24,7 @@ LRC = re.compile(r"^\[\d+:\d+(?:\.\d+)?\]\s*(.*)$")
 QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”')
 FRAGMENT_WORDS = 3       # this many words of a lyric line in a row, inside quotes: a quote from the song
 CODE_CHARS = set("=[]{}#<>|\\")   # (a "quote" with these in it is two strings of code paired up wrongly)
+GAME_WORDS = {"beat saber", "beat games"}   # the game and its maker: the plugin names them everywhere
 # a fragment of only these words is everyday speech ("in front of", "tell me what"), not a quote
 EVERYDAY = set("""the a an and or but if of in on at to for from with by as is are was were be been being am i
 you he she it we they me him her us them my your his its our their this that these those there here what who when
@@ -54,7 +55,8 @@ def library_terms(lib: Path) -> list[tuple[str, str, bool]]:
         for b in info.get("difficultyBeatmaps", []):
             mappers += b.get("beatmapAuthors", {}).get("mappers", [])
         title = re.sub(r"\s*[\(\[].*?[\)\]]", "", title).strip()
-        if len(title) >= 4:
+        # (the game's own name is not a footprint, though one of its songs is named after it)
+        if len(title) >= 4 and title.lower() not in GAME_WORDS:
             # (as the title writes it, capitals and all: a title of everyday words is not those words in a sentence)
             terms.add((title, "title", True))
         for a in re.split(r",|&| feat\.? | ft\.? | x ", artist):

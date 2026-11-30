@@ -36,6 +36,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import audio as A  # noqa: E402
 from bsmap import (DIFF_RANK, DIFFS, Level, Note, load_song, offset_for_reaction,  # noqa: E402
                    reaction_time_ms, swing_parity, FLIP)

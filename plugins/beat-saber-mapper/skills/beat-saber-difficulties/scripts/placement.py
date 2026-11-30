@@ -29,6 +29,7 @@ import bisect
 import math
 from pathlib import Path
 
+import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 
 import audio as A
@@ -661,6 +662,44 @@ def stamp_hooks_on_repeats(moms: list[dict], a: A.Audio, hits: list[dict], lyr: 
     return sorted(out, key=lambda m: m["t"])
 
 
+LINE_HOOK_WIN_S = (-0.7, 0.9)   # a hook line with no hook found: its hook word is sung this near where the line puts it ...
+LINE_HOOK_PAST_S = 0.3          # ... and no further past where the line's syllables put the word's end (not on the words after it)
+
+
+def hooks_from_lines(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list, hooks: set) -> list[dict]:
+    """A line that sings the hook but got no hook hit from its sound, the aligner or its repeats
+    (a line of just the title, "Mr. Moonbeam", sung over other backing: the aligner skips a line
+    that short, and the sound matches no other chorus). Its hook word is sung about where the
+    line's syllables put it (as hook_word_times; LINE_HOOK_WIN_S around its start, never
+    LINE_HOOK_PAST_S past its end, where the line's other words are sung): the strong hit there
+    that the voice sings on from (hook_word_spans: an arc's worth of singing), the most sung-on
+    one nearest the estimate. No such hit: no hook (a wrong powerful double is worse than none).
+    Returns the hits, with the added ones."""
+    if getattr(a, "voice", None) is None or not lyr or not hooks:
+        return hits
+    out = list(hits)
+    for i, (t0, text, t1) in enumerate(lyr):
+        if not _is_hook(text, hooks):
+            continue
+        nxt = lyr[i + 1][0] if i + 1 < len(lyr) else (t1 or t0 + 4.0)
+        if any(t0 - 0.5 <= m["t"] < nxt for m in out):
+            continue                                        # (the line has its hook)
+        toks = re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower())
+        syl = [_syllables(w) for w in toks]
+        end = t1 if t1 and t1 > t0 else nxt
+        dur = min(max(end - t0, 0.5), 6.0)
+        for k in (k for k, w in enumerate(toks) if _is_hook(w, hooks)):
+            e = t0 + dur * sum(syl[:k]) / sum(syl)
+            e_end = t0 + dur * sum(syl[:k + 1]) / sum(syl)
+            hi = min(e + LINE_HOOK_WIN_S[1], e_end + LINE_HOOK_PAST_S)
+            cand = [m for m in moms if _strong(m) and e + LINE_HOOK_WIN_S[0] <= m["t"] <= hi
+                    and not _unsung(a, m["t"]) and all(abs(m["t"] - o["t"]) >= 0.3 for o in out)]
+            cand = [m for m in cand if hook_word_spans(a, [m["t"]])]
+            if cand:
+                out.append(max(cand, key=lambda m: _vocal(m) - 0.3 * abs(m["t"] - e)))
+    return sorted(out, key=lambda m: m["t"])
+
+
 SHOUT_LATE_S = 0.06       # a shouted hook the voice starts this long after its beat ...
 SHOUT_SNAP_S = 0.05       # ... goes on the hit this close to where the voice starts
 
@@ -861,6 +900,7 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
     hits = stamp_hooks_on_repeats(moms, a, hits, lyr, hooks)
     hits = hooks_from_words(moms, a, hits, lyr, hooks)      # (a stamped hook the aligner places elsewhere goes too)
     hits = shouts_on_voice(moms, a, hits, lyr)
+    hits = hooks_from_lines(moms, a, hits, lyr, hooks)      # (a hook line still without its hook)
     for m in hits:
         m["sing"] = m["sing_lead"] = 1.0
         m["lyric"] = "hook"
