@@ -31,8 +31,7 @@ from bsmap import Bomb, Note, Wall, blocked_entry, swing_parity
 # Upper limits, well below what human v3 maps use: elements only where they clearly fit
 # (an arc needs a sound held from one hit to the next, a chain a fast run, a bomb a free beat).
 ARCS_PER_MIN = {"Easy": 2, "Normal": 3, "Hard": 4, "Expert": 5, "ExpertPlus": 6}
-# official maps: chains from Normal (~2-6 per song), bombs rare below Expert
-CHAINS_PER_MIN = {"Easy": 0, "Normal": 0.5, "Hard": 0.8, "Expert": 1.2, "ExpertPlus": 2.0}
+# official maps: bombs rare below Expert (chains: CHAINS_MAX, on drum rolls only)
 BOMBS_PER_MIN = {"Easy": 0.0, "Normal": 0.3, "Hard": 1.0, "Expert": 2.0, "ExpertPlus": 2.0}
 ARC_MIN_FIT = 0.5         # how clearly the music must hold a sound between the two hits
 BOMB_CLEARANCE_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.4, "Expert": 0.3, "ExpertPlus": 0.25}
@@ -47,18 +46,6 @@ def _seg_dist(px, py, ax, ay, bx, by) -> float:
         return math.hypot(px - ax, py - ay)
     t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
-
-
-def _sustain(a, t0: float, t1: float) -> float:
-    """0..1: how much the music holds a sound (loud but few new onsets) between t0 and t1."""
-    if t1 - t0 < 0.2:
-        return 0.0
-    i0, i1 = a.frame(t0 + 0.08), a.frame(t1 - 0.08)
-    if i1 <= i0:
-        return 0.0
-    flux = float(a.flux[i0:i1].mean())
-    loud = float(a.rms[i0:i1].mean())
-    return max(0.0, min(1.0, loud * 1.5)) * max(0.0, 1.0 - flux / (a.flux.mean() * 2 + 1e-9))
 
 
 def _held(a, t0: float, t1: float) -> float:
@@ -184,6 +171,25 @@ def arc_path_clear(head: Note, tail: Note, notes: list[Note]) -> bool:
         if abs(n.t - tail.t) <= 0.15 and max(abs(n.x - tail.x), abs(n.y - tail.y)) <= 1 and (n.x, n.y) in arc_landing_cells(head, tail):
             return False
     return True
+
+
+def cube_at(notes: list[Note], b: float, c: int, tol: float = 0.002) -> Note | None:
+    """The cube of colour c at beat b (an arc's end, written rounded to 4 decimals: a hair off)."""
+    near = [n for n in notes if n.c == c and abs(n.b - b) < tol]
+    return min(near, key=lambda n: abs(n.b - b)) if near else None
+
+
+def crowded_arcs(notes: list[Note], arcs: list[dict]) -> list[dict]:
+    """The arcs with a cube in their way (arc_path_clear: on the curve while it runs, or crowding
+    where it lands; the preview marks them). Matched to their head and tail cubes by beat and
+    colour; an arc whose cubes are not found is not judged here."""
+    out = []
+    for s in arcs:
+        head = cube_at(notes, float(s.get("b", 0.0)), s.get("c", 0))
+        tail = cube_at(notes, float(s.get("tb", 0.0)), s.get("c", 0))
+        if head is not None and tail is not None and not arc_path_clear(head, tail, notes):
+            out.append(s)
+    return out
 
 
 def arc_path(arc: dict, bpm: float, steps: int = 16) -> list[tuple[float, float, float]]:
@@ -364,8 +370,8 @@ def turn_arc_heads(notes: list[Note], arcs: list[dict]) -> int:
     to a double, the single cube right before the arc's first one is taken out instead, and the
     first one alone turns (down, [right], arc, down becomes down, up, arc, down). Where the first
     cube is tied (half of a double, the end of the arc before it), the last cube turns instead,
-    with the hand's cubes after it until it rests. Else the arc stays as it is (check.py reports
-    it). Returns how many arcs were turned."""
+    with the hand's cubes after it until it rests. Else the arc goes (taken out of arcs, in
+    place). Returns how many arcs were turned."""
     ends = {}
     for s in arcs:
         ends.setdefault((round(s["b"], 3), s["c"]), []).append(s)
@@ -446,6 +452,10 @@ def turn_arc_heads(notes: list[Note], arcs: list[dict]) -> int:
             continue
         s["d"] = run[0].d
         turned += 1
+    # an arc that still swings the same way at both ends (a single cube into a powerful double,
+    # both ends tied to the hands' flow) goes: a wrong arc reads as broken, a missing one does not
+    left = {id(s) for s in same_way_arcs(notes, arcs)}
+    arcs[:] = [s for s in arcs if id(s) not in left]
     return turned
 
 

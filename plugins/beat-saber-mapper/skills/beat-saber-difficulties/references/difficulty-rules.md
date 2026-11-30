@@ -35,14 +35,14 @@ A **swing** is one hit with one hand. Notes of the same hand that are less than 
 
 ## Where cubes go (official maps)
 
-- **Down cuts sit in the bottom row**: 100% on Easy, 99% Normal, 98% Hard, 96% Expert,
-  87% Expert+. Up cuts start in the bottom row 73% of the time on Easy, 71% Normal,
-  65% Hard, 52% Expert and 31% Expert+; the rest sit in the middle row (and the top row on
+- **Down cuts sit in the bottom row**: 99% on Easy, Normal and Hard, 97% Expert, 92% Expert+.
+  Up cuts start in the bottom row 71% of the time on Easy, 73% Normal, 67% Hard, 55% Expert
+  and 36% Expert+; the rest sit in the middle row (and the top row on
   the hardest levels). Sideways cuts live in the middle row of the outer lanes.
 - **Eye height in the two middle lanes is almost never used** (2-3% of cubes at any
   difficulty): a cube there hides what comes next.
-- **The inner bottom spots are home**: the two inner lanes hold 63% of the cubes on Easy,
-  falling to 53% on Expert+ (outer lanes: 37% to 47%).
+- **The inner bottom spots are home**: the two inner lanes hold 64% of the cubes on Easy,
+  falling to 53% on Expert+ (outer lanes: 36% to 47%).
 - **A hand stays within reach**: no 3-lane jumps on Easy/Normal, 2% of swings on Expert,
   8% on Expert+. On Easy a hand stays on the same spot for 30% of swings, on Expert+ 10%.
 
@@ -93,7 +93,9 @@ Each hand alternates: a down swing is a forehand, an up swing a backhand. Sidewa
 right hand (blue) swings left on a forehand, the left hand (red) swings right on a
 forehand. Human maps break this 0-2 times per 100 swings. On Easy and Normal the breaks are
 mostly both hands coming down together on a strong beat after a rest; the generator does
-the same (only when the hand has rested ~0.8 s or more), and never breaks flow otherwise.
+the same (only when the hand has rested 0.8 s on Easy or 0.9 s on Normal), and otherwise only
+rarely on a very busy Expert+, where every direction that turns far enough would block another
+cube or clash with the other hand.
 
 ## Rating difficulty across mappers
 

@@ -12,9 +12,13 @@ What it changes, with the same passes a new build runs (placement.py):
   3. A cube whose swing enters through another cube turns to a free direction of the same swing,
      else the other cube steps a lane away.
   4. Two-hand hits never end up on one spot or with crossed hands.
-  5. An arc whose two cubes swing the same way (down, arc, down) gets its first cube turned, or
-     the single cube before it left out (elements.turn_arc_heads, as a new build does).
-  6. A bomb in the middle or top row where a hand reaches up for a cube in that row a lane from
+  5. A hand cutting the same way again with no time to reset (a flow break, as the preview marks
+     it) gets the cube turned to the closest direction that turns far enough (placement's last
+     flow pass, smooth_turns).
+  6. An arc whose two cubes swing the same way (down, arc, down) gets its first cube turned, or
+     the single cube before it left out (elements.turn_arc_heads, as a new build does); one that
+     can be fixed neither way is taken out (the report's arcs_removed).
+  7. A bomb in the middle or top row where a hand reaches up for a cube in that row a lane from
      it, up to 1.2 s later (elements.in_reach), is taken out.
 Arcs and chains move with their cubes (an arc's head or tail, a chain's head and its links).
 A cube the passes take out goes back on the nearest spot of its hand's grid where it breaks no rule
@@ -45,13 +49,11 @@ import elements as EL  # noqa: E402
 
 BACKUP_DIR = ".bsmapper"
 SUFFIX = ".before-fix_cubes"
-EPS = 1e-3
-
-
-def problems(notes, diff, njs) -> tuple[int, int, int, int]:
-    """(vision blocks, quick crossovers, blocked swings, crossed or stacked two-hand hits)."""
+def problems(notes, diff, njs) -> tuple[int, int, int, int, int]:
+    """(vision blocks, quick crossovers, blocked swings, crossed or stacked two-hand hits, flow
+    breaks: a hand cutting the same way again with no time to reset, as the preview marks them)."""
     return (len(PL.vision_blocks(notes, PL.VISION_S[diff])), len(PL.crossovers(notes, PL.CROSS_S[diff])),
-            len(blocked_entry(notes, entry_window(njs))), len(_bad_doubles(notes)))
+            len(blocked_entry(notes, entry_window(njs))), len(_bad_doubles(notes)), _flow_breaks(notes, -1e9, 1e9))
 
 
 def _bad_doubles(notes) -> list:
@@ -254,11 +256,13 @@ def fix_notes(notes, diff, njs) -> list:
         PL.clear_crossings(notes, diff)
         _fix_doubles(notes)
         clear_entry_sides(notes, entry_window(njs))
+        PL.smooth_turns(notes, diff, njs)                  # (the build's last flow pass: no turn under 90 degrees)
         if not any(problems(notes, diff, njs)):
             break
     kept = {id(n) for n in notes}
     rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs)
     part_clashes(notes, diff, njs)
+    PL.smooth_turns(notes, diff, njs)                      # (parting a two-hand hit can turn a cube)
     return notes
 
 
@@ -277,7 +281,7 @@ def _fix_level_v2(lvl) -> tuple[dict | None, dict]:
     by_key = {_key(o.get("_time", 0), o.get("_type"), o.get("_lineIndex", 0), o.get("_lineLayer", 0)): o for o in cubes}
     if len(cubes) != len(lvl.notes) or len(by_key) != len(cubes):
         return None, {"skipped": "cubes do not match the file"}
-    keys = ("vision", "crossovers", "blocked", "doubles", "same_way_arcs", "bombs_in_reach", "clashes")
+    keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes")
     before = problems(lvl.notes, lvl.difficulty, lvl.njs) + (0, len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
@@ -320,7 +324,7 @@ def fix_level(lvl) -> tuple[dict | None, dict]:
     by_key = {_key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0)): o for o in src}
     if len(by_key) == len(src) and all(_key(n.b, n.c, n.x, n.y) in by_key for n in lvl.notes):
         src = [by_key[_key(n.b, n.c, n.x, n.y)] for n in lvl.notes]
-    keys = ("vision", "crossovers", "blocked", "doubles", "same_way_arcs", "bombs_in_reach", "clashes")
+    keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes")
     before = problems(lvl.notes, lvl.difficulty, lvl.njs) + (len(EL.same_way_arcs(lvl.notes, raw.get("sliders", []))),
                                                              len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)))
     stats = {"before": dict(zip(keys, before))}
@@ -329,7 +333,9 @@ def fix_level(lvl) -> tuple[dict | None, dict]:
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     entry_of = {id(n): o for n, o in zip(lvl.notes, src)}
     left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs)
-    EL.turn_arc_heads(left, raw.get("sliders", []))         # (an arc's first cube turned, or the one before it left out)
+    arcs_before = len(raw.get("sliders", []))
+    EL.turn_arc_heads(left, raw.get("sliders", []))         # (an arc's first cube turned, or the one before it left out;
+    arcs_removed = arcs_before - len(raw.get("sliders", []))  # an arc neither end of which can turn goes)
     kept = {id(n) for n in left}
     # a bomb where a hand reaches for its next cube goes (the cubes, not the bombs, are the level)
     reach = {(round(b.b, 3), b.x, b.y) for b, _ in EL.bombs_in_reach(left, lvl.bombs)}
@@ -383,7 +389,7 @@ def fix_level(lvl) -> tuple[dict | None, dict]:
     changed = sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)])
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": changed, "cubes_removed": len(lvl.notes) - len(left),
-                  "arc_ends_moved": arcs_moved, "arcs_removed": arcs_dropped,
+                  "arc_ends_moved": arcs_moved, "arcs_removed": arcs_dropped + arcs_removed,
                   "chains_moved": chains_moved, "chains_removed": chains_dropped, "bombs_removed": len(reach)})
     return raw, stats
 

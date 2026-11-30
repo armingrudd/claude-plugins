@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import math
 import shutil
 import sys
 from datetime import datetime
@@ -61,6 +60,20 @@ def lq(stats: dict, diff: str, key: str, which: str = "median", default=None):
 # ---------------------------------------------------------------------------
 # targets
 # ---------------------------------------------------------------------------
+# note speed climbs a step a level from Easy to Hard (the official maps keep 10 on all three and
+# step up at Expert; a gentle climb reads as one ladder), then the human medians on Expert and up
+NJS_BASE = {"Easy": 10.0, "Normal": 11.0, "Hard": 12.0}
+
+
+def njs_of_next_harder(song, diff: str, making=()) -> float | None:
+    """The note speed of the nearest harder Standard level the song keeps (not one being made
+    now): a new level never flies faster than the level above it (an old map's Expert at 10
+    keeps its new Hard and Normal at 10 too). None when there is none."""
+    above = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and lv.difficulty not in making
+             and DIFF_RANK.get(lv.difficulty, -1) > DIFF_RANK.get(diff, 99) and lv.njs]
+    return float(min(above, key=lambda lv: DIFF_RANK[lv.difficulty]).njs) if above else None
+
+
 def targets_for(stats: dict, diff: str, src_sps: float, src_diff: str) -> dict:
     """Numbers the new level should hit, from the human maps."""
     ratio = lq(stats, diff, "sps_ratio", default=None)
@@ -75,7 +88,7 @@ def targets_for(stats: dict, diff: str, src_sps: float, src_diff: str) -> dict:
         "min_any_gap": q(stats, diff, "any_gap_p10_s", "p25"),     # seconds between any two swings (not doubles)
         "doubles": q(stats, diff, "doubles_frac"),
         "density_slope": lq(stats, diff, "density_slope", default=0.75),
-        "njs": q(stats, diff, "njs"),
+        "njs": NJS_BASE.get(diff, q(stats, diff, "njs")),
         "reaction_ms": q(stats, diff, "reaction_ms"),
         "diagonals": q(stats, diff, "diag_frac", "p75"),
         "top_layer": q(stats, diff, "layer2_frac", "p75"),
@@ -379,14 +392,6 @@ def build_beatmap(src: Level, notes: list[Note], walls: list[Wall]) -> dict:
     raise ValueError("Only v2, v3 and v4 beatmaps can be used as a source")
 
 
-def info_entries(song: Song) -> tuple[list, dict]:
-    """(the Standard set's difficulty list, the set itself) for a v2 Info.dat."""
-    for s in song.info.get("_difficultyBeatmapSets", []):
-        if s.get("_beatmapCharacteristicName") == "Standard":
-            return s["_difficultyBeatmaps"], s
-    raise ValueError("No Standard set in Info.dat")
-
-
 def backup(song: Song) -> Path:
     bdir = song.folder / BACKUP_DIR
     bdir.mkdir(exist_ok=True)
@@ -490,7 +495,8 @@ def main(argv=None):
                 n.t = song.beat_to_sec(n.b, src.bpm_changes)
             smooth_turns(notes, diff, tg["njs"])
         walls = choose_walls(src, notes, diff, tg)
-        njs = tg["njs"]
+        above = njs_of_next_harder(song, diff, targets)
+        njs = min(tg["njs"], above) if above else tg["njs"]
         offset = offset_for_reaction(song.bpm, njs, tg["reaction_ms"])
         lvl = Level(diff, "Standard", f"{diff}Standard.generated.dat", src.version, njs, offset, notes, [], walls,
                     bpm_changes=src.bpm_changes)   # the new file copies the source's bpmEvents

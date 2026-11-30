@@ -263,13 +263,6 @@ def music_profile(a: "Audio", beats: np.ndarray, bpm: float) -> dict:
             "punch": round(punch, 3), "bright_hz": round(bright), "loud_steady": round(loud_steady, 2)}
 
 
-def beat_positions(beats: np.ndarray, times: np.ndarray) -> np.ndarray:
-    """Musical position (in beats, fractional) of each time, interpolating the tracked beats."""
-    idx = np.arange(len(beats), dtype=float)
-    p = np.median(np.diff(beats)) if len(beats) > 1 else 0.5
-    return np.interp(times, beats, idx, left=None, right=None) if len(beats) > 1 else times / p
-
-
 def beat_time(beats: np.ndarray, pos: float) -> float:
     """Time (s) of a fractional beat position on the tracked grid (extrapolates at the ends)."""
     k = int(np.floor(pos))
@@ -281,16 +274,6 @@ def beat_time(beats: np.ndarray, pos: float) -> float:
         p = beats[-1] - beats[-2]
         return float(beats[-1] + (pos - (len(beats) - 1)) * p)
     return float(beats[k] + (pos - k) * (beats[k + 1] - beats[k]))
-
-
-def spectral_centroid_rank(path_or_audio, times: np.ndarray) -> np.ndarray:
-    """0..1 'how high-pitched' the sound is at each time (rank within the song)."""
-    a = path_or_audio
-    if a.centroid is None:
-        return np.full(len(times), 0.5)
-    vals = np.array([a.centroid[a.frame(t)] for t in times])
-    srt = np.sort(a.centroid)
-    return np.searchsorted(srt, vals) / max(len(srt), 1)
 
 
 def _xcorr_lag(x: np.ndarray, y: np.ndarray, max_lag: int) -> tuple[int, float]:

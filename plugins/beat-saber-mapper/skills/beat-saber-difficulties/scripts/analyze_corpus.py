@@ -301,7 +301,7 @@ def main():
             lk = [k for k in sorted({k for r in rs for k in r}) if k not in ("pair", "low", "top", "song")]
             per_pair[d] = {k: quantiles([r.get(k) for r in rs]) for k in lk}
     stats = {
-        "source": "Hand-made custom levels (aggregate numbers only)",
+        "source": "Hand-made levels: the songs folder given (custom maps, plus any official maps unpacked into it) (aggregate numbers only)",
         "songs": songs,
         "levels": len(rows),
         "levels_per_difficulty": {d: sum(r["difficulty"] == d for r in rows) for d in DIFFS},

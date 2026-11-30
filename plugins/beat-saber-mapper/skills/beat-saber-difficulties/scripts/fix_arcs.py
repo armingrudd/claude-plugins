@@ -86,12 +86,11 @@ def plan(lvl, song) -> list[tuple]:
     if lvl.generated:
         # (a level this plugin made promises no marks: an arc with a cube in its way, on its curve
         # or crowding where it lands, goes; its cubes stay)
-        from elements import arc_path_clear
-        by_beat = {(round(n.b, 3), n.c): n for n in notes}
+        from elements import arc_path_clear, cube_at
         done = {id(a_["src"]) for a_, _, _ in out}
         for arc in arcs:
             hb = float(arc["src"].get("hb", arc["src"].get("b", 0)))
-            head, tail = by_beat.get((round(hb, 3), arc["c"])), by_beat.get((round(arc["tb"], 3), arc["c"]))
+            head, tail = cube_at(notes, hb, arc["c"]), cube_at(notes, float(arc["tb"]), arc["c"])
             if id(arc["src"]) not in done and head is not None and tail is not None and not arc_path_clear(head, tail, notes):
                 out.append((arc, "crowd", None))
     return out

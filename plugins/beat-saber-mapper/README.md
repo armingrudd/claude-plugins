@@ -4,7 +4,9 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 
 - **Song from audio only**: give it an `.ogg`/`.egg`/`.mp3`/`.wav`/`.flac` and get a
   complete custom song folder with Easy to Expert+ (or only the levels you ask for), in
-  the file format you choose (v2, v3 or v4).
+  the file format you choose (v2, v3 or v4). With the song's timed lyrics and the free
+  Demucs voice separator (optional), the levels follow the singing: a powerful two-hand hit on
+  every hook, arcs on held notes, bursts on syllables sung again and again.
 - **Fill in missing levels** of a song you already have, easier and harder ones: a song
   that only has Expert+ gets Easy to Expert, and one that stops at Hard gets Expert and
   Expert+. Each new level is built from the audio and tuned so it rates between the levels
@@ -24,8 +26,9 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   and the gaps are made from the audio, evenly between the levels that stay.
 - **Walls for idle stretches**: a long spoken intro or quiet break gets walls on the beat.
 - **Check / rate** any level.
-- **Fix walls** in human-made levels that cover cubes (e.g. mod-only wall art that the
-  unmodded game draws across the lanes).
+- **Fix** walls in human-made levels that cover cubes (e.g. mod-only wall art that the
+  unmodded game draws across the lanes), crossovers and hidden cubes in older generated
+  levels, and arcs that end in the air. Every fix can be undone.
 - **Preview and review** any song's levels in 3D with the music, right inside Claude (or
   any browser), before you play: see below.
 
@@ -35,7 +38,7 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 
 <sub>A made-up demo track mapped by the plugin; rebuilt with `tools/demo/record_demo.py`.</sub>
 
-`preview.py` plays a song's levels (every mode) in 3D with the music, in the map's own
+`preview.py` plays a song's levels (Standard, One Saber, No Arrows and Lawless; not 360°/90°) in 3D with the music, in the map's own
 colours, environment and lights, with sabers cutting every cube. It is made for judging a
 level before you play it:
 
@@ -82,11 +85,16 @@ Claude's browser pane in the desktop app, or in your default browser from a term
    Expert, no top row on Easy/Normal.
 5. **Elements.** Arcs where a sound is held, chains on drum rolls, a few bombs and walls
    where nothing needs reaching.
-6. **Safety.** Strict forehand/backhand flow (a hand never turns less than 90° between cuts
-   within a second), never crossed hands or hands swinging into
+6. **Safety.** Strict forehand/backhand flow (a hand turns at least 90° between cuts within a
+   second; on Easy and Normal a hand that has rested 0.8-0.9 s may join a two-hand hit on a
+   strong beat any way, as in the official maps), never crossed hands or hands swinging into
    each other, never a cube on the side another cube's swing enters from, nothing hidden
    behind a wall.
-7. **Order.** When a level is added to a song that already has some, it is made denser and
+7. **Note speed.** It climbs a step a level: 10 on Easy, 11 on Normal, 12 on Hard, 14 on Expert,
+   17 on Expert+ (the official maps keep 10 up to Hard and step up at Expert). A level made busier
+   may go up to the next level's speed but never past it, and a level added to a song never flies
+   faster than the song's own level above it.
+8. **Order.** When a level is added to a song that already has some, it is made denser and
    faster, or sparser and slower, until the rating model puts it above every easier level
    of that song and below every harder one. Mappers label difficulty very differently, so
    the song's own levels are the yardstick, not the label.
@@ -101,49 +109,62 @@ and the rating model [`difficulty-model.json`](skills/beat-saber-difficulties/re
 
 ## How good is it?
 
-Scripts are in `tools/`; the generator never sees the level it is compared with.
+Scripts are in `tools/`; the generator never sees the level it is compared with. Measured
+in December 2026.
 
-**Does it play like a human map?** (`tools/audit.py`) About 50 features of each generated
-level (swing directions, rows and lanes, rhythm, two-hand shapes, hand travel, variety,
-arcs/chains/bombs/walls) are compared with 138 official songs. All five levels were built
-for each of 47 test songs (`--simulate`, nothing written); the table counts the features
-whose median over those levels falls inside the official 10th-90th percentile range:
+**Does it play like a human map?** (`tools/audit.py`) 51 features of each generated level
+(swing directions, rows and lanes, rhythm, two-hand shapes, hand travel, variety,
+arcs/chains/bombs/walls) are compared with the 689 levels of the 138 official songs. All five
+levels were built for each of 47 test songs (`--simulate`, nothing written); the table counts
+the features whose median over those levels falls inside the official 10th-90th percentile
+range:
 
-| | Easy | Normal | Hard | Expert | Expert+ |
+| Features inside the range (of 51) | Easy | Normal | Hard | Expert | Expert+ |
 |---|---|---|---|---|---|
-| Features inside the range (of 51) | 50 | 50 | 50 | 51 | 50 |
+| With the voice separator | 50 | 49 | 47 | 49 | 45 |
+| Without it | 49 | 46 | 47 | 47 | 43 |
 
-The ones outside are marginal or on purpose: a little more straight-down on Easy and
-straight-up on Normal, no cubes at eye height in the middle on Hard, no stacked cubes on
-Expert+. Before the generator was rebuilt around this comparison, 7-21 features per
-difficulty were outside.
+Most of what is outside is on purpose:
+- **Cubes exactly on their sound**, a few hundredths of a second off the grid, so fewer count as
+  "on a whole beat" on Easy and Normal (official maps sit on the grid) and fewer as "on a half
+  beat" on Expert and Expert+.
+- **Note speed climbs a step a level** (10, 11, 12 from Easy to Hard; official maps keep 10),
+  and a level made busier may reach the next level's speed: Normal is typically 12, Hard 13.
+- **Fewer crossovers and far reaches** on Expert and Expert+ (no quick crossovers is a safety
+  rule), **no stacked cubes**, and the first cube a little earlier.
 
-**Whole songs from audio only** (`tools/eval_from_audio.py`, 135 human levels of 47 custom
-songs; the generator gets nothing but the audio file):
+Still apart from the official maps: a few more straight up and down cuts on Hard and Expert+,
+and hands that move a little less on Hard. Without the voice separator, two-hand hits on
+Expert and Expert+ also go the same way more often (72-80%, against 44-57%) and easy levels
+turn back straight more often.
+
+**Whole songs from audio only** (`tools/eval_from_audio.py`, 123 human levels of 46 custom
+songs; the generator gets nothing but the audio file, here with the voice separator):
 
 | median | Generated | Naive (strongest sounds) | Human |
 |---|---|---|---|
-| Generated swings at a moment a human used | **68%** | 58% | – |
-| Swings per second | 3.25 | 3.17 | 3.31 |
-| Levels with errors (`check.py`) | **0** | 7 | – |
-| Levels of each song rated in the right order | **88/88** | – | – |
+| Generated swings at a moment a human used | **67%** | 60% | – |
+| Human swings the generated level also has | 68% | 71% | – |
+| Swings per second | 3.16 | 3.20 | 3.36 |
+| Levels with errors (`check.py`) | **0** | 0 | – |
+| Levels of each song rated in the right order | **77/77** | – | – |
 
-Generated levels rate about half a step easier than custom maps with the same label
-(2.8 vs 3.5 on the 1-5 scale): they follow the official maps' note speeds and patterns,
-and custom mappers label harder.
+Generated levels rate a little easier than custom maps with the same label (3.2 vs 3.5 on
+the 1-5 scale): they follow the official maps' patterns, and custom mappers label harder.
 
 **The second method, easier levels thinned from the hardest one** (`tools/evaluate.py`,
-62 human Easy/Normal/Hard levels):
+53 human Easy/Normal/Hard levels):
 
 | median | Generated | Naive (every n-th note) | Human |
 |---|---|---|---|
-| Swings at a moment the human also used | **81%** | 63% | – |
-| Flow breaks per 100 swings | **0** | 30 | 3.1 |
-| Swings that land on a sound in the music | **91%** | 87% | 91% |
-| Swings on whole beats | **85%** | 54% | 81% |
+| Swings at a moment the human also used | **81%** | 61% | – |
+| Flow breaks per 100 swings | **0** | 31 | 4.0 |
+| Swings that land on a sound in the music | **90%** | 86% | 89% |
+| Swings on whole beats | **86%** | 53% | 87% |
 
-**Beat finding** (`tools/eval_beats.py`): tempo right (or exactly double/half) on 47/47
-songs; 84% of human notes sit within 35 ms of the tracked half-beat grid.
+**Beat finding** (`tools/eval_beats.py`): tempo right (or exactly double/half) on 46/46
+songs; a median 80% of human notes sit within 35 ms of the tracked half-beat grid (14% on a
+shifted grid).
 
 **Difficulty rating** (`difficulty.py`, held out song by song): levels of a song put in
 the right order 99.8% of the time, exact label 76%.
@@ -216,16 +237,21 @@ So you know exactly what installing it means:
 - **It is one skill and a set of Python scripts.** No hooks, no background processes, no
   MCP servers, nothing that runs by itself. The scripts run only when Claude (or you) run
   them.
-- **No internet access.** The scripts never download or upload anything. The one thing
-  that opens a port is `preview.py --serve`, and only on 127.0.0.1 (this computer), while
-  you or Claude run it; the preview page loads nothing from the internet. For a song's own
-  moves and look, the skill tells Claude to *watch* the official music video in your browser and
-  write down what the dancers do and what it looks like; it never downloads a video.
+- **Internet, only for these:** the scripts upload nothing. With the optional voice
+  separator installed, it downloads its model once (Demucs, about 80 MB), and the optional word
+  aligner its own (Meta's MMS, about 1.2 GB; Claude asks first). The skill has Claude look up
+  the song's timed lyrics on [lrclib.net](https://lrclib.net) (a free public lyrics database,
+  searched by artist, title and length) and *watch* the official music video in your browser
+  for the song's own moves and look; it never downloads a video. The one thing that opens a
+  port is `preview.py --serve`, and only on 127.0.0.1 (this computer), while you or Claude run
+  it; the preview page loads nothing from the internet.
 - **Files it reads and writes:** the song folders you point it at, inside Beat Saber's
   `CustomLevels`. It adds level files, edits `Info.dat`, and keeps a backup of everything
   it changes in a `.bsmapper` folder inside the song (`restore.py` puts it back).
   `merge.py` also moves scores between songs in the game's `PlayerData.dat`, after backing
-  it up, and moves the merged originals to a folder next to `CustomLevels`.
+  it up, and moves the merged originals to a folder next to `CustomLevels`. With the voice
+  separator, separated voices and word times are cached in `%LOCALAPPDATA%\beat-saber-mapper`
+  (Windows) or `~/.cache/beat-saber-mapper`, and the models in PyTorch's own cache.
 - **No personal data, no telemetry, no credentials.**
 - **One third-party library:** the preview's 3D view uses [three.js](https://threejs.org) (MIT),
   shipped inside the plugin (`skills/beat-saber-difficulties/scripts/vendor/three`, with its
@@ -254,6 +280,26 @@ by each case's `fixture.sh` (no real music). The first two run the scripts, so t
 a shell that Claude Code can sandbox: run them on macOS, Linux or WSL (on plain Windows
 the run is refused), with `claude` signed in and a working `python` on the PATH.
 
+## Developing the plugin
+
+The skill never changes the plugin: when a song comes out wrong, Claude fixes that song
+and says what the plugin got wrong. Improving the plugin is separate work, done in a
+checkout of this repository:
+
+- **A lesson from a song:** fix the cause in the scripts (not only that song), write the rule
+  into `SKILL.md`, add a case to `tools/selftest.py`, then build the song again to check it.
+- **After a change to the generator, measure it** (nothing is written with `--simulate`):
+  `python tools/audit.py --ref "<folder of human-made songs>" --gen "<CustomLevels>" --simulate 14`.
+  An empty list of features outside the human range, for every difficulty, is the bar to keep.
+- **Re-learning the rules:** `python scripts/analyze_corpus.py "<CustomLevels>" --out <folder>`,
+  copy `corpus-stats.json` over `references/corpus-stats.json`, and refit the rating model:
+  `python scripts/difficulty.py fit <folder>/levels.csv`. Generated levels (`*.generated.dat`)
+  are ignored. Keep `levels.csv` private: it names songs.
+- **The moves library** (`references/moves/library.json`) takes general moves only, never a
+  particular song's.
+- **Before a release:** the tests above and `footprint_check.py`, then raise `version` in
+  `.claude-plugin/plugin.json` and in `SKILL.md`.
+
 ## Supported
 
 - PC Beat Saber custom songs with `Info.dat` v2 (beatmaps v2 or v3) or `Info.dat` v4
@@ -262,8 +308,8 @@ the run is refused), with `claude` signed in and a working `python` on the PATH.
 - New songs can be written in any of the three formats (`--format v2|v3|v4`, default v3);
   v2 has no arcs or chains because the format has none. Levels added to an existing song
   follow that song's format.
-- Not supported: official/DLC songs, Quest standalone
-  installs, 360°/90° and One Saber modes (only Standard).
+- Making and fixing levels: Standard only (the preview also plays One Saber, No Arrows and
+  Lawless levels). Not supported: official/DLC songs, Quest standalone installs.
 
 ## Plugin layout
 
@@ -271,21 +317,29 @@ the run is refused), with `claude` signed in and a working `python` on the PATH.
 .claude-plugin/          plugin manifest and icon
 skills/beat-saber-difficulties/
   SKILL.md               instructions Claude follows
-  references/            learned rules, aggregate stats, rating model, song-moves.md
-                         (how to give a song its own moves), moves/ (moves by type of music)
+  references/            how-levels-are-built.md (every rule the generator follows),
+                         difficulty-rules.md + corpus-stats.json (numbers from human maps),
+                         difficulty-model.json (the rating model), mapping-research.md,
+                         song-moves.md / song-look.md (a song's own moves and look),
+                         moves/ (moves by type of music), environment-colors.json,
+                         elements.md (names of everything in a level), preview.md
   scripts/               bsmap.py (read/write maps), audio.py (onsets, beats, alignment),
                          metrics.py, analyze_corpus.py, difficulty.py,
                          placement.py (rhythm, moves, spots), elements.py (arcs, chains,
                          bombs, walls), create_song.py, generate.py, merge.py, unmerge.py,
-                         check.py, fix_walls.py, fix_cubes.py, fix_arcs.py, cover_art.py, restore.py, swap_audio.py (your own
-                         recording under a song), ladder.py (even out a ladder),
-                         idle_walls.py, mapper_moves.py (a mapper's favourite phrases),
+                         check.py, audit.py (sync with the music and the voice),
+                         fix_walls.py, fix_cubes.py, fix_arcs.py, cover_art.py, restore.py,
+                         swap_audio.py (your own recording under a song), ladder.py (even
+                         out a ladder), idle_walls.py, mapper_moves.py (a mapper's favourite
+                         phrases), vocals.py (the separated voice), align.py (lyric word
+                         times), look.py (environment and colours), userpkgs.py,
                          preview.py + preview_page.html + preview_gl.js (3D preview and review),
                          vendor/three (three.js, MIT, for the 3D view)
 tools/                   audit.py (compare with human maps), show.py (read a level as text),
                          vendor_three.py (refresh the bundled three.js from its npm package),
                          selftest.py, footprint_check.py, evaluations against human maps,
                          demo/record_demo.py (rebuilds docs/preview.webp from a made-up track)
+evals/                   three behaviour cases for `claude plugin eval`
 docs/                    preview.webp (the moving picture above)
 ```
 

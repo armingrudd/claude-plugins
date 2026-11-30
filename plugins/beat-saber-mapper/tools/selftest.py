@@ -321,8 +321,9 @@ def ladder_checks(song, tmp: Path) -> list[str]:
     (f / no.filename).unlink()
     for st in info["_difficultyBeatmapSets"]:
         for e in st["_difficultyBeatmaps"]:
-            if e["_difficulty"] == "Normal":
+            if e["_difficulty"] == "Normal":                           # (the copy keeps its note speed, as a mapper's copy would)
                 e["_beatmapFilename"] = "NormalStandard.dat"
+                e["_noteJumpMovementSpeed"], e["_noteJumpStartBeatOffset"] = ex.njs, ex.offset
     s.info_path.write_text(json.dumps(info), encoding="utf-8")
     before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
     p = ladder.plan(load_song(f))
@@ -448,6 +449,20 @@ def main() -> int:
         cl_ = create_song.clean_lyrics(tags_)
         if [t for _, t in cl_] != ["", "Vela suni ko", "Mira tolu", "Suni vela", "Paper boats (oh, oh)"]:
             fails.append(f"lyrics: not cleaned as expected: {cl_}")
+        # a backing line that is all in brackets, and one word echoed over and over, are sung, not
+        # translations: many of them must not make the lead's own lines lose their brackets either
+        tags_ = []
+        for k_ in range(6):
+            tags_ += [(10.0 * k_, "(Kavi doro pelu)"), (10.0 * k_ + 2, "Mira tolu sen ana veri"),
+                      (10.0 * k_ + 6, "Tolu ran (sha, sha, sha, sha)")]
+        cl_ = create_song.clean_lyrics(tags_)
+        if [t for _, t in cl_] != [t for _, t in tags_]:
+            fails.append(f"lyrics: backing lines in brackets taken for translations: {cl_[:3]}")
+        # ... and they do not dilute the share either: 4 lead lines of 17 carry a translation, which is
+        # every lead line that has words of its own
+        tags_ = [(float(k), f"Kavi doro pelu {k} (we walk the night)") for k in range(4)] + [(10.0 + k, "(Mira tolu sen)") for k in range(13)]
+        if any("(we walk the night)" in t for _, t in create_song.clean_lyrics(tags_)):
+            fails.append("lyrics: translations kept because bracketed backing lines diluted the share")
         # a label is only the label word (with a number, "x2" or "who sings"); a sung line that starts with one stays
         for lab_, want_ in (("[Bridge]", True), ("Chorus (x2)", True), ("[Chorus: Lead]", True), ("Verse II", True),
                             ("Bridge over the water", False), ("Intro to the night", False), ("Repeat after me", False)):
@@ -590,6 +605,25 @@ def main() -> int:
             fails.append(f"voice: a title-only line's hook is not on the word sung on from it ({got_}, want [10.5])")
         if [m["t"] for m in PLL.hooks_from_lines(moms_, va_, [mom(10.2, 1.0)], lyr_, {"moonbeam"})] != [10.2]:
             fails.append("voice: a hook line that has its hook got another one")
+        # a line followed by a pause (an empty time tag), then a long instrumental part where the
+        # separated "voice" goes on (a lead instrument): its sung ending is its own held word, not the solo
+        rms_p = np.zeros(5000)
+        rms_p[1260:1400] = 1.0                               # the last word held 12.6-14.0 s
+        rms_p[2500:3100] = 1.0                               # the solo heard as a voice, 25-31 s
+        vp_ = types.SimpleNamespace(voice=types.SimpleNamespace(a=types.SimpleNamespace(
+            rms=rms_p, hop_s=0.01, frame=lambda t: int(round(t / 0.01)),
+            onsets=np.array([12.6, 12.9, 25.0, 25.5, 30.0]))), onsets=np.array([]), hook_words=set(),
+            lyrics=[(10.0, "tava lomi seru keni", 14.0), (40.0, "and on we go", 44.0)])
+        ends_ = [round(r[0]["t"], 2) for r in PLL.line_end_phrases(vp_)]
+        if ends_[:1] != [12.6]:
+            fails.append(f"voice: a line before a pause took the instrumental part after it as its ending ({ends_})")
+        # a hook word sung inside a line's sung ending, or on into it ("ve-la mi-ra to-saaa"):
+        # the ending's one arc follows the singing, the hook gets none of its own; a hook arc that
+        # ends before the ending starts keeps its arc
+        endings_ = [(20.0, 22.6)]
+        for (h0, h1), want_ in (((20.9, 21.9), True), ((19.4, 20.4), True), ((19.9, 20.6), True), ((17.0, 18.2), False)):
+            if PLL.hook_in_ending(h0, h1, endings_) != want_:
+                fails.append(f"voice: a hook arc {h0}-{h1} against a sung ending 20.0-22.6 {'kept' if want_ else 'dropped'}")
         # the voice singing where the timed lyrics have no line (a skipped chorus) is reported
         va_.lyrics = [(9.8, "Mr Moonbeam", 0.0), (13.0, "we glide all night", 0.0)]
         rms2 = np.zeros(6000)
@@ -641,6 +675,24 @@ def main() -> int:
         EA.turn_arc_heads(ns3, arc3)
         if EA.same_way_arcs(ns3, arc3) or any(abs(n.t - 11.6) < 0.01 for n in ns3) or arc3[0]["tc"] != 0:
             fails.append("arcs: a same-way arc from a double was not fixed by turning its last cube")
+        # an arc with a cube in its way (the other hand's cube on its curve) is caught, one with the
+        # other hand's cube far beside it is not; no level built here keeps one
+        hd, tl = na(10.0, 1, 0, 1), na(12.0, 1, 0, 0)
+        arc5 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 24.0, "tx": 1, "ty": 0, "tc": 0}]
+        if not EA.crowded_arcs([hd, na(11.0, 1, 1, 1), tl], arc5) or EA.crowded_arcs([hd, na(11.0, 3, 1, 1), tl], arc5):
+            fails.append("arcs: a cube on an arc's curve not told from one far beside it")
+        for lv_ in song.levels:
+            song.timeline(lv_)
+            if lv_.raw and EA.crowded_arcs(lv_.notes, lv_.raw.get("sliders", [])):
+                fails.append(f"arcs: {lv_.difficulty} was written with an arc that has a cube in its way")
+        # ... a single cube right after an up double, arcing into a powerful down double: neither end
+        # can turn, so the arc goes (its cubes stay)
+        ns4 = [na(9.0, 1, 0, 1), na(9.0, 2, 1, 1), na(9.5, 1, 0, 0), na(9.5, 2, 1, 0), na(10.0, 1, 0, 1),
+               na(12.5, 1, 0, 1), na(12.5, 2, 1, 1)]
+        arc4 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 25.0, "tx": 1, "ty": 0, "tc": 1}]
+        EA.turn_arc_heads(ns4, arc4)
+        if arc4 or len(ns4) != 7:
+            fails.append(f"arcs: a same-way arc neither end of which can turn was kept ({arc4}, {len(ns4)} cubes)")
         # the hook word in the middle of a line: searched where it is sung, not at the line's start
         hw = PLH.hook_word_times([(10.0, "You took me up, you took me up tomorrow, tomorrow", 14.0)], {"tomorrow"})
         if len(hw) != 2 or not 12.0 <= hw[0] < hw[1] < 14.0:
@@ -730,6 +782,10 @@ def main() -> int:
         rs = [nt(30.0, 1, 0, 0, 1), nt(30.4, 1, 1, 1, 1), nt(30.8, 1, 0, 0, 1)]
         if FC.rescue(rs, [(up, (1, 1))], "Hard", 10.0) != 1 or up not in rs or (up.x, up.y) == (1, 1):
             fails.append(f"fix_cubes: the taken-out cube did not come back on a free spot: {(up.x, up.y)}")
+        # fix_cubes: a hand cutting down twice with no time to reset (a flow break) gets turned
+        fb = [nt(50.0, 1, 0, 0, 1), nt(50.4, 1, 0, 0, 1), nt(50.2, 2, 0, 1, 1), nt(50.8, 2, 0, 1, 0)]
+        if FC._flow_breaks(fb, -1e9, 1e9) != 1 or FC._flow_breaks(FC.fix_notes(fb, "Hard", 10.0), -1e9, 1e9):
+            fails.append("fix_cubes: a flow break (down, down within 0.4 s) was not fixed")
         # fix_cubes: v2 files (a song whose levels are v2 gets v2 levels) are fixed too
         v2n = [nt(40.0, 1, 0, 0, 1), nt(40.1, 2, 0, 0, 1)]
         v2n[1].c, v2n[1].x = 1, 0                                  # blue on red's far side right after it
@@ -787,7 +843,17 @@ def main() -> int:
         part.mkdir()
         create_song.main([str(wav), "--out", str(part), "--seed", "1", "--difficulties", "Normal,Expert"])
         pf = next(part.iterdir())
+        # (its Expert slowed to note speed 10, as in an old map: no new level may fly faster than it)
+        info_ = json.loads((pf / "Info.dat").read_text(encoding="utf-8"))
+        for st_ in info_["_difficultyBeatmapSets"]:
+            for e_ in st_["_difficultyBeatmaps"]:
+                if e_["_difficulty"] == "Expert":
+                    e_["_noteJumpMovementSpeed"] = 10.0
+        (pf / "Info.dat").write_text(json.dumps(info_), encoding="utf-8")
         create_song.main(["--into", str(pf)])
+        fast = [(lv.difficulty, lv.njs) for lv in load_song(pf).levels if lv.difficulty in ("Easy", "Hard") and lv.njs > 10.0]
+        if fast:
+            fails.append(f"filling a song: new levels fly faster than the song's Expert at note speed 10: {fast}")
         import difficulty
         from metrics import level_metrics
         filled = load_song(pf)

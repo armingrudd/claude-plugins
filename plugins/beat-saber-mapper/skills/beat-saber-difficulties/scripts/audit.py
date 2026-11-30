@@ -17,7 +17,6 @@ Exit code 1 when anything is listed. --all lists every item, not only the first 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -224,11 +223,18 @@ def audit(folder: Path, levels: list[str] | None = None, show_all: bool = False,
             est = list(P.hook_word_times(lyr, a.hook_words)) + [vs for vs in (P._voice_start(a, t0) for t0, text, _ in lyr
                                                                               if len(re.findall(r"[^\W_]+", text)) == 1) if vs is not None]
             dbl = sorted(t for t, g in by_t.items() if len(g) == 2)
+            # (every hook is a powerful double, both hands cutting the same way: a syllable guess
+            # can fall nearer a lighter double on the next line's first word (an echo word),
+            # and with no same-way double near, the hook is elsewhere: no other double is it)
+            same = [t for t in dbl if {n.c for n in by_t[t]} == {0, 1} and by_t[t][0].d == by_t[t][1].d]
             cand = sorted({min(near, key=lambda u: abs(u - e)) for e in est
-                           for near in [[u for u in dbl if -0.7 <= u - e <= 0.9]] if near})
+                           for near in [[u for u in same if -0.7 <= u - e <= 0.9]] if near})
             cand = [t for t in cand if not any(0.05 < abs(u - t) < 0.6 for u in dbl)]    # (not in a run of doubles)
             for sp in (P.hook_word_spans(a, cand) if d != "Easy" else []):     # (Easy: few arcs)
                 if not any(abs(th - sp["t0"]) < 0.03 for th, _, _ in arcs):
+                    if P.hook_in_ending(sp["t0"], sp["t1"], end_arcs):
+                        by_design.append(f"{mmss(sp['t0'])} hook word sung on into a line's sung ending (its arc follows the singing)")
+                        continue
                     if not landable(sp["t1"]):
                         by_design.append(f"{mmss(sp['t0'])} hook word held where nothing sounds as it ends (no cube to land on)")
                         continue

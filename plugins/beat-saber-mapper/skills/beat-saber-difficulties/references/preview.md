@@ -1,0 +1,42 @@
+# The preview page
+
+What `preview.py` shows (SKILL.md section F has the commands and the review loop).
+
+- The page: the levels flying at you in real 3D (WebGL, with the three.js library that ships
+  with the plugin; without WebGL it falls back to a 2D drawing) with the song, in the colours the game would use (the environment's
+  palette from `references/environment-colors.json`, then the map's own colours) and
+  lit by its own light show (lasers, platform lights and the scene's structure; a level without one gets
+  lights that pulse with the hits), with the game's glow (bloom). The scene follows the map's
+  environment: environments that look alike share one of eight scene families (square or
+  triangle frame tunnels, crossing lasers over open space, spiral stairs, ray fans, open sky,
+  a spooky graveyard, a concert stage). These are the plugin's own shapes after the game's
+  look, not copies of its art; the review panel names the environment and family, and
+  `preview.environment("NiceEnvironment")` shows the level in another one (null: back). Cubes are glossy and
+  glowing, rise and turn into place as they come and split with sparks when cut; arcs,
+  chains, bombs and walls glow; sabers are neon tubes with a trail, as in the game. E switches to the plain look
+  (contact sheets always use it). Also: a level dropdown (Standard levels first, then One
+  Saber, No Arrows and Lawless ones in their own sections, played with one saber where the mode
+  has one; 360°/90° levels are not shown) with each level's 1-5
+  rating, a ⚠ count of problems and a · count of style notes; a review panel with stats
+  (cubes per second, busiest 16/8/4 beats, swings per second, speed, reaction time, cut turns:
+  degrees a cut turns from swinging straight back, part of the rating; saber travel: lanes and
+  rows the hands move a second, for comparison) and
+  the **problems list** (click one to jump there); problem cubes pulse yellow and are
+  marked on the timeline. **Sabers** (H): both blades swing through every cut, so resets,
+  (as real players move: the hands close to the body and the blade turning about the hand, from
+  raised against the cut, through the cube, to along it; between cuts it stays where the last cut
+  left it, and relaxes low and forward in pauses; on an arc the blade follows the arc from its
+  head to its tail. Hard on strong beats: raised past upright, a
+  late whip, a lunge, a rebound and a dip of the body; lighter, shorter swings on soft ones; the strength comes from the song's audio and the map's accents,
+  `preview.cutStrengths()`),
+  long reaches and hands crossing are easy to see. Side-by-side compare of two levels (⇆ in
+  the level list or Shift with the level's key), speed 0.25-1, **hit sounds** (on by default, T or the
+  switch turns them off: a drum-like kick and snare with a short sword cut on every cut, as hard as
+  the cut, panned to the hand; made in the page, not the game's own sounds). The view options (effects, sabers, dodge, style notes, review panel) are switches in the
+  View dropdown at the top right. **Defaults:** every view option on, hit sounds on, and the
+  page opens on Hard (or the level nearest to it); change these only when the user asks
+  (`--difficulty`, or address settings such as `&sabers=0`). Every control shows its key beside
+  it (Space, ←/→, 1-9 and 0 for the first ten levels, N/B next/previous problem, −/+ speed, E, H, D, Y, S, T, F); the bottom bar
+  uses icons for speed, hit sounds and volume. The 3D view fills the window: a song card (cover,
+  artist, mapper, BPM) and the level picker float on top, the player dock (scrubber with time on
+  hover) at the bottom, and both fade while the song plays untouched. Dodge: the view leans and ducks out of the walls' way, and the sabers ease aside around bombs (the body stays; a cluster of bombs is one thing to keep clear of, and a blade cutting a cube close by stays on its cube).

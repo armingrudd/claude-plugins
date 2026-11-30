@@ -121,7 +121,8 @@ How to design them:
 ```
 
 Only `move_defs` is required. `source` and `observed` are for the user: they show where
-the moves came from. Add `"no_dance": true` when the video had no dancing.
+the moves came from. Add `"no_dance": true` when the video had no dancing (a note for
+whoever reads the file; the tool does not use it).
 
 ## 4. Use it
 

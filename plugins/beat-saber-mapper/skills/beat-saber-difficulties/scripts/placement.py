@@ -39,6 +39,8 @@ MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
 FORE = {0: {1, 3, 6, 7}, 1: {1, 2, 6, 7}}   # forehand directions per hand (red 0, blue 1)
 BACK = {0: {0, 2, 4, 5}, 1: {0, 3, 4, 5}}
 STRAIGHT = {4: 0, 5: 0, 6: 1, 7: 1}
+SIDEWAYS = {4: 2, 5: 3, 6: 2, 7: 3}     # a diagonal's sideways half
+DIAG_TO_SIDE = {"Easy": 0.3, "Normal": 0.3, "Hard": 0.3, "Expert": 0.05, "ExpertPlus": 0.0}
 # swings that move sideways towards the other hand (red: right-ish, blue: left-ish) -> straight
 # version with the same forehand/backhand, used when the two hands are side by side
 TOWARD_OTHER = {0: {3: 1, 5: 0, 7: 1}, 1: {2: 1, 4: 0, 6: 1}}
@@ -63,6 +65,9 @@ DYNAMICS = {"Easy": 1.5, "Normal": 1.4, "Hard": 1.2, "Expert": 1.1, "ExpertPlus"
 # 44% (Expert+) of them. Players liked two-hand accents, so a little more than official.
 ACCENT_SHARE = {"Easy": 0.2, "Normal": 0.2, "Hard": 0.18, "Expert": 0.17, "ExpertPlus": 0.17}
 SAME_WAY_SHARE = {"Easy": 0.92, "Normal": 0.85, "Hard": 0.68, "Expert": 0.57, "ExpertPlus": 0.44}
+# at most this share of a level's two-hand hits off a whole beat (official maps: 1% Easy, 4%
+# Normal, 9% Hard, 12% Expert, 17% Expert+ off the beat; a little more here, for the singing)
+OFFBEAT_DOUBLE_MAX = {"Easy": 0.02, "Normal": 0.05, "Hard": 0.08, "Expert": 0.12, "ExpertPlus": 0.18}
 ACCENT_SING = 0.5        # how much a sung note starting on the beat counts towards a two-hand accent
 SUNG_ENTRY = 0.7         # audio.sing at least this (1 = the song's clearest sung notes): a strong vocal entrance
 SUNG_ENTRY_VERY = 0.85   # ... and this strong: a same-way double hit
@@ -75,7 +80,7 @@ DIAG_KEEP = {"Easy": 0.0, "Normal": 0.15, "Hard": 0.5, "Expert": 1.0, "ExpertPlu
 IDIOM_SHARE = {"Easy": 0.45, "Normal": 0.4, "Hard": 0.4, "Expert": 0.45, "ExpertPlus": 0.45}
 # how strongly a cube is pulled to the most-used spots for its swing (easy levels: strongly, so
 # they look familiar; hard levels: weakly, so the moves keep their own shape and variety)
-POPULAR_PULL = {"Easy": 0.35, "Normal": 0.35, "Hard": 0.35, "Expert": 0.3, "ExpertPlus": 0.3}
+POPULAR_PULL = {"Easy": 0.35, "Normal": 0.3, "Hard": 0.22, "Expert": 0.3, "ExpertPlus": 0.3}
 # A hand that has rested this long can start a swing either way (human Easy maps do this all
 # the time: both hands come down together on the strong beat whatever they did before).
 RESET_S = {"Easy": 0.8, "Normal": 0.9, "Hard": 1.2, "Expert": 1.6, "ExpertPlus": 2.0}
@@ -90,7 +95,7 @@ SPREAD = {"Expert": 1.0, "ExpertPlus": 2.0}
 MAX_JUMP = {"Easy": 2.3, "Normal": 2.3, "Hard": 2.9, "Expert": 3.2, "ExpertPlus": 3.7}
 # harder levels play a move one lane over (or one row up) now and then, like human maps do:
 # (chance of a sideways shift, chance of a shift up)
-SHIFT = {"Easy": (0.0, 0.0), "Normal": (0.0, 0.0), "Hard": (0.3, 0.0), "Expert": (0.4, 0.0), "ExpertPlus": (0.5, 0.0)}
+SHIFT = {"Easy": (0.0, 0.0), "Normal": (0.15, 0.0), "Hard": (0.45, 0.0), "Expert": (0.45, 0.0), "ExpertPlus": (0.5, 0.0)}
 # official maps: after a one-hand hit, the next one-hand hit is the SAME hand this often (a hand
 # doing down-up on its own while the other rests)
 SAME_HAND_SHARE = {"Easy": 0.36, "Normal": 0.36, "Hard": 0.33, "Expert": 0.27, "ExpertPlus": 0.26}
@@ -114,7 +119,9 @@ ANGLE_TURN = {0: {0: 4, 1: 6, 4: 0, 5: 0, 6: 1, 7: 1}, 1: {0: 5, 1: 7, 4: 0, 5: 
 # cut the same way; a sideways pair on different rows and columns feels weak.
 SWING_POWER = {1: 1.0, 6: 0.85, 7: 0.85, 0: 0.7, 4: 0.6, 5: 0.6, 2: 0.45, 3: 0.45, 8: 0.3}
 POWER_PULL = 4.0          # how strongly a strong moment's two-hand shape is drawn to a powerful one
-STRONG_HIT = 0.8          # a single hit this strong (rank among the level's hits) cuts straight down or up, not sideways
+# a single hit this strong (rank among the level's hits) cuts straight down or up, not sideways;
+# fewer hits on the easy levels, where the official maps cut sideways a quarter of the time
+STRONG_HIT = {"Easy": 0.92, "Normal": 0.9, "Hard": 0.85, "Expert": 0.8, "ExpertPlus": 0.8}
 VERY_STRONG_HIT = 0.93    # ... this strong: not on a diagonal either (up to Hard; a diagonal is a strong cut on Expert)
 FINAL_LOOK_S = 8.0        # the song's final hit is searched this far from its last sound
 PREP_S = 0.5              # the hits this close before a powerful double set the hands up for it
@@ -810,10 +817,6 @@ PAIRED_LINE_S = 2.0      # a chorus line with placed pairs: no voice-run arced b
 TEMPLATE_HOOK_S = 1.0    # the hook word sung again within this long after the first ("dance dance")
 
 
-def _has_word(text: str, word: str) -> bool:
-    return word in re.findall(r"[^\W_]+", text.lower())
-
-
 def line_template(words: list[dict], hook_times: list[float], hooks: set, echo_words: set) -> list[tuple]:
     """Where a chorus line sings its words after its first hook word: [(word, offset s, is_hook)]
     for the hook word sung again right after it and the echo words, each a place the aligner
@@ -1242,6 +1245,7 @@ HELD_END_MIN_S = 1.4       # ... a line's last word held out this long (any line
 HELD_END_BREAKS_PER_S = 2.5   # ... with at most this many clear syllable breaks a second
 HELD_END_QUIET_MIN_S = 1.0     # ... or this long when the band plays no hit for HELD_END_QUIET_S after it
 HELD_END_QUIET_S = 1.0
+LINE_PAUSE_GRACE_S = 1.0  # a line followed by a pause (an empty time tag) is sung to at most this past the pause
 PHRASE_BEFORE_S = 1.2      # a held note ending this soon before a line's sung ending gets no arc of its own
 PHRASE_MIN_S = 0.6         # ... for at least this long without a breath
 VOICE_SNAP_S = 0.08       # a held note or run starts on the hit this close to it
@@ -1362,6 +1366,12 @@ def _strong_attacks(v) -> np.ndarray:
                      <= 0.55 * float(env[v.a.frame(x - 0.25):v.a.frame(x + 0.25) + 1].max())])
 
 
+def hook_in_ending(t0: float, t1: float, endings) -> bool:
+    """Does a hook word's arc (t0-t1) start inside a line's sung ending, or run on into one? Then
+    the ending's one arc follows that singing instead (endings: [(start, end)])."""
+    return any(p0 - 0.15 <= t0 <= p1 or (t0 < p0 < t1 - 0.05) for p0, p1 in endings)
+
+
 def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
     """Every hook hit the voice sings on from ("Go!" shouted out, "to-mor-rooow" held): an arc
     from the hit to where the singing stops or the next clear syllable starts (HOOK_ARC_MAX_S at
@@ -1392,7 +1402,7 @@ def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
 
 
 def line_end_phrases(a: A.Audio) -> list[list[dict]]:
-    """The sung endings of lines: the last stretch of continuous singing in a line, as a run of
+    """Where each lyric line's singing ends: its final stretch of continuous singing, as a run of
     its syllables (the voice's attacks in it). A line ending in an exclamation ("my way, oh-ooh"):
     PHRASE_MIN_S of it; any other line: its last word held out ("hold on tiiight"), HELD_END_MIN_S
     of it with few clear syllable breaks (a rapped ending, "on and on and on", has many)."""
@@ -1416,6 +1426,10 @@ def line_end_phrases(a: A.Audio) -> list[list[dict]]:
         if not exclaim and (len(toks) == 1 or (hooks_ and _is_hook(toks[-1], hooks_))):
             continue                                        # (a shout, a hook word: hook_word_spans, every time)
         nxt = lyr[i + 1][0] if i + 1 < len(lyr) else (t1 or t0 + 4.0) + 1.0
+        if t1 and t1 + LINE_PAUSE_GRACE_S < nxt:
+            # (a pause in the lyrics after the line, an empty time tag: the singing stops there;
+            # the voice heard in the instrumental part after it is no ending of this line)
+            nxt = t1 + LINE_PAUSE_GRACE_S
         w0, w1 = t0 + 0.4 * (nxt - t0), nxt - 0.05            # (never into the next line)
         f0, f1 = v.a.frame(w0), v.a.frame(w1)
         best, f = None, f0
@@ -2155,10 +2169,16 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     hws = hook_word_spans(a, hook_hits) if diff != "Easy" else []     # (Easy: few arcs, its hands stay free)
     for sp in hws:
         sp["t1"] = getattr(a, "hook_ends", {}).get(round(sp["t0"], 3), sp["t1"])
+    # a hook word sung inside a line's sung ending, or on into it ("ve-la mi-ra to-saaa"): the
+    # ending's ONE arc follows the singing there (the hook keeps its powerful double); a second arc
+    # over the same singing reads as a stray
+    hws = [sp for sp in hws if not hook_in_ending(sp["t0"], sp["t1"], getattr(a, "phrase_tails", []))]
     tails = hws + tails
     for sp in tails + voice_spans(a, diff, every=True):
         if sp.get("tail"):
             mh = next((m for m in chosen if abs(m["t"] - sp["t0"]) < 0.01), None)
+            if any(sp["t0"] < t1 - 0.01 and t0 < sp["t1"] - 0.01 for t0, t1 in arc_taken):
+                continue                                    # (never two arcs over the same singing)
             if mh is not None and id(mh) not in span_at:
                 span_at[id(mh)] = sp
                 arc_taken.append((sp["t0"], sp["t1"]))
@@ -2221,14 +2241,16 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         """A move's cube for this hand, bent to the hand's flow and put on a spot mappers use.
         A strong hit (punch: its rank among the level's hits) cuts straight down or up."""
         if d in STRAIGHT and rng.random() >= DIAG_KEEP[diff]:
-            d = STRAIGHT[d]
+            # (a diagonal straightened: to its sideways half now and then, as the official easy
+            # levels cut sideways a quarter of the time; the flow check below keeps the parity)
+            d = SIDEWAYS[d] if rng.random() < DIAG_TO_SIDE[diff] else STRAIGHT[d]
         dt = t - last_t[c]
         if swing_parity(c, d) != (par or parity_for(c, t)):
             if par or d in STRAIGHT or rng.random() < FLIP_SHARE[diff]:
                 d = FLIP[d]
             else:
                 d = voc.usual_next(rng, c, last_d[c] if dt <= 2.0 else None, parity_for(c, t))
-        if d != 8 and ((punch >= VERY_STRONG_HIT and diff not in SPREAD) or (punch >= STRONG_HIT and d in (2, 3))):
+        if d != 8 and ((punch >= VERY_STRONG_HIT and diff not in SPREAD) or (punch >= STRONG_HIT[diff] and d in (2, 3))):
             d = 1 if swing_parity(c, d) == "fore" else 0
         # turn far enough from the hand's last cut (keeps the forehand/backhand side, so it also
         # holds for an accent's given side; accents only need the hard 90-degree rule, so that
@@ -2341,6 +2363,19 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 accent_ids.discard(worst)
                 very_ids.discard(worst)
                 chosen[worst].pop("pair", None)
+        # the official maps put nearly every two-hand hit on a whole beat on the easy levels (99%
+        # on Easy down to 83% on Expert+): off-beat doubles (a sung entrance or a hard hit on a
+        # groove's offbeat, a stab between the beats) beyond OFFBEAT_DOUBLE_MAX of the level's
+        # doubles become single cubes, the weakest first and the ending's figure's stabs last.
+        # Hooks, the finale and a word sung twice stay doubles wherever they are sung.
+        keep_off = {i for i in accent_ids if chosen[i].get("final") or chosen[i].get("finale") or chosen[i].get("pair")
+                    or chosen[i].get("lyric") == "hook"}
+        off = [i for i in accent_ids if chosen[i]["sub"] != 1.0 and i not in keep_off]
+        extra = len(off) - int(OFFBEAT_DOUBLE_MAX[diff] * len(accent_ids))
+        for i in sorted(off, key=lambda i: (bool(chosen[i].get("stab")), chosen[i]["pct"]))[:max(0, extra)]:
+            accent_ids.discard(i)
+            very_ids.discard(i)
+            chosen[i].pop("stab", None)                     # (an ordinary single now: nothing gives way to it)
     very_times.extend(chosen[i]["t"] for i in very_ids)
     last_shape = [None]
     # the finale counted from its end: its last hit comes down, the one before goes up, ...

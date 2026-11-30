@@ -46,7 +46,7 @@ import soundfile as sf
 import audio as A  # noqa: E402
 import look as LK  # noqa: E402
 from bsmap import DIFF_RANK, DIFFS, Level, Note, Song, offset_for_reaction  # noqa: E402
-from generate import choose_swings, load_stats, plan_notes, q, targets_for  # noqa: E402
+from generate import choose_swings, load_stats, njs_of_next_harder, plan_notes, q, targets_for  # noqa: E402
 from metrics import level_metrics  # noqa: E402
 from placement import bar_phase, build_level, load_library  # noqa: E402
 
@@ -124,20 +124,35 @@ def song_lyrics(folder: Path | None, path: str | None = None) -> list[tuple[floa
 # a label word followed only by a number, "x2", "part 2" or a ": who sings" note, never a sung line
 SECTION_LABEL = re.compile(r"(?i)^\W*(?:chorus|chrous|verse|pre-?chorus|bridge|intro|outro|hook|refrain|repeat|instrumental)\b"
                            r"(?:\W*(?:\d+|[ivx]+|part\s*\d+|[x×]\s*\d+)\b)*\s*(?::.*)?\W*$|^\W*[x×]\s*\d+\W*$")
+# a level built busier (density catch-up, an even ladder, --pace) gets faster notes too, but at
+# most the next level's base speed (generate.NJS_BASE), so a busier level may match the level
+# above but never pass it; Easy stays at 10 like every official Easy map, Expert+ up to 20 (the
+# 90th percentile of human maps)
+NJS_CAP = {"Easy": 10.0, "Normal": 12.0, "Hard": 14.0, "Expert": 17.0, "ExpertPlus": 20.0}
 TRANSLATED_SHARE = 0.25  # this share of the lines ending in a bracketed phrase of 3+ words: those are translations
 
 
 def clean_lyrics(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
     """What is sung, not notes about it: a section label ("Chorus x2") becomes a pause, and when
     most lines end in a bracketed phrase of three words or more, those are translations (a sung
-    echo, "(oh, yeah)", is short and comes now and then) and go. The time tags stay."""
+    echo, "(oh, yeah)", is short and comes now and then) and go. The time tags stay.
+    A line that is nothing but a bracketed phrase is a backing vocal sung on its own (a chorus
+    answering the lead), and one word sung over and over ("(go, go, go, go)") is an echo:
+    neither is a translation, they stay and do not count towards the share."""
     out = [(t, "" if SECTION_LABEL.match(text) else text) for t, text in tags]
     sung = [text for _, text in out if text]
     tail = re.compile(r"\s*\(([^()]*)\)\s*$")
-    long_tail = [x for x in sung if (m := tail.search(x)) and len(re.findall(r"[^\W_]+", m.group(1))) >= 3]
-    if sung and len(long_tail) >= TRANSLATED_SHARE * len(sung):
-        out = [(t, tail.sub("", text).strip() if (m := tail.search(text)) and len(re.findall(r"[^\W_]+", m.group(1))) >= 3
-                else text) for t, text in out]
+
+    def translated(text: str) -> bool:
+        m = tail.search(text)
+        if not m or not text[:m.start()].strip():
+            return False
+        return len({w.lower() for w in re.findall(r"[^\W_]+", m.group(1))}) >= 3
+
+    long_tail = [x for x in sung if translated(x)]
+    lead = [x for x in sung if (m := tail.search(x)) is None or x[:m.start()].strip()]   # (not wholly in brackets)
+    if lead and len(long_tail) >= TRANSLATED_SHARE * len(lead):
+        out = [(t, tail.sub("", text).strip() if translated(text) else text) for t, text in out]
     return out
 
 
@@ -518,6 +533,10 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     ends = {(s["b"], s["c"]) for s in arcs} | {(s["tb"], s["c"]) for s in arcs}
     chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends) if with_elements else [])
               if (ch["b"], ch["c"]) not in ends]
+    # an arc left with a cube in its way (a chain or a later pass moved one): it goes, its cubes
+    # stay, as fix_arcs.py does to older songs (a generated level promises no preview marks)
+    crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
+    arcs = [s for s in arcs if id(s) not in crowded]
     lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs) if with_elements else []
     lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
@@ -529,7 +548,8 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                  stats: dict | None = None, a: A.Audio | None = None, independent: bool = True,
                  with_elements: bool = True, style: str = "dance", choreo: dict | None = None,
                  beats_override=None, info: dict | None = None, neighbours: dict | None = None,
-                 lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0):
+                 lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0,
+                 njs_above: dict | None = None):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -541,7 +561,9 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     neighbours: {difficulty: rating} of the levels the song already has and keeps. Each new
     level is then tuned (denser and faster, or sparser and slower) until the rating model
     puts it above every easier level and below every harder one, so the song's ladder stays
-    in order whatever the human mapper's idea of "Hard" or "Expert" was."""
+    in order whatever the human mapper's idea of "Hard" or "Expert" was.
+    njs_above: {difficulty: note speed of the song's next harder level}: a new level is never
+    faster than that."""
     stats = stats or load_stats()
     a = a or A.analyze(src)
     # timed lyrics: where each sung line starts, and which lines carry the hook (the title's words)
@@ -584,8 +606,13 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
             tg["sps"] *= f
             tg["min_any_gap"] = max(0.09, tg["min_any_gap"] / f)
             tg["min_hand_gap"] = max(0.14, tg["min_hand_gap"] / f)
-            tg["njs"] = float(min(22, max(8, round(tg["njs"] + 0.6 * push))))
+            # (note speed stays where human maps of this difficulty keep it: NJS_CAP)
+            hi = NJS_CAP[d]
+            lo = q(stats, d, "njs", "p10", default=8)
+            tg["njs"] = float(min(hi, 22, max(lo, 8, round(tg["njs"] + 0.6 * push))))
             tg["reaction_ms"] = min(1500.0, max(450.0, tg["reaction_ms"] * 0.97 ** push))
+        if (njs_above or {}).get(d):                         # (never faster than the song's level above)
+            tg["njs"] = min(tg["njs"], njs_above[d])
         return build_level(a, beats, stats, d, random.Random(seed * 100 + DIFF_RANK[d]), bpm, tg, own, bar,
                            whole_share=q(stats, d, "sub_1_frac", default=0.6))
 
@@ -803,12 +830,6 @@ def grid_offsets(grid, a: A.Audio, win_s: float = 30.0) -> list[tuple[float, flo
     return out
 
 
-def grid_drift(grid, a: A.Audio) -> float:
-    """How far (s) the grid's offset from the recording's beat wanders along the song."""
-    offs = [d for _, d in grid_offsets(grid, a)]
-    return max(offs) - min(offs) if len(offs) >= 2 else 0.0
-
-
 def corrected_grid(grid, a: A.Audio):
     """The grid as it is when its offset from the beat holds along the song; else, when the
     offset drifts steadily (the stretches lie on a straight line), moved by that line (a phase
@@ -867,6 +888,10 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     if v4 != (fmt == "v4"):
         sys.exit("This song is in the v4 format, so its levels must be v4 too." if v4 else
                  "This song is in the older format (Info.dat v2); it can take v2 or v3 levels, not v4.")
+    if not (folder / song.song_file).is_file():
+        sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it. "
+                 "To make easier levels from the song's own map instead, use generate.py --no-audio.")
+    readable_audio(folder / song.song_file)
     a = A.analyze(folder / song.song_file)
     grid = human_grid(song, a)
     human = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated),
@@ -884,7 +909,8 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
                                                 pace=getattr(args, "pace", 0.0),
                                                 hook_offset=getattr(args, "hook_offset", 0.0),
                                                 beats_override=grid, info=info,
-                                                neighbours=None if args.derived else stay)
+                                                neighbours=None if args.derived else stay,
+                                                njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted})
     if fmt == "v2":
         drop_v2_extras(levels)
     report = {"song": folder.name, "method": "audio, Expert+ then derived" if args.derived else "audio, each level on its own",
@@ -942,6 +968,22 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     return 0
 
 
+def readable_audio(src: Path) -> None:
+    """Stop with a plain message when the audio file is missing or in a format this tool cannot
+    read (an .m4a/.aac from a music store, a .wma, a damaged download), instead of a traceback."""
+    if not src.is_file():
+        sys.exit(f"No audio file at {src}")
+    try:
+        import soundfile as sf
+        sf.info(str(src))
+    except ImportError:
+        sys.exit("This needs the Python packages numpy and soundfile: pip install numpy soundfile")
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"Cannot read {src.name} as audio ({e.__class__.__name__}). Supported: mp3, ogg/egg, wav, flac. "
+                 "Convert other formats (m4a/aac, wma...) to one of those first, or check that the file is "
+                 "not damaged.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("audio", nargs="?", help="audio file (not needed with --into)")
@@ -992,6 +1034,7 @@ def main(argv=None):
     if not args.audio or not args.out:
         sys.exit("Give an audio file and --out <folder> (or --into <song folder>).")
     src = Path(args.audio)
+    readable_audio(src)
     title, artist = tags(src)
     title, artist = args.title or title, args.artist or artist
     title, subtitle = (title, "") if args.title else split_title(title)
@@ -1009,10 +1052,16 @@ def main(argv=None):
     lk = LK.load_look(None, args.look) or LK.auto_look(vibe)
     report = {"title": title, "artist": artist, "format": fmt, "bpm": bpm, "duration_s": round(a.duration, 1),
               "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"),
-              "look": {k: v for k, v in lk.items() if k != "file"}, "mood": vibe, "levels": {}}
+              "look": {k: v for k, v in lk.items() if k != "file"}, "mood": vibe,
+              # what the build decided (voice, lyrics gaps, words, hook...), as --into reports it
+              **{k: v for k, v in binfo.items() if k not in ("music_profile", "ladder", "music_type", "moves")},
+              "levels": {}}
+    import difficulty
     for d, lv in levels.items():
         m = level_metrics(song, lv, a)
-        report["levels"][d] = {"notes": len(lv.notes), "swings_per_s": round(m.get("sps", 0), 2),
+        rated = difficulty.score(m)
+        report["levels"][d] = {"rated": round(rated, 2) if rated is not None else None,
+                               **binfo.get("ladder", {}).get(d, {}), "notes": len(lv.notes), "swings_per_s": round(m.get("sps", 0), 2),
                                "njs": lv.njs, "reaction_ms": round(m.get("reaction_ms", 0)),
                                "arcs": lv.arcs, "chains": lv.chains, "bombs": len(lv.bombs),
                                "walls": len(lv.walls), "on_sounds": round(m.get("onset_hit_frac", 0), 2)}
