@@ -20,6 +20,11 @@ What it changes, with the same passes a new build runs (placement.py):
      can be fixed neither way is taken out (the report's arcs_removed).
   7. A bomb in the middle or top row where a hand reaches up for a cube in that row a lane from
      it, up to 1.2 s later (elements.in_reach), is taken out.
+  8. A bomb the sabers swing within 0.4 m of, as the preview moves them (the wind-up before a cut,
+     the follow-through after it, where a blade waits between cuts: sabers.py), moves to the
+     nearest cell at the same moment where a new build could put it (elements.clear_bomb_paths),
+     else it is taken out. With the song's audio (and its libraries) the swings' strength follows
+     the music, as in the preview.
 Arcs and chains move with their cubes (an arc's head or tail, a chain's head and its links).
 A cube the passes take out goes back on the nearest spot of its hand's grid where it breaks no rule
 and leaves the flow no worse (a cube taken out of down-up-down leaves down-down); only one with
@@ -399,6 +404,52 @@ def fix_level(lvl) -> tuple[dict | None, dict]:
     return raw, stats
 
 
+def fix_bomb_paths(song, lvl, data: dict | None, onset=None, duration: float | None = None) -> tuple[dict | None, dict]:
+    """Pass 8 on the level as the passes above left it (`data`, None: the file as it is): each bomb the
+    sabers swing within sabers.BLADE_CLEAR of moves to the nearest cell at the same moment a new build
+    could put it in, or goes. Returns (the new level JSON, or `data` when no bomb changed; stats)."""
+    import copy
+    import sabers as SB
+    from bsmap import Level, _version_of, parse_beatmap
+    raw = data if data is not None else lvl.raw
+    if not raw or _version_of(raw)[:1] not in ("2", "3"):
+        return data, {}
+    ver, notes, bombs, walls, arcs, chains, _ = parse_beatmap(raw)
+    if not bombs or not notes:
+        return data, {}
+    cur = Level(lvl.difficulty, lvl.characteristic, lvl.filename, ver, lvl.njs, lvl.offset, notes, bombs, walls,
+                arcs, chains, raw, lvl.bpm_changes)
+    song.timeline(cur)
+    sliders = [{**{k: 0 for k in ARC_FIELDS}, **s} for s in raw.get("sliders", [])] if ver.startswith("3") else []   # (zero fields left out)
+    moved = EL.clear_bomb_paths(cur.notes, cur.bombs, song.bpm, lvl.difficulty, sliders,
+                                SB.level_blades(song, cur, onset, duration), cur.walls)
+    change = {(round(b.b, 3), b.x, b.y): new for b, new in moved if new is not b}
+    stats = {"bombs_on_blades": len(change), "bombs_moved": sum(1 for v in change.values() if v is not None),
+             "bombs_removed_from_blades": sum(1 for v in change.values() if v is None)}
+    if not change:
+        return data, stats
+    out = copy.deepcopy(raw)
+    if ver.startswith("3"):
+        kept = []
+        for o in out.get("bombNotes", []):
+            k = (round(float(o.get("b", 0)), 3), o.get("x", 0), o.get("y", 0))
+            if k not in change:
+                kept.append(o)
+            elif change[k] is not None:
+                kept.append({**o, "x": change[k].x, "y": change[k].y})
+        out["bombNotes"] = kept
+    else:
+        kept = []
+        for o in out.get("_notes", []):
+            k = (round(float(o.get("_time", 0)), 3), o.get("_lineIndex", 0), o.get("_lineLayer", 0))
+            if o.get("_type") != 3 or k not in change:
+                kept.append(o)
+            elif change[k] is not None:
+                kept.append({**o, "_lineIndex": change[k].x, "_lineLayer": change[k].y})
+        out["_notes"] = kept
+    return out, stats
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("songs", nargs="+")
@@ -428,10 +479,17 @@ def main(argv=None):
                 mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
             continue
         song = load_song(folder)
+        hear = {}                                            # (the song's onset curve, read once when a level has bombs)
         for lvl in song.levels:
             if not lvl.generated or (want and lvl.difficulty not in want):
                 continue
             data, stats = fix_level(lvl)
+            if lvl.bombs:
+                if not hear:
+                    import sabers as SB
+                    hear.update(onset=SB.song_onset(song), duration=SB.song_duration(song))
+                data, bstats = fix_bomb_paths(song, lvl, data, hear["onset"], hear["duration"])
+                stats.update(bstats)
             print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {json.dumps(stats)}")
             if data is None or args.dry_run:
                 continue

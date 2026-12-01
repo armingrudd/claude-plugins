@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.3.1"
+  version: "1.3.2"
 ---
 
 # Beat Saber difficulties
@@ -23,7 +23,7 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | A level to rate / check | `check.py`, `difficulty.py rate` (section E) |
 | A level that feels out of sync ("the cubes come late in the chorus"), or cubes check.py finds with no sound under them or off the beat | `fix_timing.py` (section E; undo: `--undo`) |
 | Cubes inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
-| An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks) | `fix_cubes.py` (section E; undo: `--undo`) |
+| An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks, bombs on a saber's path) | `fix_cubes.py` (section E; undo: `--undo`) |
 | Arcs that end in the air (no cube of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
 | To see / play a song's levels without the game, or to review what was generated | `preview.py` (section F) |
 | Their own copy of a song's audio (bought, ripped) to put under a custom song; a longer or different version | `swap_audio.py` (section G; undo: `--undo`) |
@@ -284,6 +284,7 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
 python scripts/check.py "<song folder>"          # PROBLEM = real error, note = unusual for that difficulty
 python scripts/difficulty.py rate "<song folder>" # 1 = Easy ... 5 = Expert+, comparable across mappers
 python scripts/audit.py "<song folder>" --source "<the mp3 it was made from>"   # second-by-second sync audit (--json: as data)
+python scripts/sabers.py "<song folder>"           # every bomb's distance to the blades, as the preview swings and dodges them
 ```
 **Timing against the music** (check.py, from the song's audio and its separated voice when cached;
 `timing.py`): in a level made from the audio, a cube with no sound under it (no hit or syllable
@@ -328,9 +329,11 @@ python scripts/fix_walls.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_walls.py "<song folder>" --undo      # put the original level files back
 ```
 For an older **generated** song that `check.py` or the preview flags for quick crossovers, cubes
-hidden behind the other colour (vision blocks), swings blocked by another cube, flow breaks or
-arcs whose two cubes swing the same way, use `fix_cubes.py`
+hidden behind the other colour (vision blocks), swings blocked by another cube, flow breaks,
+arcs whose two cubes swing the same way or bombs on a saber's path, use `fix_cubes.py`
 (dry run first) instead of building it again: an approved song stays the song the user liked.
+A bomb on a saber's path moves to the nearest free cell at the same moment, or goes (bombs are
+only decoration in a generated level).
 It runs the same passes a new build runs, but keeps two-hand hits whole: a single cube in the
 way of a double moves, and between two doubles the later one moves as one piece (shape, row
 and cut directions kept). Arcs and chains move with their cubes; an arc whose two cubes swing the
@@ -386,7 +389,7 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
 - `--serve` runs a small server on this computer only (127.0.0.1, default port 8765, any
   free one if taken). Start it as a background command and read the `url` it prints.
   It rebuilds the page from the song's files on every load and the page **reloads itself
-  when a level file changes**, keeping its level and place, so regenerated levels appear
+  when a level file changes** (once the files have settled), keeping its level and place, so regenerated levels appear
   by themselves. Stop the background command when done. It only reads the song folder.
 - **Show it inside Claude**: if you have a built-in browser / preview pane (e.g. the Claude
   desktop app), open the URL there. Otherwise add `--open` (the user's default browser).
@@ -401,9 +404,16 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
 - Marked: flow breaks (a hand must cut the same way, < 90° apart, within 0.75 s), cubes in
   walls, two cubes on one spot, bombs on a cube, hands swinging into each other, crossed
   hands, a swing blocked by another cube, cubes hidden behind a wall, a wall on the side a
-  cube's swing comes from, cubes a wall keeps out of reach, arcs curving through a cube; and
+  cube's swing comes from, cubes a wall keeps out of reach, arcs curving through a cube; bombs
+  on a saber's path (`sabers.py` moves the sabers exactly as the page does: in a generated level
+  a bomb a blade swings within 0.4 m of, winding up, cutting, following through or waiting
+  between cuts; in a human one a bomb the sabers cannot get around even dodging, a cube cut
+  right there); and
   the timing against the song (as check.py: cubes with no sound under them or off the beat on
   a faint sound in levels made from the audio, a level or stretch early or late in any level).
+  With Dodge on the sabers ease aside around every bomb they can, keeping 0.4 m from its centre
+  (its spikes reach 0.3 m). An older generated song with bombs on a saber's path: `fix_cubes.py`
+  moves each to a free cell at the same moment, or takes it out.
   **Severity**: a cube in a wall, two cubes on one spot, a bomb on a cube and anything out of
   time are problems in any level; everything else is a problem in a
   generated level (it promises the strict rules) but only a **style note** in a human one,

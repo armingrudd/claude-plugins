@@ -488,6 +488,90 @@ def audit_timing_checks(song) -> list[str]:
     return fails
 
 
+def saber_checks(song) -> list[str]:
+    """sabers.py, the preview's saber motion in Python: a bomb at the top of the lane where a hand cuts
+    up and then down (its blade waits right there) is on that blade's path and the dodge clears it; one
+    far from both hands is not; clear_bomb_paths moves it to a free cell; the song's generated bombs all
+    keep BLADE_CLEAR from the blades; fix_cubes moves a bomb put on a blade's path off it; and the page's
+    saber and bomb numbers are sabers.py's."""
+    import copy
+    import re
+    import elements as E
+    import fix_cubes as FC
+    import preview
+    import sabers as SB
+    from bsmap import Bomb, Level, Note, parse_beatmap
+    fails = []
+    made = [(10.0, 0, 0, 0, 1), (10.0, 2, 0, 1, 0), (11.0, 0, 0, 0, 0), (11.0, 2, 0, 1, 1), (12.0, 0, 0, 0, 1), (12.0, 2, 0, 1, 0)]
+    bl = SB.Blades(made, bpm=120.0, njs=16.0, bombs=[(10.5, 2, 2)])
+    d, c, _ = bl.clearance(10.5, 2, 2)
+    if not (d < 0.1 and c == 1):
+        fails.append(f"sabers: a bomb where the right blade waits between its up and down cut is {d:.2f} m from it (hand {c})")
+    if bl.dodged_clearance(10.5, 2, 2)[0] < SB.BLADE_CLEAR - 0.01:
+        fails.append(f"sabers: dodging keeps only {bl.dodged_clearance(10.5, 2, 2)[0]:.2f} m from that bomb")
+    if bl.clearance(10.5, 0, 2)[0] < SB.BLADE_CLEAR:
+        fails.append("sabers: a bomb far from both hands counts as on a blade's path")
+    notes = []
+    for t, x, y, c_, d_ in made:
+        n = Note(t * 2, x, y, c_, d_)
+        n.t = t
+        notes.append(n)
+    (_, new), = E.clear_bomb_paths(notes, [Bomb(21.0, 2, 2, 10.5)], 120.0, "Hard", [], SB.Blades(made, bpm=120.0, njs=16.0))
+    if new is None or (new.x, new.y) == (2, 2) or SB.Blades(made, bpm=120.0, njs=16.0).clearance(10.5, new.x, new.y)[0] < SB.BLADE_CLEAR:
+        fails.append(f"bombs: clear_bomb_paths left a bomb on a blade's path ({new})")
+    # the song's own generated bombs, and fix_cubes on one put where a blade swings
+    onset = SB.song_onset(song)
+    for lv in song.levels:
+        if lv.bombs:
+            bad = SB.bomb_findings(SB.level_blades(song, lv, onset), lv.bombs, True)
+            if bad:
+                fails.append(f"{lv.difficulty}: {len(bad)} generated bombs on a saber's path (e.g. {bad[0][1]:.2f} m at {bad[0][0].t:.2f} s)")
+    lv = next((x for x in song.levels if x.difficulty == "Expert"), None)
+    spot = None
+    if lv is not None:
+        bl = SB.level_blades(song, lv, onset)
+        hand = [n for n in lv.notes if n.c == 1]
+        for a_, b_ in zip(hand, hand[1:]):
+            t = (a_.t + b_.t) / 2
+            if 0.4 < b_.t - a_.t < 1.2 and not any(abs(o.t - t) < 0.6 for o in lv.bombs):
+                spot = next(((t, x, y) for x, y in E.BOMB_CELLS if bl.clearance(t, x, y)[0] < 0.15
+                             and not any(abs(n.t - t) < 0.1 and (n.x, n.y) == (x, y) for n in lv.notes)), None)
+                if spot:
+                    break
+    if spot is None:
+        fails.append("fix_cubes bombs: no spot on a blade's path to test with")
+    else:
+        raw = copy.deepcopy(lv.raw)
+        raw.setdefault("bombNotes", []).append({"b": round(song.sec_to_beat(spot[0]), 4), "x": spot[1], "y": spot[2]})
+        raw["bombNotes"].sort(key=lambda o: o.get("b", 0))
+        ver, n_, b_, w_, a2, c2, _ = parse_beatmap(raw)
+        lv2 = song.timeline(Level(lv.difficulty, lv.characteristic, lv.filename, ver, lv.njs, lv.offset, n_, b_, w_, a2, c2, raw, lv.bpm_changes))
+        data, st = FC.fix_bomb_paths(song, lv2, None, onset)
+        if not st.get("bombs_on_blades") or data is None:
+            fails.append(f"fix_cubes: a bomb {spot} on a blade's path was not found ({st})")
+        else:
+            ver, n_, b_, w_, a2, c2, _ = parse_beatmap(data)
+            lv3 = song.timeline(Level(lv.difficulty, lv.characteristic, lv.filename, ver, lv.njs, lv.offset, n_, b_, w_, a2, c2, data, lv.bpm_changes))
+            if SB.bomb_findings(SB.level_blades(song, lv3, onset), lv3.bombs, True):
+                fails.append("fix_cubes: a bomb is still on a blade's path after it")
+    # the page moves the sabers and dodges bombs with the same numbers
+    page = preview.TEMPLATE.read_text(encoding="utf-8")
+    same = {"BOMB_CLEAR": SB.BLADE_CLEAR, "BOMB_WIN": SB.BOMB_WIN, "PUSH_STEP": SB.PUSH_STEP, "PUSH_MAX": SB.PUSH_MAX,
+            "PUSH_DIRS": SB.PUSH_DIRS, "BOMB_SAMPLES": SB.WINDOW, "TIP_Z": SB.TIP_Z, "HAND_Z": SB.HAND_Z, "BLADE": SB.BLADE,
+            "LANE_W": SB.LANE_W, "ROW_H": SB.ROW_H, "ROW0": SB.ROW0, "HEAD_Z": SB.HEAD_Z, "HEAD_Y": SB.HEAD_Y, "HEAD_R": SB.HEAD_R,
+            "LEAN_MAX": SB.LEAN_MAX, "DODGE_DT": SB.DODGE_DT, "DODGE_EASE": SB.DODGE_EASE, "ARC_OUT": SB.ARC_OUT, "TURN": 9}
+    for name, want in same.items():
+        m = re.search(rf"\b{name} = (-?[\d.]+)", page)
+        if not m or abs(float(m.group(1)) - want) > 1e-9:
+            fails.append(f"preview page: {name} is {m.group(1) if m else 'missing'}, sabers.py has {want}")
+    m = re.search(r"const CAM = \{ y: [\d.]+, z: (-?[\d.]+)", page)
+    if not m or abs(float(m.group(1)) - SB.CAM_Z) > 1e-9 or page.count("need - 1e-9") != 2:
+        fails.append("preview page: its camera or swing-turn check is not the one sabers.py has")
+    print(f"sabers: bomb between an up and a down cut {d:.3f} m, moved to {(new.x, new.y) if new else None}, "
+          f"fix_cubes test {spot is not None}: {not fails}")
+    return fails
+
+
 def _check(song, diff: str, stats: dict) -> list[str]:
     """check.py's problems for one level, with the song's audio (as check.py runs)."""
     import audio
@@ -613,7 +697,8 @@ def main() -> int:
             if lv is None:
                 fails.append(f"{d}: missing")
                 continue
-            r = check.check_level(song, lv, stats, a)
+            import sabers as SBK
+            r = check.check_level(song, lv, stats, a, blades=SBK.level_blades(song, lv, SBK.song_onset(song)) if lv.bombs else None)
             m = r["metrics"]
             for p in r["problems"]:
                 fails.append(f"{d}: {p}")
@@ -1082,6 +1167,7 @@ def main() -> int:
         fails += tempo_map_checks(song, Path(tmp))
         fails += timing_checks(song, Path(tmp))
         fails += audit_timing_checks(song)
+        fails += saber_checks(song)
         fails += wall_cut_checks(song, Path(tmp))
         fails += page_code_checks()
         fails += voice_arc_checks(song)

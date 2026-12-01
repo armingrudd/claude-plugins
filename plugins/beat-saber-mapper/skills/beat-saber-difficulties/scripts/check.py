@@ -59,10 +59,11 @@ def timing_messages(tf: dict) -> list[str]:
     return out
 
 
-def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: bool | None = None) -> dict:
+def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: bool | None = None, blades=None) -> dict:
     """One level's problems and warnings. With `audio` (or `music` and `grid`), its timing against
     the music too: `audio_timed` says whether its cubes were placed from the audio (a level made by
-    create_song.py, not thinned from a human level); by default every generated level is."""
+    create_song.py, not thinned from a human level); by default every generated level is. With
+    `blades` (sabers.level_blades), its bombs against the sabers' paths as the preview moves them."""
     m = level_metrics(song, lvl, audio)
     d = lvl.difficulty
     st = stats["difficulty"].get(d, {})
@@ -148,6 +149,16 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     reach = E.bombs_in_reach(lvl.notes, lvl.bombs)
     if reach:
         strict.append(f"{len(reach)} bombs where a hand reaches for its next cube (e.g. at {reach[0][0].t:.1f} s)")
+    # a bomb on a saber's path, as the preview moves the sabers (sabers.py): a generated bomb keeps
+    # 0.4 m from where the blades swing (wind-up, cut, follow-through, waiting between); in a
+    # human-made level, a bomb the sabers cannot get around even dodging (a cube cut right there)
+    if blades is not None and lvl.bombs:
+        import sabers as SB
+        bp = SB.bomb_findings(blades, lvl.bombs, lvl.generated)
+        if bp:
+            strict.append(f"{len(bp)} bombs on a saber's path (e.g. at {bp[0][0].t:.1f} s, {bp[0][1]:.2f} m from the "
+                          f"{'left' if bp[0][2] == 0 else 'right'} blade)" + ("; fix_cubes.py moves each off it or takes it out"
+                                                                              if lvl.generated else " that the sabers cannot get around"))
     # a cube right behind a cube of the other colour on the same spot (hidden until late)
     vb = PL.vision_blocks(lvl.notes, PL.VISION_S.get(d, 0.3))
     if vb:
@@ -288,11 +299,15 @@ def main(argv=None):
     wanted = {x.strip() for x in args.levels.split(",")} if args.levels else None
     grid = TM.grid_of(music, song.bpm) if music is not None else None
     ht = TM.human_timed(song.levels) if music is not None else set()
+    import sabers as SB
+    onset = SB.song_onset(song) if audio is not None else None      # (the swings' strength, as the preview hears it)
+    duration = SB.song_duration(song)
     for lvl in sorted(song.levels, key=lambda lv: DIFF_RANK.get(lv.difficulty, 0)):
         if lvl.characteristic != "Standard" or (wanted and lvl.difficulty not in wanted):
             continue
+        blades = SB.level_blades(song, lvl, onset, duration) if lvl.bombs and lvl.notes else None
         results.append(check_level(song, lvl, stats, audio, music, grid,
-                                   audio_timed=lvl.generated and id(lvl) not in ht))
+                                   audio_timed=lvl.generated and id(lvl) not in ht, blades=blades))
 
     bad = bool(info_problems) or any(r["problems"] for r in results)
     if args.json:

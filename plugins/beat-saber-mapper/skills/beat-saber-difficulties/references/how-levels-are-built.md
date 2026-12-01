@@ -237,6 +237,17 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   human maps have them in about half their bombs. The check reports any; `fix_cubes.py` takes
   them out of songs made before this rule.
 
+- **No bomb where a saber swings** (built in): the straight line between a hand's cubes is not
+  where its saber goes. Before a down cut the blade is raised above the cube, after an up cut it
+  is up there, between two cuts it waits where the last one left it, and over a long gap it
+  hangs low and forward. `sabers.py` moves both sabers exactly as the preview draws them (each
+  cut's strength from the music, its wind-up, follow-through and the turn to the next one, arcs,
+  the body leaning out of a wall's way) and measures every bomb against both blades as it flies
+  past: a generated bomb keeps 0.4 m from the blades' own paths (0.45 m when placed; its spikes
+  reach 0.3 m), checked again once the walls are there. The check and the preview report any
+  nearer; `fix_cubes.py` moves such a bomb to the nearest free cell at the same moment (or takes
+  it out) in songs made before this rule.
+
 - **A shout lands on the voice** (built in): a line that is one shouted word ("Go!") is
   found on the beat, but singers often shout a little behind the drum. When the voice starts it
   0.06 s or more after that beat and its attack is heard there, the shout's down double (and

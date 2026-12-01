@@ -474,6 +474,7 @@ def analyze(path: str | Path) -> Audio:
     bands = np.stack([np.log1p((mag[:, (freqs >= lo) & (freqs < hi)] ** 2).sum(axis=1))
                       for lo, hi in zip(edges[:-1], edges[1:])], axis=1).astype(np.float32)
     au = Audio(sr, dur, hop_s, flux, flux_low, flux_high, rms, onsets, np.sort(flux), centroid)
+    au.path = str(path)                 # (sabers.py hears it again as the preview does)
     au.bands = bands
     au.tonal = _tonal_hold(logmag, freqs)
     au.sing = _melody_onsets(diff, freqs, au.tonal)

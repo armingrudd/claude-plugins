@@ -540,6 +540,23 @@ def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], cha
     return len(kept)
 
 
+def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=()):
+    """The level's sabers as the preview will move them (sabers.Blades): its cubes, arcs, walls and
+    lights (as make_lights will write them), with the strength of the music it is made from."""
+    import preview as PV
+    import sabers as SB
+    lights = [[round(e["_time"] * 60.0 / bpm, 4), e["_type"], e["_value"], e.get("_floatValue", 1)]
+              for e in make_lights(lv.notes, beats, a, bpm) if e["_type"] in PV.LIGHT_TYPES]
+    lights.sort(key=lambda e: e[0])
+    end = max([n.t for n in lv.notes] + [w.t_end for w in walls] + [0.0]) + 2
+    return SB.Blades([(round(n.t, 4), n.x, n.y, n.c, n.d) for n in sorted(lv.notes, key=lambda n: (n.b, n.c, n.x, n.y))],
+                     bpm=bpm, njs=round(lv.njs, 2) if lv.njs > 0.01 else 16.0,
+                     arcs=[{**s, "t": round(s["b"] * 60.0 / bpm, 4), "tt": round(s["tb"] * 60.0 / bpm, 4)} for s in arcs],
+                     walls=[(round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h) for w in walls if w.d > 0 and w.w and w.h],
+                     lights=lights[:PV.MAX_LIGHT_EVENTS], onset=SB.page_onset(a.path) if getattr(a, "path", None) else None,
+                     duration=max(end, float(getattr(a, "duration", 0) or 0)))
+
+
 def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):
     """Arcs, chains, bombs and walls for a finished level (see elements.py)."""
     import elements as E
@@ -560,8 +577,14 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # stay, as fix_arcs.py does to older songs (a generated level promises no preview marks)
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
     arcs = [s for s in arcs if id(s) not in crowded]
-    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs) if with_elements else []
+    # bombs off where the sabers swing, as the preview will move them (sabers.py): the wind-up before
+    # a cut, the follow-through after it, where a blade waits in between; checked again once the
+    # walls are there (the body leans out of a wall's way, the hands with it)
+    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs, level_blades(lv, a, beats, bpm, arcs)) if with_elements else []
     lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs)
+    if lv.bombs and lv.walls:
+        moved = E.clear_bomb_paths(lv.notes, lv.bombs, bpm, d, arcs, level_blades(lv, a, beats, bpm, arcs, lv.walls), lv.walls)
+        lv.bombs = [new for _, new in moved if new is not None]
     lv.raw = {"sliders": arcs, "burstSliders": chains}
     lv.arcs, lv.chains = len(arcs), len(chains)
     lv.version = "3.3.0"

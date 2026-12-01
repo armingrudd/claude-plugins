@@ -46,15 +46,17 @@ colours, environment and lights, with sabers cutting every cube. It is made for 
 level before you play it:
 
 - **Problems marked:** flow breaks, cubes in or hidden behind walls, walls on a swing's side,
-  cubes on one spot, bombs on a cube, crossed or colliding hands, blocked swings and arcs
-  through a cube are marked on the cube and the timeline and listed in the review panel, and so
+  cubes on one spot, bombs on a cube or on a saber's path, crossed or colliding hands, blocked
+  swings and arcs through a cube are marked on the cube and the timeline and listed in the review panel, and so
   is the timing against the song: cubes with no sound under them or off the beat, and a level or
   a stretch of it out of sync. In human-made levels, rules mappers break on purpose show as quiet
   style notes instead (being out of sync is never style).
 - **Numbers for every level:** the 1-5 rating, problem count, cubes and swings per second,
   busiest stretches, note speed, reaction time, cut turns and saber travel.
 - **Sabers and dodging:** the sabers swing through every cut like a player's, so resets and
-  long reaches show; the view dodges walls and the sabers dodge bombs.
+  long reaches show; the view dodges walls and the sabers ease 0.4 m clear of every bomb they
+  can. The same saber motion runs in Python (`sabers.py`), so the song builder keeps its bombs
+  off the sabers' paths and the checks see what the page shows.
 - **Two levels side by side** at the same moment.
 - **Playback:** speed 0.25-1x, hit sounds, a timeline with density and marks.
 - **Live, and for Claude:** with `--serve` the page reloads when the level files change, and
@@ -353,6 +355,7 @@ skills/beat-saber-difficulties/
                          metrics.py, analyze_corpus.py, difficulty.py,
                          placement.py (rhythm, moves, spots), elements.py (arcs, chains,
                          bombs, walls), voice_arcs.py (arcs over the singing),
+                         sabers.py (the preview's saber motion: bombs against the blades),
                          timing.py (cubes against the music, drift), create_song.py,
                          generate.py, merge.py, unmerge.py, check.py, audit.py (sync with the
                          music and the voice), fix_timing.py, fix_walls.py, fix_cubes.py,

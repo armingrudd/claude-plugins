@@ -26,7 +26,7 @@ import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 import random
 
-from bsmap import Bomb, Note, Wall, blocked_entry, swing_parity
+from bsmap import Bomb, Note, Wall, blocked_entry, swing_parity, wall_covers
 
 # Upper limits, well below what human v3 maps use: elements only where they clearly fit
 # (an arc needs a sound held from one hit to the next, a chain a fast run, a bomb a free beat).
@@ -552,9 +552,44 @@ def bombs_in_reach(notes: list[Note], bombs: list[Bomb]) -> list[tuple]:
     return out
 
 
-def make_bombs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, beats, arcs: list | None = None) -> list[Bomb]:
-    """A few bombs on free beats: away from cubes, from the line a hand travels between its hits,
-    from where a hand reaches for its next cube (in_reach) and from the path of every arc."""
+BOMB_CELLS = [(x, 0) for x in (0, 3, 1, 2)] + [(x, 2) for x in (1, 2)]   # where generated bombs go (bottom row first)
+
+
+def bomb_cell_free(x: int, y: int, bt: float, notes: list[Note], hands: dict, paths: list, clear: float,
+                   walls=(), blades=None) -> bool:
+    """Whether a generated bomb may go in cell (x, y) at bt seconds: away from cubes (`clear` s), from
+    the path of every arc, from where a hand reaches for its next cube (in_reach), from the line a
+    hand travels between its hit before and after, out of every wall, and with `blades`
+    (sabers.Blades) at least sabers.BLADE_CLEAR from where the sabers swing as the preview moves them
+    (the wind-up before a cut, the follow-through after it, where a blade waits in between)."""
+    for n in notes:
+        if abs(n.t - bt) < clear and max(abs(n.x - x), abs(n.y - y)) <= 1:
+            return False
+    if on_arc_path(paths, bt, x, y):
+        return False
+    # not where a hand reaches for its next cube (a top-row bomb just before a top-row cube)
+    if in_reach(x, y, bt, notes) is not None:
+        return False
+    # not on the line a hand travels between its hit before and after
+    # (only matters when that hand is actually moving at the bomb's moment)
+    for hn in hands.values():
+        prev = next((n for n in reversed(hn) if n.t <= bt), None)
+        nxt = next((n for n in hn if n.t > bt), None)
+        if prev and nxt and nxt.t - prev.t < 1.0 and _seg_dist(x, y, prev.x, prev.y, nxt.x, nxt.y) < 0.9:
+            return False
+    if any(w.t - 0.1 <= bt <= w.t_end + 0.1 and w.d > 0 and wall_covers(w, x, y) for w in walls):
+        return False
+    if blades is not None:
+        import sabers as SB
+        if blades.clearance(bt, x, y)[0] < SB.BLADE_CLEAR + SB.PLACE_MARGIN:
+            return False
+    return True
+
+
+def make_bombs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, beats, arcs: list | None = None,
+               blades=None) -> list[Bomb]:
+    """A few bombs on free beats, each in a cell bomb_cell_free allows (away from the cubes, the arcs and
+    the hands' paths; with `blades`, from where the sabers swing as the preview moves them)."""
     rate = BOMBS_PER_MIN[diff]
     paths = [arc_path(s, bpm) for s in (arcs or [])]
     if not rate or len(notes) < 4:
@@ -575,37 +610,42 @@ def make_bombs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, 
             continue
         cands.append((float(a.flux_low[a.frame(bt)]), bt))
     cands.sort(key=lambda z: -z[0])
-    bombs, last = [], -9.0
+    bombs = []
     for strength, bt in cands:
         if len(bombs) >= want:
             break
-        cells = [(x, 0) for x in (0, 3, 1, 2)] + [(x, 2) for x in (1, 2)]
+        cells = list(BOMB_CELLS)
         rng.shuffle(cells)
         cells.sort(key=lambda xy: xy[1] != 0)      # bottom row first, like human maps
+        if not all(abs(bt - b.t) > 0.5 for b in bombs):
+            continue
         for (x, y) in cells:
-            ok = True
-            for n in notes:
-                if abs(n.t - bt) < clear and max(abs(n.x - x), abs(n.y - y)) <= 1:
-                    ok = False
-                    break
-            if not ok or on_arc_path(paths, bt, x, y):
-                continue
-            # not where a hand reaches for its next cube (a top-row bomb just before a top-row cube)
-            if in_reach(x, y, bt, notes) is not None:
-                continue
-            # not on the line a hand travels between its hit before and after
-            # (only matters when that hand is actually moving at the bomb's moment)
-            for c, hn in hands.items():
-                prev = next((n for n in reversed(hn) if n.t <= bt), None)
-                nxt = next((n for n in hn if n.t > bt), None)
-                if prev and nxt and nxt.t - prev.t < 1.0 and _seg_dist(x, y, prev.x, prev.y, nxt.x, nxt.y) < 0.9:
-                    ok = False
-                    break
-            if ok and all(abs(bt - b.t) > 0.5 for b in bombs):
+            if bomb_cell_free(x, y, bt, notes, hands, paths, clear, blades=blades):
                 bombs.append(Bomb(round(bt * bpm / 60.0, 4), x, y, bt))
                 break
     bombs.sort(key=lambda b: b.b)
     return bombs
+
+
+def clear_bomb_paths(notes: list[Note], bombs: list[Bomb], bpm: float, diff: str, arcs: list | None, blades,
+                     walls=()) -> list[tuple[Bomb, Bomb | None]]:
+    """Every bomb the sabers swing within sabers.BLADE_CLEAR of (`blades`, as the preview moves them)
+    moves to the nearest cell at the same moment that bomb_cell_free allows, or goes: (bomb, where it
+    is now: the same bomb, a moved one, or None) for each. The others stay exactly where they are."""
+    import sabers as SB
+    paths = [arc_path(s, bpm) for s in (arcs or [])]
+    hands = {c: [n for n in notes if n.c == c] for c in (0, 1)}
+    clear = BOMB_CLEARANCE_S.get(diff, 0.3)
+    out = []
+    for b in bombs:
+        if blades.clearance(b.t, b.x, b.y)[0] >= SB.BLADE_CLEAR:
+            out.append((b, b))
+            continue
+        cells = sorted((xy for xy in BOMB_CELLS if xy != (b.x, b.y)),
+                       key=lambda xy: (abs(xy[0] - b.x) + abs(xy[1] - b.y), xy[1] != 0, xy[0]))
+        spot = next((xy for xy in cells if bomb_cell_free(xy[0], xy[1], b.t, notes, hands, paths, clear, walls, blades)), None)
+        out.append((b, Bomb(b.b, spot[0], spot[1], b.t) if spot else None))
+    return out
 
 
 def make_walls(notes: list[Note], bombs: list[Bomb], a, bpm: float, diff: str, budget_s_per_min: float,

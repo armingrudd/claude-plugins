@@ -134,10 +134,11 @@ def timing_problems(lvl, tf: dict | None) -> list[tuple]:
     return out
 
 
-def find_problems(lvl, timing: dict | None = None) -> list[dict]:
+def find_problems(lvl, timing: dict | None = None, blades=None) -> list[dict]:
     """What a reviewer should look at, each tied to its moment and cubes (indices into
     lvl.notes): the checks of check.py, pinned to the cube so the page can mark it. `timing`:
-    the level's timing findings (check.timing_findings), when the song's audio was measured.
+    the level's timing findings (check.timing_findings), when the song's audio was measured;
+    `blades`: the level's sabers (sabers.level_blades), for bombs on a saber's path.
 
     Severity, as check.py rates them: "error" for what is wrong in any level (a cube in a
     wall, two cubes on one spot, a bomb on a cube, cubes out of time with the music) and for
@@ -147,9 +148,9 @@ def find_problems(lvl, timing: dict | None = None) -> list[dict]:
     idx = {id(n): i for i, n in enumerate(notes)}
     out: list[dict] = []
 
-    def add(kind, n, text, others=()):
+    def add(kind, n, text, others=(), t=None):
         sev = "error" if kind in ALWAYS_ERRORS or lvl.generated else "style"
-        out.append({"t": round(n.t, 4), "kind": kind, "sev": sev, "text": text,
+        out.append({"t": round(n.t if t is None else t, 4), "kind": kind, "sev": sev, "text": text,
                     "notes": [idx[id(n)]] + [idx[id(o)] for o in others if id(o) in idx]})
 
     for kind, n, text, others in timing_problems(lvl, timing):
@@ -236,6 +237,16 @@ def find_problems(lvl, timing: dict | None = None) -> list[dict]:
                 head = min(notes, key=lambda n: abs(n.b - o.b)) if notes else None
                 if head is not None:
                     add("arcbomb", head, "A bomb on the path of an arc")
+    # a bomb on a saber's path, as the page moves the sabers (sabers.py): in a generated level a bomb
+    # a blade's own path comes within 0.4 m of; in a human-made one a bomb the sabers still go
+    # through when they dodge (the blade is cutting a cube right there)
+    if blades is not None and lvl.bombs and notes:
+        import sabers as SB
+        for o, d, c, why in SB.bomb_findings(blades, lvl.bombs, lvl.generated):
+            n = min((m for m in notes if m.c == c), key=lambda m: abs(m.t - o.t), default=None) or min(notes, key=lambda m: abs(m.t - o.t))
+            side = "left" if c == 0 else "right"
+            add("bombpath", n, f"A bomb {d:.2f} m from the {side} saber as it swings (generated bombs keep {SB.BLADE_CLEAR} m off)"
+                if why == "path" else f"A bomb the {side} saber cannot get around (it is cutting a cube right there)", t=o.t)
     out.sort(key=lambda p: p["t"])
     return out
 
@@ -414,7 +425,22 @@ def song_timing(song, levels: list) -> dict:
         return {}
 
 
-def level_data(song, lvl, timing: dict | None = None) -> dict:
+def song_blades(song, levels: list) -> dict:
+    """id(level) -> its sabers (sabers.level_blades) for each level with bombs, with the strength of
+    the song's own music as the page hears it. Empty when that cannot be worked out: the preview
+    never fails over it."""
+    if not any(lv.bombs and lv.notes for lv in levels):
+        return {}
+    try:
+        import sabers as SB
+        onset, duration = SB.song_onset(song), SB.song_duration(song)
+        return {id(lv): SB.level_blades(song, lv, onset, duration) for lv in levels if lv.bombs and lv.notes}
+    except Exception as e:                      # (a nice-to-have: say so, show the rest)
+        print(f"bombs not measured against the sabers: {e}", file=sys.stderr)
+        return {}
+
+
+def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
     sec = lambda b: round(song.beat_to_sec(b, lvl.bpm_changes), 4)  # noqa: E731
     njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
     hj_s = half_jump_beats(song.bpm, njs, lvl.offset) * 60.0 / song.bpm
@@ -437,7 +463,7 @@ def level_data(song, lvl, timing: dict | None = None) -> dict:
         "walls": [[round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h] for w in lvl.walls if w.d > 0 and w.w and w.h],
         "arcs": arcs,
         "chains": chains,
-        "problems": find_problems(lvl, timing),
+        "problems": find_problems(lvl, timing, blades),
         "rated": rating(song, lvl),
         "move": movement(song, lvl),
         "colors": level_colors(song, lvl),
@@ -490,12 +516,13 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
     if not levels:
         raise SystemExit("This song has no levels the preview can play (Standard, One Saber, No Arrows or Lawless).")
     timings = song_timing(song, levels)
+    blades = song_blades(song, levels)
     data = {
         "title": song.title or song.folder.name,
         "artist": song.artist,
         "folder": song.folder.name,
         "bpm": song.bpm,
-        "levels": [level_data(song, lv, timings.get(id(lv))) for lv in levels],
+        "levels": [level_data(song, lv, timings.get(id(lv)), blades.get(id(lv))) for lv in levels],
         "live": bool(audio_url),
     }
     ids = [lv["id"] for lv in data["levels"]]

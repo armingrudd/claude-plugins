@@ -282,7 +282,7 @@ const CAM = { y: 1.7, z: -2.3, pitch: 0.11 };
 const DIR_VEC = [[0, 1], [0, -1], [-1, 0], [1, 0], [-0.7071, 0.7071], [0.7071, 0.7071], [-0.7071, -0.7071], [0.7071, -0.7071], [0, 0]];
 const COLORS = [[232, 67, 74], [59, 140, 240]];
 const rgb = (c, k = 1, a = 1) => `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${a})`;
-const KIND = { flow: "Flow break", wall: "Cube in a wall", spot: "Two cubes on one spot", clash: "Hands swing into each other", crossed: "Crossed hands", blocked: "Swing blocked by a cube", bomb: "Bomb on a cube", hidden: "Hidden behind a wall", reach: "Out of reach behind a wall", arc: "Arc through a cube", arcbomb: "Bomb on an arc path",
+const KIND = { flow: "Flow break", wall: "Cube in a wall", spot: "Two cubes on one spot", clash: "Hands swing into each other", crossed: "Crossed hands", blocked: "Swing blocked by a cube", bomb: "Bomb on a cube", bombpath: "Bomb on a saber's path", hidden: "Hidden behind a wall", reach: "Out of reach behind a wall", arc: "Arc through a cube", arcbomb: "Bomb on an arc path",
                vision: "Hidden behind a cube", cross: "Quick crossover", wallside: "Wall on the swing's side", silent: "No sound under the cube", offbeat: "Off the beat", drift: "Out of sync" };
 
 const $ = id => document.getElementById(id);
@@ -1481,10 +1481,10 @@ function swingKeys(cuts, c) {
       const da = swingDir([A.cut.x, A.cut.y], [A.vx, A.vy], -A.thF, followHand(A));
       const db = swingDir([B.cut.x, B.cut.y], [B.vx, B.vy], B.thW, windHand(B));
       const need = Math.max(0.04, Math.acos(Math.max(-1, Math.min(1, dot3(da, db)))) / TURN);
-      if (gap - A.df - B.dw >= need) break;
+      if (gap - A.df - B.dw >= need - 1e-9) break;
       const k = Math.max(0.4, (gap - need) / (A.df + B.dw));
       A.df *= k; B.dw *= k;
-      if (gap - A.df - B.dw >= need) break;
+      if (gap - A.df - B.dw >= need - 1e-9) break;          // (made to fit exactly: in time is enough)
       A.thF *= 0.75; B.thW *= 0.75;
     }
   }
@@ -1631,36 +1631,69 @@ function arcAt(cuts, c, t) {
   }
   return null;
 }
-// Dodging bombs (with Dodge on): the sabers only, the body stays. Where a blade would cross the
-// cutting plane too near a bomb as it arrives, the hand eases the blade aside, away from the
-// bomb, over a moment around it, and back. Near the hand's own cuts it does not (the cube is cut
-// exactly; a mapper keeps bombs off a swing's path).
-const BOMB_CLEAR = 0.3, BOMB_WIN = 0.25;          // m from a bomb's centre to the blade; s to ease aside and back
+// Dodging bombs (with Dodge on): the sabers only, the body stays. Where a blade's own path comes
+// nearer than BOMB_CLEAR to a bomb's centre as the bomb passes it (from half a metre in front of the
+// cutting plane to a metre behind, where the hand is), the hand eases the blade aside in the cutting
+// plane, the smallest way that keeps the whole blade BOMB_CLEAR off (16 ways round, the way away from
+// the bomb first), over a moment around it, and back. Near the hand's own cuts it does not (the cube
+// is cut exactly): a bomb there is marked. sabers.py measures the same in Python (keep in step).
+const BOMB_CLEAR = 0.4, BOMB_WIN = 0.25;          // m from a bomb's centre to the blade (its spikes reach 0.3 m); s to ease aside and back
+const PUSH_STEP = 0.02, PUSH_MAX = 0.8, PUSH_DIRS = 16, BOMB_SAMPLES = 31;
+function segDist(p, a, b) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+  const L = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+  const u = L ? Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / L)) : 0;
+  return Math.sqrt((ap[0] - u * ab[0]) ** 2 + (ap[1] - u * ab[1]) ** 2 + (ap[2] - u * ab[2]) ** 2);
+}
+function bombWindow(t, njs) {
+  const out = [];
+  for (let k = 0; k < BOMB_SAMPLES; k++) out.push(t - 0.5 / njs + k * (1.5 / njs) / (BOMB_SAMPLES - 1));
+  return out;
+}
+// the smallest move aside that keeps every blade position (moved by the move times its weight w) clear
+// of the bomb's centres P; of equal ones the first in a turn from the way away from the bomb; with
+// none enough, the one that keeps the blade furthest
+function bestPush(P, segs, w, i0, c) {
+  const a = segs[i0][0], b = segs[i0][1], p = P[i0];
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+  const u = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / L)) : 0;
+  let ox = a[0] + u * ab[0] - p[0], oy = a[1] + u * ab[1] - p[1];
+  if (Math.hypot(ox, oy) < 1e-3) { ox = c === 0 ? -1 : 1; oy = 0; }   // (dead on: to its own side)
+  const a0 = Math.atan2(oy, ox), order = [0];
+  for (let k = 1; k < PUSH_DIRS / 2; k++) order.push(k, -k);
+  order.push(PUSH_DIRS / 2);
+  const steps = Math.round(PUSH_MAX / PUSH_STEP);
+  let best = null, fallback = null;
+  for (const k of order) {
+    const ang = a0 + k * 2 * Math.PI / PUSH_DIRS, ux = Math.cos(ang), uy = Math.sin(ang);
+    for (let j = 1; j <= steps; j++) {
+      const m = j * PUSH_STEP;
+      if (best && m >= best[0]) break;
+      let d = Infinity;
+      for (let i = 0; i < P.length; i++) d = Math.min(d, segDist([P[i][0] - ux * m * w[i], P[i][1] - uy * m * w[i], P[i][2]], segs[i][0], segs[i][1]));
+      if (d >= BOMB_CLEAR) { best = [m, ux * m, uy * m]; break; }
+      if (j === steps && (!fallback || d > fallback[0])) fallback = [d, ux * m, uy * m];
+    }
+  }
+  return best ? [best[1], best[2]] : fallback ? [fallback[1], fallback[2]] : [0, 0];
+}
 function bombShifts(cuts, c) {
   if (!Object.prototype.hasOwnProperty.call(cuts, "bombShift")) cuts.bombShift = [];
   if (cuts.bombShift[c]) return cuts.bombShift[c];
   const out = [], lv = cuts.owner, njs = (lv && +lv.njs) || 16;
   for (const b of (lv && lv.bombs) || []) {
-    // the bomb flies at the player; the blade reaches from the hand (behind the cutting plane) to
-    // in front of it: look over the stretch where they can meet for the blade's nearest point
-    const bx = laneX(b[1]), by = rowY(b[2]);
-    let best = null;
-    for (let k = 0; k <= 14; k++) {
-      const t = b[0] - 0.5 / njs + k * (1.3 / njs) / 14, bz = (b[0] - t) * njs;
-      const S = saberRaw(cuts, c, t);
-      if (!S) continue;
-      const h = S.hand, u = S.u;
-      const s = Math.max(0.04, Math.min(BLADE, (bx - h[0]) * u[0] + (by - h[1]) * u[1] + (bz - h[2]) * u[2]));
-      const qx = h[0] + u[0] * s, qy = h[1] + u[1] * s, qz = h[2] + u[2] * s;
-      const d = Math.hypot(qx - bx, qy - by, qz - bz);
-      if (!best || d < best.d) best = { t, d, dx: qx - bx, dy: qy - by };
-    }
-    if (!best || best.d >= BOMB_CLEAR) continue;
-    let { dx, dy } = best;
-    const L = Math.hypot(dx, dy);
-    if (L < 1e-3) { dx = c === 0 ? -1 : 1; dy = 0; } else { dx /= L; dy /= L; }  // (dead on: to its own side)
-    const k = BOMB_CLEAR - best.d;
-    out.push({ t: best.t, sx: dx * k, sy: dy * k });
+    // the bomb flies at the player; the blade reaches from the hand (behind the cutting plane) to in
+    // front of it: where it would pass nearest, the smallest move aside that keeps the blade clear
+    const ts = bombWindow(b[0], njs), segs = [];
+    for (const t of ts) { const S = saberRaw(cuts, c, t); if (!S) break; segs.push([S.draw.base, S.draw.end]); }
+    if (segs.length < ts.length) break;                   // (a hand with no cubes)
+    const bx = laneX(b[1]), by = rowY(b[2]), P = ts.map(t => [bx, by, (b[0] - t) * njs]);
+    let i0 = 0, d0 = Infinity;
+    P.forEach((p, i) => { const d = segDist(p, segs[i][0], segs[i][1]); if (d < d0) { d0 = d; i0 = i; } });
+    if (d0 >= BOMB_CLEAR) continue;
+    const t0 = ts[i0], w = ts.map(t => 0.5 + 0.5 * Math.cos(Math.PI * Math.min(1, Math.abs(t - t0) / BOMB_WIN)));
+    const [sx, sy] = bestPush(P, segs, w, i0, c);
+    out.push({ t: t0, sx, sy });
   }
   return (cuts.bombShift[c] = out);
 }
@@ -2107,12 +2140,15 @@ window.addEventListener("hashchange", () => { setPlaying(false); applyHash(); })
 
 // ---------- live reload (preview.py --serve): pick up regenerated levels, keep the place ----------
 if (SONG.live) {
-  let stamp = null;
+  let stamp = null, seen = null;
   setInterval(async () => {
     try {
       const s = await (await fetch("/stamp", { cache: "no-store" })).text();
-      if (stamp !== null && s !== stamp) { history.replaceState(null, "", stateHash()); location.reload(); }
-      stamp = s;
+      // once the files have settled (the same new stamp twice in a row): a tool writing several
+      // level files one after another shows when it is done, not half way through
+      if (stamp === null) stamp = s;
+      else if (s !== stamp && s === seen) { history.replaceState(null, "", stateHash()); location.reload(); }
+      seen = s;
     } catch (e) { /* server stopped: keep the page as it is */ }
   }, 1500);
 }
