@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.3.0"
+  version: "1.3.1"
 ---
 
 # Beat Saber difficulties
@@ -302,20 +302,23 @@ python scripts/fix_timing.py "<song folder>"             # then for real (undo: 
 It re-times a drifting level or stretch as a whole (every cube, bomb, wall, arc and chain, and
 in v2/v3 files its lights, by the measured lag, so the patterns stay exactly as mapped; a level
 thinned from it takes the same correction), and in levels made from the audio moves each off-time
-cube onto a sound on the beat within 0.2 s or takes it out (an arc's landing cube only snaps onto
-the beat; an arc's or chain's first cube is never taken out), then smooths the flow as fix_cubes
-does. A level is changed only when its timing gets better and nothing else gets worse (the
-preview's marks, the ladder's order); what it cannot do it says. Re-timing a human-made level
-needs the user's OK, like any change to their levels.
+cube onto the nearest sound in time within 0.2 s (one on the beat first, else a clear hit or a
+sung syllable) or takes it out (an arc's landing cube only snaps onto the beat; an arc's or
+chain's first cube is never taken out), then smooths the flow as fix_cubes does and cuts a wall a
+moved cube now stands beside. A level is changed only when its timing gets better and nothing
+else gets worse (the preview's marks, the ladder's order); what it cannot do it says. Re-timing a
+human-made level needs the user's OK, like any change to their levels.
 **Audit every generated song before showing it** (`audit.py`): it checks every cube and double
-against the music and the separated voice (within 50 ms of a hit or a syllable attack), every
-arc against the voice (it starts where a held note starts or on the hook's hit the word is sung
-on from, the voice sings under it, it lands as the note ends on a cube), every held note the
-level should follow, and every shouted one-word line (a down double on the shout). Pass the
-original recording with `--source`: converting it for the game changes which hits a detector
-finds a little. Fix what it lists before asking the user to play; held notes among powerful
-doubles show as "by design". Users notice arcs that start or end off the voice and cubes off
-the beat at once, and stop reviewing.
+against the music and the separated voice (within 50 ms of a hit or a syllable attack; a steady
+run of cubes and an arc's landing cube need none, as in check.py), every arc against the voice
+(it starts where a held note starts or on the hook's hit the word is sung on from, the voice
+sings under it, it lands as the note ends on a cube), every held note the level should follow
+(one that ends where no sound is in time to land on gets no arc, by design), and every shouted
+one-word line (a down double on the shout, also when it is sung on from the line before without
+a breath). Pass the original recording with `--source`: converting it for the game changes which
+hits a detector finds a little. Fix what it lists before asking the user to play; held notes
+among powerful doubles show as "by design". Users notice arcs that start or end off the voice and
+cubes off the beat at once, and stop reviewing.
 Mention problems in the user's human-made levels; fix them only when the user asks.
 For "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall
 art (Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts

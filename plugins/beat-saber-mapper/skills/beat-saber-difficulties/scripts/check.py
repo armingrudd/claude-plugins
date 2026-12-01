@@ -45,10 +45,10 @@ def timing_messages(tf: dict) -> list[str]:
     offbeat = [o for o in tf["off_time"] if o["kind"] == "offbeat"]
     if silent:
         out.append(f"{len(silent)} cubes with no sound under them (e.g. at {silent[0]['t']:.1f} s); fix_timing.py moves "
-                   "each onto a sound on the beat, or takes it out, where that adds no other problem")
+                   "each onto a sound in time, or takes it out, where that adds no other problem")
     if offbeat:
         out.append(f"{len(offbeat)} cubes off the beat on a faint sound (e.g. at {offbeat[0]['t']:.1f} s); fix_timing.py "
-                   "moves each onto a sound on the beat where that adds no other problem")
+                   "moves each onto a sound in time, or takes it out, where that adds no other problem")
     dr = tf["drift"]
     if dr["whole"] is not None:
         out.append(f"the whole level is {TM.describe_lag(dr['whole'])} against the music (both timing measures agree); "

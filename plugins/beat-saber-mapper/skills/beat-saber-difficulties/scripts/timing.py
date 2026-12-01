@@ -310,8 +310,7 @@ def clear_sound(t: float, music: Music, grid: Grid) -> bool:
     return music.salience(t) >= KEEP_PCT
 
 
-MOVE_S = 0.2           # an off-time cube moves at most this far (and a quarter of the mapped beat) ...
-SNAP_S = 0.03          # ... onto a sound that lies this close to a grid point
+MOVE_S = 0.2           # an off-time cube moves at most this far (and a quarter of the mapped beat) onto a sound in time
 TAIL_SNAP_S = 0.07     # an arc's landing cube (or a first cube) off the beat snaps onto it this far at most
 MIN_GAP_S = 0.07       # a moved cube keeps this far from the cube moments before and after it
 
@@ -319,10 +318,11 @@ MIN_GAP_S = 0.07       # a moved cube keeps this far from the cube moments befor
 def plan_fixes(times, music: Music, grid: Grid, spb: float, tails=(), heads=()) -> tuple[dict, set, dict]:
     """How to put the off-time moments of a level made from the audio right:
     (moves {moment: new time}, drops {moment}, why {moment: kind}), moments in seconds as
-    moments() gives them. A moment moves onto the nearest sound within MOVE_S that lies on the grid
-    (within SNAP_S of a grid point), never past or closer than MIN_GAP_S to the moments around it;
-    with none it goes. An arc's landing cube (tails) only snaps onto the beat, and an arc's or
-    chain's first cube (heads) is never taken out (snapped onto the beat when it is off it)."""
+    moments() gives them. A moment moves onto the nearest sound within MOVE_S (and a quarter of the
+    mapped beat) that is in time by clear_sound (one on the beat first; a clear hit or a syllable
+    the voice attacks off the beat will do), never past or closer than MIN_GAP_S to the moments
+    around it; with none it goes. An arc's landing cube (tails) only snaps onto the beat, and an
+    arc's or chain's first cube (heads) is never taken out (snapped onto the beat when it is off it)."""
     T = moments(times)
     bad = {o["t"]: o["kind"] for o in off_time(T, music, grid, spb, tails)}
     tails = np.asarray(sorted(tails), dtype=float)
@@ -352,16 +352,13 @@ def plan_fixes(times, music: Music, grid: Grid, spb: float, tails=(), heads=()) 
                 moves[t] = float(min(snaps, key=lambda p: abs(p - t)))
             continue
         lim = min(MOVE_S, 0.25 * spb)
-        if grid.trusted:
-            cands = set()
-            for p in grid.points(t - lim, t + lim):
-                s = float(music.nearest(p)[0])
-                if abs(s - p) <= SNAP_S and lo <= s <= hi and abs(s - t) <= lim and abs(s - t) > 1e-4:
-                    cands.add(s)
-        else:                                              # (no trusted grid: any sound near)
-            cands = {float(s) for s in on[(on >= t - lim) & (on <= t + lim)] if lo <= s <= hi and abs(s - t) > 1e-4}
+        # a sound near that is in time by the same rule (on the beat, clear, or a syllable the voice
+        # attacks; with no trusted grid, any sound), one on the beat first
+        cands = [float(s) for s in on[(on >= t - lim) & (on <= t + lim)]
+                 if lo <= s <= hi and abs(s - t) > 1e-4 and clear_sound(float(s), music, grid)]
+        on_beat = [s for s in cands if grid.trusted and float(grid.dev(s)[0]) <= ODD_S]
         if cands:
-            moves[t] = min(cands, key=lambda s: abs(s - t))
+            moves[t] = min(on_beat or cands, key=lambda s: abs(s - t))
         elif near(heads, t):
             if snaps and kind == "offbeat":
                 moves[t] = float(min(snaps, key=lambda p: abs(p - t)))

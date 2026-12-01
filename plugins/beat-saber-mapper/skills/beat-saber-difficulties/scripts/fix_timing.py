@@ -1,6 +1,6 @@
 """Put levels back in time with the music: a level or a stretch of it that comes early or late is
 re-timed, and in levels made from the audio every cube with no sound under it (or off the beat on a
-faint sound) moves onto a sound on the beat. timing.py measures; check.py and the preview report it.
+faint sound) moves onto a sound in time. timing.py measures; check.py and the preview report it.
 
 Usage:
     python fix_timing.py <song folder> [<song folder> ...] [--levels Hard,Expert] [--dry-run] [--undo]
@@ -11,11 +11,13 @@ Usage:
    stay exactly as the mapper made them. A stretch's correction reaches EDGE_S past its first and last
    cube (a wall or a light right at its edge goes with it). A level thinned from another (sharing its
    cube moments) takes that level's correction.
-2. Off-time cubes (levels made from the audio): each moves onto the nearest sound on the beat within
-   0.2 s (timing.plan_fixes), else it is taken out, with an arc or chain that starts or ends on it.
-   An arc's landing cube only snaps onto the beat; an arc's or chain's first cube is never taken out.
-   Arcs and chains move with their cubes. Then fix_cubes.py's passes smooth what a removal left (a
-   flow break, ...), and an arc left with a cube in its way goes (its cubes stay).
+2. Off-time cubes (levels made from the audio): each moves onto the nearest sound in time within
+   0.2 s (timing.plan_fixes: one on the beat first, else a clear hit or a sung syllable), else it is
+   taken out, with an arc or chain that starts or ends on it. An arc's landing cube only snaps onto
+   the beat; an arc's or chain's first cube is never taken out. Arcs and chains move with their
+   cubes. Then fix_cubes.py's passes smooth what a removal left (a flow break, ...), an arc left with
+   a cube in its way goes (its cubes stay), and a wall a moved or turned cube now stands beside or
+   behind is cut around it as fix_walls.py cuts it (walls are scenery in a generated level).
 A level is changed only when its timing gets better and nothing else gets worse: the preview's marks
 (errors in any level; in a generated level its style notes too) do not grow and the song's ladder
 stays in order. Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_timing
@@ -217,8 +219,10 @@ def level_from(song, lvl, raw: dict) -> Level:
 
 def smooth(song, lvl) -> Level:
     """fix_cubes.py's passes on a level a removal left (v2/v3), then an arc left with a cube in its
-    way goes (its cubes stay)."""
+    way goes (its cubes stay), and in a generated level a wall now beside or right before a cube is
+    cut around it (fix_walls.fix_level: the cube moved, so the wall makes way)."""
     import fix_cubes
+    import fix_walls
     import elements as E
     raw, _ = fix_cubes.fix_level(lvl)
     lv = level_from(song, lvl, raw) if raw is not None else lvl
@@ -227,6 +231,12 @@ def smooth(song, lvl) -> Level:
         if crowded:
             raw = copy.deepcopy(lv.raw)
             raw["sliders"] = [s for s in lv.raw["sliders"] if id(s) not in crowded]
+            lv = level_from(song, lvl, raw)
+    if lv.generated:
+        walls, _ = fix_walls.fix_level(song, lv, True)     # (mod-placed walls stay: they are not ours to drop here)
+        if walls is not None:
+            raw = copy.deepcopy(lv.raw)
+            raw["_obstacles" if _version_of(raw).startswith("2") else "obstacles"] = walls
             lv = level_from(song, lvl, raw)
     return lv
 
@@ -352,7 +362,7 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
         if tf["off_time"] and lv.generated and id(lv) not in ht:
             cur, nm, nd = fix_off_time(song, cur, music, grid, spb)
             if nm or nd:
-                what.append(f"{nm} cube moments moved onto a sound on the beat, {nd} taken out")
+                what.append(f"{nm} cube moments moved onto a sound in time, {nd} taken out")
         if not what:
             continue
         music_tf = timing_findings(song, cur, music, grid, lv.generated and id(lv) not in ht)

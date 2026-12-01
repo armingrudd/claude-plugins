@@ -89,8 +89,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   sound off the beat is neither the beat nor anything heard clearly, and a cube there feels out
   of time. A last pass checks every cube as check.py does (`timing.py`): one that another rule
   left with no sound under it (more than 50 ms from every hit and syllable, and not inside a
-  steady run of cubes) or off the beat on a faint sound moves onto a sound on the beat within
-  0.2 s, or goes; the cube a hook word's arc lands on only snaps onto the beat. Then the safety
+  steady run of cubes) or off the beat on a faint sound moves onto the nearest sound in time
+  within 0.2 s (one on the beat first, else a clear hit or a sung syllable), or goes; the cube a
+  hook word's arc lands on only snaps onto the beat. Then the safety
   passes run again.
 
 - **The voice counts as a sound** (built in, with the voice separated and timed lyrics): a loud
@@ -241,6 +242,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   0.06 s or more after that beat and its attack is heard there, the shout's down double (and
   the arc from it) goes on the voice's attack instead; a hit 0.1 s before the voice reads as
   early. With no attack heard there it stays on the beat (a cube needs a sound under it).
+  A singer who goes straight on from the line before into the shout, with no breath, starts it
+  as a new note only when it comes in at least 1.5 times as strong as the note before it:
+  that jump is the shout (a note sung on at the same strength is still the line before).
 
 - **An arc never links two cubes that swing the same way** (built in): an arc from a down cube
   to a down cube makes the saber come back up along it with nothing to cut. The flow may let a

@@ -530,10 +530,10 @@ def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], cha
     import audit
     import timing as TM
     import voice_arcs as VA
-    ctx = getattr(a, "_audit_ctx", None)
-    if ctx is None or ctx.voice is not a.voice:
-        ctx = a._audit_ctx = audit.Context(a, a.voice, a.lyrics)
     music, grid = TM.for_build(a, beats)
+    ctx = getattr(a, "_audit_ctx", None)
+    if ctx is None or ctx.voice is not a.voice or ctx.grid is not grid:
+        ctx = a._audit_ctx = audit.Context(a, a.voice, a.lyrics, music, grid, 60.0 / bpm)
     kept = VA.complete(lv, arcs, chains, ctx, music, grid, lambda t: t * bpm / 60.0, lambda b: b * 60.0 / bpm)
     if hasattr(lv, "stats_note"):
         lv.stats_note["voice_arcs_added"] = len(kept)

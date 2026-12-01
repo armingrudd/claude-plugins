@@ -7,7 +7,8 @@ Needs the song's voice separated already (create_song.py does it when Demucs is 
 nothing is separated here) and, for the voice checks, its timed lyrics (.bsmapper/lyrics.lrc).
 For each level it lists:
   - cubes off any sound: a cube moment more than 50 ms from a hit in the mix or a syllable
-    attack of the voice (a double: called out on its own);
+    attack of the voice (a double: called out on its own); a steady run of cubes and an arc's
+    landing cube need none, as in check.py (timing.off_time);
   - arcs that do not fit the voice: an arc in a sung line must start where a held note starts
     (or on the hook's hit the word is sung on from), run while the voice sings, and land as the
     note ends;
@@ -77,10 +78,13 @@ def in_hook_line(t: float, lyr: list, hooks: set) -> bool:
 class Context:
     """What the checks need about the song: its analysis `a` (with a.voice, a.lyrics and
     a.hook_words set, as the song builder sets them), every sound, the lyric lines, the hook
-    estimates and the sung line endings."""
+    estimates and the sung line endings. With `music`, `grid` and `spb` (timing.py: the song's
+    music, its beat grid and seconds per mapped beat) the checks judge timing exactly as check.py
+    and the song builder do."""
 
-    def __init__(self, a, voice, lyr: list):
+    def __init__(self, a, voice, lyr: list, music=None, grid=None, spb: float | None = None):
         self.a, self.voice, self.lyr = a, voice, lyr
+        self.music, self.grid, self.spb = music, grid, spb
         self.sounds = np.array(sorted(set(np.round(np.concatenate([a.onsets, voice.a.onsets if voice else []]), 4))))
         self.lines = [(t0 - 0.5, t1 + 0.5) for t0, _, t1 in lyr]
         self.hook_est = P.hook_word_times(lyr, a.hook_words) + [t0 for t0, text, _ in lyr if len(WORD.findall(text)) == 1]
@@ -92,9 +96,14 @@ class Context:
 
     def landable(self, t1: float) -> bool:
         """A sound to land an arc's cube on as a held note ends (an arc lands on a cube, and a cube
-        needs a sound under it: where nothing sounds, no arc, by design)."""
+        needs a sound under it, in time: where nothing sounds, or only a faint sound off the beat,
+        no arc, by design; the song builder and fix_arcs.py land on such a sound only)."""
         s = self.sounds
-        return bool(len(s)) and bool(np.any((s >= t1 - 0.32) & (s <= t1 + 0.42)))
+        near = s[(s >= t1 - 0.32) & (s <= t1 + 0.42)] if len(s) else s
+        if self.music is None or self.grid is None:
+            return bool(len(near))
+        import timing as TM
+        return any(TM.clear_sound(float(x), self.music, self.grid) for x in near)
 
 
 def song_context(folder: Path, song=None, source: Path | None = None) -> Context:
@@ -112,9 +121,11 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     lyr = read_lrc(lrc) if lrc.exists() else []
     title = (song.info.get("_songName") or song.info.get("song", {}).get("title") or song.title or "").lower()
     import create_song as CS
+    import timing as TM
     a.voice, a.lyrics = voice, lyr
     a.hook_words = CS.hook_words(title, lyr)                 # (as the generator picks them)
-    return Context(a, voice, lyr)
+    music = TM.Music(a, voice.a if voice else None)
+    return Context(a, voice, lyr, music, TM.Grid(music, song.bpm), TM.spb_of(song))
 
 
 def _item(text: str, t0: float, t1: float | None = None, **kw) -> dict:
@@ -131,9 +142,17 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
     by_t: dict = {}
     for n in notes:
         by_t.setdefault(round(n.t, 3), []).append(n)
+    # a cube off every sound, as timing.py judges it when it can: a cube inside a steady run of
+    # cubes (a stream going on through a quiet note) and the cube an arc lands on where its held
+    # note ends need no sound of their own
+    silent = None
+    if ctx.music is not None and ctx.grid is not None and ctx.spb:
+        import timing as TM
+        silent = np.array([o["t"] for o in TM.off_time([n.t for n in notes], ctx.music, ctx.grid, ctx.spb,
+                                                       [tt for _, _, tt in arcs]) if o["kind"] == "silent"])
     for t, g in sorted(by_t.items()):
         dist = float(np.min(np.abs(sounds - t))) if len(sounds) else 0.0
-        if dist > OFF_S:
+        if dist > OFF_S and (silent is None or (len(silent) and float(np.min(np.abs(silent - t))) < 0.002)):
             key = "doubles off any sound" if len(g) == 2 else "cubes off any sound"
             issues[key].append(_item(f"{mmss(t)} ({dist * 1000:.0f} ms from a sound)", t))
     if not voice:
@@ -229,7 +248,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             if sum(1 for t in dbls if abs(t - sp["t0"]) <= 0.6) >= 2 or any(0.12 < abs(t - sp["t0"]) <= 0.35 for t in dbls):
                 by_design.append(f"{mmss(sp['t0'])} held note among powerful doubles (both hands busy)")
             elif not ctx.landable(sp["t1"]):
-                by_design.append(f"{mmss(sp['t0'])} held note where nothing sounds as it ends (no cube to land on)")
+                by_design.append(f"{mmss(sp['t0'])} held note where nothing sounds in time as it ends (no cube to land on)")
             else:
                 issues["held notes with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
     # a line's sung ending ("my way, oh-ooh"): arcs over most of it (from Normal up)
@@ -261,7 +280,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             if P.hook_in_ending(sp["t0"], sp["t1"], end_arcs):
                 by_design.append(f"{mmss(sp['t0'])} hook word sung on into a line's sung ending (its arc follows the singing)")
             elif not ctx.landable(sp["t1"]):
-                by_design.append(f"{mmss(sp['t0'])} hook word held where nothing sounds as it ends (no cube to land on)")
+                by_design.append(f"{mmss(sp['t0'])} hook word held where nothing sounds in time as it ends (no cube to land on)")
             else:
                 issues["hook words sung on with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
     # shouts

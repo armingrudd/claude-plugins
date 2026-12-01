@@ -520,15 +520,25 @@ def hook_word_times(lyr: list, hooks: set, by_place: bool = False):
     return places if by_place else out
 
 
+SHOUT_ACCENT = 1.5   # a note sung on from the one before with no breath starts a shout when it is this much stronger
+
+
 def _voice_start(a: A.Audio, t0: float) -> float | None:
     """Where the voice clearly starts a note near a line's time tag (timed lyrics are often a
-    few tenths of a second off, more often early than late): the strongest fresh note from 0.4 s
-    before it to 0.9 s after."""
+    few tenths of a second off, more often early than late): the first strong attack from 0.4 s
+    before it to 0.9 s after. A fresh note (after a breath) is one; so is a note sung straight on
+    from the one before when it is clearly stronger: a shout that follows singing with no breath
+    between starts there, not at the next fresh note."""
     v = getattr(a, "voice", None)
     if v is None:
         return None
     notes = getattr(v, "rough", None) or v.notes               # (a shout is raspy: its start is barely pitched)
-    near = [n for n in notes if -0.4 <= n["t"] - t0 <= 0.9 and not n["joined"] and n["strength"] >= 0.6]
+    near, prev = [], None
+    for n in notes:
+        if -0.4 <= n["t"] - t0 <= 0.9 and n["strength"] >= 0.6 and \
+                (not n["joined"] or (prev is not None and n["strength"] >= SHOUT_ACCENT * prev["strength"])):
+            near.append(n)
+        prev = n
     if not near:
         return None
     return min(n["t"] for n in near)                           # the line's first strong attack
@@ -1621,7 +1631,8 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
         # be dropped for it: then the arc lands on that hit itself)
         crowded = lambda m: any((x.get("lyric") or is_priority(x)) and 0.02 < x["t"] - m["t"] < 0.3 for x in moms)
         entry = [m for m in moms if (m.get("lyric") or is_priority(m)) and t1_ - 0.1 <= m["t"] <= t1_ + 0.4 and m["t"] - m0["t"] >= 0.4]
-        end_m = [m for m in near_end if not m.get("lyric") and m["t"] <= t1_ + 0.15 and not crowded(m)] or                 [m for m in near_end if abs(m["t"] - t1_) <= 0.15 and not crowded(m)] or entry or near_end
+        end_m = [m for m in near_end if not m.get("lyric") and m["t"] <= t1_ + 0.15 and not crowded(m)] or \
+                [m for m in near_end if abs(m["t"] - t1_) <= 0.15 and not crowded(m)] or entry or near_end
         if not end_m:
             # no hit where the singing stops (the band holds off): a cube on the voice's own last
             # attack there, so the arc lands on a cube and not in the air
@@ -2052,9 +2063,10 @@ def phrase_fingerprints(a: A.Audio, beats, bar: int) -> dict[int, np.ndarray]:
 
 
 def on_the_music(notes: list[Note], a: A.Audio, beats, bpm: float) -> bool:
-    """Every cube moment on the music (timing.plan_fixes): an off-time one moves onto a sound on the
-    beat, else it goes; where a hook word stops (its arc lands there) a cube only snaps onto the
-    beat. Returns whether anything changed."""
+    """Every cube moment on the music (timing.plan_fixes): an off-time one moves onto a sound in
+    time (one on the beat first, else a clear hit or a sung syllable), else it goes; where a hook
+    word stops (its arc lands there) a cube only snaps onto the beat. Returns whether anything
+    changed."""
     if len(beats) < 2 or not notes:
         return False
     music, grid = TM.for_build(a, beats)
@@ -2930,7 +2942,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 break
     safety()
     # every cube on the music: one a later step left with no sound under it, or off the beat on a
-    # faint sound (timing.py, as check.py judges it), moves onto a sound on the beat or goes; a hook
+    # faint sound (timing.py, as check.py judges it), moves onto a sound in time or goes; a hook
     # word's landing cube only snaps onto the beat. Then the safety passes again.
     if on_the_music(notes, a, beats, bpm):
         safety()

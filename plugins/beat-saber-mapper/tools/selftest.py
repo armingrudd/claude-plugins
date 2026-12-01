@@ -425,6 +425,69 @@ def timing_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def audit_timing_checks(song) -> list[str]:
+    """audit.py judges timing as check.py does: a steady run through a quiet beat and an arc's
+    landing cube need no sound of their own, a lone cube with none is listed; an arc lands only on a
+    sound in time; a shout sung straight on from the note before is found where it starts; and
+    fix_timing.py cuts a wall a cube is left beside."""
+    import copy
+    import types
+    import audio
+    import audit
+    import elements as E
+    import fix_timing as FT
+    import placement as P
+    import timing as TM
+    from bsmap import Note, entry_cells
+    fails = []
+    a = audio.analyze(song.folder / song.song_file)
+    a.hook_words = set()
+    music = TM.Music(a)
+    grid = TM.Grid(music, BPM)
+    ctx = audit.Context(a, None, [], music, grid, 60.0 / BPM)
+    beat = 60.0 / BPM
+    # the quiet stretch (beats 64-79): kicks on the even beats only, a held tone from beats 64 and 72
+    notes = [Note(0.0, 1 if k % 2 == 0 else 2, 0, k % 2, 1, 0, k * beat) for k in (64, 65, 66, 67, 68)]
+    notes += [Note(0.0, 1, 0, 0, 1, 0, 70.26 * beat), Note(0.0, 2, 0, 1, 1, 0, 73.0 * beat)]
+    issues, _ = audit.level_items(ctx, notes, [(72.0 * beat, 1, 73.0 * beat)], "Hard")
+    off = sorted(round(it["t0"], 2) for it in issues["cubes off any sound"] + issues["doubles off any sound"])
+    if off != [round(70.26 * beat, 2)]:
+        fails.append(f"audit: cubes off any sound {off} (want only the lone cube at {70.26 * beat:.2f} s)")
+    real = TM.clear_sound
+    TM.clear_sound = lambda *a_, **k_: False
+    try:
+        if ctx.landable(64 * beat):
+            fails.append("audit: an arc may land where no sound is in time")
+    finally:
+        TM.clear_sound = real
+    if not ctx.landable(64 * beat):
+        fails.append("audit: an arc may not land on a kick on the beat")
+    v = types.SimpleNamespace(rough=[{"t": 1.0, "strength": 0.5, "joined": False}, {"t": 1.2, "strength": 0.95, "joined": True},
+                                     {"t": 1.6, "strength": 1.0, "joined": False}], notes=[])
+    if P._voice_start(types.SimpleNamespace(voice=v), 1.0) != 1.2:
+        fails.append("voice start: a shout sung straight on from the note before is not found where it starts")
+    v.rough[1]["strength"] = 0.6                       # (sung on, no accent: not a new start)
+    if P._voice_start(types.SimpleNamespace(voice=v), 1.0) != 1.6:
+        fails.append("voice start: a note sung on with no accent was taken for a start")
+    lv = next(x for x in song.levels if x.difficulty == "Hard")
+    n = next((n for n in lv.notes if n.d in (2, 3) and entry_cells(n.x, n.y, n.d)), None)
+    if n is None:
+        fails.append("fix_timing walls: no sideways cube to test with")
+        return fails
+    cx, _cy = sorted(entry_cells(n.x, n.y, n.d))[0]
+    raw = copy.deepcopy(lv.raw)
+    raw.setdefault("obstacles", []).append({"b": round(n.b - 1.0, 4), "x": cx, "y": 0, "d": 2.0, "w": 1, "h": 5})
+    lv2 = FT.level_from(song, lv, raw)
+    if not E.wall_entry_blocks(lv2.notes, lv2.walls):
+        fails.append("fix_timing walls: the test wall is not beside the swing")
+    else:
+        lv3 = FT.smooth(song, lv2)
+        if E.wall_entry_blocks(lv3.notes, lv3.walls):
+            fails.append("fix_timing: a wall beside a cube's swing is left after it")
+    print(f"audit timing: off-sound {off}, voice start ok, wall cut ok: {not fails}")
+    return fails
+
+
 def _check(song, diff: str, stats: dict) -> list[str]:
     """check.py's problems for one level, with the song's audio (as check.py runs)."""
     import audio
@@ -690,7 +753,8 @@ def main() -> int:
             got_ = [a_ for _, a_, _ in FA.plan(lvC, types_.SimpleNamespace(bpm=60.0))]
             if got_ != want_:
                 fails.append(f"fix_arcs: a crowded arc in {fn_} planned {got_}, expected {want_}")
-        if not create_song.move_flow_notes({"stiff": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 1, 1]}]}}) or                 create_song.move_flow_notes({"flows": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 1, 3]}, {"R": [3, 0, 2]}]}}):
+        if not create_song.move_flow_notes({"stiff": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 1, 1]}]}}) or \
+                create_song.move_flow_notes({"flows": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 1, 3]}, {"R": [3, 0, 2]}]}}):
             fails.append("moves: move_flow_notes does not tell a stiff move from a flowing one")
         if not hasattr(a, "sing") or not 0 <= float(a.sing.max()) <= 1:
             fails.append("audio: no sung-note onsets (audio.sing)")
@@ -1017,6 +1081,7 @@ def main() -> int:
             fails.append(f"--pace 1 did not make Normal busier ({busy[0]} -> {busy[1]} notes)")
         fails += tempo_map_checks(song, Path(tmp))
         fails += timing_checks(song, Path(tmp))
+        fails += audit_timing_checks(song)
         fails += wall_cut_checks(song, Path(tmp))
         fails += page_code_checks()
         fails += voice_arc_checks(song)

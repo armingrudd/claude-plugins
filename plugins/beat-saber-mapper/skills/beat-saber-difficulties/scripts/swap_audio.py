@@ -671,7 +671,8 @@ def swap(folder: Path, src: Path, dry_run: bool = False, no_fill: bool = False) 
             fit = {k: float(np.median([old_a.nearest_onset(v.beat_to_sec(n.b) + song.song_offset) for n in lv.notes]))
                    for k, v in (("tempo map", song), ("plain", plain))}
             timing_of[lv.filename] = plain if lv.generated or fit["plain"] + 0.005 < fit["tempo map"] else song
-            report.setdefault("timing", {})[lv.filename] = ("plain grid" if timing_of[lv.filename] is plain else "BPMInfo tempo map")                 + f" (median {1000 * min(fit.values()):.0f} ms from the music)"
+            report.setdefault("timing", {})[lv.filename] = ("plain grid" if timing_of[lv.filename] is plain else "BPMInfo tempo map") \
+                + f" (median {1000 * min(fit.values()):.0f} ms from the music)"
     for lv in song.levels:
         if v4:
             def to_new(beat):
