@@ -276,7 +276,6 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     file name) from the audio-only generator; returns {file: notes added}. `f` maps the song's
     own times onto the new recording (identity when the levels are on it already)."""
     from create_song import build_levels, human_grid, level_data, song_moves
-    import elements as E  # noqa: F401  (level_data needs it)
     filled = {}
     # the beat grid and moves the song already has, moved onto the new recording
     view = copy.copy(song)
@@ -623,7 +622,6 @@ def finish(folder: Path) -> dict:
 # ---------------------------------------------------------------------------
 def swap(folder: Path, src: Path, dry_run: bool = False, no_fill: bool = False) -> dict:
     from create_song import build_levels, human_grid, level_data, song_moves, write_audio
-    import elements as E  # noqa: F401  (level_data needs it)
     if pending_dir(folder).exists():
         sys.exit(f"{folder.name}: an earlier swap is still waiting; --finish or --undo it first.")
     song = load_song(folder)

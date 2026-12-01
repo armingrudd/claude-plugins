@@ -282,7 +282,8 @@ const CAM = { y: 1.7, z: -2.3, pitch: 0.11 };
 const DIR_VEC = [[0, 1], [0, -1], [-1, 0], [1, 0], [-0.7071, 0.7071], [0.7071, 0.7071], [-0.7071, -0.7071], [0.7071, -0.7071], [0, 0]];
 const COLORS = [[232, 67, 74], [59, 140, 240]];
 const rgb = (c, k = 1, a = 1) => `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${a})`;
-const KIND = { flow: "Flow break", wall: "Cube in a wall", spot: "Two cubes on one spot", clash: "Hands swing into each other", crossed: "Crossed hands", blocked: "Swing blocked by a cube", bomb: "Bomb on a cube", hidden: "Hidden behind a wall", reach: "Out of reach behind a wall", arc: "Arc through a cube", arcbomb: "Bomb on an arc path" };
+const KIND = { flow: "Flow break", wall: "Cube in a wall", spot: "Two cubes on one spot", clash: "Hands swing into each other", crossed: "Crossed hands", blocked: "Swing blocked by a cube", bomb: "Bomb on a cube", hidden: "Hidden behind a wall", reach: "Out of reach behind a wall", arc: "Arc through a cube", arcbomb: "Bomb on an arc path",
+               vision: "Hidden behind a cube", cross: "Quick crossover", wallside: "Wall on the swing's side", silent: "No sound under the cube", offbeat: "Off the beat", drift: "Out of sync" };
 
 const $ = id => document.getElementById(id);
 // the usual difficulty colours (as on BeatSaver): Easy green, Normal blue, Hard orange, Expert red, Expert+ purple
@@ -1878,7 +1879,7 @@ function hitMoments(lv, t, n) {
 }
 function drawStrip(t) {
   const ms = hitMoments(level, t, strip);
-  const cols = Math.max(1, Math.round(Math.sqrt(ms.length * W / H * 0.75))), rows = Math.max(1, Math.ceil(ms.length / cols));
+  const cols = Math.max(1, Math.round(Math.sqrt(ms.length * W / Math.max(H, 1) * 0.75)) || 1), rows = Math.max(1, Math.ceil(ms.length / cols));
   const cw = W / cols, ch = H / rows;
   ms.forEach((m, i) => {
     const x = (i % cols) * cw, y = Math.floor(i / cols) * ch;
@@ -1891,6 +1892,7 @@ function drawStrip(t) {
 
 // ---------- frame ----------
 function frame() {
+  requestAnimationFrame(frame);          // (first: an error in one frame must never stop the page)
   const w = performance.now();
   if (playing && !SONG.audio) { time += (w - lastWall) / 1000 * rate; if (time >= duration) { time = duration; setPlaying(false); } }
   lastWall = w;
@@ -1901,6 +1903,7 @@ function frame() {
 
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   W = view.width / DPR; H = view.height / DPR;
+  if (!(W > 1 && H > 1)) return;         // (no size yet: the layout is still settling)
   ctx.clearRect(0, 0, W, H);
   LABELS = []; GL_USED = false;
   if (strip > 0 && !playing) drawStrip(t);
@@ -1930,7 +1933,6 @@ function frame() {
   $("tCur").textContent = fmt(t); $("tBeat").textContent = "beat " + (t * SONG.bpm / 60).toFixed(1);
   if ($("tDur").dataset.d !== String(duration)) { $("tDur").dataset.d = duration; $("tDur").textContent = fmt(duration); }
   drawCursor(t);
-  requestAnimationFrame(frame);
 }
 const fmt = (s, tenth) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${(tenth ? r.toFixed(1) : String(Math.floor(r))).padStart(tenth ? 4 : 2, "0")}`; };
 

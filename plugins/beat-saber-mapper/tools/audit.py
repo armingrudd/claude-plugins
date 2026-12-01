@@ -19,7 +19,7 @@ from pathlib import Path
 from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "beat-saber-difficulties" / "scripts"))
-from bsmap import DIFFS, DIR_VEC, load_song, swing_parity  # noqa: E402
+from bsmap import DIFFS, DIR_VEC, load_song  # noqa: E402
 from metrics import level_metrics, swings, swing_dir  # noqa: E402
 
 

@@ -58,7 +58,7 @@ def to_rgb(c) -> tuple[int, int, int]:
             raise ValueError(f"colour {c!r}: use #rrggbb")
         return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
     if isinstance(c, dict):
-        c = [c["r"], c["g"], c["b"]]
+        c = [c.get("r", 0), c.get("g", 0), c.get("b", 0)]
     v = [float(x) for x in c]
     scale = 255.0 if max(v) <= 1.0 else 1.0
     return tuple(max(0, min(255, round(x * scale))) for x in v[:3])

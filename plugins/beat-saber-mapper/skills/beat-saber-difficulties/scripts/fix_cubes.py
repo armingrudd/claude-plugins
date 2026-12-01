@@ -49,6 +49,9 @@ import elements as EL  # noqa: E402
 
 BACKUP_DIR = ".bsmapper"
 SUFFIX = ".before-fix_cubes"
+ARC_FIELDS = ("b", "c", "x", "y", "d", "mu", "tb", "tx", "ty", "tc", "tmu", "m")
+
+
 def problems(notes, diff, njs) -> tuple[int, int, int, int, int]:
     """(vision blocks, quick crossovers, blocked swings, crossed or stacked two-hand hits, flow
     breaks: a hand cutting the same way again with no time to reset, as the preview marks them)."""
@@ -317,6 +320,8 @@ def fix_level(lvl) -> tuple[dict | None, dict]:
     if not lvl.version.startswith("3"):
         return None, {"skipped": f"version {lvl.version} (v2 and v3 files only)"}
     raw = json.loads(json.dumps(lvl.raw))
+    if "sliders" in raw:                                    # (files leave out every field that is 0; the passes read them all)
+        raw["sliders"] = [{**{k: 0 for k in ARC_FIELDS}, **s} for s in raw["sliders"]]
     src = raw.get("colorNotes", [])
     if len(src) != len(lvl.notes):
         return None, {"skipped": "cube count does not match the file"}

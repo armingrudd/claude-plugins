@@ -313,7 +313,8 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
         # (a chain's last syllable or a hook word: a short last link is fine, landing near the end)
         short = 0.2 if sp.get("tail") else 0.4
         long_ = 5.0 if sp.get("tail") else 2.8                # (a sung ending is followed to where it stops)
-        if y is None or y.d == 8 or not short <= y.t - x.t <= long_ or y.t > sp["t1"] + ARC_TAIL_SLACK_S                 or (sp.get("tail") and not sp["t1"] - 0.32 <= y.t <= sp["t1"] + 0.42):
+        if y is None or y.d == 8 or not short <= y.t - x.t <= long_ or y.t > sp["t1"] + ARC_TAIL_SLACK_S \
+                or (sp.get("tail") and not sp["t1"] - 0.32 <= y.t <= sp["t1"] + 0.42):
             continue
         # ... and not on over the next words: it lands by the next syllable the voice attacks
         va = getattr(getattr(getattr(a, "voice", None), "a", None), "onsets", None)

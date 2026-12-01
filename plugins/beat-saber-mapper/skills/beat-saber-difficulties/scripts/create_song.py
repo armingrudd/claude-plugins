@@ -405,7 +405,8 @@ def hook_words(title: str, lyrics: list | None) -> set:
     When the lyrics never sing them (the lyrics are in another script than the title, or the
     title is not sung), the word that opens the most lines, if it opens at least three (a chorus
     that starts every line with it)."""
-    words = {w for w in WORD.findall(title.lower()) if len(w) >= 3} - HOOK_STOPWORDS         or {w for w in WORD.findall(title.lower()) if len(w) >= 3}
+    words = {w for w in WORD.findall(title.lower()) if len(w) >= 3} - HOOK_STOPWORDS \
+            or {w for w in WORD.findall(title.lower()) if len(w) >= 3}
     lines = [text for _, text, _ in (lyrics or [])]
     sung = lambda ws: any(any(v.startswith(h) or h.startswith(v) for v in WORD.findall(x.lower()) if len(v) >= 3
                               for h in ws) for x in lines)
@@ -521,6 +522,24 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
               file=sys.stderr)
 
 
+def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], chains: list[dict]) -> int:
+    """Arcs over the singing the level leaves without one (voice_arcs.complete: needs the separated
+    voice and the timed lyrics). lv.notes and arcs change in place; returns how many were added."""
+    if getattr(a, "voice", None) is None or not getattr(a, "lyrics", None) or len(beats) < 2:
+        return 0
+    import audit
+    import timing as TM
+    import voice_arcs as VA
+    ctx = getattr(a, "_audit_ctx", None)
+    if ctx is None or ctx.voice is not a.voice:
+        ctx = a._audit_ctx = audit.Context(a, a.voice, a.lyrics)
+    music, grid = TM.for_build(a, beats)
+    kept = VA.complete(lv, arcs, chains, ctx, music, grid, lambda t: t * bpm / 60.0, lambda b: b * 60.0 / bpm)
+    if hasattr(lv, "stats_note"):
+        lv.stats_note["voice_arcs_added"] = len(kept)
+    return len(kept)
+
+
 def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):
     """Arcs, chains, bombs and walls for a finished level (see elements.py)."""
     import elements as E
@@ -533,6 +552,10 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     ends = {(s["b"], s["c"]) for s in arcs} | {(s["tb"], s["c"]) for s in arcs}
     chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends) if with_elements else [])
               if (ch["b"], ch["c"]) not in ends]
+    # the held notes, hook words and sung line endings the arcs above leave without one (as audit.py
+    # lists them): one saber follows the voice on an arc, the other keeps the beat (voice_arcs.py)
+    if with_elements:
+        follow_voice(lv, a, beats, bpm, arcs, chains)
     # an arc left with a cube in its way (a chain or a later pass moved one): it goes, its cubes
     # stay, as fix_arcs.py does to older songs (a generated level promises no preview marks)
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}

@@ -22,7 +22,11 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   degrees a cut turns from swinging straight back, part of the rating; saber travel: lanes and
   rows the hands move a second, for comparison) and
   the **problems list** (click one to jump there); problem cubes pulse yellow and are
-  marked on the timeline. **Sabers** (H): both blades swing through every cut, so resets,
+  marked on the timeline. Besides the playing rules the review measures each level's timing
+  against the song (`timing.py`, as check.py does): cubes with no sound under them and cubes off
+  the beat on a faint sound (in levels made from the audio), and a level or a stretch of it that
+  comes early or late (in any level: both an error); the first page of a song takes a few
+  seconds longer while its audio is measured. **Sabers** (H): both blades swing through every cut, so resets,
   (as real players move: the hands close to the body and the blade turning about the hand, from
   raised against the cut, through the cube, to along it; between cuts it stays where the last cut
   left it, and relaxes low and forward in pauses; on an arc the blade follows the arc from its

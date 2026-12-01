@@ -1,0 +1,449 @@
+"""Put levels back in time with the music: a level or a stretch of it that comes early or late is
+re-timed, and in levels made from the audio every cube with no sound under it (or off the beat on a
+faint sound) moves onto a sound on the beat. timing.py measures; check.py and the preview report it.
+
+Usage:
+    python fix_timing.py <song folder> [<song folder> ...] [--levels Hard,Expert] [--dry-run] [--undo]
+
+1. Drift (any level: being in time is no matter of style): where both timing measures agree that the
+   whole level, or a stretch of it, comes early or late, every object in it (cubes, bombs, walls,
+   arcs, chains; in v2 and v3 files the level's lights too) moves by the measured lag, so the patterns
+   stay exactly as the mapper made them. A stretch's correction reaches EDGE_S past its first and last
+   cube (a wall or a light right at its edge goes with it). A level thinned from another (sharing its
+   cube moments) takes that level's correction.
+2. Off-time cubes (levels made from the audio): each moves onto the nearest sound on the beat within
+   0.2 s (timing.plan_fixes), else it is taken out, with an arc or chain that starts or ends on it.
+   An arc's landing cube only snaps onto the beat; an arc's or chain's first cube is never taken out.
+   Arcs and chains move with their cubes. Then fix_cubes.py's passes smooth what a removal left (a
+   flow break, ...), and an arc left with a cube in its way goes (its cubes stay).
+A level is changed only when its timing gets better and nothing else gets worse: the preview's marks
+(errors in any level; in a generated level its style notes too) do not grow and the song's ladder
+stays in order. Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_timing
+(once); --undo puts it back. v2, v3 and v4 files (a v4 song's lightshow file is shared by all its
+levels and stays as it is).
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
+import timing as TM  # noqa: E402
+from bsmap import DIFF_RANK, Level, _version_of, arc_ends, load_song, parse_beatmap  # noqa: E402
+
+BACKUP_DIR = ".bsmapper"
+SUFFIX = ".before-fix_timing"
+EDGE_S = 0.06
+DRIFT_ROUNDS = 3       # measure again after a correction, up to this many times
+LIGHT_KEYS_V3 = ("basicBeatmapEvents", "colorBoostBeatmapEvents", "lightColorEventBoxGroups", "lightRotationEventBoxGroups",
+                 "lightTranslationEventBoxGroups", "vfxEventBoxGroups", "rotationEvents", "waypoints")
+
+
+# ---- time ----
+
+def beats_per_second(song, lvl):
+    """The level's local tempo (beats per second) at a beat: its own tempo changes, the song's v4
+    tempo regions, or the song's BPM."""
+    changes = lvl.bpm_changes
+
+    def bps(b: float) -> float:
+        if changes:
+            cur = song.bpm
+            for cb, m in changes:
+                if cb <= b:
+                    cur = m
+            return cur / 60.0
+        if song.regions:
+            r = next((r for r in song.regions if b < r[3]), song.regions[-1])
+            return (r[3] - r[2]) / max(r[1] - r[0], 1e-9)
+        return song.bpm / 60.0
+    return bps
+
+
+def lag_at(t: float, whole: float, stretches: list) -> float:
+    """The correction (s) at time t: the whole level's, plus a stretch's within its edges."""
+    v = whole
+    for s in stretches:
+        if s["t0"] - EDGE_S <= t <= s["t1"] + EDGE_S:
+            v += s["lag"]
+    return v
+
+
+# ---- moving objects in a level file ----
+
+def _num(o: dict, k: str) -> float:
+    return float(o.get(k, 0.0) or 0.0)
+
+
+def retime_raw(raw: dict, song, lvl, whole: float, stretches: list) -> dict:
+    """The level file with every object moved by the correction at its moment (seconds of the
+    level's own timeline -> beats at the local tempo)."""
+    raw = copy.deepcopy(raw)
+    bps = beats_per_second(song, lvl)
+
+    def nb(b: float) -> float:
+        return round(b + lag_at(song.beat_to_sec(b, lvl.bpm_changes), whole, stretches) * bps(b), 4)
+
+    major = _version_of(raw).split(".")[0]
+    if major == "2":
+        for key in ("_notes", "_events", "_waypoints"):
+            for o in raw.get(key, []):
+                o["_time"] = nb(_num(o, "_time"))
+        for o in raw.get("_obstacles", []):
+            s, e = _num(o, "_time"), _num(o, "_time") + _num(o, "_duration")
+            o["_time"] = nb(s)
+            o["_duration"] = round(max(0.0, nb(e) - o["_time"]), 4)
+        for o in raw.get("_sliders", []):
+            for k in ("_headTime", "_tailTime"):
+                if k in o:
+                    o[k] = nb(_num(o, k))
+    elif major == "3":
+        for key in ("colorNotes", "bombNotes") + LIGHT_KEYS_V3:
+            for o in raw.get(key, []):
+                o["b"] = nb(_num(o, "b"))
+        for o in raw.get("obstacles", []):
+            s, e = _num(o, "b"), _num(o, "b") + _num(o, "d")
+            o["b"] = nb(s)
+            o["d"] = round(max(0.0, nb(e) - o["b"]), 4)
+        for key in ("sliders", "burstSliders"):
+            for o in raw.get(key, []):
+                o["b"], o["tb"] = nb(_num(o, "b")), nb(_num(o, "tb"))
+    else:
+        for key in ("colorNotes", "bombNotes", "spawnRotations", "njsEvents"):
+            for o in raw.get(key, []):
+                o["b"] = nb(_num(o, "b"))
+        data = raw.get("obstaclesData", [])
+        for o in raw.get("obstacles", []):
+            i = int(o.get("i", 0))
+            d = _num(data[i], "d") if 0 <= i < len(data) else 0.0
+            s = _num(o, "b")
+            o["b"] = nb(s)
+            nd = round(max(0.0, nb(s + d) - o["b"]), 4)
+            if 0 <= i < len(data) and abs(nd - d) > 1e-4:   # (the shape table is shared: a new shape)
+                data.append({**data[i], "d": nd})
+                o["i"] = len(data) - 1
+        for key in ("arcs", "chains"):
+            for o in raw.get(key, []):
+                o["hb"], o["tb"] = nb(_num(o, "hb")), nb(_num(o, "tb"))
+    return raw
+
+
+def move_cubes(raw: dict, moves: dict, drops: set) -> dict:
+    """The level file with the cubes at the beats in `moves` ({beat: new beat}, both rounded to 3)
+    moved and those at the beats in `drops` taken out, arcs and chains following their cubes (an arc
+    or chain that starts or ends on a cube taken out goes)."""
+    raw = copy.deepcopy(raw)
+    k = lambda b: round(float(b), 3)  # noqa: E731
+    major = _version_of(raw).split(".")[0]
+    if major == "2":
+        keep = []
+        for o in raw.get("_notes", []):
+            if o.get("_type") in (0, 1):
+                b = k(_num(o, "_time"))
+                if b in drops:
+                    continue
+                if b in moves:
+                    o["_time"] = moves[b]
+            keep.append(o)
+        raw["_notes"] = keep
+        out = []
+        for s in raw.get("_sliders", []):
+            h, t = k(_num(s, "_headTime")), k(_num(s, "_tailTime"))
+            if h in drops or t in drops:
+                continue
+            s["_headTime"], s["_tailTime"] = moves.get(h, s.get("_headTime", 0.0)), moves.get(t, s.get("_tailTime", 0.0))
+            out.append(s)
+        if "_sliders" in raw:
+            raw["_sliders"] = out
+        return raw
+    if major == "3":
+        raw["colorNotes"] = [o for o in raw.get("colorNotes", []) if k(_num(o, "b")) not in drops]
+        for o in raw["colorNotes"]:
+            o["b"] = moves.get(k(_num(o, "b")), o.get("b", 0.0))
+        arcs = []
+        for s in raw.get("sliders", []):
+            h, t = k(_num(s, "b")), k(_num(s, "tb"))
+            if h in drops or t in drops:
+                continue
+            s["b"], s["tb"] = moves.get(h, s.get("b", 0.0)), moves.get(t, s.get("tb", 0.0))
+            arcs.append(s)
+        chains = []
+        for s in raw.get("burstSliders", []):
+            h = k(_num(s, "b"))
+            if h in drops:
+                continue
+            if h in moves:                                  # (the links keep their length)
+                s["tb"] = round(_num(s, "tb") + moves[h] - _num(s, "b"), 4)
+                s["b"] = moves[h]
+            chains.append(s)
+        for key, val in (("sliders", arcs), ("burstSliders", chains)):
+            if key in raw:
+                raw[key] = val
+        return raw
+    raw["colorNotes"] = [o for o in raw.get("colorNotes", []) if k(_num(o, "b")) not in drops]
+    for o in raw["colorNotes"]:
+        o["b"] = moves.get(k(_num(o, "b")), o.get("b", 0.0))
+    for key in ("arcs", "chains"):
+        out = []
+        for s in raw.get(key, []):
+            h, t = k(_num(s, "hb")), k(_num(s, "tb"))
+            if h in drops or (key == "arcs" and t in drops):
+                continue
+            if key == "chains" and h in moves:
+                s["tb"] = round(_num(s, "tb") + moves[h] - _num(s, "hb"), 4)
+            elif key == "arcs":
+                s["tb"] = moves.get(t, s.get("tb", 0.0))
+            s["hb"] = moves.get(h, s.get("hb", 0.0))
+            out.append(s)
+        if key in raw:
+            raw[key] = out
+    return raw
+
+
+def level_from(song, lvl, raw: dict) -> Level:
+    """A level read from changed file data (as load_song would read it)."""
+    ver, notes, bombs, walls, arcs, chains, _ = parse_beatmap(raw)
+    out = Level(lvl.difficulty, lvl.characteristic, lvl.filename, ver, lvl.njs, lvl.offset, notes, bombs, walls,
+                arcs, chains, raw, lvl.bpm_changes)
+    song.timeline(out)
+    return out
+
+
+def smooth(song, lvl) -> Level:
+    """fix_cubes.py's passes on a level a removal left (v2/v3), then an arc left with a cube in its
+    way goes (its cubes stay)."""
+    import fix_cubes
+    import elements as E
+    raw, _ = fix_cubes.fix_level(lvl)
+    lv = level_from(song, lvl, raw) if raw is not None else lvl
+    if _version_of(lv.raw).startswith("3") and lv.raw.get("sliders"):
+        crowded = {id(s) for s in E.crowded_arcs(lv.notes, lv.raw["sliders"])}
+        if crowded:
+            raw = copy.deepcopy(lv.raw)
+            raw["sliders"] = [s for s in lv.raw["sliders"] if id(s) not in crowded]
+            lv = level_from(song, lvl, raw)
+    return lv
+
+
+# ---- judging a level ----
+
+def marks(lvl, tf: dict | None) -> tuple[int, int]:
+    """(timing findings, the other marks that count against the level: the preview's errors, and in
+    a generated level its style notes too)."""
+    from preview import find_problems
+    other = sum(1 for p in find_problems(lvl) if p["sev"] == "error" or lvl.generated)   # (no timing passed: none of those)
+    if not tf:
+        return 0, other
+    return len(tf["off_time"]) + len(tf["drift"]["stretches"]) + (tf["drift"]["whole"] is not None), other
+
+
+def ladder(song, levels: dict) -> list[float]:
+    """The Standard levels' ratings in difficulty order (levels: filename -> level to use)."""
+    from difficulty import score
+    from metrics import level_metrics
+    out = []
+    for lv in sorted((l for l in song.levels if l.characteristic == "Standard"), key=lambda l: DIFF_RANK.get(l.difficulty, 0)):
+        use = levels.get(lv.filename, lv)
+        try:
+            out.append(score(level_metrics(song, use)) or 0.0)
+        except Exception:
+            out.append(0.0)
+    return out
+
+
+def in_order(r: list[float]) -> bool:
+    return all(a < b for a, b in zip(r, r[1:]))
+
+
+# ---- off-time cubes ----
+
+def _apply_plan(song, lv, moves_t: dict, drops_t: set) -> tuple[Level, int, int]:
+    """The level with the planned moves and drops (moments in seconds) made, smoothed."""
+    bps = beats_per_second(song, lv)
+    beat_of: dict = {}
+    for n in lv.notes:
+        beat_of.setdefault(round(n.t, 4), n.b)
+    mv = {round(beat_of[t], 3): round(beat_of[t] + (nt - t) * bps(beat_of[t]), 4) for t, nt in moves_t.items() if t in beat_of}
+    dp = {round(beat_of[t], 3) for t in drops_t if t in beat_of}
+    if not mv and not dp:
+        return lv, 0, 0
+    out = level_from(song, lv, move_cubes(lv.raw, mv, dp))
+    if _version_of(out.raw)[0] in "23":
+        out = smooth(song, out)
+    return out, len(mv), len(dp)
+
+
+def _off_count(song, lv, music, grid, spb) -> int:
+    return len(TM.off_time([n.t for n in lv.notes], music, grid, spb, TM.arc_tail_times(lv)))
+
+
+def fix_off_time(song, lv, music, grid, spb) -> tuple[Level, int, int]:
+    """The level with its off-time cubes put right (timing.plan_fixes): all at once when that adds
+    no mark, else one moment at a time, each kept only if it adds none."""
+    by = {(round(n.b, 3), n.c): n.t for n in lv.notes}
+    heads = [by[(round(hb, 3), c)] for hb, c, _ in arc_ends(lv.raw) if (round(hb, 3), c) in by]
+    heads += [n.t for n in lv.notes if (round(n.b, 3), n.c) in _chain_heads(lv.raw)]
+    moves_t, drops_t, _ = TM.plan_fixes([n.t for n in lv.notes], music, grid, spb, TM.arc_tail_times(lv), heads)
+    if not moves_t and not drops_t:
+        return lv, 0, 0
+    other0 = marks(lv, None)[1]
+    off0 = _off_count(song, lv, music, grid, spb)
+    full, nm, nd = _apply_plan(song, lv, moves_t, drops_t)
+    if marks(full, None)[1] <= other0 and _off_count(song, full, music, grid, spb) < off0:
+        return full, nm, nd
+    cur, done_m, done_d = lv, 0, 0
+    for t in sorted(set(moves_t) | drops_t):
+        trial, m, d = _apply_plan(song, cur, {t: moves_t[t]} if t in moves_t else {}, {t} if t in drops_t else set())
+        if (m or d) and marks(trial, None)[1] <= marks(cur, None)[1] \
+                and _off_count(song, trial, music, grid, spb) < _off_count(song, cur, music, grid, spb):
+            cur, done_m, done_d = trial, done_m + m, done_d + d
+    return cur, done_m, done_d
+
+
+# ---- one song ----
+
+def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
+    from check import timing_findings
+    song = load_song(folder)
+    if not song.song_file or not (folder / song.song_file).exists():
+        print(f"{folder.name}: no audio file, nothing measured")
+        return []
+    music = TM.music_of(folder / song.song_file)
+    if music is None:
+        print(f"{folder.name}: the audio could not be read")
+        return []
+    grid = TM.grid_of(music, song.bpm)
+    std = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes]
+    ht = TM.human_timed(std)
+    src = TM.timing_sources(std)
+    spb = TM.spb_of(song)
+    found = {id(lv): timing_findings(song, lv, music, grid, lv.generated and id(lv) not in ht) for lv in std}
+    changed: dict = {}
+    report = []
+    for lv in sorted(std, key=lambda l: -len(l.notes)):     # (densest first: a thinned level takes its source's correction)
+        if want and lv.difficulty not in want:
+            continue
+        tf = found[id(lv)]
+        dr = tf["drift"]
+        s = src.get(id(lv))
+        inherited = s is not None and s.filename in changed and (found[id(s)]["drift"]["whole"] is not None
+                                                                or found[id(s)]["drift"]["stretches"])
+        if inherited:
+            dr = found[id(s)]["drift"]                    # (thinned from a level just re-timed: the same correction)
+        rec = {"level": lv.difficulty, "file": lv.filename}
+        what = []
+        cur = lv
+        for _round in range(DRIFT_ROUNDS):                 # (a correction can bring out a stretch inside it)
+            if dr["whole"] is None and not dr["stretches"]:
+                break
+            cur = level_from(song, lv, retime_raw(cur.raw, song, cur, dr["whole"] or 0.0, dr["stretches"]))
+            what.append("re-timed: " + "; ".join(
+                ([f"whole level {TM.describe_lag(dr['whole'])}"] if dr["whole"] is not None else [])
+                + [f"{TM.mmss(x['t0'])}-{TM.mmss(x['t1'])} {TM.describe_lag(x['lag'])}" for x in dr["stretches"]]))
+            if inherited:
+                break
+            dr = TM.drift([n.t for n in cur.notes], music, grid)
+        if tf["off_time"] and lv.generated and id(lv) not in ht:
+            cur, nm, nd = fix_off_time(song, cur, music, grid, spb)
+            if nm or nd:
+                what.append(f"{nm} cube moments moved onto a sound on the beat, {nd} taken out")
+        if not what:
+            continue
+        music_tf = timing_findings(song, cur, music, grid, lv.generated and id(lv) not in ht)
+        t0, o0 = marks(lv, tf)
+        t1, o1 = marks(cur, music_tf)
+        trial = dict(changed)
+        trial[lv.filename] = cur
+        before_r, after_r = ladder(song, changed), ladder(song, trial)
+        ok = (t1 < t0 or (inherited and t1 <= t0)) and o1 <= o0 and (in_order(after_r) or not in_order(before_r))
+        rec.update({"changes": what, "timing_before": t0, "timing_after": t1, "marks_before": o0, "marks_after": o1,
+                    "kept": ok})
+        if not ok:
+            rec["why_not"] = ("the timing would not get better" if t1 >= t0 else
+                              "it would add marks" if o1 > o0 else "the ladder would fall out of order")
+        print(f"{folder.name} {lv.difficulty}: {'; '.join(what)} -> timing {t0}->{t1}, other marks {o0}->{o1}"
+              + ("" if ok else f" (not done: {rec['why_not']})"))
+        report.append(rec)
+        if ok:
+            changed[lv.filename] = cur
+    if dry_run or not changed:
+        return report
+    bdir = folder / BACKUP_DIR
+    bdir.mkdir(exist_ok=True)
+    mpath = bdir / "manifest.json"
+    man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
+    for fn, lv in changed.items():
+        backup = bdir / (fn + SUFFIX)
+        if not backup.exists():
+            shutil.copy2(folder / fn, backup)
+        (folder / fn).write_text(json.dumps(lv.raw, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        rec = next(r for r in report if r["file"] == fn)
+        ed = [e for e in man.get("edited", []) if not (e["file"] == fn and e.get("what") == "fix_timing")]
+        ed.append({"file": fn, "backup": backup.name, "what": "fix_timing", "stats": {"changes": rec["changes"]},
+                   "when": datetime.now().isoformat(timespec="seconds")})
+        man["edited"] = ed
+    mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    return report
+
+
+def _chain_heads(raw: dict) -> set:
+    major = _version_of(raw).split(".")[0]
+    if major == "3":
+        return {(round(_num(s, "b"), 3), int(s.get("c", 0))) for s in raw.get("burstSliders", [])}
+    if major == "4":
+        nd = raw.get("colorNotesData", [])
+        out = set()
+        for s in raw.get("chains", []):
+            i = int(s.get("i", 0))
+            out.add((round(_num(s, "hb"), 3), int((nd[i] if 0 <= i < len(nd) else {}).get("c", 0))))
+        return out
+    return set()
+
+
+def undo(folder: Path, want: set | None) -> None:
+    bdir = folder / BACKUP_DIR
+    mpath = bdir / "manifest.json"
+    man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
+    files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
+    keep = []
+    for e in man.get("edited", []):
+        b = bdir / e["backup"]
+        if e.get("what") == "fix_timing" and b.exists() and (files is None or e["file"] in files):
+            shutil.copy2(b, folder / e["file"])
+            b.unlink()
+            print(f"{folder.name}: put back {e['file']} as it was before fix_timing")
+        else:
+            keep.append(e)
+    if man:
+        man["edited"] = keep
+        mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("songs", nargs="+")
+    ap.add_argument("--levels", help="comma list of difficulties (default: all Standard levels)")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--undo", action="store_true", help="put back the level files as they were before fix_timing")
+    ap.add_argument("--json", action="store_true", help="print the report as JSON")
+    args = ap.parse_args(argv)
+    want = {x.strip() for x in args.levels.split(",")} if args.levels else None
+    out = []
+    for folder in map(Path, args.songs):
+        if args.undo:
+            undo(folder, want)
+            continue
+        out.append({"song": folder.name, "levels": fix_song(folder, want, args.dry_run)})
+    if args.json:
+        print(json.dumps(out, indent=1, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

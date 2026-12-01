@@ -80,10 +80,18 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **No empty stretches while the music plays** (built in): each two beats where the music plays
   get at least their best hit, so a quieter verse never goes silent for two seconds.
 
-- **Every cube exactly on a sound** (built in): a cube's moment is a hit in the mix or a
-  syllable the voice attacks within 50 ms of a beat-grid place, and the cube goes exactly on
+- **Every cube exactly on a sound, and in time** (built in): a cube's moment is a hit in the mix
+  or a syllable the voice attacks within 50 ms of a beat-grid place, and the cube goes exactly on
   that sound, not on the grid (a band's hits drift from a strict grid by tens of milliseconds,
   which players feel as "beats feel off"); a grid place with nothing sounding near gets no cube.
+  A sound more than 30 ms off the beat grid (its quarters and thirds) gets a cube only when it is
+  clear (stronger than 85% of the sounds within 8 s) or a syllable the voice attacks: a faint
+  sound off the beat is neither the beat nor anything heard clearly, and a cube there feels out
+  of time. A last pass checks every cube as check.py does (`timing.py`): one that another rule
+  left with no sound under it (more than 50 ms from every hit and syllable, and not inside a
+  steady run of cubes) or off the beat on a faint sound moves onto a sound on the beat within
+  0.2 s, or goes; the cube a hook word's arc lands on only snaps onto the beat. Then the safety
+  passes run again.
 
 - **The voice counts as a sound** (built in, with the voice separated and timed lyrics): a loud
   chorus buries the singer's syllables in the mix, so between the beats a syllable the separated
@@ -94,7 +102,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   too when the voice was separated for the song already (it never separates anything itself).
 
 - **Repeats keep their rhythm** (built in): a part played again takes as many hits as its first
-  time and the same places, even a place whose sound is faint this time. Before a
+  time and the same places, even a place whose sound is faint this time (on the beat: a faint
+  sound off the beat, or a place where nothing sounds at all, still gets no cube). Before a
   powerful double the hands may rest to arrive set up for it; when that rest would leave two
   seconds or more without cubes (Easy, a slow song), one hand cuts there anyway (a hand whose
   swing keeps it set up, or one that swings back on a heard sound in between).
@@ -258,6 +267,20 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   arc, the other plays at least a lane beyond it on its own side. An arc still left with a cube
   in its way when the level is finished (on its curve, or crowding where it lands) is taken out;
   its cubes stay.
+
+- **Every held note, hook word and sung ending the level follows gets its arc** (built in, with
+  the voice separated and timed lyrics; `voice_arcs.py`): where the arcs above leave one of these
+  without an arc (as `audit.py` lists them: the level was too busy around it), one saber follows
+  the voice and the other keeps the beat. The arc starts on that hand's cube where the singing
+  starts; that hand's cubes while the voice is followed make way (six at most, never an arc's end
+  or a chain's first cube), and a landing cube goes on a sound near where the singing stops (on
+  the beat where one is, before the next syllable is sung on). Its cut turns at least 135 degrees
+  from the arc's first cube and at least 90 from the hand's next cube when that comes within
+  0.75 s, so the flow goes on. A spot that would bring a new mark in the preview, an arc over
+  another arc of the same hand, an arc whose two cubes swing the same way, or one that leaves a
+  cube out of time is not used, and each arc is kept only if the audit's items drop with it. On
+  ten test songs this halved the items the audit lists (58 to 28) and left the number of cubes
+  the same. `fix_arcs.py --follow-voice` gives levels made earlier the same arcs.
 
 - **Arced bursts only on a syllable sung again** (built in): a voice running on one note is
   a burst only where it holds a syllable out ("o-o-o", "oh-ooh", a last word sung on:

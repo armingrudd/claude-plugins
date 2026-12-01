@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "beat-saber-difficulties" / "scripts"))
 import audio as A  # noqa: E402
-from bsmap import DIFF_RANK, Level, Note, load_song  # noqa: E402
+from bsmap import Level, Note, load_song  # noqa: E402
 from check import check_level  # noqa: E402
 from create_song import build_levels  # noqa: E402
 from difficulty import RANK, score  # noqa: E402

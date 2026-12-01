@@ -3,31 +3,71 @@
 Usage:
     python check.py <song folder> [--levels Easy,Normal] [--no-audio] [--json]
 
-Problems (exit code 1): notes outside the grid, two notes on one spot, notes
-inside walls, crossed hands on two-hand hits, missing files.
-Warnings: numbers outside the usual range for that difficulty (density,
-spacing, flow breaks, reaction time, notes not following the music).
+Problems (exit code 1): notes outside the grid, two notes on one spot, notes inside walls,
+crossed hands on two-hand hits, missing files, levels out of time with the music (a stretch or
+the whole level early or late; in levels made from the audio also cubes with no sound under them
+or off the beat on a faint sound), and in generated levels every rule they promise (flow, vision,
+walls, arcs, bombs).
+Warnings: numbers outside the usual range for that difficulty (density, spacing, flow breaks,
+reaction time, notes not following the music), and in human-made levels the rules mappers break
+on purpose.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import DIFF_RANK, DIFFS, load_song  # noqa: E402
+import elements as E  # noqa: E402
+import placement as PL  # noqa: E402
+import timing as TM  # noqa: E402
+from bsmap import DIFF_RANK, DIFFS, arc_ends, blocked_entry, entry_window, load_song  # noqa: E402
 from metrics import level_metrics  # noqa: E402
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
+VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
 
 
-def check_level(song, lvl, stats, audio) -> dict:
+def timing_findings(song, lvl, music, grid, audio_timed: bool) -> dict:
+    """Off-time cubes (levels made from the audio only) and drift (any level): see timing.py."""
+    times = [n.t for n in lvl.notes]
+    off = TM.off_time(times, music, grid, TM.spb_of(song), TM.arc_tail_times(lvl)) if audio_timed else []
+    return {"off_time": off, "drift": TM.drift(times, music, grid), "grid_trusted": grid.trusted}
+
+
+def timing_messages(tf: dict) -> list[str]:
+    out = []
+    silent = [o for o in tf["off_time"] if o["kind"] == "silent"]
+    offbeat = [o for o in tf["off_time"] if o["kind"] == "offbeat"]
+    if silent:
+        out.append(f"{len(silent)} cubes with no sound under them (e.g. at {silent[0]['t']:.1f} s); fix_timing.py moves "
+                   "each onto a sound on the beat, or takes it out, where that adds no other problem")
+    if offbeat:
+        out.append(f"{len(offbeat)} cubes off the beat on a faint sound (e.g. at {offbeat[0]['t']:.1f} s); fix_timing.py "
+                   "moves each onto a sound on the beat where that adds no other problem")
+    dr = tf["drift"]
+    if dr["whole"] is not None:
+        out.append(f"the whole level is {TM.describe_lag(dr['whole'])} against the music (both timing measures agree); "
+                   "fix_timing.py re-times it")
+    for s in dr["stretches"]:
+        out.append(f"cubes {TM.describe_lag(s['lag'])} from {TM.mmss(s['t0'])} to {TM.mmss(s['t1'])} against the rest "
+                   "of the level (both timing measures agree); fix_timing.py re-times them")
+    return out
+
+
+def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: bool | None = None) -> dict:
+    """One level's problems and warnings. With `audio` (or `music` and `grid`), its timing against
+    the music too: `audio_timed` says whether its cubes were placed from the audio (a level made by
+    create_song.py, not thinned from a human level); by default every generated level is."""
     m = level_metrics(song, lvl, audio)
     d = lvl.difficulty
     st = stats["difficulty"].get(d, {})
     problems, warnings = [], []
+    strict = problems if lvl.generated else warnings       # (the rules generated levels promise)
 
     for n in lvl.notes:
         if not (0 <= n.x <= 3 and 0 <= n.y <= 2):
@@ -47,11 +87,9 @@ def check_level(song, lvl, stats, audio) -> dict:
     if near and lvl.generated:
         warnings.append(f"{near} bombs right next to a note (hard to avoid)")
     # a wall right beside a cube on the side its swing comes from (the saber would go through it)
-    import elements as EW
-    wb = EW.wall_entry_blocks(lvl.notes, lvl.walls)
+    wb = E.wall_entry_blocks(lvl.notes, lvl.walls)
     if wb:
-        (problems if lvl.generated else warnings).append(
-            f"{len(wb)} cubes with a wall on the side their swing comes from (e.g. at {wb[0][0].t:.1f} s)")
+        strict.append(f"{len(wb)} cubes with a wall on the side their swing comes from (e.g. at {wb[0][0].t:.1f} s)")
     # two hands side by side swinging into each other (the sabers collide)
     clash = 0
     by_t: dict = {}
@@ -64,12 +102,10 @@ def check_level(song, lvl, stats, audio) -> dict:
                    (r.d in (3, 5, 7) and b.d in (2, 4, 6)):          # side by side, or a handclap
                     clash += 1
     if clash:
-        (problems if lvl.generated else warnings).append(f"{clash} two-hand hits side by side swinging into each other")
-    # arcs: a cube next to the landing cube on the side the arc arrives from (around landing time)
-    from bsmap import arc_ends
+        strict.append(f"{clash} two-hand hits side by side swinging into each other")
+    # arcs: a cube in the way of the arc (on its curve, or crowding where it lands)
     ends = arc_ends(lvl.raw) if lvl.raw else []
     if ends:
-        import elements as E
         bad_arcs = 0
         # (the cubes of one chain of arcs, each arc's tail the next one's head, never block each other)
         linked = {(round(b_, 3), c_) for hb_, c_, tb_ in ends for b_ in (hb_, tb_)}
@@ -80,16 +116,14 @@ def check_level(song, lvl, stats, audio) -> dict:
             if head is not None and tail is not None and not E.arc_path_clear(head, tail, others):
                 bad_arcs += 1
         if bad_arcs:
-            (problems if lvl.generated else warnings).append(f"{bad_arcs} arcs with a cube in their way (on the curve, or crowding where they land)")
+            strict.append(f"{bad_arcs} arcs with a cube in their way (on the curve, or crowding where they land)")
         # an arc that ends in the air (no cube of its colour where it ends) reads as broken
         # (one that runs on into another arc of its colour, a ribbon of arcs, is fine)
         loose = [tb for hb, c, tb in ends if not any(abs(n.b - tb) < 2e-3 and n.c == c for n in lvl.notes)
                  and not any(c2 == c and abs(hb2 - tb) < 2e-3 for hb2, c2, _ in ends)]
         if loose:
-            sec = 60.0 / song.bpm
-            (problems if lvl.generated else warnings).append(
-                f"{len(loose)} arcs that end with no cube (e.g. at {loose[0] * sec:.1f} s)"
-                + ("" if lvl.generated else "; fix_arcs.py ends each on a cube or takes it out"))
+            strict.append(f"{len(loose)} arcs that end with no cube (e.g. at {song.beat_to_sec(loose[0], lvl.bpm_changes):.1f} s)"
+                          + ("" if lvl.generated else "; fix_arcs.py ends each on a cube or takes it out"))
     # a stretch with no cubes while the music plays on at about its usual loudness (quiet intros
     # and breaks may rest)
     if audio is not None and len(lvl.notes) > 10:
@@ -101,40 +135,29 @@ def check_level(song, lvl, stats, audio) -> dict:
             warnings.append(f"{len(empty)} stretches of 2 s or more with no cubes while the music plays on "
                             f"(e.g. {empty[0][0]:.1f}-{empty[0][1]:.1f} s)")
     # a quick crossover: the other hand's cube on this hand's side right after it
-    import placement as PLX
-    cx = PLX.crossovers(lvl.notes, PLX.CROSS_S.get(d, 0.2))
+    cx = PL.crossovers(lvl.notes, PL.CROSS_S.get(d, 0.2))
     if cx:
-        (problems if lvl.generated else warnings).append(
-            f"{len(cx)} quick crossovers (arms crossing within {PLX.CROSS_S.get(d, 0.2):.2f} s, e.g. at {cx[0][1].t:.1f} s)")
+        strict.append(f"{len(cx)} quick crossovers (arms crossing within {PL.CROSS_S.get(d, 0.2):.2f} s, e.g. at {cx[0][1].t:.1f} s)")
     # an arc from a cube to one that swings the same way (down, then down): the saber must come
     # back along the arc with nothing to cut
-    import elements as ELX
-    from bsmap import arc_ends
-    sw = ELX.same_way_arcs(lvl.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in arc_ends(lvl.raw)])
+    sw = E.same_way_arcs(lvl.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in ends])
     if sw:
-        (problems if lvl.generated else warnings).append(
-            f"{len(sw)} arcs whose two cubes swing the same way (e.g. at {sw[0]['b'] * 60.0 / song.bpm:.1f} s)")
+        strict.append(f"{len(sw)} arcs whose two cubes swing the same way (e.g. at {song.beat_to_sec(sw[0]['b'], lvl.bpm_changes):.1f} s)")
     # a bomb in the middle or top row where a hand reaches up for a cube in that row a lane from
     # it, up to 1.2 s later
-    reach = ELX.bombs_in_reach(lvl.notes, lvl.bombs)
+    reach = E.bombs_in_reach(lvl.notes, lvl.bombs)
     if reach:
-        (problems if lvl.generated else warnings).append(
-            f"{len(reach)} bombs where a hand reaches for its next cube (e.g. at {reach[0][0].t:.1f} s)")
+        strict.append(f"{len(reach)} bombs where a hand reaches for its next cube (e.g. at {reach[0][0].t:.1f} s)")
     # a cube right behind a cube of the other colour on the same spot (hidden until late)
-    import placement as PL
     vb = PL.vision_blocks(lvl.notes, PL.VISION_S.get(d, 0.3))
     if vb:
-        (problems if lvl.generated else warnings).append(
-            f"{len(vb)} cubes right behind a cube of the other colour on the same spot (hidden until late, e.g. at {vb[0][1].t:.1f} s)")
+        strict.append(f"{len(vb)} cubes right behind a cube of the other colour on the same spot "
+                      f"(hidden until late, e.g. at {vb[0][1].t:.1f} s)")
     # a cube on the side another cube's swing enters from (blocks the swing)
-    from bsmap import blocked_entry, entry_window
     blocked = len(blocked_entry(lvl.notes, entry_window(lvl.njs)))
     if blocked:
-        (problems if lvl.generated else warnings).append(
-            f"{blocked} cubes with another cube on the side their swing enters from")
-    # sharp turns: one hand's next cut turning less than 135 degrees within 0.6 s (or < 90 within 1 s)
-    import math
-    vec = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
+        strict.append(f"{blocked} cubes with another cube on the side their swing enters from")
+    # sharp turns: one hand's next cut turning less than 135 degrees within 0.3 s (or < 90 within 1 s)
     sharp = 0
     for c in (0, 1):
         hand = [n for n in lvl.notes if n.c == c and n.d != 8]
@@ -142,7 +165,7 @@ def check_level(song, lvl, stats, audio) -> dict:
             dt = q.t - p.t
             if dt <= 0.02 or dt > 1.0:
                 continue
-            (x0, y0), (x1, y1) = vec[p.d], vec[q.d]
+            (x0, y0), (x1, y1) = VEC[p.d], VEC[q.d]
             ang = math.degrees(math.acos(max(-1, min(1, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
             if (dt < 0.3 and ang < 135) or ang < 90:
                 sharp += 1
@@ -154,7 +177,7 @@ def check_level(song, lvl, stats, audio) -> dict:
     hidden = sum(1 for n in lvl.notes for w in lvl.walls
                  if w.t_end < n.t <= w.t_end + 1.0 and w.y == 0 and w.x <= n.x < w.x + w.w and w.w < 4)
     if hidden:
-        (problems if lvl.generated else warnings).append(f"{hidden} notes coming right after a wall in its lane (hidden behind it)")
+        strict.append(f"{hidden} notes coming right after a wall in its lane (hidden behind it)")
     # cubes at eye height in the middle / top row on easy levels hide what comes next
     if d in ("Easy", "Normal") and lvl.notes:
         high = sum(n.y == 2 for n in lvl.notes) / len(lvl.notes)
@@ -166,24 +189,25 @@ def check_level(song, lvl, stats, audio) -> dict:
         for w in lvl.walls:
             if not (w.t - 0.2 <= n.t <= w.t_end + 0.2):
                 continue
-            if w.y >= 2 and w.w >= 3 and n.y >= 1:
-                unreachable += 1
-                break
-            if w.y == 0 and w.w == 1 and w.x == 1 and n.x <= 1:
-                unreachable += 1
-                break
-            if w.y == 0 and w.w == 1 and w.x == 2 and n.x >= 2:
+            if (w.y >= 2 and w.w >= 3 and n.y >= 1) or (w.y == 0 and w.w == 1 and ((w.x == 1 and n.x <= 1) or (w.x == 2 and n.x >= 2))):
                 unreachable += 1
                 break
     if unreachable:
-        (problems if lvl.generated else warnings).append(
-            f"{unreachable} notes behind a middle wall or above a duck wall (hard or impossible to reach)")
+        strict.append(f"{unreachable} notes behind a middle wall or above a duck wall (hard or impossible to reach)")
     if m.get("notes_in_walls", 0):
         problems.append(f"{m['notes_in_walls']} notes inside walls")
     if m.get("crossed_doubles", 0):
         # human Expert+ maps do this on purpose; generated levels never should
-        (problems if lvl.generated else warnings).append(
-            f"{m['crossed_doubles']} two-hand hits with crossed hands (red right of blue)")
+        strict.append(f"{m['crossed_doubles']} two-hand hits with crossed hands (red right of blue)")
+
+    # timing against the music: off-time cubes (levels made from the audio) and drift (any level)
+    tf = None
+    if music is None and audio is not None:
+        music = TM.music_for(audio)
+    if music is not None and lvl.notes:
+        grid = grid if grid is not None else TM.grid_of(music, song.bpm)
+        tf = timing_findings(song, lvl, music, grid, lvl.generated if audio_timed is None else audio_timed)
+        problems.extend(timing_messages(tf))
 
     def rng(key, label, lo="p10", hi="p90", fmt="{:.2f}", higher_is_harder=True):
         v = m.get(key)
@@ -218,26 +242,11 @@ def check_level(song, lvl, stats, audio) -> dict:
                     key=lambda dd: abs(stats["difficulty"][dd]["sps"]["median"] - sps))
         if feels != d:
             warnings.append(f"by density it feels like {feels}")
-    return {"difficulty": d, "file": lvl.filename, "notes": len(lvl.notes), "metrics": m,
-            "feels_like": feels, "problems": problems, "warnings": warnings}
-
-
-def add_voice_onsets(audio, path) -> int:
-    """With the song's voice separated already (vocals.py cache; nothing is separated here), the
-    syllables it starts count as sounds too: a cube on a sung syllable the mix buries (a loud
-    chorus) lands on a sound. Returns how many were added."""
-    try:
-        import vocals
-        stem = vocals.cached_stem(path)
-        if stem is None:
-            return 0
-        import numpy as np
-        import audio as audio_mod
-        starts = list(audio_mod.analyze(stem).onsets)       # the voice's own syllable attacks
-        audio.onsets = np.array(sorted(set(np.round(np.concatenate([audio.onsets, starts]), 4))))
-        return len(starts)
-    except Exception:
-        return 0
+    out = {"difficulty": d, "file": lvl.filename, "notes": len(lvl.notes), "metrics": m,
+           "feels_like": feels, "problems": problems, "warnings": warnings}
+    if tf is not None:
+        out["timing"] = tf
+    return out
 
 
 def main(argv=None):
@@ -249,11 +258,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
     stats = json.loads(STATS_PATH.read_text(encoding="utf-8"))
     song = load_song(args.song)
-    audio = None
-    if not args.no_audio and (song.folder / song.song_file).exists():
+    audio = music = None
+    if not args.no_audio and song.song_file and (song.folder / song.song_file).exists():
         import audio as audio_mod
         audio = audio_mod.analyze(song.folder / song.song_file)
-        add_voice_onsets(audio, song.folder / song.song_file)
+        music = TM.music_of(song.folder / song.song_file, mix=audio)
+        if music is not None:
+            audio.onsets = music.onsets          # (a cube on a sung syllable the mix buries lands on a sound)
 
     results, info_problems = [], []
     if song.song_file and not (song.folder / song.song_file).exists():
@@ -275,16 +286,20 @@ def main(argv=None):
             if not (song.folder / b.get("_beatmapFilename", "")).exists():
                 info_problems.append(f"missing level file {b.get('_beatmapFilename')}")
     wanted = {x.strip() for x in args.levels.split(",")} if args.levels else None
+    grid = TM.grid_of(music, song.bpm) if music is not None else None
+    ht = TM.human_timed(song.levels) if music is not None else set()
     for lvl in sorted(song.levels, key=lambda lv: DIFF_RANK.get(lv.difficulty, 0)):
         if lvl.characteristic != "Standard" or (wanted and lvl.difficulty not in wanted):
             continue
-        results.append(check_level(song, lvl, stats, audio))
+        results.append(check_level(song, lvl, stats, audio, music, grid,
+                                   audio_timed=lvl.generated and id(lvl) not in ht))
 
     bad = bool(info_problems) or any(r["problems"] for r in results)
     if args.json:
         print(json.dumps({"song": song.folder.name, "info_problems": info_problems, "levels": results}, indent=1, default=str))
     else:
-        print(f"{song.folder.name}  (audio {'used' if audio else 'not used'})")
+        print(f"{song.folder.name}  (audio {'used' if audio else 'not used'}"
+              + (", voice separated" if music is not None and music.voice is not None else "") + ")")
         for p in info_problems:
             print(f"  PROBLEM: {p}")
         for r in results:

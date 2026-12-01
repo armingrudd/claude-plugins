@@ -45,8 +45,20 @@ NAMES = ["log swings/s", "log busiest 4s", "-log fastest hand gap", "-log reacti
          "crossover share", "turn strain"]
 
 
+_MODEL: dict | None = None
+
+
+def load_model() -> dict:
+    """The rating model (references/difficulty-model.json), read once: the song builder rates
+    levels many times while it tunes them."""
+    global _MODEL
+    if _MODEL is None:
+        _MODEL = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
+    return _MODEL
+
+
 def score(m: dict, model: dict | None = None) -> float | None:
-    model = model or json.loads(MODEL_PATH.read_text(encoding="utf-8"))
+    model = model or load_model()
     f = features(m)
     if f is None:
         return None

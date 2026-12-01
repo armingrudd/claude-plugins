@@ -1,7 +1,16 @@
-"""Fix arcs that end in the air (no cube of their colour where they end), in any level.
+"""Fix arcs that end in the air (no cube of their colour where they end), in any level; with
+--follow-voice also give a level made from the audio the arcs over the singing a new build gives.
 
 Usage:
-    python fix_arcs.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--dry-run] [--undo]
+    python fix_arcs.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--follow-voice] [--dry-run] [--undo]
+
+--follow-voice (levels this plugin made from the audio, v3 files, with the song's voice separated
+already and its timed lyrics in .bsmapper/lyrics.lrc): every held note, hook word and sung line
+ending audit.py lists with no arc gets one, as the song builder makes them (voice_arcs.py: one saber
+follows the voice, its cubes there taken out, a landing cube where the singing stops; the other keeps
+the beat), and a hook word's arc that lands before the word stops is made again to where it stops.
+A level is changed only if the audit's items drop, the preview's marks do not grow and the song's
+ladder stays in order.
 
 An arc that ends with no cube reads as broken. (One that runs on into another arc of its colour,
 a ribbon of arcs, is fine: the ribbon's last arc needs the cube.) For each one, whichever suits:
@@ -30,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import Note, entry_cells, load_song, swing_parity, wall_covers  # noqa: E402
+from bsmap import Note, _row, entry_cells, load_song, swing_parity, wall_covers  # noqa: E402
 
 BACKUP_DIR = ".bsmapper"
 SUFFIX = ".before-fix_arcs"
@@ -47,8 +56,8 @@ def _arcs(raw: dict, v4: bool) -> list[dict]:
     if v4:
         nd = raw.get("colorNotesData", [])
         for s in raw.get("arcs", []):
-            t = nd[s.get("ti", 0)] if nd else {}
-            h = nd[s.get("hi", 0)] if nd else {}
+            t = _row(nd, s.get("ti", 0))
+            h = _row(nd, s.get("hi", 0))
             # (an arc has its first cube's colour; its end shape may name another one)
             out.append({"c": h.get("c", 0), "tb": float(s.get("tb", 0)), "tx": t.get("x", 0), "ty": t.get("y", 0),
                         "tc": t.get("d", 0), "src": s})
@@ -106,7 +115,7 @@ def _clear(arc, tail, lvl, spb: float) -> bool:
         # (an arc of a ribbon starts in the air: its own start shape)
         if "hi" in s or lvl.version.startswith("4"):
             nd = lvl.raw.get("colorNotesData", [])
-            h = nd[s.get("hi", 0)] if nd else {}
+            h = _row(nd, s.get("hi", 0))
             hx, hy, hd = h.get("x", 0), h.get("y", 0), h.get("d", 0)
         else:
             hx, hy, hd = s.get("x", 0), s.get("y", 0), s.get("d", 0)
@@ -204,10 +213,127 @@ def _reparse(song, lvl, data: dict):
     return lv
 
 
+ARC_KEYS = ("b", "c", "x", "y", "d", "mu", "tb", "tx", "ty", "tc", "tmu", "m")
+
+
+def _beat_of(song, lvl):
+    """beat at time t on the level's own timeline (tempo changes included)."""
+    def f(t: float) -> float:
+        lo, hi = -1.0, max(1.0, t * 8.0)
+        while song.beat_to_sec(hi, lvl.bpm_changes) < t:
+            hi *= 2
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if song.beat_to_sec(mid, lvl.bpm_changes) < t:
+                lo = mid
+            else:
+                hi = mid
+        return (lo + hi) / 2
+    return f
+
+
+def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
+    """The level with arcs over the singing it leaves without one (voice_arcs.py), and hook-word
+    arcs that land before the word stops made again; (new JSON or None, stats)."""
+    import voice_arcs as VA
+    from bsmap import Level
+    raw = copy.deepcopy(lvl.raw)
+    arcs = [{k: s.get(k, 1 if k in ("mu", "tmu") else 0) for k in ARC_KEYS} for s in raw.get("sliders", [])]
+    chains = [dict(s) for s in raw.get("burstSliders", [])]
+    lv = Level(lvl.difficulty, lvl.characteristic, lvl.filename, lvl.version, lvl.njs, lvl.offset, list(lvl.notes),
+               list(lvl.bombs), list(lvl.walls), lvl.arcs, lvl.chains, raw, lvl.bpm_changes)
+    beat_of = _beat_of(song, lvl)
+    sec_of = lambda b: song.beat_to_sec(b, lvl.bpm_changes)  # noqa: E731
+    before = VA.level_audit(ctx, lv, arcs, sec_of)
+    voice_on = [float(u) for u in ctx.voice.a.onsets]
+    refit = 0
+    off = VA.off_count(lv, arcs, music, grid, sec_of)
+    for it in before.get("arcs that do not fit the voice", []):
+        if it.get("kind") != "hook" or it.get("end") is None:
+            continue
+        old = next((s for s in arcs if s["c"] == it["c"] and abs(sec_of(s["b"]) - it["t0"]) < 0.01), None)
+        if old is None:
+            continue
+        arcs.remove(old)
+        e = VA.try_span(lv, arcs, chains, "hook", it["t0"], it["end"], music, grid, beat_of, voice_on)
+        if e is not None and VA.no_worse(VA.off_count(lv, arcs, music, grid, sec_of), off):
+            refit += 1
+            continue
+        if e is not None:                                  # (it left a cube out of time: as it was)
+            lv.notes.remove(e["added"])
+            lv.notes.extend(e["gone"])
+            lv.notes.sort(key=lambda o: o.t)
+            arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
+        arcs.append(old)
+        arcs.sort(key=lambda s: s["b"])
+    kept = VA.complete(lv, arcs, chains, ctx, music, grid, beat_of, sec_of)
+    after = VA.level_audit(ctx, lv, arcs, sec_of)
+    stats = {"audit_before": VA.count(before), "audit_after": VA.count(after), "arcs_added": len(kept),
+             "hook_arcs_refit": refit, "cubes_removed": sum(e["removed"] for e in kept)}
+    if not kept and not refit:
+        return None, stats
+    # the file: the cubes as they are now (each kept with its own entry), the arcs normalised
+    key = lambda b, c, x, y: (round(float(b), 3), c, x, y)  # noqa: E731
+    by_key = {key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0)): o for o in raw.get("colorNotes", [])}
+    out = []
+    for n in sorted(lv.notes, key=lambda n: n.b):
+        o = by_key.get(key(n.b, n.c, n.x, n.y))
+        out.append(o if o is not None else {"b": round(n.b, 4), "x": n.x, "y": n.y, "c": n.c, "d": n.d, "a": 0})
+    raw["colorNotes"] = out
+    raw["sliders"] = sorted(arcs, key=lambda s: s["b"])
+    return raw, stats
+
+
+def _voice_setup(folder: Path, song):
+    """(audit context, music, grid, ids of human-timed levels) for --follow-voice, or Nones (said why)."""
+    import audit
+    import timing as TM
+    if not song.song_file or not (folder / song.song_file).exists():
+        print(f"{folder.name}: --follow-voice needs the song's audio")
+        return None, None, None, set()
+    ctx = audit.song_context(folder, song)
+    if ctx.voice is None or not ctx.lyr:
+        print(f"{folder.name}: --follow-voice needs the song's voice separated already and its timed lyrics "
+              "(.bsmapper/lyrics.lrc); nothing changed by it")
+        return None, None, None, set()
+    music = TM.Music(ctx.a, ctx.voice.a)
+    grid = TM.Grid(music, song.bpm)
+    std = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes]
+    return ctx, music, grid, TM.human_timed(std)
+
+
+def _badness(song, lvl, music, grid) -> tuple[int, int, int]:
+    """What must not grow: the preview's marks (all of them in a generated level), arcs whose two
+    cubes swing the same way (check.py), and cubes out of time (timing.py)."""
+    import elements as E
+    import timing as TM
+    from bsmap import arc_ends as ends_of
+    from preview import find_problems
+    marks = sum(1 for p in find_problems(lvl) if p["sev"] == "error" or lvl.generated)
+    same = len(E.same_way_arcs(lvl.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in ends_of(lvl.raw)]))
+    off = len(TM.off_time([n.t for n in lvl.notes], music, grid, TM.spb_of(song), TM.arc_tail_times(lvl)))
+    return marks, same, off
+
+
+def _ratings(song, use: dict) -> list[float]:
+    from bsmap import DIFF_RANK
+    from difficulty import score
+    from metrics import level_metrics
+    out = []
+    for lv in sorted((l for l in song.levels if l.characteristic == "Standard"), key=lambda l: DIFF_RANK.get(l.difficulty, 0)):
+        try:
+            out.append(score(level_metrics(song, use.get(lv.filename, lv))) or 0.0)
+        except Exception:
+            out.append(0.0)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("songs", nargs="+")
     ap.add_argument("--levels", help="comma list of difficulties (default: all)")
+    ap.add_argument("--follow-voice", action="store_true",
+                    help="levels made from the audio: arcs over the held notes, hook words and sung endings that have none")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--undo", action="store_true", help="put back the level files as they were before fix_arcs")
     args = ap.parse_args(argv)
@@ -233,12 +359,40 @@ def main(argv=None):
                 mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
             continue
         song = load_song(folder)
+        ctx = music = grid = None
+        ht: set = set()
+        if args.follow_voice:
+            ctx, music, grid, ht = _voice_setup(folder, song)
+        followed: dict = {}                                 # (levels given voice arcs: the ladder is judged with them)
         for lvl in song.levels:
             if (want and lvl.difficulty not in want) or not lvl.raw or lvl.version.startswith("2"):
                 continue
             # (in rounds: an arc dropped from a ribbon's end leaves the one before it loose)
             counts = {"snap": 0, "land": 0, "add": 0, "drop": 0, "crowd": 0}
             cur, data = lvl, None
+            if ctx is not None and lvl.generated and id(lvl) not in ht and lvl.characteristic == "Standard":
+                if not lvl.version.startswith("3"):
+                    print(f"{folder.name} {lvl.difficulty}: --follow-voice takes v3 files (this one is v{lvl.version})")
+                else:
+                    new, st = follow_voice(song, lvl, ctx, music, grid)
+                    if new is not None:
+                        nl = _reparse(song, lvl, new)
+                        trial = dict(followed)
+                        trial[lvl.filename] = nl
+                        r0, r1 = _ratings(song, followed), _ratings(song, trial)
+                        order = lambda r: all(a < b for a, b in zip(r, r[1:]))  # noqa: E731
+                        b0, b1 = _badness(song, lvl, music, grid), _badness(song, nl, music, grid)
+                        worse = [f"{k} {x}->{y}" for k, x, y in zip(("preview marks", "same-way arcs", "cubes out of time"), b0, b1) if y > x]
+                        why = ("the audit would not improve" if st["audit_after"] >= st["audit_before"] else
+                               "it would add " + ", ".join(worse) if worse else
+                               "the ladder would fall out of order" if order(r0) and not order(r1) else None)
+                        if why is None:
+                            cur, data = nl, new
+                            followed[lvl.filename] = nl
+                            counts.update({"voice_arcs": st["arcs_added"], "hook_arcs_refit": st["hook_arcs_refit"],
+                                           "cubes_removed": st["cubes_removed"], "audit": f"{st['audit_before']}->{st['audit_after']}"})
+                        else:
+                            counts["voice_arcs"] = f"not done: {why}"
             for _ in range(12):
                 steps = plan(cur, song)
                 if not steps:
@@ -248,6 +402,8 @@ def main(argv=None):
                 data = apply(cur, steps)
                 cur = _reparse(song, lvl, data)
             if data is None:
+                if "voice_arcs" in counts:                  # (--follow-voice found something but would not make it)
+                    print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {json.dumps(counts)}")
                 continue
             print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {json.dumps(counts)}")
             if args.dry_run:

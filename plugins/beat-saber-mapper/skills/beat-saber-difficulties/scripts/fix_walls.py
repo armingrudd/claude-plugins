@@ -40,6 +40,8 @@ HIDE_PAD_S = 0.03 # ... plus this, so a cut wall never ends exactly HIDE_S befor
 GAP_S = 0.2       # ...and may come back this long after it
 MIN_PIECE = 0.5   # beats; shorter leftover pieces of a cut wall are dropped
 SIDE_S = 0.2      # a wall beside a cube on its swing's side is cut this long before and after it
+EDGE_S = 0.005    # a cube this close to the edge of those windows is outside them (a wall already cut
+                  # there starts or ends exactly on the edge: it must not be cut again on the next run)
 
 
 def bpm_at(beat: float, song, changes) -> float:
@@ -63,23 +65,21 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         if not keep_mod and mod_positioned(w.src) and in_lanes:
             stats["mod_walls_removed"] += 1
             continue
-        covered = [n for n in lvl.notes if wall_covers(w, n.x, n.y)]
-        beside = [n for n in lvl.notes if w.t - SIDE_S <= n.t <= w.t_end + SIDE_S
-                  and any(wall_covers(w, cx, cy) for cx, cy in entry_cells(n.x, n.y, n.d))]
         # a cube in its cells while it passes, or up to HIDE_S after it (hidden right behind it)
-        if not any(w.t - GAP_S <= n.t <= w.t_end + HIDE_S for n in covered) and not beside:
+        covered = [n for n in lvl.notes if wall_covers(w, n.x, n.y) and w.t - GAP_S + EDGE_S < n.t <= w.t_end + HIDE_S]
+        beside = [n for n in lvl.notes if w.t - SIDE_S + EDGE_S < n.t < w.t_end + SIDE_S - EDGE_S
+                  and any(wall_covers(w, cx, cy) for cx, cy in entry_cells(n.x, n.y, n.d))]
+        if not covered and not beside:
             out.append(w.src)      # no cube passes through it: leave the mapper's wall as it is
             continue
         # windows (in beats) where this wall must not be
         blocks = []
         for n in covered:
-            if w.t - GAP_S <= n.t <= w.t_end + HIDE_S:
-                bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
-                blocks.append((n.b - (HIDE_S + HIDE_PAD_S) * bps, n.b + GAP_S * bps))
+            bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
+            blocks.append((n.b - (HIDE_S + HIDE_PAD_S) * bps, n.b + GAP_S * bps))
         for n in beside:
             bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
             blocks.append((n.b - SIDE_S * bps, n.b + SIDE_S * bps))
-        stats["walls_cut"] += 1
         pieces, start, end = [], w.b, w.b + w.d
         for b0, b1 in sorted(blocks):
             if b0 > start:
@@ -88,6 +88,10 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         if start < end:
             pieces.append((start, end))
         pieces = [(a, b) for a, b in pieces if b - a >= MIN_PIECE]
+        if len(pieces) == 1 and abs(pieces[0][0] - w.b) < 1e-3 and abs(pieces[0][1] - (w.b + w.d)) < 1e-3:
+            out.append(w.src)      # (the windows fall outside it: nothing to cut)
+            continue
+        stats["walls_cut"] += 1
         if not pieces:
             stats["walls_removed_by_cuts"] += 1
         stats["pieces_added"] += max(len(pieces) - 1, 0)
@@ -133,7 +137,8 @@ def main(argv=None):
     for folder in map(Path, args.songs):
         song = load_song(folder)
         for lvl in song.levels:
-            if (lvl.generated and not (args.generated or args.only_generated)) or (args.only_generated and not lvl.generated)                     or (want and lvl.difficulty not in want):
+            if (lvl.generated and not (args.generated or args.only_generated)) or (args.only_generated and not lvl.generated) \
+                    or (want and lvl.difficulty not in want):
                 continue
             walls, stats = fix_level(song, lvl, args.keep_mod_walls)
             if walls is None:

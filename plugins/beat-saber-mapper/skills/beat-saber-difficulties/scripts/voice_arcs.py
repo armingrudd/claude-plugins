@@ -1,0 +1,227 @@
+"""Arcs over the held notes, hook words and sung line endings a level leaves without one (audit.py
+lists them): one saber follows the voice with an arc while the other keeps the beat. Used by the
+song builder for every level it makes from the audio, and by fix_arcs.py for levels made earlier.
+
+For each such stretch (t0..t1, where the singing starts and stops), in time order:
+  - the arc's first cube: that hand's cube where the stretch starts (as audit.py looks for it: within
+    0.12 s of a held note's start, 0.03 s of a hook word's double, 0.15 s before to 0.26 s after a
+    sung ending's start); never a dot, never a cube that already starts or ends an arc or a chain;
+  - that hand's cubes while the voice is followed are taken out (at most MAX_REMOVE; none that is an
+    arc's end or a chain's first cube). The other hand is not touched: it keeps the beat;
+  - a landing cube goes on a sound near where the singing stops (on the beat where one is), at least
+    MIN_ARC_S after the first cube (over three quarters of a sung ending), MIN_SWING_S before the
+    hand's next cube, and before the next syllable is sung on;
+  - its cut turns at least 135 degrees from the first cube's, and at least 90 from the hand's next
+    cube when that comes within FLOW_RESET_S (no flow break);
+  - its spot: a few natural places for that hand; one that brings any new preview mark near it (a
+    hidden cube, crossed or clashing hands, a blocked swing, a shared spot, a cube in the arc's way)
+    is not used. With no cut and spot that fit, the stretch stays as it was.
+The hand with fewer cubes to take out goes first. Levels thinned from a human map are not changed.
+"""
+from __future__ import annotations
+
+import math
+
+import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
+import elements as E
+import timing as TM
+from bsmap import DIR_VEC, Level, Note
+
+MAX_REMOVE = 6         # cubes of the following hand taken out for one arc, at most
+MIN_ARC_S = 0.35       # an arc at least this long
+MIN_SWING_S = 0.3      # the landing cube and the hand's next cube at least this far apart
+FLOW_RESET_S = 0.75    # (as the preview: a hand cutting again within this needs a turn of 90 degrees or more)
+WINDOW_S = 2.0         # preview marks are compared this far around an arc
+KINDS = {"held notes with no arc": "held", "hook words sung on with no arc": "hook", "sung line endings with no arcs": "ending"}
+# where the arc's first cube may be (before, after the stretch's start) and how early it may land
+HEAD = {"held": (0.12, 0.12, 0.15), "hook": (0.03, 0.03, 0.32), "ending": (0.15, 0.26, 0.35)}
+
+
+def angle(a: int, b: int) -> float:
+    if a not in DIR_VEC or b not in DIR_VEC or a == 8 or b == 8:
+        return 180.0
+    (x0, y0), (x1, y1) = DIR_VEC[a], DIR_VEC[b]
+    return math.degrees(math.acos(max(-1.0, min(1.0, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
+
+
+def landing_time(music: TM.Music, grid: TM.Grid, t1: float, early: float, after: float, before: float) -> float | None:
+    """A sound to land on near where the singing stops (from `early` before it to 0.65 s after),
+    between `after` and `before`: on the beat grid if one is, nearest the end."""
+    on = music.onsets
+    cand = [float(s) for s in on[(on >= t1 - early) & (on <= t1 + 0.65)]
+            if after <= s <= before and TM.clear_sound(float(s), music, grid)]   # (a landing cube in time too)
+    if not cand:
+        return None
+    on_grid = [s for s in cand if not grid.trusted or float(grid.dev(s)[0]) <= TM.ODD_S]
+    return min(on_grid or cand, key=lambda s: abs(s - t1))
+
+
+def cuts_for(head_d: int, next_d: int | None, gap_next: float) -> list[int]:
+    """Landing cuts: 135 degrees or more from the head's, and 90 or more from the hand's next cube's
+    when it comes soon; the most turned first."""
+    out = []
+    for d in range(8):
+        if angle(head_d, d) < 135:
+            continue
+        if next_d is not None and next_d != 8 and gap_next < FLOW_RESET_S and angle(d, next_d) < 90:
+            continue
+        out.append(d)
+    return sorted(out, key=lambda d: -angle(head_d, d))
+
+
+def spots(c: int, head: Note, d: int) -> list[tuple[int, int]]:
+    """Places to try for the landing cube of hand c cutting d: the head's lane, then the hand's own lanes."""
+    home = [0, 1] if c == 0 else [3, 2]
+    rows = [0, 1] if d in (0, 4, 5) else ([1, 2, 0] if d in (1, 6, 7) else [1, 0])
+    out = []
+    for x in [head.x] + home:
+        for y in rows:
+            if (x, y) not in out:
+                out.append((x, y))
+    return out
+
+
+def local_marks(lv: Level, arcs: list[dict], t0: float, t1: float, spb: float) -> set:
+    """The preview's marks between t0 and t1 (a level cut down to that window, so a check costs
+    little): {(kind, time)}."""
+    from preview import find_problems
+    lo, hi = t0 - WINDOW_S, t1 + WINDOW_S
+    sub = Level(lv.difficulty, lv.characteristic, "window.generated.dat", "3.3.0", lv.njs, lv.offset,
+                [n for n in lv.notes if lo <= n.t <= hi], [o for o in lv.bombs if lo <= o.t <= hi],
+                [w for w in lv.walls if w.t_end >= lo and w.t <= hi])
+    sub.raw = {"version": "3.3.0", "sliders": [s for s in arcs if lo <= s["b"] * spb <= hi or lo <= s["tb"] * spb <= hi]}
+    return {(p["kind"], round(p["t"], 2)) for p in find_problems(sub) if t0 - 1.0 <= p["t"] <= t1 + 1.0}
+
+
+def taken(arcs: list[dict], chains: list[dict]) -> set:
+    """(beat, colour) of every arc end and chain head: cubes no other arc may start on or take out."""
+    out = {(round(float(s.get("b", 0.0)), 3), int(s.get("c", 0))) for s in arcs}
+    out |= {(round(float(s.get("tb", 0.0)), 3), int(s.get("c", 0))) for s in arcs}
+    out |= {(round(float(s.get("b", 0.0)), 3), int(s.get("c", 0))) for s in chains}
+    return out
+
+
+def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: float, t1: float,
+             music: TM.Music, grid: TM.Grid, beat_of, voice_onsets) -> dict | None:
+    """One arc over t0..t1: lv.notes and arcs changed in place and the edit returned, or None
+    (nothing changed). beat_of(t): the level's beat at time t."""
+    lead, late_head, early = HEAD[kind]
+    notes = sorted(lv.notes, key=lambda n: n.t)
+    ends = taken(arcs, chains)
+    va = [u for u in voice_onsets if u >= t1 - 0.05]
+    syllable_limit = (min(va) + 0.15) if va else 1e9      # (not over the next syllable sung on)
+    spb = 1.0 / max(1e-6, beat_of(t1 + 1.0) - beat_of(t1))  # (seconds per beat here)
+    options = []
+    for c in (0, 1):
+        hand = [n for n in notes if n.c == c]
+        heads = [n for n in hand if -lead <= n.t - t0 <= late_head and n.d != 8 and (round(n.b, 3), c) not in ends]
+        if not heads:
+            continue
+        x = min(heads, key=lambda n: abs(n.t - t0))
+        first = x.t + MIN_ARC_S
+        if kind == "ending":                                # (arcs over at least 75% of a sung ending)
+            first = max(first, x.t + 0.75 * (t1 - t0))
+        tt = landing_time(music, grid, t1, early, first, syllable_limit)
+        if tt is None:
+            continue
+        gone = [n for n in hand if x.t < n.t < tt + MIN_SWING_S]
+        if len(gone) > MAX_REMOVE or any((round(n.b, 3), c) in ends for n in gone):
+            continue
+        tb = beat_of(tt)
+        if any(int(s.get("c", 0)) == c and float(s["b"]) < tb and float(s["tb"]) > x.b for s in arcs):
+            continue                                       # (one saber follows one arc at a time)
+        nxt = [n for n in hand if n.t >= tt + MIN_SWING_S and n not in gone]
+        y = nxt[0] if nxt else None
+        other_busy = sum(1 for n in notes if n.c != c and x.t < n.t < tt)
+        options.append((len(gone), -other_busy, c, x, tt, gone, y))
+    options.sort(key=lambda o: (o[0], o[1]))
+    for _, _, c, x, tt, gone, y in options:
+        before = local_marks(lv, arcs, x.t, tt, spb)
+        for n in gone:
+            lv.notes.remove(n)
+        placed = None
+        for d in cuts_for(x.d, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0):
+            for sx, sy in spots(c, x, d):
+                if any(abs(o.t - tt) < 0.03 and (o.x, o.y) == (sx, sy) for o in lv.notes):
+                    continue
+                land = Note(round(beat_of(tt), 4), sx, sy, c, d, 0, tt)
+                lv.notes.append(land)
+                lv.notes.sort(key=lambda o: o.t)
+                if E.arc_path_clear(x, land, lv.notes):
+                    arc = {"b": round(x.b, 4), "c": c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
+                           "tb": land.b, "tx": sx, "ty": sy, "tc": d, "tmu": 1, "m": 0}
+                    arcs.append(arc)
+                    if local_marks(lv, arcs, x.t, tt, spb) <= before:
+                        placed = land
+                        break
+                    arcs.remove(arc)
+                lv.notes.remove(land)
+            if placed:
+                break
+        if placed is None:
+            lv.notes.extend(gone)
+            lv.notes.sort(key=lambda o: o.t)
+            continue
+        arcs.sort(key=lambda s: s["b"])
+        return {"kind": kind, "t0": round(t0, 2), "t1": round(t1, 2), "hand": "LR"[c], "head": round(x.t, 3),
+                "land": round(tt, 3), "removed": len(gone), "gone": gone, "added": placed}
+    return None
+
+
+def missing(items: dict) -> list[tuple[str, float, float]]:
+    """(kind, t0, t1) of the stretches audit.level_items lists as needing an arc, in time order."""
+    return sorted(((KINDS[k], it["t0"], it["t1"]) for k in KINDS for it in items.get(k, [])), key=lambda s: s[1])
+
+
+def count(items: dict) -> int:
+    return sum(len(v) for v in items.values())
+
+
+def level_audit(ctx, lv: Level, arcs: list[dict], sec_of) -> dict:
+    """audit.level_items for a level whose arcs are given in beats (sec_of(b): seconds of beat b)."""
+    import audit
+    return audit.level_items(ctx, lv.notes, [(sec_of(float(s["b"])), int(s["c"]), sec_of(float(s["tb"]))) for s in arcs],
+                             lv.difficulty)[0]
+
+
+def off_count(lv: Level, arcs: list[dict], music: TM.Music, grid: TM.Grid, sec_of) -> tuple[int, int]:
+    """What an arc must not add, each on its own: off-time cube moments (timing.off_time, arcs'
+    landing cubes as such: taking a hand's cubes out can leave a cube of a steady run alone, with no
+    sound under it) and arcs whose two cubes swing the same way (forehand or backhand both)."""
+    tails = [sec_of(float(s["tb"])) for s in arcs]
+    spb = sec_of(1.0) - sec_of(0.0)
+    return len(TM.off_time([n.t for n in lv.notes], music, grid, spb, tails)), len(E.same_way_arcs(lv.notes, arcs))
+
+
+def no_worse(new: tuple, old: tuple) -> bool:
+    return all(b <= a for a, b in zip(old, new))
+
+
+def complete(lv: Level, arcs: list[dict], chains: list[dict], ctx, music: TM.Music, grid: TM.Grid,
+             beat_of, sec_of) -> list[dict]:
+    """Arcs over every stretch the audit (ctx: audit.Context) lists for this level as needing one,
+    each kept only if the audit's items drop with it and no cube is left out of time. lv.notes and
+    arcs change in place; returns the edits kept. beat_of(t) / sec_of(b): the level's beat at a time,
+    and the time of a beat."""
+    voice_on = [float(u) for u in ctx.voice.a.onsets] if ctx.voice is not None else []
+    cur = level_audit(ctx, lv, arcs, sec_of)
+    off = off_count(lv, arcs, music, grid, sec_of)
+    kept = []
+    for kind, t0, t1 in missing(cur):
+        if (kind, t0, t1) not in missing(cur):             # (an arc made for an earlier stretch covers this one too)
+            continue
+        e = try_span(lv, arcs, chains, kind, t0, t1, music, grid, beat_of, voice_on)
+        if e is None:
+            continue
+        new = level_audit(ctx, lv, arcs, sec_of)
+        new_off = off_count(lv, arcs, music, grid, sec_of)
+        if count(new) < count(cur) and no_worse(new_off, off):
+            cur, off = new, new_off
+            kept.append(e)
+            continue
+        # (it took more than it gave: the hand's cubes back, the landing cube and its arc out)
+        lv.notes.remove(e["added"])
+        lv.notes.extend(e["gone"])
+        lv.notes.sort(key=lambda o: o.t)
+        arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
+    return kept

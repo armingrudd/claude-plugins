@@ -33,6 +33,7 @@ import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 
 import audio as A
+import timing as TM
 from bsmap import DIR_VEC, FLIP, Level, Note, clear_entry_sides, entry_cells, entry_window, offset_for_reaction, swing_parity
 
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
@@ -412,7 +413,8 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
         # can hide next to a louder one) clearly raised onset strength
         heard = a.nearest_onset(t) <= 0.05 or (pct >= need and a.strength(t, 0.035) >= 0.12)
         syll_ = getattr(a, "syll", None)
-        if not heard and syll_ is not None and syll_[a.frame(t - 0.035):a.frame(t + 0.035) + 1].any()                 and a.loudness(t - 0.1, t + 0.1) >= 0.05:
+        if not heard and syll_ is not None and syll_[a.frame(t - 0.035):a.frame(t + 0.035) + 1].any() \
+                and a.loudness(t - 0.1, t + 0.1) >= 0.05:
             heard, pct = True, max(pct, 0.3)                # the separated voice starts a syllable here
                                                             # (a loud chorus hides it in the mix)
         if not heard or pct < min(need, 0.3) or a.loudness(t - 0.1, t + 0.1) < 0.05:
@@ -428,7 +430,8 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
             # (a held guitar or pad keeps the loudness up without anything to cut to). Set aside:
             # a word the chorus line places there (its template) still gets it
             sing0, syll = getattr(a, "sing", None), getattr(a, "syll", None)
-            spare = (sing0 is None or float(sing0[a.frame(t - 0.035):a.frame(t + 0.035) + 1].max()) < OFFBEAT_SUNG)                 and (syll is None or not syll[a.frame(t - 0.035):a.frame(t + 0.035) + 1].any())
+            spare = (sing0 is None or float(sing0[a.frame(t - 0.035):a.frame(t + 0.035) + 1].max()) < OFFBEAT_SUNG) \
+                    and (syll is None or not syll[a.frame(t - 0.035):a.frame(t + 0.035) + 1].any())
         metric = BAR_WEIGHT[(k // 4 - bar) % 4] if whole else HALF_WEIGHT if half else QUARTER_WEIGHT
         if in_groove:
             metric = max(metric, 0.85 * gw)              # the groove's own strong offbeat
@@ -446,6 +449,10 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
             t_on = float(a.onsets[int(np.argmin(np.abs(a.onsets - t)))])
         elif va is not None and len(va) and float(np.min(np.abs(va - t))) <= SYNC_S:
             t_on = float(va[int(np.argmin(np.abs(va - t)))])
+        # ... but a faint sound off the beat, neither a clear hit nor a syllable, gets no cube: one
+        # there is on neither the beat nor anything the player hears clearly, and feels out of time
+        if abs(t_on - t) > TM.ODD_S and len(beats) > 1 and not TM.clear_sound(t_on, *TM.for_build(a, beats)):
+            continue
         (spares if spare else out).append(
             {"t": t_on, "grid_t": t, "pos": pos, "sub": 1.0 if whole else 0.55 if half else 0.25, "metric": metric, "pct": pct,
              "low": float(a.flux_low[a.frame(t)]), "high": float(a.flux_high[a.frame(t)]), "sing": sung,
@@ -1694,7 +1701,8 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
             # ... only where this time the voice really sings syllables there: each on an attack of
             # the voice, none inside a note it holds (a part that sounds alike can be sung otherwise)
             va = getattr(getattr(v, "a", None), "onsets", None)
-            sung_alike = va is not None and len(va) and all(float(np.min(np.abs(va - m["t"]))) <= SYNC_S for m in copy)                 and not any(h["t"] + 0.08 <= m["t"] <= h["end"] - 0.05 for m in copy for h in holds_)
+            sung_alike = va is not None and len(va) and all(float(np.min(np.abs(va - m["t"]))) <= SYNC_S for m in copy) \
+                    and not any(h["t"] + 0.08 <= m["t"] <= h["end"] - 0.05 for m in copy for h in holds_)
             if copies < cap // 2 and len(copy) >= 2 and sung_alike and not any(copy[0]["t"] - 0.3 <= x <= copy[-1]["t"] + 0.3 for x in taken):
                 copies += 1
                 for m in copy:
@@ -2041,6 +2049,28 @@ def phrase_fingerprints(a: A.Audio, beats, bar: int) -> dict[int, np.ndarray]:
         v = v - v.mean()
         fp[(k - bar) // 4] = v / (np.linalg.norm(v) + 1e-9)
     return fp
+
+
+def on_the_music(notes: list[Note], a: A.Audio, beats, bpm: float) -> bool:
+    """Every cube moment on the music (timing.plan_fixes): an off-time one moves onto a sound on the
+    beat, else it goes; where a hook word stops (its arc lands there) a cube only snaps onto the
+    beat. Returns whether anything changed."""
+    if len(beats) < 2 or not notes:
+        return False
+    music, grid = TM.for_build(a, beats)
+    tails = list((getattr(a, "hook_ends", None) or {}).values())
+    moves, drops, _ = TM.plan_fixes([n.t for n in notes], music, grid, 60.0 / bpm, tails)
+    if not moves and not drops:
+        return False
+    for n in list(notes):
+        k = round(n.t, 4)
+        if k in drops:
+            notes.remove(n)
+        elif k in moves:
+            n.t = moves[k]
+            n.b = n.t * bpm / 60.0
+    notes.sort(key=lambda n: (n.b, n.c))
+    return True
 
 
 def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: dict, own_moves: dict | None = None,
@@ -2537,7 +2567,8 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         if a_ is None or b_ != a_ + 1 or chosen[b_]["t"] - chosen[a_]["t"] > 0.75:
             start, key = b_, None
         if chosen[b_].get("lyric") == "hook" and not chosen[b_].get("finale"):
-            if key is not None and (b_ - key) % 2 == 1 and b_ - 1 > start and not chosen[b_ - 1].get("lyric")                     and not chosen[b_ - 1].get("finale"):
+            if key is not None and (b_ - key) % 2 == 1 and b_ - 1 > start and not chosen[b_ - 1].get("lyric") \
+                    and not chosen[b_ - 1].get("finale"):
                 very_ids.discard(b_ - 1)
                 start = b_
             key = b_
@@ -2756,13 +2787,15 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                         want = {c: swing_parity(c, d) for c, d, _ in tp if swing_parity(c, d)}
                         # (not when the hands have rested a while already: a bar played fresh
                         # beats a long silence)
-                        if t - max(last_t.values()) < REPLAY_REST_MAX_S                                 and any(parity_for(c, n_["t"]) != w for c, w in want.items()) and prepare(m, t, n_["t"], ok, want):
+                        if t - max(last_t.values()) < REPLAY_REST_MAX_S \
+                                and any(parity_for(c, n_["t"]) != w for c, w in want.items()) and prepare(m, t, n_["t"], ok, want):
                             continue
         off = round((m["pos"] - bar - k * 4) * 4) / 4
         tpl = memory.get(plan["copy_of"], {}).get(off) if plan["copy_of"] is not None else None
         if tpl is not None:
             tpl = varied(tpl, plan.get("variant", "same"))
-        if tpl is not None and all(ok[c] and parity_for(c, t) == swing_parity(c, d) for c, d, _ in tpl)                 and not (due and all(c != due[0] for c, _, _ in tpl)):
+        if tpl is not None and all(ok[c] and parity_for(c, t) == swing_parity(c, d) for c, d, _ in tpl) \
+                and not (due and all(c != due[0] for c, _, _ in tpl)):
             for c, d, xy in tpl:
                 place(c, m, d, xy)
             memory.setdefault(k, {})[off] = tpl
@@ -2879,21 +2912,28 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 if (r.y == b.y and b.x - r.x == 1) or (r.d in TOWARD_OTHER[0] and b.d in TOWARD_OTHER[1]):
                     r.d = TOWARD_OTHER[0].get(r.d, r.d)
                     b.d = TOWARD_OTHER[1].get(b.d, b.d)
-    for _ in range(6):                                      # until all four rules hold at once
-        clear_vision(notes, diff)
-        clear_crossings(notes, diff)
-        no_clash()
-        if not clear_entry_sides(notes, entry_window(tg["njs"])) and not vision_blocks(notes, VISION_S[diff]) \
-                and not crossovers(notes, CROSS_S[diff]):
-            break
-    if diff == "Easy":
-        for n in notes:
-            n.d = STRAIGHT.get(n.d, n.d)
-    smooth_turns(notes, diff, tg["njs"])                   # the passes above may have turned cubes
-    for _ in range(3):                                      # a turned cube never swings into the other
-        no_clash()                                          # hand nor enters through another cube
-        if not clear_entry_sides(notes, entry_window(tg["njs"])):
-            break
+    def safety():
+        for _ in range(6):                                  # until all four rules hold at once
+            clear_vision(notes, diff)
+            clear_crossings(notes, diff)
+            no_clash()
+            if not clear_entry_sides(notes, entry_window(tg["njs"])) and not vision_blocks(notes, VISION_S[diff]) \
+                    and not crossovers(notes, CROSS_S[diff]):
+                break
+        if diff == "Easy":
+            for n in notes:
+                n.d = STRAIGHT.get(n.d, n.d)
+        smooth_turns(notes, diff, tg["njs"])               # the passes above may have turned cubes
+        for _ in range(3):                                  # a turned cube never swings into the other
+            no_clash()                                      # hand nor enters through another cube
+            if not clear_entry_sides(notes, entry_window(tg["njs"])):
+                break
+    safety()
+    # every cube on the music: one a later step left with no sound under it, or off the beat on a
+    # faint sound (timing.py, as check.py judges it), moves onto a sound on the beat or goes; a hook
+    # word's landing cube only snaps onto the beat. Then the safety passes again.
+    if on_the_music(notes, a, beats, bpm):
+        safety()
     lvl = Level(diff, "Standard", f"{diff}Standard.generated.dat", "2.6.0", tg["njs"],
                 offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"]), notes, [], [])
     by_pair: dict = {}

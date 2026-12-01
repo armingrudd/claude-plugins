@@ -139,6 +139,21 @@ def serve_checks(song) -> list[str]:
         r = get("audio", {"Range": "bytes=100-199"})
         if r.status != 206 or len(r.read()) != 100 or not r.headers.get("Content-Range", "").endswith(f"/{size}"):
             fails.append("serve: audio ranges (needed for jumping in the song) do not work")
+        try:
+            get("audio", {"Range": f"bytes={size + 10}-"})
+            fails.append("serve: a range past the end of the audio was not refused (416)")
+        except urllib.error.HTTPError as e:
+            if e.code != 416:
+                fails.append(f"serve: a range past the end of the audio got {e.code}, not 416")
+        # a page of another site pointing its own name at 127.0.0.1 (DNS rebinding) is refused
+        try:
+            get("", {"Host": "rebind.example"})
+            fails.append("serve: a request for another host name was served")
+        except urllib.error.HTTPError as e:
+            if e.code != 403:
+                fails.append(f"serve: a request for another host name got {e.code}, not 403")
+        if "default-src 'none'" not in (get("").headers.get("Content-Security-Policy") or ""):
+            fails.append("serve: the page is served without its content security policy")
         print(f"serve: page, stamp and audio ok at {url}")
     except Exception as e:
         fails.append(f"serve: {e}")
@@ -342,6 +357,172 @@ def ladder_checks(song, tmp: Path) -> list[str]:
     if {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()} != before:
         fails.append("ladder --undo: the song is not back as it was")
     print("ladder: " + ", ".join(f"{d} {v:.2f}" for d, v in r["now"].items()) if not fails else "ladder: FAILED")
+    return fails
+
+
+def _copy_song(song, tmp: Path, name: str) -> Path:
+    import shutil
+    dst = tmp / name / song.folder.name
+    shutil.copytree(song.folder, dst, ignore=shutil.ignore_patterns(".bsmapper"))
+    return dst
+
+
+def timing_checks(song, tmp: Path) -> list[str]:
+    """timing.py through check.py and fix_timing.py: cubes put where nothing sounds are found and
+    put right, a stretch of a human-made level moved 50 ms late is found and re-timed, and --undo
+    puts each file back byte for byte."""
+    import fix_timing
+    fails = []
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    # 1. two cubes off the grid where nothing sounds (the quiet stretch: kicks on every other beat only)
+    f = _copy_song(song, tmp, "offtime")
+    fn = next(lv.filename for lv in song.levels if lv.difficulty == "Hard")
+    raw = json.loads((f / fn).read_text(encoding="utf-8"))
+    added = 0
+    for b in (65.26, 69.26):
+        if not any(abs(float(o.get("b", 0)) - b) < 1.0 and o.get("c", 0) == 0 for o in raw["colorNotes"]):
+            raw["colorNotes"].append({"b": b, "x": 1, "y": 0, "c": 0, "d": 1 if added == 0 else 0, "a": 0})
+            added += 1
+    raw["colorNotes"].sort(key=lambda o: o.get("b", 0))
+    (f / fn).write_text(json.dumps(raw), encoding="utf-8")
+    before_bytes = (f / fn).read_bytes()
+    p0 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p]
+    if added and not p0:
+        fails.append("timing: cubes put where nothing sounds are not found by check.py")
+    fix_timing.main([str(f)])
+    p1 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p or "off the beat" in p]
+    if p1:
+        fails.append(f"fix_timing: cubes with no sound left after it: {p1}")
+    fix_timing.main([str(f), "--undo"])
+    if (f / fn).read_bytes() != before_bytes:
+        fails.append("fix_timing --undo: the level file is not back as it was")
+    # 2. a human-made level whose cubes from 20 to 45 s come 50 ms late (0.1 beat at 120 BPM)
+    f = _copy_song(song, tmp, "drift")
+    src = next(lv for lv in song.levels if lv.difficulty == "Expert")
+    raw = json.loads((f / src.filename).read_text(encoding="utf-8"))
+    for key in ("colorNotes", "bombNotes", "sliders", "burstSliders", "obstacles"):
+        for o in raw.get(key, []):
+            for k in ("b", "tb"):
+                if k in o and 40.0 <= float(o[k]) <= 90.0:
+                    o[k] = round(float(o[k]) + 0.1, 4)
+    human = "ExpertStandard.dat"
+    (f / human).write_text(json.dumps(raw), encoding="utf-8")
+    (f / src.filename).unlink()
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    for st in info["_difficultyBeatmapSets"]:
+        for e in st["_difficultyBeatmaps"]:
+            if e["_beatmapFilename"] == src.filename:
+                e["_beatmapFilename"] = human
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    p0 = [p for p in _check(load_song(f), "Expert", stats) if "late from" in p]
+    if not p0:
+        fails.append("timing: a stretch of a level 50 ms late is not found by check.py")
+    fix_timing.main([str(f)])
+    p1 = [p for p in _check(load_song(f), "Expert", stats) if " late " in p or " early " in p]
+    if p1:
+        fails.append(f"fix_timing: the late stretch is still there after it: {p1}")
+    print(f"timing: off-time cubes found {len(p0) > 0 and added}, drift found {p0[:1]}, fixed: {not p1}")
+    return fails
+
+
+def _check(song, diff: str, stats: dict) -> list[str]:
+    """check.py's problems for one level, with the song's audio (as check.py runs)."""
+    import audio
+    import timing as TM
+    a = audio.analyze(song.folder / song.song_file)
+    music = TM.music_of(song.folder / song.song_file, mix=a)
+    grid = TM.grid_of(music, song.bpm)
+    ht = TM.human_timed(song.levels)
+    lv = next(x for x in song.levels if x.difficulty == diff)
+    return check.check_level(song, lv, stats, a, music, grid, audio_timed=lv.generated and id(lv) not in ht)["problems"]
+
+
+def wall_cut_checks(song, tmp: Path) -> list[str]:
+    """fix_walls.py cuts a wall that covers cubes, and a second run finds nothing more to cut."""
+    import contextlib
+    import io
+    import fix_walls
+    f = _copy_song(song, tmp, "walls")
+    fn = next(lv.filename for lv in song.levels if lv.difficulty == "Expert")
+    raw = json.loads((f / fn).read_text(encoding="utf-8"))
+    raw.setdefault("obstacles", []).append({"b": 20.0, "x": 1, "y": 0, "d": 60.0, "w": 1, "h": 5})
+    (f / fn).write_text(json.dumps(raw), encoding="utf-8")
+    first, second = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(first):
+        fix_walls.main([str(f), "--generated"])
+    with contextlib.redirect_stdout(second):
+        fix_walls.main([str(f), "--generated", "--dry-run"])
+    fails = []
+    if "walls_cut" not in first.getvalue():
+        fails.append("fix_walls: a wall across a lane of cubes was not cut")
+    if second.getvalue().strip():
+        fails.append(f"fix_walls: a second run still finds cuts: {second.getvalue().strip()[:200]}")
+    return fails
+
+
+def page_code_checks() -> list[str]:
+    """The preview page's code: its drawing loop survives a frame that fails, and every kind of mark
+    the review finds has a name on the page."""
+    import re
+    import preview
+    page = preview.TEMPLATE.read_text(encoding="utf-8")
+    src = Path(preview.__file__).read_text(encoding="utf-8")
+    fails = []
+    if not re.search(r"function frame\(\) \{\s*requestAnimationFrame\(frame\);", page):
+        fails.append("preview page: the drawing loop does not schedule its next frame first")
+    kinds = set(re.findall(r'add\("(\w+)"', src)) | set(preview.ALWAYS_ERRORS)
+    named = set(re.findall(r"(\w+): \"", re.search(r"const KIND = \{(.*?)\};", page, re.S).group(1)))
+    if kinds - named:
+        fails.append(f"preview page: marks with no name: {sorted(kinds - named)}")
+    return fails
+
+
+def voice_arc_checks(song) -> list[str]:
+    """voice_arcs.complete on a held note the audit lists (a stand-in audit): one hand's cubes over it
+    give way to an arc from its first cube to a landing cube on a sound near where the note ends."""
+    import audio
+    import timing as TM
+    import voice_arcs as VA
+    from bsmap import Level
+    fails = []
+    src = next(x for x in song.levels if x.difficulty == "Hard")
+    a = audio.analyze(song.folder / song.song_file)
+    music = TM.music_for(a)
+    grid = TM.Grid(music, song.bpm)
+    used = VA.taken(src.raw.get("sliders", []), src.raw.get("burstSliders", []))
+    heads = [n for n in src.notes if n.c == 0 and n.t > 40 and n.d != 8 and (round(n.b, 3), 0) not in used
+             and not any(s["c"] == 0 and s["b"] <= n.b + 4 and s["tb"] >= n.b for s in src.raw.get("sliders", []))]
+
+    class Ctx:
+        voice = None
+    real = VA.level_audit
+    kept, lv, t0, t1 = [], None, 0.0, 0.0
+    try:
+        for head in heads[:8]:                              # (where no spot or cut fits, a stretch is left alone: try a few)
+            lv = Level(src.difficulty, src.characteristic, src.filename, src.version, src.njs, src.offset, list(src.notes),
+                       list(src.bombs), list(src.walls), raw=src.raw)
+            arcs = [dict(s) for s in src.raw.get("sliders", [])]
+            chains = [dict(s) for s in src.raw.get("burstSliders", [])]
+            t0, t1 = head.t, head.t + 2.0
+            VA.level_audit = lambda ctx, lv_, arcs_, sec_of, t0=t0, t1=t1: (
+                {} if any(abs(sec_of(s["b"]) - t0) < 0.01 for s in arcs_) else {"held notes with no arc": [{"t0": t0, "t1": t1}]})
+            kept = VA.complete(lv, arcs, chains, Ctx(), music, grid, lambda t: t * song.bpm / 60.0, lambda b: b * 60.0 / song.bpm)
+            if kept:
+                break
+    finally:
+        VA.level_audit = real
+    if len(kept) != 1:
+        return [f"voice arcs: {len(kept)} arcs made over a held note (want 1)"]
+    e = kept[0]
+    head = next(n for n in lv.notes if abs(n.t - t0) < 1e-6 and n.c == 0)
+    land = e["added"]
+    if not (t1 - 0.32 <= land.t <= t1 + 0.65) or abs(float(music.nearest(land.t)[0]) - land.t) > TM.SILENT_S:
+        fails.append(f"voice arcs: the landing cube at {land.t:.2f} s is not on a sound near the note's end ({t1:.2f} s)")
+    if e["removed"] > VA.MAX_REMOVE or any(n.c == 0 and t0 < n.t < land.t for n in lv.notes):
+        fails.append("voice arcs: the hand still has cubes under its arc, or more than allowed were taken out")
+    if VA.angle(head.d, land.d) < 135:
+        fails.append("voice arcs: the landing cube does not turn far enough from the arc's first cube")
+    print(f"voice arcs: one arc {t0:.2f}-{land.t:.2f} s, {e['removed']} cubes of that hand taken out")
     return fails
 
 
@@ -835,6 +1016,10 @@ def main() -> int:
         if busy[1] <= busy[0]:
             fails.append(f"--pace 1 did not make Normal busier ({busy[0]} -> {busy[1]} notes)")
         fails += tempo_map_checks(song, Path(tmp))
+        fails += timing_checks(song, Path(tmp))
+        fails += wall_cut_checks(song, Path(tmp))
+        fails += page_code_checks()
+        fails += voice_arc_checks(song)
         fails += idle_wall_checks(song, Path(tmp))
         fails += ladder_checks(song, Path(tmp))
         fails += swap_checks(song, Path(tmp))

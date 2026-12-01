@@ -1,11 +1,11 @@
 ---
 name: beat-saber-difficulties
-description: Make Beat Saber custom songs and levels. Builds a complete song (Easy to Expert+) from just an audio file (ogg/egg/mp3/wav/flac), fills in whichever levels a custom song is missing (easier ones and harder ones alike), merges several BeatSaver maps of the same track into one song with its levels re-ranked, puts the user's own copy of a song's audio under a custom song (lining every level up, filling a longer version), evens out a song whose levels are too alike, checks levels or fixes walls that cover cubes, and previews levels in 3D with the song (every problem marked) right inside Claude, so they can be watched and reviewed before playing. Use whenever someone wants to map or chart a song for Beat Saber, has a song file they want to play there, says a custom song is "too hard", "too easy", "only has Expert+" or "has no Expert", has duplicate versions of a song, wants to use their own (bought) audio file for a downloaded map, says the levels feel the same, wants levels rated, wants to see, watch or preview a level without the game, or asks about Beat Saber mapping rules (note density, NJS, reaction time, swing flow/parity), even if they don't say "difficulty", "map" or "skill".
+description: Make Beat Saber custom songs and levels. It builds a complete song (Easy to Expert+) from just an audio file, adds the levels a custom song is missing (easier and harder), merges several maps of one track into one song, puts the user's own audio under a downloaded map, evens out levels that are too alike, checks levels (timing against the music too) and fixes walls, sync and arcs, and previews levels in 3D with the song, every problem marked, right inside Claude. Use whenever someone wants to map or chart a song for Beat Saber, has a song file to play there, says a custom song is "too hard", "too easy", "only has Expert+", "has no Expert" or "out of sync", has duplicate versions of a song, wants their own (bought) audio under a downloaded map, says the levels feel the same, wants levels rated, wants to see or preview a level without the game, or asks about Beat Saber mapping rules (note density, NJS, reaction time, swing flow/parity), even if they don't say "difficulty", "map" or "skill".
 license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.2.2"
+  version: "1.3.0"
 ---
 
 # Beat Saber difficulties
@@ -21,9 +21,10 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | Only when asked for it: an easier level that stays close to the mapper's own notes | `generate.py` (section C) |
 | Several maps of the same song, wants one song | `merge.py` (section D; undo: `unmerge.py`) |
 | A level to rate / check | `check.py`, `difficulty.py rate` (section E) |
+| A level that feels out of sync ("the cubes come late in the chorus"), or cubes check.py finds with no sound under them or off the beat | `fix_timing.py` (section E; undo: `--undo`) |
 | Cubes inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
 | An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks) | `fix_cubes.py` (section E; undo: `--undo`) |
-| Arcs that end in the air (no cube of their colour where they end), in any level | `fix_arcs.py` (section E; undo: `--undo`) |
+| Arcs that end in the air (no cube of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
 | To see / play a song's levels without the game, or to review what was generated | `preview.py` (section F) |
 | Their own copy of a song's audio (bought, ripped) to put under a custom song; a longer or different version | `swap_audio.py` (section G; undo: `--undo`) |
 | A song whose levels are too alike ("Easy feels like Hard", "Hard and Expert are the same", a squeezed ladder) | `ladder.py` (section H; undo: `--undo`) |
@@ -34,8 +35,9 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 - Generated levels are good but not hand-crafted. Ask the user to play one
   before generating many, and to say if it feels too fast or awkward.
 - Songs in the newest format (Info.dat v4, level files v4) work with `create_song.py --into`,
-  `generate.py`, `check.py` and `fix_walls.py`: new levels are written in v4 too and use the
-  song's own lightshow file. `merge.py` does not take v4 songs yet.
+  `generate.py`, `check.py`, `fix_walls.py`, `fix_timing.py` and `fix_arcs.py`: new levels are
+  written in v4 too and use the song's own lightshow file. Not yet with v4: `merge.py`,
+  `fix_cubes.py` and `fix_arcs.py --follow-voice`.
 - **File format** is the user's choice with `create_song.py --format v2|v3|v4`. Default
   v3 (Info.dat v2 + v3 levels), which every game version since 1.20 and every tool reads;
   use it unless the user asks otherwise. v2 is for old tools and old game versions and has
@@ -98,8 +100,9 @@ refuse while it runs (on Windows); before any other change to the library, check
    moves file and a look file.
 3. **Build** with `create_song.py`. Build into a folder of your own first when the user
    wants to approve each song, and copy the song folder into `CustomLevels` once they do.
-4. **Audit and preview** (sections E and F): fix what the audit lists, look at the levels
-   yourself, then show them to the user and ask them to play one.
+4. **Check, audit and preview** (sections E and F): `check.py` (timing against the music
+   included) and `audit.py`; fix what they list, look at the levels yourself, then show them to
+   the user and ask them to play one.
 
 ```
 python scripts/create_song.py "<audio file>" --out "<folder>" --lyrics <file.lrc> --moves <file> --look <file> [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
@@ -280,8 +283,30 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
 ```
 python scripts/check.py "<song folder>"          # PROBLEM = real error, note = unusual for that difficulty
 python scripts/difficulty.py rate "<song folder>" # 1 = Easy ... 5 = Expert+, comparable across mappers
-python scripts/audit.py "<song folder>" --source "<the mp3 it was made from>"   # second-by-second sync audit
+python scripts/audit.py "<song folder>" --source "<the mp3 it was made from>"   # second-by-second sync audit (--json: as data)
 ```
+**Timing against the music** (check.py, from the song's audio and its separated voice when cached;
+`timing.py`): in a level made from the audio, a cube with no sound under it (no hit or syllable
+within 50 ms, outside a steady run of cubes) or off the beat on a faint sound (more than 30 ms off
+the beat grid's quarters and thirds, weaker than most sounds around it, and not a syllable the
+voice attacks) is a PROBLEM; in any level, so a human-made one too, a whole level or a stretch of
+it that comes early or late is a PROBLEM when two measures agree (the lag that lines the cubes up
+with the music, and the cubes' distance to the beat grid; either alone is fooled now and then by
+a voice ahead of the beat or dense sixteenths). Good human maps sit about 10 ms after the
+detected hits, so offsets are measured from there. Players feel 30 ms; a level "going out of
+sync in the middle" is a drifting stretch. `fix_timing.py` puts it right (dry run first):
+```
+python scripts/fix_timing.py "<song folder>" --dry-run   # what it would re-time or move
+python scripts/fix_timing.py "<song folder>"             # then for real (undo: --undo)
+```
+It re-times a drifting level or stretch as a whole (every cube, bomb, wall, arc and chain, and
+in v2/v3 files its lights, by the measured lag, so the patterns stay exactly as mapped; a level
+thinned from it takes the same correction), and in levels made from the audio moves each off-time
+cube onto a sound on the beat within 0.2 s or takes it out (an arc's landing cube only snaps onto
+the beat; an arc's or chain's first cube is never taken out), then smooths the flow as fix_cubes
+does. A level is changed only when its timing gets better and nothing else gets worse (the
+preview's marks, the ladder's order); what it cannot do it says. Re-timing a human-made level
+needs the user's OK, like any change to their levels.
 **Audit every generated song before showing it** (`audit.py`): it checks every cube and double
 against the music and the separated voice (within 50 ms of a hit or a syllable attack), every
 arc against the voice (it starts where a held note starts or on the hook's hit the word is sung
@@ -330,8 +355,17 @@ ribbon's last arc is redone until the ribbon lands or goes. In v4 files an arc h
 cube's colour (its end shape may name another). In a level this plugin made it also takes out an
 arc with a cube in its way (on its curve, or the hand's next cube crowding where it lands: the
 preview's "arc" mark); its cubes stay. Changing a human-made level needs the user's OK.
+With `--follow-voice` (levels made from the audio, v3 files, the voice separated already and the
+song's timed lyrics in `.bsmapper/lyrics.lrc`) it also gives every held note, hook word and sung
+line ending the audit lists with no arc the arc a new build gives it (`voice_arcs.py`: that
+hand's cubes there make way, at most six, and a landing cube goes on a sound where the singing
+stops; the other hand keeps the beat), and makes a hook word's arc that lands before the word
+stops again to where it stops. A level is changed only if the audit's items drop and nothing
+gets worse (preview marks, same-way arcs, cubes out of time, the ladder). It takes cubes out of
+an approved song: ask first.
 ```
 python scripts/fix_arcs.py "<song folder>" --dry-run   # then without --dry-run
+python scripts/fix_arcs.py "<song folder>" --follow-voice --dry-run   # arcs over the singing, older generated songs
 python scripts/fix_arcs.py "<song folder>" --undo      # put the levels back as they were
 ```
 The rating model orders levels of the same song correctly 99.8% of the time
@@ -363,9 +397,12 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
   these only when the user asks (`--difficulty`, or address settings such as `&sabers=0`).
 - Marked: flow breaks (a hand must cut the same way, < 90° apart, within 0.75 s), cubes in
   walls, two cubes on one spot, bombs on a cube, hands swinging into each other, crossed
-  hands, a swing blocked by another cube, cubes hidden behind a wall, cubes a wall keeps out
-  of reach, arcs curving through a cube. **Severity**: a cube in a wall, two cubes on one
-  spot and a bomb on a cube are problems in any level; everything else is a problem in a
+  hands, a swing blocked by another cube, cubes hidden behind a wall, a wall on the side a
+  cube's swing comes from, cubes a wall keeps out of reach, arcs curving through a cube; and
+  the timing against the song (as check.py: cubes with no sound under them or off the beat on
+  a faint sound in levels made from the audio, a level or stretch early or late in any level).
+  **Severity**: a cube in a wall, two cubes on one spot, a bomb on a cube and anything out of
+  time are problems in any level; everything else is a problem in a
   generated level (it promises the strict rules) but only a **style note** in a human one,
   where mappers break those rules on purpose (Y hides style notes). Say it that way to
   the user: a human level full of style notes is not a broken level. Generated levels
@@ -495,9 +532,10 @@ outside the human 10th-90th percentile range.
   `--undo`). Helper scripts of your own go in a scratch folder outside the plugin. Then tell
   the user plainly what the plugin got wrong (what, where in the song, what it should have
   done), so it can be fixed in the plugin itself.
-- Measure what you report: timing against the music (`swap_audio.timing_check`, the report's
-  `timing`), ratings for every level, and the problems the preview finds. Check the parts
-  the tool made (filled stretches, new levels) separately from the parts it moved.
+- Measure what you report: timing against the music (`check.py`, and after a swap
+  `swap_audio.timing_check`, the report's `timing`), ratings for every level, and the problems
+  the preview finds. Check the parts the tool made (filled stretches, new levels) separately
+  from the parts it moved.
 
 - Beat Saber saves scores by song **folder name** and difficulty. Only
   `merge.py`/`unmerge.py` change those, and they move the scores. Don't rename

@@ -274,8 +274,25 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def _row(table: list, i) -> dict:
+    """Row i of a v4 shape table ({} when the file points past it: a damaged file still loads)."""
+    try:
+        i = int(i)
+    except (TypeError, ValueError):
+        return {}
+    return table[i] if 0 <= i < len(table) and isinstance(table[i], dict) else {}
+
+
 def _version_of(d: dict) -> str:
-    return str(d.get("version") or d.get("_version") or "2.0.0")
+    """A file's format version. Level data built in memory carries none: then its keys tell."""
+    v = d.get("version") or d.get("_version")
+    if v:
+        return str(v)
+    if any(k in d for k in ("colorNotesData", "arcsData", "chainsData", "bombNotesData", "obstaclesData")):
+        return "4.0.0"
+    if any(k in d for k in ("colorNotes", "sliders", "burstSliders", "bombNotes", "basicBeatmapEvents")):
+        return "3.0.0"
+    return "2.0.0"
 
 
 def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], int, int, list[tuple[float, float]]]:
@@ -290,13 +307,13 @@ def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], 
         for n in data.get("_notes", []):
             typ = n.get("_type", 0)
             if typ in (0, 1):
-                notes.append(Note(float(n["_time"]), int(n["_lineIndex"]), int(n["_lineLayer"]), int(typ), int(n.get("_cutDirection", 8))))
+                notes.append(Note(float(n.get("_time", 0)), int(n.get("_lineIndex", 0)), int(n.get("_lineLayer", 0)), int(typ), int(n.get("_cutDirection", 8))))
             elif typ == 3:
-                bombs.append(Bomb(float(n["_time"]), int(n["_lineIndex"]), int(n["_lineLayer"])))
+                bombs.append(Bomb(float(n.get("_time", 0)), int(n.get("_lineIndex", 0)), int(n.get("_lineLayer", 0))))
         for o in data.get("_obstacles", []):
             typ = o.get("_type", 0)
             y, h = (0, 5) if typ == 0 else (2, 3)
-            walls.append(Wall(float(o["_time"]), int(o["_lineIndex"]), y, float(o.get("_duration", 0)), int(o.get("_width", 1)), h, src=o))
+            walls.append(Wall(float(o.get("_time", 0)), int(o.get("_lineIndex", 0)), y, float(o.get("_duration", 0)), int(o.get("_width", 1)), h, src=o))
         arcs = len(data.get("_sliders", []))
     elif major == "3":
         # Official files leave out every field whose value is 0, so a missing field means 0
@@ -313,15 +330,15 @@ def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], 
     elif major == "4":
         nd = data.get("colorNotesData", [])
         for n in data.get("colorNotes", []):
-            m = nd[n.get("i", 0)] if nd else {}
+            m = _row(nd, n.get("i", 0))
             notes.append(Note(float(n.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0)), int(m.get("c", 0)), int(m.get("d", 0)), int(m.get("a", 0))))
         bd = data.get("bombNotesData", [])
         for o in data.get("bombNotes", []):
-            m = bd[o.get("i", 0)] if bd else {}
+            m = _row(bd, o.get("i", 0))
             bombs.append(Bomb(float(o.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0))))
         od = data.get("obstaclesData", [])
         for o in data.get("obstacles", []):
-            m = od[o.get("i", 0)] if od else {}
+            m = _row(od, o.get("i", 0))
             walls.append(Wall(float(o.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0)), float(m.get("d", 0)), int(m.get("w", 0)), int(m.get("h", 0)),
                               src={"b": o.get("b", 0), "r": o.get("r", 0), **{k: m.get(k, 0) for k in ("x", "y", "d", "w", "h")}}))
         arcs = len(data.get("arcs", []))
@@ -339,7 +356,7 @@ def arc_ends(data: dict) -> list[tuple[float, int, float]]:
     if major == "3":
         return [(float(s.get("b", 0)), int(s.get("c", 0)), float(s.get("tb", 0))) for s in data.get("sliders", [])]
     nd = data.get("colorNotesData", [])
-    return [(float(s.get("hb", 0)), int((nd[s.get("hi", 0)] if nd else {}).get("c", 0)), float(s.get("tb", 0))) for s in data.get("arcs", [])]
+    return [(float(s.get("hb", 0)), int(_row(nd, s.get("hi", 0)).get("c", 0)), float(s.get("tb", 0))) for s in data.get("arcs", [])]
 
 
 def read_tempo_regions(folder: Path, info: dict) -> list[tuple[float, float, float, float]]:

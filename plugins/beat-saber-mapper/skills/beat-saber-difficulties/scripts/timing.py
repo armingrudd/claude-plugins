@@ -1,0 +1,581 @@
+"""When the cubes come against the music: cubes with no sound under them, cubes off the beat on a
+faint sound, and stretches of a level that drift early or late. Used by check.py, preview.py,
+fix_timing.py and the song builder.
+
+The music here is the song's onset strength, the mixed song's and the separated voice's where
+vocals.py has it cached already (nothing is separated here), and its sounds are the onsets of both.
+
+Off-time cubes, in levels made from the audio (they promise every cube on a sound):
+  - "no sound": no hit of the mix and no syllable attack of the voice within SILENT_S;
+  - "off the beat": further than ODD_S from every quarter and third of the mapped beat on the
+    tracked beat grid, on a sound weaker than KEEP_PCT of the sounds within SALIENCE_S of it, and
+    not on a syllable the voice attacks (a cube on a sung syllable follows the singing).
+  A cube inside a steady run (the same gap of a quarter, third, half or whole beat before and after
+  it: a stream going on through a quiet note) needs no sound of its own, and an arc's landing cube
+  comes where its held note ends, so there only its place on the beat counts. Where the tracked
+  beat does not fit the song's own clear hits (fewer than GRID_FIT of them on it), only "no sound"
+  counts.
+
+Drift, in any level: the lag that lines the level's cubes up best with the music's onset strength,
+over the whole level and stretch by stretch, checked against the cubes' signed distance to the beat
+grid. An offset counts only when both measures see it, the same way and big enough (their mean when
+they are within AGREE_S of each other, else the smaller one): either measure alone is fooled now
+and then (a voice ahead of the beat, dense sixteenths, soft attacks). Good human maps sit BIAS_S
+after the detected hits (the median of 96 human levels), so offsets are measured from there.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
+import numpy as np
+
+# off-time cubes
+SILENT_S = 0.05        # no sound this close: "no sound" (as audit.py: off the music)
+ODD_S = 0.03           # further than this from the grid: off the beat
+KEEP_PCT = 0.85        # ... counts only on a sound weaker than this share of the sounds near it
+SALIENCE_S = 8.0       # ("near": within this either side)
+VOICE_S = 0.03         # this close to a syllable attack of the voice: on the singing
+GRID_FIT = 0.75        # the tracked grid is trusted when this share of the clear hits lies on it
+STEADY_S = 0.015       # a steady run: the same gap before and after, within this
+STEADY_FRACS = (0.25, 1 / 3, 0.5, 1.0)   # ... of a quarter, third, half or whole mapped beat
+
+# drift
+BIAS_S = -0.010        # where good human maps sit against the detected hits
+WHOLE_MIN_S = 0.018    # a whole-level offset counts from this far off BIAS_S
+STRETCH_MIN_S = 0.025  # a stretch counts from this far off the rest of the level
+AGREE_S = 0.015        # two measures this close agree; otherwise the smaller one is taken
+RUN_LAG_S = 0.030      # a window this far off the level's own lag starts a stretch
+MAX_LAG_S = 0.12       # lags beyond this are not trusted (locked onto the next subdivision)
+LAG_STEP_S = 0.002     # window lags are tried in steps of this
+WHOLE_MAX_LAG_S = 0.08
+CONF = 1.5             # a window's best lag must stand out this much (standard deviations)
+RUN_WINDOWS = 6        # a stretch: at least this many windows in a row off the level's lag ...
+MIN_SPAN_S = 6.0       # ... and at least this long
+MIN_MOMENTS = 8        # fewer cube moments than this: nothing measured
+WINDOW_CUBES = 14      # windows hold about this many cube moments (6-16 s)
+SHARE = 0.8            # a level whose moments are this share of a denser level's shares its timing
+
+
+def grid_mult(map_bpm: float | None, tracked_bpm: float) -> int:
+    """How many of the map's beats fit in one tracked beat (a map at 176 BPM whose beat the tracker
+    hears at 88: 2), so the grid gets the mapped beat's subdivisions."""
+    if not map_bpm or not tracked_bpm:
+        return 1
+    r = map_bpm / tracked_bpm
+    for m in (2, 4):
+        if abs(r - m) / m < 0.02:
+            return m
+    return 1
+
+
+class Music:
+    """The song's onset strength (the mix and, when given, the separated voice) and its sounds."""
+
+    def __init__(self, mix, voice=None):
+        self.mix, self.voice = mix, voice
+        self.hop = float(mix.hop_s)
+        f = np.asarray(mix.flux, dtype=float)
+        if voice is not None and len(voice.flux):
+            # (the two may differ in sample rate: line the voice's frames up with the mix's by time)
+            tv = np.arange(len(voice.flux)) * float(voice.hop_s)
+            v = np.interp(np.arange(len(f)) * self.hop, tv, np.asarray(voice.flux, dtype=float), left=0.0, right=0.0)
+            f = np.maximum(f, v)
+        k = np.exp(-0.5 * np.arange(-3, 4) ** 2.0)
+        self.env = np.convolve(f, k / k.sum(), mode="same")
+        self._frames = np.arange(len(self.env), dtype=float)
+        self.voice_onsets = np.sort(np.asarray(voice.onsets, dtype=float)) if voice is not None else np.zeros(0)
+        self.mix_onsets = np.array(mix.onsets, dtype=float)      # (a copy: a caller may add the voice's to mix.onsets)
+        self.onsets = np.unique(np.round(np.concatenate([self.mix_onsets, self.voice_onsets]), 4))
+
+    def at(self, t) -> np.ndarray:
+        """Onset strength at time(s) t."""
+        return np.interp(np.asarray(t, dtype=float) / self.hop, self._frames, self.env, left=0.0, right=0.0)
+
+    def nearest(self, t, onsets: np.ndarray | None = None) -> np.ndarray:
+        """The nearest sound to each time in t (inf where there is none)."""
+        on = self.onsets if onsets is None else onsets
+        t = np.atleast_1d(np.asarray(t, dtype=float))
+        if not len(on):
+            return np.full(len(t), np.inf)
+        i = np.clip(np.searchsorted(on, t), 1, len(on) - 1) if len(on) > 1 else np.zeros(len(t), dtype=int)
+        lo, hi = on[np.maximum(i - 1, 0)], on[i]
+        return np.where(np.abs(t - lo) <= np.abs(hi - t), lo, hi)
+
+    def salience(self, t: float) -> float:
+        """How clear the sound at t is: the share of the sounds within SALIENCE_S that are no stronger."""
+        on = self.onsets
+        near = on[(on >= t - SALIENCE_S) & (on <= t + SALIENCE_S)]
+        if not len(near):
+            return 0.0
+        return float(np.mean(self.at(near) <= float(self.at(t)) + 1e-12))
+
+
+class Grid:
+    """The song's beat as tracked from the audio, in quarters and thirds of the mapped beat."""
+
+    def __init__(self, music: Music, map_bpm: float | None = None, bpm: float | None = None, beats=None):
+        if beats is None:
+            import audio as A
+            bpm, beats = A.find_beats(music.mix)
+        self.bpm = float(bpm or 0.0)
+        self.beats = np.asarray(beats, dtype=float)
+        self.mult = grid_mult(map_bpm, self.bpm)
+        self.subs = (4 * self.mult, 3 * self.mult)
+        mix = music.mix
+        on = music.mix_onsets
+        if len(on) and len(self.beats) >= 8:
+            cut = np.percentile(mix.flux, 97)
+            strong = np.array([t for t in on if mix.strength(t) >= cut])
+            self.fit = float(np.mean(self.dev(strong) <= ODD_S)) if len(strong) else 0.0
+        else:
+            self.fit = 0.0
+        self.trusted = self.fit >= GRID_FIT
+
+    def signed(self, t) -> np.ndarray:
+        """Signed distance from each time to the nearest grid point (+: the point comes after it)."""
+        t = np.atleast_1d(np.asarray(t, dtype=float))
+        b = self.beats
+        if len(b) < 2:
+            return np.zeros(len(t))
+        k = np.clip(np.searchsorted(b, t) - 1, 0, len(b) - 2)
+        ib = b[k + 1] - b[k]
+        f = (t - b[k]) / ib
+        best = None
+        for s in self.subs:
+            d = (np.round(f * s) - f * s) / s * ib
+            best = d if best is None else np.where(np.abs(d) < np.abs(best), d, best)
+        return best
+
+    def dev(self, t) -> np.ndarray:
+        return np.abs(self.signed(t))
+
+    def points(self, t0: float, t1: float) -> list[float]:
+        """Every grid point from t0 to t1 (past the tracked beats the grid goes on at the first and
+        last beat's pace, as signed() measures it)."""
+        b = self.beats
+        if len(b) < 2:
+            return []
+        b = np.concatenate([[b[0] - (b[1] - b[0])], b, [b[-1] + (b[-1] - b[-2])]])
+        out = set()
+        for k in range(max(0, int(np.searchsorted(b, t0)) - 1), min(len(b) - 1, int(np.searchsorted(b, t1)) + 1)):
+            ib = b[k + 1] - b[k]
+            for s in self.subs:
+                for j in range(s):
+                    p = b[k] + ib * j / s
+                    if t0 <= p <= t1:
+                        out.add(round(float(p), 4))
+        return sorted(out)
+
+
+# ---- loading, with a small cache (the preview rebuilds its page on every load) ----
+
+_CACHE: dict = {}
+
+
+def music_of(path: str | Path, mix=None) -> Music | None:
+    """The music of an audio file, with the voice when vocals.py has it separated already.
+    `mix`: the file's audio.analyze result, when the caller has it. None without the audio
+    libraries or when the file cannot be read."""
+    path = Path(path)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    stem = None
+    try:
+        import vocals
+        stem = vocals.cached_stem(path)
+    except Exception:
+        stem = None
+    key = (str(path.resolve()), st.st_mtime_ns, st.st_size, str(stem) if stem else "")
+    if key in _CACHE:
+        return _CACHE[key][0]
+    try:
+        import audio as A
+        mix = mix if mix is not None else A.analyze(path)
+        voice = None
+        if stem is not None:
+            try:
+                voice = A.analyze(stem)
+            except Exception:
+                voice = None
+        m = Music(mix, voice)
+    except Exception:
+        return None
+    while len(_CACHE) >= 4:
+        _CACHE.pop(next(iter(_CACHE)))
+    _CACHE[key] = (m, {})
+    return m
+
+
+def music_for(mix) -> Music:
+    """The music of a recording already analysed in memory, with its separated voice when the song
+    builder attached one (mix.voice, see create_song.attach_voice)."""
+    for m, _ in _CACHE.values():
+        if m.mix is mix:
+            return m
+    voice = getattr(getattr(mix, "voice", None), "a", None)
+    m = Music(mix, voice)
+    while len(_CACHE) >= 4:
+        _CACHE.pop(next(iter(_CACHE)))
+    _CACHE[("memory", id(mix))] = (m, {})
+    return m
+
+
+def grid_of(music: Music, map_bpm: float | None) -> Grid:
+    """The tracked grid of this music (cached with it)."""
+    for m, grids in _CACHE.values():
+        if m is music:
+            g = grids.get(None)
+            if g is None:
+                g = grids[None] = Grid(music)
+            if map_bpm and grid_mult(map_bpm, g.bpm) != g.mult:
+                key = round(float(map_bpm), 3)
+                if key not in grids:
+                    grids[key] = Grid(music, map_bpm, g.bpm, g.beats)
+                return grids[key]
+            return g
+    return Grid(music, map_bpm)
+
+
+# ---- off-time cubes ----
+
+def moments(times) -> np.ndarray:
+    """The distinct cube moments (s), sorted."""
+    return np.unique(np.round(np.asarray(list(times), dtype=float), 4))
+
+
+def steady(T: np.ndarray, k: int, spb: float, grid: Grid, dev: np.ndarray) -> bool:
+    """Moment k on the grid inside a steady run: the same gap before and after it, a quarter,
+    third, half or whole mapped beat (runs and streams go on through a quiet note)."""
+    if k == 0 or k + 1 >= len(T) or (grid.trusted and dev[k] > ODD_S):
+        return False
+    a, b = T[k] - T[k - 1], T[k + 1] - T[k]
+    if abs(a - b) > STEADY_S:
+        return False
+    return any(abs(a - spb * f) <= STEADY_S for f in STEADY_FRACS)
+
+
+def off_time(times, music: Music, grid: Grid, spb: float, tails=()) -> list[dict]:
+    """Cube moments off the music: [{"t", "kind": "silent" | "offbeat", "sound_ms", "beat_ms"}].
+    times: the level's cube times (s); spb: seconds per mapped beat; tails: times where an arc lands."""
+    T = moments(times)
+    if not len(T) or not len(music.onsets):
+        return []
+    near = music.nearest(T)
+    dist = np.abs(near - T)
+    dev = grid.dev(T) if grid.trusted else np.zeros(len(T))
+    tails = np.asarray(sorted(tails), dtype=float)
+    vdist = np.abs(music.nearest(T, music.voice_onsets) - T) if len(music.voice_onsets) else np.full(len(T), np.inf)
+    out = []
+    for k, t in enumerate(T):
+        rec = {"t": float(t), "sound_ms": round(1000 * float(dist[k])), "beat_ms": round(1000 * float(dev[k]))}
+        tail = len(tails) and float(np.min(np.abs(tails - t))) < 0.003
+        if dist[k] > SILENT_S:
+            if tail:                                       # (an arc lands where its note ends: on the beat will do)
+                if grid.trusted and dev[k] > ODD_S:
+                    out.append({**rec, "kind": "offbeat"})
+                continue
+            if not steady(T, k, spb, grid, dev):
+                out.append({**rec, "kind": "silent"})
+            continue
+        if grid.trusted and dev[k] > ODD_S and vdist[k] > VOICE_S and music.salience(float(near[k])) < KEEP_PCT:
+            out.append({**rec, "kind": "offbeat"})
+    return out
+
+
+def for_build(a, beats) -> tuple[Music, Grid]:
+    """The song builder's music and grid: its own analysis (with the voice it separated) and its
+    own beat grid (the map's beats), kept on the analysis so every build of the song reuses them."""
+    beats = np.asarray(beats, dtype=float)
+    key = (len(beats), round(float(beats[0]), 4) if len(beats) else 0.0, round(float(beats[-1]), 4) if len(beats) else 0.0)
+    hit = getattr(a, "_timing_for_build", None)
+    if hit is not None and hit[0] == key and hit[1].voice is getattr(getattr(a, "voice", None), "a", None):
+        return hit[1], hit[2]
+    music = Music(a, getattr(getattr(a, "voice", None), "a", None))
+    bpm = 60.0 / float(np.median(np.diff(beats))) if len(beats) > 1 else 120.0
+    grid = Grid(music, bpm, bpm, beats)
+    a._timing_for_build = (key, music, grid)
+    return music, grid
+
+
+def clear_sound(t: float, music: Music, grid: Grid) -> bool:
+    """A cube on the sound at t is in time: on the beat (or no trusted grid), on a clear sound, or on
+    a syllable the voice attacks (the off_time rule for a cube on a sound)."""
+    if not grid.trusted or float(grid.dev(t)[0]) <= ODD_S:
+        return True
+    if len(music.voice_onsets) and float(np.min(np.abs(music.voice_onsets - t))) <= VOICE_S:
+        return True
+    return music.salience(t) >= KEEP_PCT
+
+
+MOVE_S = 0.2           # an off-time cube moves at most this far (and a quarter of the mapped beat) ...
+SNAP_S = 0.03          # ... onto a sound that lies this close to a grid point
+TAIL_SNAP_S = 0.07     # an arc's landing cube (or a first cube) off the beat snaps onto it this far at most
+MIN_GAP_S = 0.07       # a moved cube keeps this far from the cube moments before and after it
+
+
+def plan_fixes(times, music: Music, grid: Grid, spb: float, tails=(), heads=()) -> tuple[dict, set, dict]:
+    """How to put the off-time moments of a level made from the audio right:
+    (moves {moment: new time}, drops {moment}, why {moment: kind}), moments in seconds as
+    moments() gives them. A moment moves onto the nearest sound within MOVE_S that lies on the grid
+    (within SNAP_S of a grid point), never past or closer than MIN_GAP_S to the moments around it;
+    with none it goes. An arc's landing cube (tails) only snaps onto the beat, and an arc's or
+    chain's first cube (heads) is never taken out (snapped onto the beat when it is off it)."""
+    T = moments(times)
+    bad = {o["t"]: o["kind"] for o in off_time(T, music, grid, spb, tails)}
+    tails = np.asarray(sorted(tails), dtype=float)
+    heads = np.asarray(sorted(heads), dtype=float)
+    on = music.onsets
+    moves, drops, why = {}, set(), {}
+
+    def near(arr, t):
+        return len(arr) and float(np.min(np.abs(arr - t))) < 0.003
+
+    for k, t in enumerate(T):
+        t = float(t)
+        kind = bad.get(t)
+        if kind is None:
+            continue
+        why[t] = kind
+        prev_t = -1e9
+        for j in range(k - 1, -1, -1):
+            if float(T[j]) not in drops:
+                prev_t = moves.get(float(T[j]), float(T[j]))
+                break
+        next_t = float(T[k + 1]) if k + 1 < len(T) else 1e9
+        lo, hi = prev_t + MIN_GAP_S, next_t - MIN_GAP_S
+        snaps = [p for p in grid.points(t - TAIL_SNAP_S, t + TAIL_SNAP_S) if lo <= p <= hi] if grid.trusted else []
+        if near(tails, t):                                 # (an arc's end: onto the beat, never taken out)
+            if snaps:
+                moves[t] = float(min(snaps, key=lambda p: abs(p - t)))
+            continue
+        lim = min(MOVE_S, 0.25 * spb)
+        if grid.trusted:
+            cands = set()
+            for p in grid.points(t - lim, t + lim):
+                s = float(music.nearest(p)[0])
+                if abs(s - p) <= SNAP_S and lo <= s <= hi and abs(s - t) <= lim and abs(s - t) > 1e-4:
+                    cands.add(s)
+        else:                                              # (no trusted grid: any sound near)
+            cands = {float(s) for s in on[(on >= t - lim) & (on <= t + lim)] if lo <= s <= hi and abs(s - t) > 1e-4}
+        if cands:
+            moves[t] = min(cands, key=lambda s: abs(s - t))
+        elif near(heads, t):
+            if snaps and kind == "offbeat":
+                moves[t] = float(min(snaps, key=lambda p: abs(p - t)))
+        else:
+            drops.add(t)
+    return moves, drops, why
+
+
+# ---- drift ----
+
+def _scores(music: Music, times: np.ndarray, lags: np.ndarray) -> np.ndarray:
+    return music.at(times[None, :] + lags[:, None]).mean(axis=1)
+
+
+def best_lag(music: Music, times: np.ndarray, max_lag: float = MAX_LAG_S, penalty: float = 0.10) -> float:
+    lags = np.arange(-max_lag, max_lag + 1e-9, 0.001)
+    sc = _scores(music, times, lags) * (1.0 - penalty * np.abs(lags) / max_lag)
+    return float(lags[int(np.argmax(sc))])
+
+
+def lag_curve(music: Music, times: np.ndarray, win: float, step: float = 1.0) -> list[dict]:
+    """Per window (win s, every step s): the lag that fits best, how much it stands out, and
+    whether it is trusted (stands out, and is not at the end of the range)."""
+    lags = np.arange(-MAX_LAG_S, MAX_LAG_S + 1e-9, LAG_STEP_S)
+    pen = 1.0 - 0.10 * np.abs(lags) / MAX_LAG_S
+    out = []
+    t = float(times[0]) if len(times) else 0.0
+    end = float(times[-1]) if len(times) else -1.0
+    while t <= end:
+        sel = times[(times >= t) & (times < t + win)]
+        if len(sel) >= MIN_MOMENTS:
+            sc = _scores(music, sel, lags)
+            i = int(np.argmax(sc * pen))
+            conf = float((sc[i] - np.median(sc)) / (sc.std() + 1e-9))
+            out.append({"t": t + win / 2, "lag": float(lags[i]), "conf": conf,
+                        "ok": bool(conf >= CONF and 0 < i < len(lags) - 1)})
+        t += step
+    return out
+
+
+def _runs(music: Music, T: np.ndarray, cv: list[dict], whole: float, win: float) -> list[dict]:
+    """Stretches lagging RUN_LAG_S or more off the level's own lag: found on the window curve, their
+    lag measured on all their cubes at once, their first and last cube found by trying each cube
+    near the window edges as the edge and keeping the one where the neighbourhood fits best."""
+    if not cv:
+        return []
+    lagv = np.array([c["lag"] for c in cv])
+    okv = np.array([c["ok"] for c in cv])
+    if len(lagv) >= 3:                                     # (a 3-window median: one odd window is no stretch)
+        sm = lagv.copy()
+        sm[1:-1] = np.median(np.stack([lagv[:-2], lagv[1:-1], lagv[2:]]), axis=0)
+        lagv = sm
+    off = okv & (np.abs(lagv - whole) >= RUN_LAG_S)
+    runs, i = [], 0
+    while i < len(cv):
+        if off[i]:
+            s = np.sign(lagv[i] - whole)
+            j = i
+            while j + 1 < len(cv) and off[j + 1] and np.sign(lagv[j + 1] - whole) == s:
+                j += 1
+            if j - i + 1 >= RUN_WINDOWS:
+                runs.append((cv[i]["t"], cv[j]["t"]))
+            i = j + 1
+        else:
+            i += 1
+    merged: list = []                                      # (pieces of one stretch split by an odd window)
+    for c0, c1 in runs:
+        if merged and c0 - merged[-1][1] <= win:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], c1))
+        else:
+            merged.append((c0, c1))
+
+    def edge(lo: float, hi: float, lag: float, first: bool) -> float | None:
+        cand = T[(T >= lo) & (T <= hi)]
+        ctx = T[(T >= lo - win) & (T <= hi + win)]
+        best, bt = -1e9, None
+        for e in cand:
+            sh = np.where(ctx >= e, lag, 0.0) if first else np.where(ctx <= e, lag, 0.0)
+            v = float(music.at(ctx + whole + sh).mean())
+            if v > best:
+                best, bt = v, float(e)
+        return bt
+
+    out = []
+    for c0, c1 in merged:
+        inner = T[(T >= c0) & (T <= c1)]
+        if len(inner) < MIN_MOMENTS:
+            continue
+        lag = best_lag(music, inner) - whole
+        if abs(lag) < RUN_LAG_S:
+            continue
+        t0, t1 = edge(c0 - win, c0 + win, lag, True), edge(c1 - win, c1 + win, lag, False)
+        if t0 is None or t1 is None or t1 - t0 < MIN_SPAN_S:
+            continue
+        sel = T[(T >= t0) & (T <= t1)]
+        if len(sel) < MIN_MOMENTS:
+            continue
+        lag = best_lag(music, sel) - whole
+        if abs(lag) >= RUN_LAG_S:
+            out.append({"t0": t0, "t1": t1, "lag": lag})
+    final: list = []                                       # (refined edges that meet: one stretch)
+    for r in out:
+        if final and r["t0"] <= final[-1]["t1"] + 0.5 and abs(r["lag"] - final[-1]["lag"]) < AGREE_S:
+            a = final[-1]
+            a["t1"] = max(a["t1"], r["t1"])
+            a["lag"] = best_lag(music, T[(T >= a["t0"]) & (T <= a["t1"])]) - whole
+        elif final and r["t0"] <= final[-1]["t1"]:
+            r["t0"] = final[-1]["t1"] + 1e-3                # (never two corrections on one cube)
+            final.append(r)
+        else:
+            final.append(r)
+    return final
+
+
+def agree(a: float, b: float, floor: float) -> float | None:
+    """What two measures agree on: their mean when within AGREE_S of each other, else the smaller;
+    None when they point different ways or either is under `floor`."""
+    if np.sign(a) != np.sign(b) or min(abs(a), abs(b)) < floor:
+        return None
+    return float((a + b) / 2 if abs(a - b) <= AGREE_S else np.sign(a) * min(abs(a), abs(b)))
+
+
+def drift(times, music: Music, grid: Grid) -> dict:
+    """How far a level's cubes are off the music, where both measures agree:
+    {"whole": s or None, "stretches": [{"t0", "t1", "lag"}], "measured": bool}. Lags in seconds,
+    + = the cubes come early (the music comes after them), - = late. "whole" is measured from
+    BIAS_S; a stretch's lag from the rest of the level."""
+    T = moments(times)
+    res = {"whole": None, "stretches": [], "measured": False}
+    if len(T) < 2 * MIN_MOMENTS or not grid.trusted:
+        return res
+    res["measured"] = True
+    lags = np.arange(-WHOLE_MAX_LAG_S, WHOLE_MAX_LAG_S + 1e-9, 0.001)
+    whole = float(lags[int(np.argmax(_scores(music, T, lags)))])
+    dv = grid.signed(T)
+    res["whole"] = agree(whole - BIAS_S, float(np.median(dv)) - BIAS_S, WHOLE_MIN_S)
+    dur = max(1.0, float(T[-1] - T[0]))
+    win = float(np.clip(WINDOW_CUBES / (len(T) / dur), 6.0, 16.0))
+    for r in _runs(music, T, lag_curve(music, T, win), whole, win):
+        sel = (T >= r["t0"]) & (T <= r["t1"])
+        if sel.sum() < MIN_MOMENTS:
+            continue
+        rest = dv[~sel]
+        b = float(np.median(dv[sel]) - (np.median(rest) if len(rest) >= MIN_MOMENTS else BIAS_S))
+        c = agree(r["lag"], b, STRETCH_MIN_S)
+        if c is not None:
+            res["stretches"].append({"t0": round(r["t0"], 3), "t1": round(r["t1"], 3), "lag": round(c, 4)})
+    return res
+
+
+# ---- which levels keep whose timing ----
+
+def timing_sources(levels: list) -> dict:
+    """id(level) -> the denser level whose cube moments it shares (SHARE of its moments within
+    6 ms: a level thinned from it, or the same mapper's): the one it shares the most with, then a
+    human-made one, then the densest."""
+    tm = {id(lv): moments(n.t for n in lv.notes) for lv in levels}
+    out = {}
+    for lv in levels:
+        mine = tm[id(lv)]
+        if len(mine) < MIN_MOMENTS:
+            continue
+        best, best_key = None, None
+        for o in levels:
+            theirs = tm[id(o)]
+            if o is lv or len(theirs) <= len(mine) or (o.generated and not lv.generated):
+                continue
+            i = np.clip(np.searchsorted(theirs, mine), 1, len(theirs) - 1)
+            d = np.minimum(np.abs(theirs[i - 1] - mine), np.abs(theirs[i] - mine))
+            share = float(np.mean(d < 0.006))
+            key = (round(share, 2), not o.generated, len(theirs))
+            if share >= SHARE and (best_key is None or key > best_key):
+                best, best_key = o, key
+        if best is not None:
+            out[id(lv)] = best
+    return out
+
+
+def human_timed(levels: list) -> set:
+    """ids of the levels whose timing is a human mapper's: human-made ones, and generated ones that
+    share a human-timed level's moments (thinned from it)."""
+    src = timing_sources(levels)
+    out = {id(lv) for lv in levels if not lv.generated}
+    changed = True
+    while changed:
+        changed = False
+        for lv in levels:
+            s = src.get(id(lv))
+            if id(lv) not in out and s is not None and id(s) in out:
+                out.add(id(lv))
+                changed = True
+    return out
+
+
+def arc_tail_times(lvl) -> list[float]:
+    """Times (s) of the cubes arcs land on (matched by beat and colour)."""
+    from bsmap import arc_ends
+    by = {(round(n.b, 3), n.c): n.t for n in lvl.notes}
+    out = []
+    for _, c, tb in arc_ends(lvl.raw) if lvl.raw else []:
+        t = by.get((round(tb, 3), c))
+        if t is not None:
+            out.append(t)
+    return out
+
+
+def spb_of(song) -> float:
+    return 60.0 / song.bpm if song.bpm else 0.5
+
+
+def describe_lag(lag: float) -> str:
+    ms = round(abs(lag) * 1000)
+    return f"about {ms} ms {'early' if lag > 0 else 'late'}"
+
+
+def mmss(t: float) -> str:
+    return f"{int(t // 60)}:{t % 60:04.1f}"

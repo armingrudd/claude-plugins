@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE.parent / "skills" / "beat-saber-difficulties" / "scr
 from bsmap import DIFF_RANK, Level, Note, load_song, offset_for_reaction  # noqa: E402
 from check import check_level  # noqa: E402
 from generate import choose_swings, choose_walls, load_stats, plan_notes, targets_for  # noqa: E402
-from metrics import level_metrics, swing_dir, swings  # noqa: E402
+from metrics import level_metrics, swings  # noqa: E402
 
 
 def timing_match(gen: list[Note], human: list[Note], tol_beats: float = 0.06):

@@ -40,3 +40,5 @@ Use these names with the user, and say what you mean when a word could be read t
 | **Reaction time** (offset) | How long a note is visible before you must cut it. |
 | **NPS / swings per second** | How busy a level is. |
 | **Emphasis** | Matching how strong a hit feels to how strong the sound is (doubles, down cuts, bigger swings for big sounds). |
+| **In sync / out of sync** | Cubes arriving exactly with the sounds they are cut to. "Out of sync" (or "offset", "the notes are late"): a whole level or a stretch of it comes early or late against the music; players feel about 30 ms. check.py measures it, `fix_timing.py` re-times it. |
+| **Off the beat** | A cube between the beats on a faint sound, on neither the beat nor anything heard clearly: it feels out of time (a clear hit or a sung syllable between the beats is fine). |

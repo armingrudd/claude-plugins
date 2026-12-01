@@ -37,6 +37,7 @@ from metrics import grid_phase, level_metrics, metrical_weight, swing_dir, swing
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
 BACKUP_DIR = ".bsmapper"
+COPY_MARK = ".bsmapper-copy"     # a copy made with --out (only such a folder may be replaced)
 
 
 def load_stats() -> dict:
@@ -425,9 +426,14 @@ def main(argv=None):
     folder = Path(args.song)
     if args.out:
         dst = Path(args.out) / folder.name
+        if dst.resolve() == folder.resolve() or folder.resolve() in dst.resolve().parents:
+            sys.exit("--out writes a copy of the song: give a folder outside the song (not its own parent folder)")
         if dst.exists():
-            shutil.rmtree(dst)
+            if not (dst / COPY_MARK).exists():
+                sys.exit(f"{dst} already exists and is not a copy generate.py made: choose another --out")
+            shutil.rmtree(dst)                              # (an earlier copy of ours: made again)
         shutil.copytree(folder, dst, ignore=shutil.ignore_patterns(BACKUP_DIR))
+        (dst / COPY_MARK).write_text("a copy of the song made by generate.py --out\n", encoding="utf-8")
         folder = dst
 
     song = load_song(folder)

@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, arc_ends, blocked_entry, default_njs,  # noqa: E402
                    entry_window, half_jump_beats, load_song, wall_covers)
+import elements as E  # noqa: E402
 from elements import arc_path_clear  # noqa: E402
 from difficulty import score  # noqa: E402
 from metrics import level_metrics, swing_dir, swings  # noqa: E402
@@ -56,6 +57,9 @@ LABELS = {"Easy": "Easy", "Normal": "Normal", "Hard": "Hard", "Expert": "Expert"
 # and Lightshow has no cubes): Standard first, the others after it in the level list
 MODES = {"Standard": "", "OneSaber": "One Saber", "NoArrows": "No Arrows", "Lawless": "Lawless"}
 MAX_AUDIO_MB = 40
+# the served page may load only from this server (and the data it carries): nothing from the internet
+PAGE_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; "
+            "media-src 'self' blob:; connect-src 'self' blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'")
 FLOW_RESET_S = 0.75   # less time than this to cut the same way again counts as a flow break
 
 
@@ -98,17 +102,47 @@ def arcs_and_chains(raw: dict) -> tuple[list[dict], list[dict]]:
     return arcs, chains
 
 
-ALWAYS_ERRORS = {"wall", "spot", "bomb"}   # wrong in any level; everything else is a style choice in human maps
+# wrong in any level (everything else is a style choice in human maps): a cube in a wall, two
+# cubes on one spot, a bomb on a cube, and cubes out of time with the music (timing.py)
+ALWAYS_ERRORS = {"wall", "spot", "bomb", "silent", "offbeat", "drift"}
 
 
-def find_problems(lvl) -> list[dict]:
+def timing_problems(lvl, tf: dict | None) -> list[tuple]:
+    """The timing findings of a level (timing.py, as check.py reports them) as (kind, note, text,
+    other notes): an off-time cube marked on it (and the cubes it is hit with), a drifting
+    stretch or level on its first cube."""
+    if not tf or not lvl.notes:
+        return []
+    import timing as TM
+    notes = lvl.notes
+    out = []
+    for o in tf.get("off_time", []):
+        at = [n for n in notes if abs(n.t - o["t"]) < 0.003]
+        if not at:
+            continue
+        text = ("No sound under this cube (it should sit on a hit or a sung syllable)" if o["kind"] == "silent"
+                else f"Off the beat ({o['beat_ms']} ms) on a faint sound")
+        out.append((o["kind"], at[0], text, at[1:]))
+    dr = tf.get("drift") or {}
+    if dr.get("whole") is not None:
+        out.append(("drift", notes[0], f"The whole level is {TM.describe_lag(dr['whole'])} against the music", ()))
+    for s in dr.get("stretches", []):
+        first = next((n for n in notes if n.t >= s["t0"] - 1e-3), None)
+        if first is not None:
+            out.append(("drift", first, f"Cubes {TM.describe_lag(s['lag'])} from {TM.mmss(s['t0'])} to {TM.mmss(s['t1'])} "
+                                        "against the rest of the level", ()))
+    return out
+
+
+def find_problems(lvl, timing: dict | None = None) -> list[dict]:
     """What a reviewer should look at, each tied to its moment and cubes (indices into
-    lvl.notes): the checks of check.py, pinned to the cube so the page can mark it.
+    lvl.notes): the checks of check.py, pinned to the cube so the page can mark it. `timing`:
+    the level's timing findings (check.timing_findings), when the song's audio was measured.
 
     Severity, as check.py rates them: "error" for what is wrong in any level (a cube in a
-    wall, two cubes on one spot, a bomb on a cube) and for everything in a generated level
-    (it promises to follow the strict rules); "style" for the rest in human-made levels,
-    where mappers break the strict rules on purpose."""
+    wall, two cubes on one spot, a bomb on a cube, cubes out of time with the music) and for
+    everything in a generated level (it promises to follow the strict rules); "style" for the
+    rest in human-made levels, where mappers break the strict rules on purpose."""
     notes = lvl.notes
     idx = {id(n): i for i, n in enumerate(notes)}
     out: list[dict] = []
@@ -117,6 +151,12 @@ def find_problems(lvl) -> list[dict]:
         sev = "error" if kind in ALWAYS_ERRORS or lvl.generated else "style"
         out.append({"t": round(n.t, 4), "kind": kind, "sev": sev, "text": text,
                     "notes": [idx[id(n)]] + [idx[id(o)] for o in others if id(o) in idx]})
+
+    for kind, n, text, others in timing_problems(lvl, timing):
+        add(kind, n, text, others)
+    # a wall right beside a cube on the side its swing comes from: the saber goes through the wall
+    for n, _w in E.wall_entry_blocks(notes, lvl.walls):
+        add("wallside", n, "A wall on the side this cube's swing comes from (the saber goes through it)")
 
     # flow: one hand has to cut (nearly) the same way again with no time to bring the saber
     # back (a reset). Turns of 90 degrees or more flow; slower resets are normal mapping.
@@ -330,7 +370,7 @@ def light_events(song, lvl) -> list[list]:
     if major == "2":
         for e in raw.get("_events", []):
             if e.get("_type") in LIGHT_TYPES:
-                out.append([sec(e.get("_time", 0)), e["_type"], int(e.get("_value", 0)), float(e.get("_floatValue", 1))])
+                out.append([sec(e.get("_time", 0)), int(e.get("_type", 0)), int(e.get("_value", 0)), float(e.get("_floatValue", 1))])
     elif major == "3":
         for e in raw.get("basicBeatmapEvents", []):
             if e.get("et", 0) in LIGHT_TYPES:
@@ -353,7 +393,28 @@ def light_events(song, lvl) -> list[list]:
     return out[:MAX_LIGHT_EVENTS]
 
 
-def level_data(song, lvl) -> dict:
+def song_timing(song, levels: list) -> dict:
+    """id(level) -> its timing findings (check.timing_findings), measured on the song's audio and
+    its separated voice when cached. Empty without the audio or the audio libraries: the preview
+    never fails over this."""
+    path = song_audio(song)
+    if path is None:
+        return {}
+    try:
+        import timing as TM
+        from check import timing_findings
+        music = TM.music_of(path)
+        if music is None:
+            return {}
+        grid = TM.grid_of(music, song.bpm)
+        ht = TM.human_timed(levels)
+        return {id(lv): timing_findings(song, lv, music, grid, lv.generated and id(lv) not in ht) for lv in levels if lv.notes}
+    except Exception as e:                      # (a nice-to-have: say so, show the rest)
+        print(f"timing not measured: {e}", file=sys.stderr)
+        return {}
+
+
+def level_data(song, lvl, timing: dict | None = None) -> dict:
     sec = lambda b: round(song.beat_to_sec(b, lvl.bpm_changes), 4)  # noqa: E731
     njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
     hj_s = half_jump_beats(song.bpm, njs, lvl.offset) * 60.0 / song.bpm
@@ -376,7 +437,7 @@ def level_data(song, lvl) -> dict:
         "walls": [[round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h] for w in lvl.walls if w.d > 0 and w.w and w.h],
         "arcs": arcs,
         "chains": chains,
-        "problems": find_problems(lvl),
+        "problems": find_problems(lvl, timing),
         "rated": rating(song, lvl),
         "move": movement(song, lvl),
         "colors": level_colors(song, lvl),
@@ -428,12 +489,13 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
                     key=lambda lv: (modes.index(lv.characteristic), DIFFS.index(lv.difficulty) if lv.difficulty in DIFFS else 99))
     if not levels:
         raise SystemExit("This song has no levels the preview can play (Standard, One Saber, No Arrows or Lawless).")
+    timings = song_timing(song, levels)
     data = {
         "title": song.title or song.folder.name,
         "artist": song.artist,
         "folder": song.folder.name,
         "bpm": song.bpm,
-        "levels": [level_data(song, lv) for lv in levels],
+        "levels": [level_data(song, lv, timings.get(id(lv))) for lv in levels],
         "live": bool(audio_url),
     }
     ids = [lv["id"] for lv in data["levels"]]
@@ -545,6 +607,7 @@ def make_server(folder: Path, difficulty: str | None = None, port: int = 0, with
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
             if "Cache-Control" not in (extra or {}):
                 self.send_header("Cache-Control", "no-store")
             for k, v in (extra or {}).items():
@@ -553,15 +616,24 @@ def make_server(folder: Path, difficulty: str | None = None, port: int = 0, with
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def _local(self) -> bool:
+            """Addressed to this computer by name: a web page that points its own domain at
+            127.0.0.1 (DNS rebinding) sends its domain as the host, and is refused."""
+            host = (self.headers.get("Host") or "").strip().lower()
+            port = self.server.server_address[1]
+            return host in (f"127.0.0.1:{port}", f"localhost:{port}", "127.0.0.1", "localhost")
+
         def do_HEAD(self):
             self.do_GET()
 
         def do_GET(self):
             path = self.path.split("?")[0]
+            if not self._local():
+                return self._send(403, b"forbidden", "text/plain")
             try:
                 if path in ("/", "/index.html"):
                     html, _ = build_page(folder, difficulty, with_audio, audio_url="/audio")
-                    self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+                    self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {"Content-Security-Policy": PAGE_CSP})
                 elif path.startswith("/vendor/three/"):
                     f = (VENDOR / path[len("/vendor/three/"):]).resolve()
                     if VENDOR.resolve() in f.parents and f.suffix == ".js" and f.is_file():
@@ -589,14 +661,18 @@ def make_server(folder: Path, difficulty: str | None = None, port: int = 0, with
             p = song_audio(load_song(folder, with_levels=False))
             if not p:
                 return self._send(404, b"no audio", "text/plain")
-            data = p.read_bytes()
-            m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            size = p.stat().st_size
+            m = re.match(r"bytes=(\d*)-(\d*)$", (self.headers.get("Range") or "").strip())
             if m and (m.group(1) or m.group(2)):
-                a = int(m.group(1)) if m.group(1) else max(0, len(data) - int(m.group(2)))
-                b = min(int(m.group(2)) if m.group(1) and m.group(2) else len(data) - 1, len(data) - 1)
-                return self._send(206, data[a:b + 1], "audio/ogg",
-                                  {"Content-Range": f"bytes {a}-{b}/{len(data)}", "Accept-Ranges": "bytes"})
-            self._send(200, data, "audio/ogg", {"Accept-Ranges": "bytes"})
+                a = int(m.group(1)) if m.group(1) else max(0, size - int(m.group(2)))
+                b = min(int(m.group(2)) if m.group(1) and m.group(2) else size - 1, size - 1)
+                if a >= size or a > b:
+                    return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
+                with open(p, "rb") as fh:                   # (only the part asked for: the page jumps around the song)
+                    fh.seek(a)
+                    body = fh.read(b - a + 1)
+                return self._send(206, body, "audio/ogg", {"Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"})
+            self._send(200, p.read_bytes(), "audio/ogg", {"Accept-Ranges": "bytes"})
 
     class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         daemon_threads = True

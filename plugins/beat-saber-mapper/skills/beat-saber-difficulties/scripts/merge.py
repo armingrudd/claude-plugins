@@ -38,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import audio as A  # noqa: E402
-from bsmap import (DIFF_RANK, DIFFS, Level, Note, load_song, offset_for_reaction,  # noqa: E402
+from bsmap import (DIFF_RANK, Level, load_song, offset_for_reaction,  # noqa: E402
                    reaction_time_ms, swing_parity, FLIP)
 from difficulty import score  # noqa: E402
 from metrics import level_metrics  # noqa: E402
@@ -148,7 +148,7 @@ def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> t
         for key in V2_TIMED:
             out = []
             for o in raw.get(key, []):
-                nb = to_base(o["_time"])
+                nb = to_base(o.get("_time", 0))
                 if nb is None or nb < 0:
                     dropped += key == "_notes"
                     continue
@@ -159,10 +159,10 @@ def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> t
                 raw[key] = out
         walls = []
         for o in raw.get("_obstacles", []):
-            b0 = to_base(o["_time"])
+            b0 = to_base(o.get("_time", 0))
             if b0 is None or b0 < 0:
                 continue
-            o["_duration"] = max(length(o["_time"], o.get("_duration", 0)), 0)
+            o["_duration"] = max(length(o.get("_time", 0), o.get("_duration", 0)), 0)
             o["_time"] = b0
             walls.append(o)
         raw["_obstacles"] = walls
@@ -248,17 +248,17 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
     existing = raw.get(notes_key, [])
 
     def t_of(o):
-        return (o["_time"] if major == "2" else o["b"]) * 60.0 / base_bpm
+        return (o.get("_time", 0) if major == "2" else o.get("b", 0)) * 60.0 / base_bpm
 
     def c_of(o):
-        return o["_type"] if major == "2" else o["c"]
+        return o.get("_type", 0) if major == "2" else o.get("c", 0)   # (v3 files leave out zeros)
 
-    ex = [(t_of(o), c_of(o)) for o in existing if (major != "2" or o["_type"] in (0, 1))]
+    ex = [(t_of(o), c_of(o)) for o in existing if (major != "2" or o.get("_type", 0) in (0, 1))]
     # wall spans (seconds, lanes) so filled notes never sit inside one
     wall_spans = []
     for o in raw.get("_obstacles" if major == "2" else "obstacles", []):
         if major == "2":
-            t0, d, x, w = o["_time"], o.get("_duration", 0), o["_lineIndex"], o.get("_width", 1)
+            t0, d, x, w = o.get("_time", 0), o.get("_duration", 0), o.get("_lineIndex", 0), o.get("_width", 1)
         else:
             t0, d, x, w = o.get("b", 0), o.get("d", 0), o.get("x", 0), o.get("w", 1)
         wall_spans.append((t0 * 60 / base_bpm - 0.3, (t0 + d) * 60 / base_bpm + 0.3, x, x + w))
@@ -275,7 +275,7 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
     allnotes = sorted([(t, c, None) for t, c in ex] + [(n.t, n.c, n) for n in added], key=lambda x: x[0])
     for hand in (0, 1):
         prev_p, prev_t = None, None
-        dmap = {round(t_of(o), 3): (o["_cutDirection"] if major == "2" else o["d"]) for o in existing if c_of(o) == hand}
+        dmap = {round(t_of(o), 3): (o.get("_cutDirection", 0) if major == "2" else o.get("d", 0)) for o in existing if c_of(o) == hand}
         for t, c, n in (x for x in allnotes if x[1] == hand):
             d = n.d if n is not None else dmap.get(round(t, 3), 8)
             p = swing_parity(hand, d)
@@ -290,7 +290,7 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
             existing.append({"_time": b, "_lineIndex": n.x, "_lineLayer": n.y, "_type": n.c, "_cutDirection": n.d})
         else:
             existing.append({"b": b, "x": n.x, "y": n.y, "c": n.c, "d": n.d, "a": 0})
-    existing.sort(key=lambda o: o["_time"] if major == "2" else o["b"])
+    existing.sort(key=lambda o: o.get("_time", 0) if major == "2" else o.get("b", 0))
     raw[notes_key] = existing
     return len(added)
 
