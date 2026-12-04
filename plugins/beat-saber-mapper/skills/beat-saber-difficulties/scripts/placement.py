@@ -395,13 +395,20 @@ def groove_profile(a: A.Audio, beats, bar: int = 0) -> np.ndarray:
     return out
 
 
+# No cube sooner than this (official maps: the first cube 1.9-4 s in). A new song's audio gets a
+# lead-in so its music starts at 2 s (its first beat, a hair sooner by the analysis frames, still
+# counts); a song that already has levels keeps its audio as it is (they are timed to it), so this
+# keeps its new levels from opening with a cube in the player's face.
+FIRST_CUBE_S = 1.9
+
+
 def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
     """Quarter-beat grid positions where something can be heard. A sixteenth the song's groove
     keeps hitting hard (groove_profile) counts like a beat: it gets the weight of one and can
     carry a two-hand accent."""
     groove = groove_profile(a, beats, bar)
     out, spares = [], []
-    start = 1.5
+    start = FIRST_CUBE_S
     loud = np.where(a.rms > 0.08)[0]                       # skip a silent intro / outro
     if len(loud):
         start = max(start, loud[0] * a.hop_s)

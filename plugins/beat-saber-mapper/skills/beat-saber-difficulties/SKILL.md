@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.4.0"
+  version: "1.4.1"
 ---
 
 # Beat Saber difficulties
@@ -121,7 +121,8 @@ whose music starts at once gets a short silent lead-in (no cube in the player's 
 the song starts), and the silence at its end is cut to 1.5 s. The game's `song.egg` is this
 prepared audio; the timed lyrics move with it (pass the `.lrc` timed to the recording as it is).
 The report's `audio_prep` says what was done (`shift_s`: how much later everything sounds than in
-the recording).
+the recording). With `--into` the song's audio stays as it is (its levels are timed to it); the
+new levels still put no cube in its first 2 s or so.
 
 ```
 python scripts/create_song.py "<audio file>" --out "<folder>" --lyrics <file.lrc> --moves <file> --look <file> [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
