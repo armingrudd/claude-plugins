@@ -1,12 +1,17 @@
-"""The song's voice on its own: what the singer does, for the levels to follow.
+"""The song's voice on its own: what the singer does, for the levels to follow; and its other
+parts (drums, bass, the other instruments) on their own, for the part that leads (stems.py).
 
-Optional: needs the Demucs vocal separator (pip install demucs; with PyTorch, on a CUDA GPU when
-there is one). Without it every function here returns None and the generator works from the
-mixed song as before.
+Optional: needs a separator, with PyTorch (on a CUDA GPU when there is one):
+  - the voice: the MelBand-RoFormer vocal model (pip install "audio-separator[gpu]", or
+    audio-separator without a GPU; its model, ~0.9 GB, is downloaded once into
+    cache_dir()/../models), the cleanest voice; else Demucs (pip install demucs);
+  - the drums, bass and other instruments: Demucs (htdemucs; its model ~80 MB).
+Without them every function here returns None and the generator works from the mixed song.
 
     python vocals.py "<song folder or audio file>"      # separate and print what the voice does
 
-The separated voice is kept in a cache (cache_dir(), one file per recording) and reused. From it:
+The separated voice is kept in a cache (cache_dir(), one file per recording) and reused, the
+other parts as a small file of their sound features (no audio). From the voice:
   - notes: each sung note (start, end, pitch), from the voice's onsets and its pitch;
   - holds: notes the singer holds or glides on (an arc fits: the saber follows the voice);
   - runs: one syllable sung again and again quickly ("to-o-o-o", "na-na-na"): an arced burst
@@ -45,13 +50,36 @@ ORNAMENT_S = 0.16              # a shorter note on another pitch between two of 
 NOTE_DIP = 0.25                # a syllable sung again: the voice dips at least this much between the two
 
 
-def available() -> bool:
+ROFORMER = "vocals_mel_band_roformer.ckpt"    # audio-separator's MelBand-RoFormer vocal model
+PARTS = ("drums", "bass", "other")
+
+
+def demucs_available() -> bool:
     try:
         import demucs  # noqa: F401
         import torch  # noqa: F401
         return True
     except Exception:
         return False
+
+
+def roformer_available() -> bool:
+    try:
+        import audio_separator  # noqa: F401
+        import torch  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def available() -> bool:
+    """A voice separator is installed (RoFormer or Demucs)."""
+    return roformer_available() or demucs_available()
+
+
+def model_dir() -> Path:
+    """Where the separator models are kept (the RoFormer model is downloaded there once)."""
+    return cache_dir().parent / "models"
 
 
 def _crc(path: Path) -> str:
@@ -98,9 +126,128 @@ def alias(converted: Path, original: Path) -> bool:
     return True
 
 
+def _resample(x: np.ndarray, sr_from: int, sr_to: int) -> np.ndarray:
+    if sr_from == sr_to:
+        return x
+    import julius
+    import torch
+    return julius.resample_frac(torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)), sr_from, sr_to).numpy()
+
+
+def _roformer_voice(y: np.ndarray, sr: int) -> np.ndarray:
+    """The voice (mono, SR) by the MelBand-RoFormer vocal model (audio-separator). y: (samples, channels)."""
+    import contextlib
+    import logging
+    # (its libraries print notes about GPU libraries on stdout, where the scripts print their reports)
+    with contextlib.redirect_stdout(sys.stderr):
+        from audio_separator.separator import Separator
+        Separator.check_ffmpeg_installed = lambda self: None   # (only its file reading needs ffmpeg: not used here)
+        model_dir().mkdir(parents=True, exist_ok=True)
+        sep = Separator(model_file_dir=str(model_dir()), log_level=logging.ERROR, output_single_stem="Vocals",
+                        use_soundfile=True)
+        sep.load_model(model_filename=ROFORMER)
+        if y.shape[1] == 1:
+            y = np.repeat(y, 2, axis=1)
+        out = sep.separate_numpy(y, sr)
+    voc = next((v for k, v in out.items() if "vocal" in str(k).lower()), None)
+    if voc is None:
+        voc = next(iter(out.values()))
+    voc = np.asarray(voc, dtype=np.float32)
+    voc = voc.mean(axis=1) if voc.ndim == 2 else voc
+    rate = int(getattr(sep, "sample_rate", SR) or SR)
+    del sep
+    _free_gpu()
+    return _resample(voc, rate, SR)
+
+
+def _demucs_model(name: str = "htdemucs"):
+    """Demucs' model from the local caches, with no network call (Demucs 4.1 asks the
+    HuggingFace hub for it on every load); downloaded the first time only."""
+    import os
+    from demucs.pretrained import get_model
+    try:
+        import huggingface_hub.constants as hc
+    except Exception:
+        hc = None
+    old_env, old_c = os.environ.get("HF_HUB_OFFLINE"), getattr(hc, "HF_HUB_OFFLINE", None)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    if hc is not None:
+        hc.HF_HUB_OFFLINE = True
+    try:
+        return get_model(name)
+    except Exception:
+        pass
+    finally:
+        if old_env is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = old_env
+        if hc is not None:
+            hc.HF_HUB_OFFLINE = old_c
+    return get_model(name)                                  # (not downloaded yet: once)
+
+
+def _demucs_stems(y: np.ndarray, sr: int) -> dict:
+    """{vocals, drums, bass, other}: each mono at SR, by Demucs (htdemucs). y: (samples, channels)."""
+    import torch
+    from demucs.apply import apply_model
+    wav = torch.from_numpy(y.T.copy())
+    if wav.shape[0] == 1:
+        wav = wav.repeat(2, 1)
+    model = _demucs_model("htdemucs")
+    model.eval()
+    if sr != model.samplerate:
+        import julius
+        wav = julius.resample_frac(wav, sr, model.samplerate)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    ref = wav.mean(0)
+    mean, std = float(ref.mean()), float(ref.std()) or 1.0
+    with torch.no_grad():
+        srcs = apply_model(model, ((wav - mean) / std)[None], device=dev, shifts=0, split=True, overlap=0.25, progress=False)[0]
+    out = {name: _resample((srcs[i] * std + mean).mean(0).cpu().numpy(), model.samplerate, SR)
+           for i, name in enumerate(model.sources)}
+    del model, srcs
+    _free_gpu()
+    return out
+
+
+def _free_gpu() -> None:
+    try:
+        import gc
+        import torch
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def _write_flac(path: Path, x: np.ndarray) -> None:
+    with sf.SoundFile(str(path), "w", samplerate=SR, channels=1, format="FLAC") as f:
+        for i in range(0, len(x), 65536):                  # (in blocks: libsndfile and a whole song at once)
+            f.write(x[i:i + 65536])
+
+
+def _key_of(src: Path) -> str | None:
+    """The cache key of the recording `src` is (its own, or the one it was converted from: alias)."""
+    try:
+        key = _crc(Path(src))
+    except OSError:
+        return None
+    meta = cache_dir() / f"{key}.json"
+    if meta.exists():
+        try:
+            return json.loads(meta.read_text(encoding="utf-8")).get("same_as") or key
+        except Exception:
+            pass
+    return key
+
+
 def stem_path(src: Path, folder: Path | None = None) -> Path | None:
     """The voice separated from `src`, kept in cache_dir() and reused while the recording is
-    the same. None when Demucs is not installed."""
+    the same (a voice separated earlier by another model is kept). None when no separator is
+    installed. Separating also keeps the other parts' sound features (parts()) when Demucs is
+    installed."""
     src = Path(src)
     key = _crc(src)
     cache = cache_dir()
@@ -111,33 +258,108 @@ def stem_path(src: Path, folder: Path | None = None) -> Path | None:
                 return out
         except Exception:
             pass
+    have = cached_stem(src)                                 # (converted from a recording separated already)
+    if have is not None:
+        return have
     if not available():
         return None
-    import torch
-    from demucs.apply import apply_model
-    from demucs.pretrained import get_model
     y, sr = sf.read(str(src), dtype="float32", always_2d=True)
-    wav = torch.from_numpy(y.T.copy())
-    if wav.shape[0] == 1:
-        wav = wav.repeat(2, 1)
-    model = get_model("htdemucs")
-    model.eval()
-    if sr != model.samplerate:
-        import julius
-        wav = julius.resample_frac(wav, sr, model.samplerate)
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    ref = wav.mean(0)
-    mean, std = float(ref.mean()), float(ref.std()) or 1.0
-    with torch.no_grad():
-        srcs = apply_model(model, ((wav - mean) / std)[None], device=dev, shifts=0, split=True, overlap=0.25, progress=False)[0]
-    voc = (srcs[model.sources.index("vocals")] * std + mean).mean(0).cpu().numpy()
-    if model.samplerate != SR:
-        import julius
-        voc = julius.resample_frac(torch.from_numpy(voc), model.samplerate, SR).numpy()
+    voc, model, stems = None, None, None
+    if roformer_available():
+        try:
+            voc, model = _roformer_voice(y, sr), "mel_band_roformer"
+        except Exception as e:                              # (a missing model download, an old version...)
+            print(f"RoFormer voice separation failed ({e}); using Demucs", file=sys.stderr)
+    if demucs_available():
+        try:
+            stems = _demucs_stems(y, sr)
+        except Exception as e:
+            print(f"Demucs separation failed: {e}", file=sys.stderr)
+        if voc is None and stems is not None:
+            voc, model = stems["vocals"], "htdemucs"
+    if voc is None:
+        return None
     cache.mkdir(parents=True, exist_ok=True)
-    sf.write(str(out), voc, SR, format="FLAC")
-    meta.write_text(json.dumps({"audio_crc": key, "model": "htdemucs"}), encoding="utf-8")
+    _write_flac(out, voc)
+    meta.write_text(json.dumps({"audio_crc": key, "model": model}), encoding="utf-8")
+    if stems is not None:
+        _save_parts(key, stems)
     return out
+
+
+def _frame_rms(x: np.ndarray, hop: int, n: int) -> np.ndarray:
+    """Plain loudness per frame (not normalised: the parts are compared with each other)."""
+    x = np.pad(np.asarray(x, dtype=np.float32), (0, max(0, n * hop - len(x))))[:n * hop]
+    return np.sqrt((x.reshape(n, hop) ** 2).mean(axis=1) + 1e-12).astype(np.float32)
+
+
+def _save_parts(key: str, stems: dict) -> Path:
+    """Each part's sound features (audio.analyze of the part alone: onset strength, onsets, held
+    tone; and its plain loudness), small enough to keep for every song."""
+    feats = {}
+    for name in PARTS + ("vocals",):
+        x = stems.get(name)
+        if x is None:
+            continue
+        au = A.analyze_array(x, SR)
+        n = len(au.rms)
+        feats[f"{name}_flux"] = au.flux.astype(np.float16)
+        feats[f"{name}_tonal"] = au.tonal.astype(np.float16)
+        feats[f"{name}_level"] = _frame_rms(x, A.HOP, n)
+        feats[f"{name}_onsets"] = au.onsets.astype(np.float32)
+    p = cache_dir() / f"{key}.parts.npz"
+    np.savez_compressed(p, hop_s=np.float32(A.HOP / SR), **feats)
+    return p
+
+
+class Part:
+    """One separated part of the song (its drums, bass, other instruments, or Demucs' voice):
+    onset strength (flux, 0..1 of its own loudest), held tone (tonal), plain loudness (level,
+    comparable between the parts) per frame, and its onset times."""
+
+    def __init__(self, name: str, hop_s: float, flux, tonal, level, onsets):
+        self.name, self.hop_s = name, float(hop_s)
+        self.flux = np.asarray(flux, dtype=np.float32)
+        self.tonal = np.asarray(tonal, dtype=np.float32)
+        self.level = np.asarray(level, dtype=np.float32)
+        self.onsets = np.asarray(onsets, dtype=np.float32)
+
+    def frame(self, t: float) -> int:
+        return int(np.clip(round(t / self.hop_s), 0, len(self.flux) - 1))
+
+    def strength(self, t: float, win: float = 0.035) -> float:
+        return float(self.flux[self.frame(t - win):self.frame(t + win) + 1].max())
+
+    def loud(self, t0: float, t1: float) -> float:
+        return float(self.level[self.frame(t0):max(self.frame(t1), self.frame(t0) + 1)].mean())
+
+
+def parts(src: Path) -> dict | None:
+    """{"drums", "bass", "other" (and "vocals", Demucs' voice): Part} of the recording `src`
+    (or the one it was converted from), separated by Demucs and kept as sound features in
+    cache_dir(). None when Demucs is not installed and they were never separated."""
+    key = _key_of(src)
+    if key is None:
+        return None
+    p = cache_dir() / f"{key}.parts.npz"
+    if not p.exists():
+        if not demucs_available():
+            return None
+        try:
+            y, sr = sf.read(str(src), dtype="float32", always_2d=True)
+            cache_dir().mkdir(parents=True, exist_ok=True)
+            p = _save_parts(key, _demucs_stems(y, sr))
+        except Exception as e:
+            print(f"part separation skipped: {e}", file=sys.stderr)
+            return None
+    try:
+        z = np.load(p)
+        hop = float(z["hop_s"])
+        return {name: Part(name, hop, z[f"{name}_flux"], z[f"{name}_tonal"], z[f"{name}_level"], z[f"{name}_onsets"])
+                for name in PARTS + ("vocals",) if f"{name}_flux" in z}
+    except Exception as e:
+        print(f"part features unreadable ({e})", file=sys.stderr)
+        return None
 
 
 def _yin(y: np.ndarray, sr: int, hop: int, fmin: float = 80.0, fmax: float = 1000.0, n: int = 2048):
@@ -373,7 +595,7 @@ if __name__ == "__main__":
         src, folder = arg, None
     v = voice(src, folder)
     if v is None:
-        sys.exit("Demucs is not installed (pip install demucs): no separated voice.")
+        sys.exit("No voice separator is installed (pip install audio-separator, or demucs): no separated voice.")
     fmt = lambda t: f"{int(t // 60)}:{t % 60:05.2f}"
     print(f"{len(v.notes)} sung notes, {len(v.holds)} holds, {len(v.runs)} runs")
     for h in v.holds:

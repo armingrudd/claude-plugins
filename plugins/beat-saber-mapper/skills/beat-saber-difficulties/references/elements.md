@@ -13,7 +13,7 @@ Use these names with the user, and say what you mean when a word could be read t
 | **Bomb** | A spiky ball: do not touch it with a saber. |
 | **Wall** (obstacle) | A see-through red panel: keep your head (and body) out of it; walls make you lean or duck. |
 | **Arc** (slider) | A glowing ribbon from one note to a later note of the same color: the saber follows it between the two (no cutting along the way). Fits a held sound. |
-| **Chain** (burst slider) | One arrow note followed by a short trail of thin slices, all cut in ONE swing. Fits a sound that starts with a hit and breaks into a fast flutter: a drum roll, a flam, a stutter. |
+| **Chain** (burst slider) | One arrow note followed by a short trail of thin slices, all cut in ONE swing. Fits a sound that starts with a hit and runs on in a flutter: a drum roll, a flam, a hard bass hit, a guitar or violin flourish. |
 | **Light show** (lighting events) | The environment's lights and lasers, timed to the music. |
 
 ## Patterns (what mappers call groups of notes)
@@ -24,6 +24,8 @@ Use these names with the user, and say what you mean when a word could be read t
 | **Double** | Two notes at the same moment, one per saber. **Same-way double**: both cut in one direction (the strongest feeling when both come down side by side). |
 | **Stack / tower / window** | Two or three notes of one color at one moment, cut in one swing (stack: next to each other; tower: three in a line; window: with a gap). |
 | **Burst** | A few rapid separate notes one after another (often alternating hands). |
+| **Flow arc** | An arc from a cut to that hand's next cut (cut the other way), over singing that goes on or a held instrument note: the saber is carried from one cut to the next instead of stopping. With the other hand still cutting under it, a one-hand arc (like bowing a violin). |
+| **Sweep** | A double where both hands cut the same diagonal (or sideways) way side by side: one body movement, like a dance move. |
 | **Arced burst** | A burst on ONE hand whose notes are linked by arcs: the saber is carried from cut to cut (the generator uses it for a syllable sung again and again, "to-o-o-o"). |
 | **Stream** | A longer run of rapid separate notes, the hands taking turns, often every sixteenth note. |
 | **Jump** | A note far from the previous one of that hand: the arm moves across the grid. |

@@ -437,7 +437,14 @@ def _norm(x: np.ndarray) -> np.ndarray:
 
 def analyze(path: str | Path) -> Audio:
     y, sr = sf.read(str(path), dtype="float32", always_2d=True)
-    y = y.mean(axis=1)
+    au = analyze_array(y.mean(axis=1), sr)
+    au.path = str(path)                 # (sabers.py hears it again as the preview does)
+    return au
+
+
+def analyze_array(y: np.ndarray, sr: int) -> Audio:
+    """analyze() for samples already read (mono): a separated part of the song, say."""
+    y = np.asarray(y, dtype=np.float32)
     dur = len(y) / sr
     # centre the frames: frame i covers i*HOP +- NFFT/2, so its time is i*HOP
     y = np.pad(y, (NFFT // 2, NFFT // 2))
@@ -474,7 +481,7 @@ def analyze(path: str | Path) -> Audio:
     bands = np.stack([np.log1p((mag[:, (freqs >= lo) & (freqs < hi)] ** 2).sum(axis=1))
                       for lo, hi in zip(edges[:-1], edges[1:])], axis=1).astype(np.float32)
     au = Audio(sr, dur, hop_s, flux, flux_low, flux_high, rms, onsets, np.sort(flux), centroid)
-    au.path = str(path)                 # (sabers.py hears it again as the preview does)
+    au.path = None
     au.bands = bands
     au.tonal = _tonal_hold(logmag, freqs)
     au.sing = _melody_onsets(diff, freqs, au.tonal)

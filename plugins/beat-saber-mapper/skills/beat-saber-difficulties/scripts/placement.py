@@ -64,12 +64,22 @@ DYNAMICS = {"Easy": 1.5, "Normal": 1.4, "Hard": 1.2, "Expert": 1.1, "ExpertPlus"
 # Official Beat Games maps: two-hand hits are 11-18% of hit moments, ~90% on whole beats;
 # both hands go the SAME way on 92% (Easy), 85% (Normal), 68% (Hard), 57% (Expert),
 # 44% (Expert+) of them. Players liked two-hand accents, so a little more than official.
-ACCENT_SHARE = {"Easy": 0.2, "Normal": 0.2, "Hard": 0.18, "Expert": 0.17, "ExpertPlus": 0.17}
+ACCENT_SHARE = {"Easy": 0.2, "Normal": 0.2, "Hard": 0.21, "Expert": 0.22, "ExpertPlus": 0.22}
+# (official maps 0.12-0.15 of the moments, popular custom maps 0.25-0.28, mostly on sung syllables)
 SAME_WAY_SHARE = {"Easy": 0.92, "Normal": 0.85, "Hard": 0.68, "Expert": 0.57, "ExpertPlus": 0.44}
 # at most this share of a level's two-hand hits off a whole beat (official maps: 1% Easy, 4%
 # Normal, 9% Hard, 12% Expert, 17% Expert+ off the beat; a little more here, for the singing)
 OFFBEAT_DOUBLE_MAX = {"Easy": 0.02, "Normal": 0.05, "Hard": 0.08, "Expert": 0.12, "ExpertPlus": 0.18}
-ACCENT_SING = 0.5        # how much a sung note starting on the beat counts towards a two-hand accent
+ACCENT_SING = 0.7        # how much a sung note starting on the beat counts towards a two-hand accent
+# A sweep: both hands cutting the same diagonal (or sideways) way at once, one body move. Official
+# Expert+ maps make ~17% of their doubles sweeps, dance-like human maps 27-43%, always in these spots
+# (L = left hand, R = right hand), usually alternating left and right like a dance step.
+SWEEPS = {6: ((0, 1), (1, 0)), 7: ((2, 0), (3, 1)),     # down-left, down-right: along the cut, low
+          4: ((0, 1), (1, 2)), 5: ((2, 2), (3, 1)),     # up-left, up-right
+          2: ((0, 1), (0, 0)), 3: ((3, 0), (3, 1))}     # left, right: both hands in the outer lane
+SWEEP_CHANCE = {"Hard": 0.3, "Expert": 0.4, "ExpertPlus": 0.4}   # of the doubles that are not the powerful kind
+SIDEWAYS_SWEEP = {"Expert", "ExpertPlus"}               # (sideways sweeps only there)
+SWEEP_ALTERNATE_S = 6.0   # a sweep this soon after another goes the other way
 SUNG_ENTRY = 0.7         # audio.sing at least this (1 = the song's clearest sung notes): a strong vocal entrance
 SUNG_ENTRY_VERY = 0.85   # ... and this strong: a same-way double hit
 ANCHOR_CLEAR_S = 0.17    # no other hit this close to a strong vocal entrance (both hands free for it; more on slower levels)
@@ -2469,6 +2479,43 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         d = 3 if pl == "fore" else 2                        # left forehand + right backhand: both to the right
         return ([0, d, (0, 1)], [1, d, (2, 0)]) if d == 3 else ([0, d, (1, 0)], [1, d, (3, 1)])
 
+    last_sweep = [None, -99.0]                              # the last sweep's sideways way (-1 left, +1 right), its time
+
+    def sweep_shape(t, pl, pr):
+        """A sweep: both hands cutting the same diagonal (or sideways) way at once, one body move,
+        in the spots official and human maps use for it (SWEEPS). The way the hands arrive decides
+        down or up (sideways when they arrive on opposite swings); left or right alternates with the
+        sweep before, like a dance step from side to side. None when the hands cannot get there."""
+        if pl == pr:
+            ways = (6, 7) if pl == "fore" else (4, 5)
+        elif diff in SIDEWAYS_SWEEP:
+            ways = (3,) if pl == "fore" else (2,)
+        else:
+            return None
+        side = {2: -1, 4: -1, 6: -1, 3: 1, 5: 1, 7: 1}
+        if t - last_sweep[1] <= SWEEP_ALTERNATE_S and last_sweep[0] is not None:
+            ways = sorted(ways, key=lambda d: side[d] == last_sweep[0])          # (the other way first)
+        else:
+            here = np.mean([xy[0] for xy in last_xy.values() if xy is not None] or [1.5])
+            ways = sorted(ways, key=lambda d: -side[d] * (here - 1.5) + 0.01 * rng.random())
+        for d in ways:
+            (x0, y0), (x1, y1) = SWEEPS[d]
+            if not (voc.cell_ok(x0, y0, 0) and voc.cell_ok(x1, y1, 1)):
+                continue
+            fine = True
+            for c, (x, y) in ((0, (x0, y0)), (1, (x1, y1))):
+                dt = t - last_t[c]
+                if last_xy[c] is not None and dt < 0.6:
+                    r = 1 if dt < 0.35 else 2
+                    if abs(x - last_xy[c][0]) > r or abs(y - last_xy[c][1]) > r:
+                        fine = False
+                if last_d[c] is not None and turn_angle(last_d[c], d) < turn_needed(dt, 0.0, reset_window(diff)):
+                    fine = False
+            if fine:
+                last_sweep[0], last_sweep[1] = side[d], t
+                return [0, d, (x0, y0)], [1, d, (x1, y1)]
+        return None
+
     # moves, bar by bar
     fps = phrase_fingerprints(a, beats, bar)
     ks = sorted(fps)
@@ -2846,6 +2893,11 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                         pair = cand
             if pair is not None and very and pair_power(tuple(pair[0][2]) + (pair[0][1],), tuple(pair[1][2]) + (pair[1][1],)) < 1.0:
                 pair = None                                 # the move's step is too weak for this moment
+            # a sweep (both hands the same diagonal way): official and human maps' dance move, most
+            # where the voice sings; never on a hook, the finale or the last hit (those come down hard)
+            if pair is None and not very and not (m.get("final") or m.get("finale") or m.get("lyric") == "hook") \
+                    and rng.random() < SWEEP_CHANCE.get(diff, 0.0) * (1.3 if m.get("sing", 0.0) >= 0.5 else 0.7):
+                pair = sweep_shape(t, pl, pr)
             strength = 2.0 if m.get("final") else 1.0 if very else -0.6 if m.get("soft_double") else 0.5
             pair = pair or learned_shape(t, very, pl, pr, strength) or fallback_shape(pl, pr)
             pair = tidy_pair(*pair)

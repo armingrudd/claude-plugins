@@ -156,11 +156,75 @@ def clean_lyrics(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
     return out
 
 
-def save_song_lyrics(folder: Path, path: str) -> None:
+def save_song_lyrics(folder: Path, path: str, shift_s: float = 0.0) -> None:
+    """Keep the lyrics given with --lyrics in the song's folder; with shift_s (the song's audio was
+    padded or cut at the start: prepare_audio), every time tag moved by it, so they fit song.egg."""
     dst = Path(folder) / ".bsmapper" / LYRICS_FILE
-    if Path(path).resolve() != dst.resolve():
-        dst.parent.mkdir(parents=True, exist_ok=True)
+    if Path(path).resolve() == dst.resolve() and not shift_s:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not shift_s:
         shutil.copy2(path, dst)
+        return
+
+    def moved(m):
+        t = max(0.0, int(m.group(1)) * 60 + float(m.group(2)) + shift_s)
+        return f"[{int(t // 60):02d}:{t % 60:05.2f}]"
+    dst.write_text(re.sub(r"\[(\d+):(\d+(?:\.\d+)?)\]", moved, Path(path).read_text(encoding="utf-8-sig")), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# the audio as the game should play it
+# ---------------------------------------------------------------------------
+LEAD_IN_S = 2.0          # the music starts this far into the song: the first cube never comes as the song starts
+                         # (official songs put their first cube ~2 s in, padding the start of a song that starts at once)
+SILENCE_DB = 50.0        # this far under the song's loud level: silence
+HEAD_CUT_SLACK_S = 0.5   # silence at the start longer than the lead-in by more than this is cut down to it
+TAIL_KEEP_S = 1.5        # silence kept after the music ends (official songs: under ~1 s, the last cube 2-6 s before)
+
+
+def prepare_audio(src: Path, workdir: Path) -> tuple[Path, dict]:
+    """The song's audio as the game should play it: the silence at its start cut down or padded so the
+    music begins LEAD_IN_S in, the silence at its end cut to TAIL_KEEP_S. Returns (the file to build
+    from: src itself when nothing changes, else a float WAV in workdir; what was done, with shift_s:
+    how much later everything sounds than in src, which the lyrics move by)."""
+    y, sr = sf.read(str(src), dtype="float32", always_2d=True)
+    mono = y.mean(axis=1)
+    hop = max(1, int(0.02 * sr))
+    n = len(mono) // hop
+    if n < 50:
+        return src, {}
+    db = 10 * np.log10((mono[:n * hop].reshape(n, hop) ** 2).mean(axis=1) + 1e-12)
+    heard = np.nonzero(db > np.percentile(db, 95) - SILENCE_DB)[0]
+    if not len(heard):
+        return src, {}
+    head = heard[0] * hop / sr
+    tail = (len(mono) - (heard[-1] + 1) * hop) / sr
+    pad = max(0.0, LEAD_IN_S - head)
+    cut = head - LEAD_IN_S if head > LEAD_IN_S + HEAD_CUT_SLACK_S else 0.0
+    tail_cut = tail - TAIL_KEEP_S if tail > TAIL_KEEP_S + 0.5 else 0.0
+    info = {"head_silence_s": round(head, 2), "tail_silence_s": round(tail, 2), "pad_s": round(pad, 2),
+            "cut_start_s": round(cut, 2), "cut_end_s": round(tail_cut, 2), "shift_s": round(pad - cut, 3)}
+    if pad < 0.05 and cut <= 0 and tail_cut <= 0:
+        info["shift_s"] = 0.0
+        return src, info
+    body = y[int(round(cut * sr)):len(y) - int(round(tail_cut * sr))].copy()
+    k = min(len(body), int(0.05 * sr))
+    if tail_cut > 0 and k:
+        body[-k:] *= np.linspace(1.0, 0.0, k, dtype=np.float32)[:, None]     # (only silence is cut; no click)
+    out = np.concatenate([np.zeros((int(round(pad * sr)), y.shape[1]), dtype=np.float32), body])
+    dst = Path(workdir) / (re.sub(r"[^\w.-]+", "_", src.stem)[:40] + ".prepared.wav")
+    with sf.SoundFile(str(dst), "w", samplerate=sr, channels=y.shape[1], format="WAV", subtype="FLOAT") as f:
+        for i in range(0, len(out), 65536):                  # (in blocks: libsndfile and a whole song at once)
+            f.write(out[i:i + 65536])
+    return dst, info
+
+
+def shift_lyrics(lines: list | None, s: float) -> list | None:
+    """Timed lyric lines [(start, text, end)] moved s seconds later (prepare_audio's shift)."""
+    if not lines or not s:
+        return lines
+    return [(max(0.0, t0 + s), text, max(0.0, t1 + s)) for t0, text, t1 in lines]
 
 
 def save_song_moves(folder: Path, path: str) -> None:
@@ -301,14 +365,19 @@ def write_cover(path: Path, title: str):
     path.write_bytes(png)
 
 
+OGG_COMPRESSION = 0.3    # libsndfile's Vorbis compression level: 0.3 is quality ~0.7
+
+
 def write_audio(src: Path, dst: Path):
     info = sf.info(str(src))
     if src.suffix.lower() in (".ogg", ".egg") and info.subtype == "VORBIS":
         shutil.copy2(src, dst)            # already what Beat Saber wants
         return "copied"
     data, sr = sf.read(str(src), dtype="float32", always_2d=True)
-    # in small blocks: libsndfile overflows the stack when a whole song is encoded in one call
-    with sf.SoundFile(str(dst), "w", samplerate=sr, channels=data.shape[1], format="OGG", subtype="VORBIS") as f:
+    # in small blocks: libsndfile overflows the stack when a whole song is encoded in one call; at
+    # Vorbis quality ~0.7 (about 190-220 kbps; libsndfile's default, ~0.4, is about 120 kbps)
+    with sf.SoundFile(str(dst), "w", samplerate=sr, channels=data.shape[1], format="OGG", subtype="VORBIS",
+                      compression_level=OGG_COMPRESSION) as f:
         for i in range(0, len(data), 4096):
             f.write(data[i:i + 4096])
     return f"converted from {info.format}/{info.subtype}"
@@ -478,17 +547,26 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
     if hasattr(a, "voice"):
         return
     a.voice = None
+    a.parts = None
+    model = None
     try:
         import vocals
         if vocals.available():
             a.voice = vocals.voice(Path(src))
             a.voice_src = str(src)
+            stem = vocals.cached_stem(Path(src)) or vocals.stem_path(Path(src))
+            meta = stem.with_suffix(".json") if stem is not None else None
+            model = json.loads(meta.read_text(encoding="utf-8")).get("model") if meta is not None and meta.exists() else None
+        # the drums, bass and other instruments on their own (Demucs): held lead notes and bass hits
+        a.parts = vocals.parts(Path(src))
     except Exception as e:                                  # never let the extra stop a build
         print(f"vocal separation skipped: {e}", file=sys.stderr)
         a.voice = None
     if info is not None:
-        info["voice"] = (f"separated: {len(a.voice.notes)} sung notes, {len(a.voice.holds)} held, {len(a.voice.runs)} runs"
-                         if a.voice else "not separated (install demucs to follow the voice closely)")
+        info["voice"] = (f"separated ({model or 'cached'}): {len(a.voice.notes)} sung notes, {len(a.voice.holds)} held, "
+                         f"{len(a.voice.runs)} runs" if a.voice
+                         else "not separated (install audio-separator or demucs to follow the voice closely)")
+        info["parts"] = "separated: drums, bass, other" if a.parts else "not separated (install demucs)"
     if a.voice is None:
         return
     a.voice.split_holds(a.onsets)                          # (a held note ends at the next syllable's attack)
@@ -562,17 +640,22 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     import elements as E
     rng = random.Random(seed * 31 + DIFF_RANK[lv.difficulty])
     d = lv.difficulty
+    character = getattr(a, "character", None) or {}
     # arcs and chains first (a voice chain may move its first cube): bombs and walls then keep
     # off their paths and cubes
     spans = getattr(lv, "vocal_spans", None) or []
     arcs = E.make_arcs(lv.notes, a, bpm, d, rng, spans) if with_elements else []
     ends = {(s["b"], s["c"]) for s in arcs} | {(s["tb"], s["c"]) for s in arcs}
-    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends) if with_elements else [])
+    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends, character) if with_elements else [])
               if (ch["b"], ch["c"]) not in ends]
     # the held notes, hook words and sung line endings the arcs above leave without one (as audit.py
     # lists them): one saber follows the voice on an arc, the other keeps the beat (voice_arcs.py)
     if with_elements:
         follow_voice(lv, a, beats, bpm, arcs, chains)
+        # then the flow arcs over legato singing or a held lead, up to what the song's kind gets
+        chain_heads = {(round(ch["b"], 3), ch["c"]) for ch in chains}
+        arcs += [s for s in E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character)
+                 if (round(s["b"], 3), s["c"]) not in chain_heads and (round(s["tb"], 3), s["c"]) not in chain_heads]
     # an arc left with a cube in its way (a chain or a later pass moved one): it goes, its cubes
     # stay, as fix_arcs.py does to older songs (a generated level promises no preview marks)
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
@@ -580,8 +663,10 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # bombs off where the sabers swing, as the preview will move them (sabers.py): the wind-up before
     # a cut, the follow-through after it, where a blade waits in between; checked again once the
     # walls are there (the body leans out of a wall's way, the hands with it)
-    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs, level_blades(lv, a, beats, bpm, arcs)) if with_elements else []
-    lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs)
+    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs, level_blades(lv, a, beats, bpm, arcs),
+                            character) if with_elements else []
+    lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs,
+                            character, beats)
     if lv.bombs and lv.walls:
         moved = E.clear_bomb_paths(lv.notes, lv.bombs, bpm, d, arcs, level_blades(lv, a, beats, bpm, arcs, lv.walls), lv.walls)
         lv.bombs = [new for _, new in moved if new is not None]
@@ -627,13 +712,15 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     bpm = round(float(bpm), 3)
     profile = A.music_profile(a, beats, bpm)
     family = profile["family"]
+    import elements as E
+    a.character = E.song_character(a, profile)              # which elements suit the song
     own = None
     if style == "dance":
         lib = load_library()
         own = choreo["move_defs"] if choreo and choreo.get("move_defs") else lib.get(family, lib["pop"])["moves"]
     bar = bar_phase(a, beats, mapper_grid=beats_override is not None)
     if info is not None:
-        info.update({"music_type": family, "music_profile": profile,
+        info.update({"music_type": family, "music_profile": profile, "elements": a.character,
                      "moves": ((choreo or {}).get("file") if choreo and choreo.get("move_defs") else f"general {family} moves"),
                      "move_notes": (choreo or {}).get("notes") or []
                      if style == "dance" else "idioms from human maps only",
@@ -1085,16 +1172,24 @@ def main(argv=None):
     title, artist = args.title or title, args.artist or artist
     title, subtitle = (title, "") if args.title else split_title(title)
     binfo: dict = {}
-    a, bpm, beats, song, levels = build_levels(src, wanted, bpm=args.bpm, seed=args.seed, title=title, artist=artist,
+    # the audio as the game will play it (silence cut, a lead-in before the music): every analysis,
+    # the lyrics and song.egg use it, so they line up
+    import atexit
+    import tempfile
+    work = Path(tempfile.mkdtemp(prefix="bsmapper-"))
+    atexit.register(shutil.rmtree, work, True)
+    play, prep = prepare_audio(src, work)
+    a, bpm, beats, song, levels = build_levels(play, wanted, bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
                                                style=args.style, choreo=song_moves(None, args.moves), info=binfo,
-                                               lyrics=song_lyrics(None, args.lyrics), pace=args.pace,
-                                               hook_offset=args.hook_offset)
+                                               lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
+                                               pace=args.pace, hook_offset=args.hook_offset)
+    binfo["audio_prep"] = prep
 
     fmt = args.format or "v3"
     if fmt == "v2":
         drop_v2_extras(levels)
-    vibe = LK.song_vibe(src, binfo.get("music_profile") or {})
+    vibe = LK.song_vibe(play, binfo.get("music_profile") or {})
     lk = LK.load_look(None, args.look) or LK.auto_look(vibe)
     report = {"title": title, "artist": artist, "format": fmt, "bpm": bpm, "duration_s": round(a.duration, 1),
               "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"),
@@ -1122,10 +1217,10 @@ def main(argv=None):
                      + ". Use --force to replace a folder this tool made.")
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
-    report["audio"] = write_audio(src, folder / "song.egg")
+    report["audio"] = write_audio(play, folder / "song.egg")
     try:                                                    # (the check then hears the voice too)
         import vocals
-        vocals.alias(folder / "song.egg", src)
+        vocals.alias(folder / "song.egg", play)
     except Exception:
         pass
     cover = write_song_cover(folder, src, f"{artist}{title}")
@@ -1150,10 +1245,14 @@ def main(argv=None):
     LK.apply_look(info_now, lk)
     ip.write_text(json.dumps(info_now, indent=2), encoding="utf-8")
     (folder / ".bsmapper-created").write_text("made by beat-saber-mapper create_song.py\n", encoding="utf-8")
+    if prep:                                                # (audit.py: the recording is not on the song's timeline)
+        (folder / ".bsmapper").mkdir(exist_ok=True)
+        (folder / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": src.name, **prep}, indent=1),
+                                                              encoding="utf-8")
     if args.moves:
         save_song_moves(folder, args.moves)
     if args.lyrics:
-        save_song_lyrics(folder, args.lyrics)
+        save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0))
     if args.look:
         LK.save_look(folder, args.look)
     print(json.dumps(report, indent=1))

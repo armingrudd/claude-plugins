@@ -85,6 +85,12 @@ How to design them:
   go and which way they travel.
 - **Give a move one two-hand step where the dance has one** (arms thrown up, a clap of the
   hips, a wide sweep). It becomes the hit on the song's strong beats.
+- **Whole-body gestures make the best two-hand steps.** Where the dancers swing both arms the
+  same way (down to one side, up to the other: a dance's signature move), write a sweep: both
+  hands cutting the same diagonal way side by side, as in `{"L": [0, 1, 6], "R": [1, 0, 6]}`
+  (both down-left) or `{"L": [2, 2, 5], "R": [3, 1, 5]}` (both up-right). Players feel the dance
+  in them; maps that feel like their song's dance make a quarter or more of their doubles sweeps.
+  The generator adds a few sweeps of its own from Hard up; the moves' own make them this song's.
 - **Let each hand alternate** down/up or out/in inside a move, so it flows.
 - **Never make the hands swing into each other** (left hand cutting right while the right
   hand cuts left). The generator straightens such steps anyway.

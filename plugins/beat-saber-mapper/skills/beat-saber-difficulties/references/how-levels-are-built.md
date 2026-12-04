@@ -5,6 +5,11 @@ explain to the user why a level is built the way it is, or whether something the
 design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 `mapping-research.md`).
 
+- **Prepares the audio** first, as official songs are: the silence at the start is cut down to
+  2 s, a song whose music starts at once gets a short silent lead-in so the first cube comes about
+  2 s in (never a cube in the face the moment the song starts), and the silence at the end is cut
+  to 1.5 s. Everything below, the lyrics and the game's audio use the prepared audio.
+
 - Finds the tempo, every beat (follows tempo drift in live recordings) and where the
   bars start, then builds **each level on its own** from the audio (`placement.py`) with
   that difficulty's own targets, moves and random seed. Nothing is copied between levels.
@@ -20,7 +25,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   stored in `corpus-stats.json`). `--style standard` uses idioms only. Bars that sound
   like an earlier bar may replay its moves (at most ~20% of bars).
 
-- **Two hands on the strong beats** (about 17-20% of hit moments; a singer coming in strong on
+- **Two hands on the strong beats** (about 20-22% of hit moments: official maps 12-15%, popular
+  custom maps 25-28%, mostly on sung syllables; a singer coming in strong on
   the beat, or just before it and landing on it, always gets one in place of a weaker beat, so a
   shouted hook is a powerful double hit): on the very strongest
   both hands swing the same way; the rest use the other two-hand shapes human maps use,
@@ -31,6 +37,15 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   (official: 1/4/9/12/17%); the weakest off-beat ones (a sung entrance or a hard hit on a
   groove's offbeat, then the ending figure's stabs) become single cubes. Hooks, the finale and
   a word sung twice stay doubles wherever they are sung.
+
+- **Sweeps** (built in, Hard and up): on an accent both hands may cut the same diagonal way side
+  by side (on Expert and Expert+ also the same sideways way): one body move, as in a dance.
+  Official Expert+ maps make about a sixth of their doubles sweeps, dance-like custom maps a
+  quarter to two fifths. Hard 30%, Expert and Expert+ 40% of the accents that are not a hook or
+  the finale (more on a sung note, fewer elsewhere), in the spots those maps use (down-left: the
+  left hand in the outer left lane, middle row, the right hand next to it in the bottom row;
+  down-right, up-left, up-right and the sideways ones likewise), alternating sides within a few
+  seconds and never where a hand would have to turn too fast.
 
 - **Spots**: every cube goes on a spot human mappers use for that hand and swing at that
   difficulty, the nearest one to what the move asks for: down cuts in the bottom row (as
@@ -304,23 +319,41 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   it is a line; where it heard none, the lyric line decides: a run must come where the line
   has an exclamation, a word sung twice, or its last word (placed by syllables).
 
-- **Chains only on drum rolls** (built in): a chain is a sound that starts with a hit and breaks
-  into a fast flutter (a snare or hand-drum roll, a flam, a stutter). The generator finds rolls
-  in the audio (five or more even hits a thirty-second note apart) and puts a short chain on a
-  few of them (Normal 2 ... Expert+ 6, none on Easy). A song without rolls gets no chains.
+- **Chains on bursts in the music** (built in): a chain is a sound that starts with a hit and
+  runs on in a flutter: a drum roll (five or more even hits a thirty-second note apart), a hard
+  bass hit, or a quick run of the other instruments (a guitar or violin flourish, from the
+  separated parts), each starting on a cube whose hand is free right after. Cut in one swing as
+  official chains are: the slices reach one or two cells on along the cut and arrive with the
+  head (1/24 beat after it). Per minute: Normal 0.5, Hard 1.5, Expert 2.5, Expert+ 3.5, times the
+  song's kind (rock and hip-hop 1, four-on-the-floor 0.8, pop 0.7, ballad 0.3); a drum roll is
+  always worth one; none on Easy.
 
 - **The song's groove**: the generator learns how hard each sixteenth of the bar is hit in the
   bars around each moment. Offbeats a syncopated song keeps hitting hard (a reggaeton or Middle
   Eastern beat, a funk riff) count like beats there: they get cubes and can carry double hits.
 
-- **Game elements where they fit** (`--no-elements` to turn off): arcs only where
-  a sound is held from one hit to the next: the mix keeps ringing, or a sung or bowed note
-  (a voice, a violin) holds one steady tone over the gap (up to ~2.4 s, the other hand
-  mostly resting); songs made mostly of held melody get a few more arcs. Chains on
-  fast runs (Hard+), a few bombs on free beats away from the hands' paths, and
-  walls where nothing needs reaching: a side wall keeps its lane clear, a middle
-  wall keeps its whole side clear, a duck wall keeps everything above the bottom
-  row clear. All well below what human maps use.
+- **Game elements by the song's character** (`--no-elements` to turn off; the report's
+  `elements`): official maps use arcs in the songs with singing or a held lead instrument (none in
+  EDM instrumentals), chains and walls mostly in rock, hip-hop and dance songs, bombs mostly in
+  electronic songs, hardly any of these in a ballad. The generator measures how much of the song
+  is sung and how much a lead instrument holds its notes (from the separated parts), and scales
+  each element by that and the kind of music.
+  - **Arcs**: on held notes of the voice (above), and flow arcs: from a cube to that hand's next
+    cube, cut the other way, 0.75-2.25 beats apart (0.4-2.4 s), where the voice sings on through
+    the gap (inside a sung line) or a lead instrument holds its note (outside the lines). A song
+    sung all through gets about Easy 5, Normal 8, Hard 10, Expert 12, Expert+ 13 arcs a minute in
+    all. On Hard the other hand may cut one cube under an arc, on Expert three, on Expert+ four
+    (the one-hand "violin" arc); up to four arcs follow one another on one hand (a bow going back
+    and forth).
+  - **Walls**: accents, as in official maps: short side-lane walls (Easy 1-2 beats down to Expert+
+    a quarter to half a beat) starting on the song's hardest hits (top 10%), alternating sides, on
+    both sides at the very hardest, while the cubes go on in the middle. Only in lanes with no cube,
+    bomb or arc path while the wall passes and for a second after. How much: around the human maps'
+    wall time per minute, times rock 1.3, four-on-the-floor 1.2, hip-hop 1, pop 0.8, ballad 0.3.
+  - **Bombs**: on free beats (half beats too from Hard), bottom row first, away from the cubes,
+    the arcs and the blades' paths (below). Per minute Normal 0.3, Hard 1, Expert 2, Expert+ 2.5,
+    times four-on-the-floor 1.5, hip-hop 0.8, pop 0.6, rock 0.5, ballad 0.2 (a song with no singing
+    1.3 times that).
 
 ## How the hook is found (with timed lyrics)
 

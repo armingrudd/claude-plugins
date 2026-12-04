@@ -4,9 +4,12 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 
 - **Song from audio only**: give it an `.ogg`/`.egg`/`.mp3`/`.wav`/`.flac` and get a
   complete custom song folder with Easy to Expert+ (or only the levels you ask for), in
-  the file format you choose (v2, v3 or v4). With the song's timed lyrics and the free
-  Demucs voice separator (optional), the levels follow the singing: a powerful two-hand hit on
-  every hook, arcs on held notes, bursts on syllables sung again and again.
+  the file format you choose (v2, v3 or v4). With the song's timed lyrics and a free voice
+  separator (optional: MelBand-RoFormer and Demucs), the levels follow the singing and the
+  instruments: a powerful two-hand hit on every hook, arcs on held notes and flowing on through
+  sung lines, bursts on syllables sung again and again, chains on bass hits and flourishes.
+  The audio is prepared first: silence at the ends trimmed, and a short lead-in so the first
+  cube never comes the moment the song starts.
 - **Fill in missing levels** of a song you already have, easier and harder ones: a song
   that only has Expert+ gets Easy to Expert, and one that stops at Hard gets Expert and
   Expert+. Each new level is built from the audio and tuned so it rates between the levels
@@ -87,13 +90,18 @@ Claude's browser pane in the desktop app, or in your default browser from a term
    or minor, energy); without a look file the tool picks one from the audio's mood. The
    colours are checked so the two hands stay easy to tell apart.
 3. **Accents.** The strongest beats get both hands at once, swinging the same way on the
-   very strongest.
+   very strongest; on Hard and up some become sweeps, both hands cutting the same diagonal way
+   side by side, like a dance move.
 4. **Spots.** Every cube goes on a spot human mappers use for that hand and swing at that
    difficulty: down cuts in the bottom row, nothing at eye height in the middle below
    Expert, no top row on Easy/Normal.
-5. **Elements.** Arcs where a sound is held (with the voice separated, every held note, hook word
-   and sung line ending the level follows: one saber follows the voice, the other keeps the beat),
-   chains on drum rolls, a few bombs and walls where nothing needs reaching.
+5. **Elements, by the song's character** (as the official maps use them). Arcs where a sound is
+   held (with the voice separated, every held note, hook word and sung line ending the level
+   follows: one saber follows the voice, the other keeps the beat) and flow arcs from cut to cut
+   while the voice sings on or a lead instrument holds its note; chains on drum rolls, hard bass
+   hits and instrument flourishes, cut in one swing; short accent walls on the hardest hits; a few
+   bombs away from the sabers. Rock and dance songs get more chains, walls and bombs, a ballad
+   hardly any.
 6. **Safety.** Strict forehand/backhand flow (a hand turns at least 90° between cuts within a
    second; on Easy and Normal a hand that has rested 0.8-0.9 s may join a two-hand hit on a
    strong beat any way, as in the official maps), never crossed hands or hands swinging into
@@ -228,8 +236,9 @@ browser-only chat.
 git clone https://github.com/armingrudd/claude-plugins
 cd claude-plugins/plugins/beat-saber-mapper
 pip install -r requirements.txt
-# optional, to follow the singer's voice (arcs on held notes, arced bursts on repeated syllables):
+# optional, to follow the singer's voice and the instruments (arcs, arced bursts, chains):
 # pip install demucs     (with an NVIDIA GPU, first: pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128)
+# pip install "audio-separator[gpu]"   (a much cleaner voice: MelBand-RoFormer, ~0.9 GB model; [cpu] without an NVIDIA GPU)
 cd skills/beat-saber-difficulties/scripts
 
 python create_song.py "song.mp3" --out "<CustomLevels>"                 # whole song from audio
@@ -264,7 +273,8 @@ So you know exactly what installing it means:
   MCP servers, nothing that runs by itself. The scripts run only when Claude (or you) run
   them.
 - **Internet, only for these:** the scripts upload nothing. With the optional voice
-  separator installed, it downloads its model once (Demucs, about 80 MB), and the optional word
+  separators installed, they download their models once (Demucs about 80 MB, MelBand-RoFormer
+  about 0.9 GB; Claude asks before installing either), and the optional word
   aligner its own (Meta's MMS, about 1.2 GB; Claude asks first). The skill has Claude look up
   the song's timed lyrics on [lrclib.net](https://lrclib.net) (a free public lyrics database,
   searched by artist, title and length) and *watch* the official music video in your browser
@@ -278,8 +288,9 @@ So you know exactly what installing it means:
   it changes in a `.bsmapper` folder inside the song (`restore.py` puts it back).
   `merge.py` also moves scores between songs in the game's `PlayerData.dat`, after backing
   it up, and moves the merged originals to a folder next to `CustomLevels`. With the voice
-  separator, separated voices and word times are cached in `%LOCALAPPDATA%\beat-saber-mapper`
-  (Windows) or `~/.cache/beat-saber-mapper`, and the models in PyTorch's own cache.
+  separators, separated voices, parts and word times are cached in `%LOCALAPPDATA%\beat-saber-mapper`
+  (Windows) or `~/.cache/beat-saber-mapper`, the RoFormer model in its `models` folder there, and
+  the other models in PyTorch's own cache.
 - **No personal data, no telemetry, no credentials.**
 - **One third-party library:** the preview's 3D view uses [three.js](https://threejs.org) (MIT),
   shipped inside the plugin (`skills/beat-saber-difficulties/scripts/vendor/three`, with its

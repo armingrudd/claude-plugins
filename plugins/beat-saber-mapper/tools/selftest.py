@@ -690,7 +690,11 @@ def main() -> int:
             fails.append(f"tempo {song.bpm} (the track is {BPM})")
         stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
         import audio
+        import timing as TM
         a = audio.analyze(folder / song.song_file)
+        # (timing judged as check.py judges it: the mix and the separated voice the levels were made from)
+        music = TM.music_of(folder / song.song_file, mix=a)
+        grid = TM.grid_of(music, song.bpm) if music is not None else None
         prev_sps = 0.0
         for d in DIFFS:
             lv = next((x for x in song.levels if x.difficulty == d), None)
@@ -698,7 +702,8 @@ def main() -> int:
                 fails.append(f"{d}: missing")
                 continue
             import sabers as SBK
-            r = check.check_level(song, lv, stats, a, blades=SBK.level_blades(song, lv, SBK.song_onset(song)) if lv.bombs else None)
+            r = check.check_level(song, lv, stats, a, music, grid,
+                                  blades=SBK.level_blades(song, lv, SBK.song_onset(song)) if lv.bombs else None)
             m = r["metrics"]
             for p in r["problems"]:
                 fails.append(f"{d}: {p}")

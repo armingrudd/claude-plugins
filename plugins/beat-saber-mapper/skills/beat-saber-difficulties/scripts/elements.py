@@ -1,22 +1,19 @@
-"""Arcs, chains, bombs and walls for generated levels, placed the way human maps use them.
+"""Arcs, chains, bombs and walls for generated levels, placed the way official and human maps use them.
 
-Rates and shapes measured from the human v3 levels (arcs/chains exist only in v3):
-
-            arcs/min  chains   bombs/min  walls
-  Easy        10       none      ~1       side lanes
-  Normal      11       none      ~1.5     + centre lanes
-  Hard        19       rare      ~3       + duck (crouch) walls
-  Expert      23       rare      ~4
-  Expert+     25       ~3/min    ~6
+Which ones a song gets follows what the song is (song_character, measured on official maps):
+  - arcs: in songs with singing or a held lead instrument (none in the EDM instrumentals). Flow
+    arcs link a hand's cut to its next one while the voice sings on (1-2 beats), the voice's held
+    notes, runs and pairs get theirs; on Expert and Expert+ the other hand may play under one;
+  - chains: cut in one swing (the slices arrive with the head), on drum rolls, hard bass hits and
+    flourishes, more in rock, hip-hop and dance songs;
+  - walls: short side walls on the hardest hits, more in rock and EDM, hardly any in smooth songs;
+  - bombs: a few, mostly in electronic songs, never where the sabers swing.
 
 Rules that keep them fair:
-  - an arc joins two hits of the same hand 0.75-3 beats apart, preferably where
-    the music holds a sound (a sung note, a pad) between the two hits;
-  - a chain starts on a hit followed by fast sounds, points the way the hit swings,
-    and only where that hand has nothing else to do for a moment;
-  - a bomb sits on a strong beat with no note, never next to where a hand is,
-    or on the line a hand travels between two hits; mostly the bottom row;
-  - walls only in lanes (or above the head) with no notes or bombs nearby.
+  - an arc joins two cuts of the same hand that swing opposite ways, with nothing in its way;
+  - a chain's hand has nothing else to do right after it, and its slices' cells are free;
+  - a bomb sits on a beat with no note, away from the cubes, arcs and the sabers' paths;
+  - walls only in lanes with no notes, bombs or arc paths while they pass and right after.
 """
 from __future__ import annotations
 
@@ -28,15 +25,14 @@ import random
 
 from bsmap import Bomb, Note, Wall, blocked_entry, swing_parity, wall_covers
 
-# Upper limits, well below what human v3 maps use: elements only where they clearly fit
-# (an arc needs a sound held from one hit to the next, a chain a fast run, a bomb a free beat).
+# Upper limits for the looser arcs (a sound ringing on in the mix, no voice separated): elements only
+# where they clearly fit (an arc needs a sound held from one hit to the next, a bomb a free beat).
 ARCS_PER_MIN = {"Easy": 2, "Normal": 3, "Hard": 4, "Expert": 5, "ExpertPlus": 6}
-# official maps: bombs rare below Expert (chains: CHAINS_MAX, on drum rolls only)
-BOMBS_PER_MIN = {"Easy": 0.0, "Normal": 0.3, "Hard": 1.0, "Expert": 2.0, "ExpertPlus": 2.0}
+# official maps: bombs rare below Expert, mostly in electronic songs (x song_character's "bombs")
+BOMBS_PER_MIN = {"Easy": 0.0, "Normal": 0.3, "Hard": 1.0, "Expert": 2.0, "ExpertPlus": 2.5}
 ARC_MIN_FIT = 0.5         # how clearly the music must hold a sound between the two hits
 BOMB_CLEARANCE_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.4, "Expert": 0.3, "ExpertPlus": 0.25}
 ARC_LEN = {"Easy": 2.0, "Normal": 1.5, "Hard": 1.5, "Expert": 1.0, "ExpertPlus": 1.0}
-CHAIN_SHAPE = {"Normal": (3, 0.5), "Hard": (4, 0.7), "Expert": (4, 0.75), "ExpertPlus": (4, 1.0)}   # slices, squish
 VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
 
 
@@ -342,6 +338,167 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
     return arcs
 
 
+# ---------------------------------------------------------------------------
+# which elements suit the song (measured on official maps: elements follow what the song is)
+# ---------------------------------------------------------------------------
+CHAR_CHAINS = {"hiphop": 1.0, "rock": 1.0, "four_on_floor": 0.8, "pop": 0.7, "ballad": 0.3}
+CHAR_WALLS = {"rock": 1.3, "four_on_floor": 1.2, "hiphop": 1.0, "pop": 0.8, "ballad": 0.3}
+CHAR_BOMBS = {"four_on_floor": 1.5, "hiphop": 0.8, "pop": 0.6, "rock": 0.5, "ballad": 0.2}
+SUNG_LOUD = 0.1          # the separated voice sings where it is at least this share of its loud level (-20 dB)
+HELD_TONAL = 0.55        # the other instruments hold a tone where their held-tone measure is this high ...
+HELD_LOUD = 0.18         # ... and they are at least this share of their loud level
+
+
+def _voice_level(a):
+    """(the separated voice's loudness per frame, its loud level), cached on the song's audio."""
+    v = getattr(a, "voice", None)
+    if v is None:
+        return None, 1.0
+    got = getattr(a, "_voice_loud", None)
+    if got is None:
+        got = a._voice_loud = float(np.percentile(v.a.rms, 90)) or 1.0
+    return v.a.rms, got
+
+
+def voice_on(a, t0: float, t1: float) -> float:
+    """0..1: how much of t0..t1 the separated voice sings through (none without it)."""
+    rms, loud = _voice_level(a)
+    if rms is None:
+        return 0.0
+    v = a.voice.a
+    i0, i1 = v.frame(t0), v.frame(t1)
+    if i1 <= i0:
+        return 0.0
+    return float((rms[i0:i1] >= SUNG_LOUD * loud).mean())
+
+
+def part_held(a, t0: float, t1: float) -> float:
+    """0..1: how much of t0..t1 the other instruments hold a tone (a bowed violin, a synth or organ
+    lead, a sax): from the separated part (vocals.parts) when there is one, else from the mix."""
+    p = (getattr(a, "parts", None) or {}).get("other")
+    if p is None:
+        return _melody_held(a, t0, t1)
+    i0, i1 = p.frame(t0 + 0.05), p.frame(t1 - 0.05)
+    if i1 - i0 < 3:
+        return 0.0
+    loud = getattr(p, "_loud", None)
+    if loud is None:
+        loud = p._loud = float(np.percentile(p.level, 90)) or 1.0
+    on = (p.level[i0:i1] >= HELD_LOUD * loud) & (p.tonal[i0:i1] >= HELD_TONAL)
+    return float(on.mean())
+
+
+def song_character(a, profile: dict | None = None) -> dict:
+    """Which elements suit the song, from what it is. Official maps put arcs in the songs with
+    singing or a held lead instrument (none in the EDM instrumentals), chains on the bass hits and
+    flourishes of rock, hip-hop and dance songs, walls on the hardest hits of rock and EDM (hardly
+    any in smooth songs), bombs mostly in electronic songs. Returns the song's sung share, held-lead
+    share and a factor for each element (1 = the usual)."""
+    fam = (profile or {}).get("family", "pop")
+    loud = a.rms > 0.2
+    sung = None
+    rms, vl = _voice_level(a)
+    if rms is not None and loud.any():
+        n = min(len(rms), len(loud))
+        sung = float((rms[:n] >= SUNG_LOUD * vl)[loud[:n]].mean()) if loud[:n].any() else 0.0
+    p = (getattr(a, "parts", None) or {}).get("other")
+    if p is not None and loud.any():
+        n = min(len(p.level), len(loud))
+        lv = float(np.percentile(p.level, 90)) or 1.0
+        held = float(((p.level[:n] >= HELD_LOUD * lv) & (p.tonal[:n] >= HELD_TONAL))[loud[:n]].mean())
+    else:
+        held = melody_share(a)
+    melodic = max(sung or 0.0, held)
+    return {"family": fam, "sung": None if sung is None else round(sung, 2), "held_lead": round(held, 2),
+            "arcs": round(min(1.0, max(0.0, (melodic - 0.12) / 0.38)), 2),
+            "chains": CHAR_CHAINS.get(fam, 0.7), "walls": CHAR_WALLS.get(fam, 0.8),
+            "bombs": round(CHAR_BOMBS.get(fam, 0.6) * (1.3 if sung is not None and sung < 0.1 else 1.0), 2)}
+
+
+def flow_fit(a, t0: float, t1: float) -> float:
+    """0..1: how well a flow arc from t0 to t1 fits the music: inside a sung line, how much of it the
+    voice sings through; outside the lines (or with no voice), how much of it a lead instrument holds
+    its note; with no lyrics, the better of the two. (connector_arcs builds on it, audit.py judges by it.)"""
+    lines = [(l0 - 0.3, (l1 or l0 + 4.0) + 0.3) for l0, _, l1 in (getattr(a, "lyrics", None) or [])]
+    if lines:
+        inside = any(l0 <= t0 and t1 <= l1 for l0, l1 in lines)
+        return voice_on(a, t0, t1) if inside and getattr(a, "voice", None) is not None else part_held(a, t0, t1)
+    return max(voice_on(a, t0, t1), part_held(a, t0, t1))
+
+
+ARCS_SUNG = {"Easy": 5, "Normal": 8, "Hard": 10, "Expert": 12, "ExpertPlus": 13}   # per minute, a song sung all through
+CONNECT_OTHER_HAND = {"Easy": 0, "Normal": 0, "Hard": 1, "Expert": 3, "ExpertPlus": 4}
+CONNECT_FIT = 0.7         # the voice sings (or a lead holds) through at least this much of the gap
+CONNECT_RUN_MAX = 4       # at most this many arcs one after another on one hand (bowing)
+
+
+def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str, rng: random.Random,
+                   character: dict | None = None) -> list[dict]:
+    """Arcs linking a hand's cut to its next one while the voice sings on (or a lead instrument
+    holds its note) between them: the flow arcs of official maps (1-2 beats long, from a cut to the
+    next cut of that hand, over legato singing or a bowed or held lead). On Expert and Expert+ the
+    other hand may keep playing under one (a one-hand arc); arcs may follow one another on one
+    hand (the bow going back and forth). How many follows the song (song_character's "arcs"):
+    a song sung all through gets ARCS_SUNG per minute, counting the arcs it has; an instrumental
+    without a held lead none. Returns the new arcs (`arcs` is not changed)."""
+    fac = (character or {}).get("arcs", 0.0)
+    if fac <= 0 or len(notes) < 4:
+        return []
+    dur_min = (notes[-1].t - notes[0].t) / 60
+    want = int(round(ARCS_SUNG[diff] * fac * dur_min)) - len(arcs)
+    if want <= 0:
+        return []
+    beat = 60.0 / bpm
+    heads = {(round(s["b"], 3), s["c"]) for s in arcs}
+    tails = {(round(s["tb"], 3), s["c"]) for s in arcs}
+    others_max = CONNECT_OTHER_HAND[diff]
+    cands = []
+    for c in (0, 1):
+        hand = sorted((n for n in notes if n.c == c), key=lambda n: n.t)
+        for x, y in zip(hand, hand[1:]):
+            dt = y.t - x.t
+            if not max(0.4, 0.75 * beat) <= dt <= min(2.4, 2.25 * beat) or x.d == 8 or y.d == 8:
+                continue
+            if swing_parity(c, x.d) == swing_parity(c, y.d):
+                continue                                    # (an arc between two cuts the same way: a flow break)
+            if (round(x.b, 3), c) in heads or (round(y.b, 3), c) in tails:
+                continue
+            if sum(1 for n in notes if n.c != c and x.t + 0.05 < n.t < y.t - 0.05) > others_max:
+                continue
+            fit = flow_fit(a, x.t, y.t)
+            if fit < CONNECT_FIT or arc_blocked(x, y, notes) or not arc_path_clear(x, y, notes):
+                continue
+            score = fit + 0.25 * math.exp(-abs(dt / beat - 1.5)) + 0.25 * _sung(a, x.t) + 0.05 * rng.random()
+            cands.append((score, x, y))
+    cands.sort(key=lambda z: -z[0])
+    new: list[dict] = []
+    nxt = {(round(s["b"], 3), s["c"]): (round(s["tb"], 3), s["c"]) for s in arcs}     # head -> tail
+    prv = {v: k for k, v in nxt.items()}                                              # tail -> head
+
+    def run_through(kx, ky) -> int:
+        """Arcs in a row on one hand with x->y added (one ending where the next starts: the bow turns)."""
+        n, k = 1, kx
+        while k in prv:
+            n, k = n + 1, prv[k]
+        k = ky
+        while k in nxt:
+            n, k = n + 1, nxt[k]
+        return n
+    for score, x, y in cands:
+        if len(new) >= want:
+            break
+        kx, ky = (round(x.b, 3), x.c), (round(y.b, 3), y.c)
+        if kx in heads or ky in tails or run_through(kx, ky) > CONNECT_RUN_MAX:
+            continue
+        heads.add(kx)
+        tails.add(ky)
+        nxt[kx], prv[ky] = ky, kx
+        new.append({"b": round(x.b, 4), "c": x.c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
+                    "tb": round(y.b, 4), "tx": y.x, "ty": y.y, "tc": y.d, "tmu": 1, "m": 0})
+    new.sort(key=lambda s: s["b"])
+    return new
+
+
 ARC_REST_S = 0.9          # a hand still this long before its next cube may reset (swing the same way again)
 ARC_TURN_MAX = 6          # at most this many cubes turn with an arc's first one
 FLIP = {0: 1, 1: 0, 4: 6, 6: 4, 5: 7, 7: 5, 2: 3, 3: 2}
@@ -463,7 +620,6 @@ def turn_arc_heads(notes: list[Note], arcs: list[dict]) -> int:
 ARC_TAIL_SLACK_S = 0.65   # (as in placement.py) an arc on a held note lands this soon after it ends
 ROLL_GAP_S = (0.045, 0.09)  # a drum roll's hits come this fast (a thirty-second note at most tempos) ...
 ROLL_MIN = 5                # ... at least this many, evenly
-CHAINS_MAX = {"Easy": 0, "Normal": 2, "Hard": 3, "Expert": 5, "ExpertPlus": 6}   # per level (official maps: 2.5-6)
 
 
 def find_rolls(a) -> list[tuple[float, float, int]]:
@@ -490,38 +646,91 @@ def find_rolls(a) -> list[tuple[float, float, int]]:
     return out
 
 
+CHAINS_PER_MIN = {"Easy": 0.0, "Normal": 0.5, "Hard": 1.5, "Expert": 2.5, "ExpertPlus": 3.5}   # (x song_character)
+CHAIN_LINK = {"Normal": (3, 1), "Hard": (4, 1), "Expert": (5, 2), "ExpertPlus": (5, 2)}   # slices, cells it reaches
+CHAIN_SPAN_BEATS = 1 / 24   # official chains: the tail 1/24-1/16 beat after the head, all cut in one swing
+CHAIN_GAP_S = 1.0           # chains at least this far apart
+BASS_HIT = 0.6              # a bass note starting this hard (the separated bass; 1 = its hardest) ...
+BASS_TOP = 0.85             # ... and among the song's hardest bass hits (this percentile): a chain fits
+FLOURISH_N = 3              # this many quick notes of the other instruments right after a cube: a flourish
+
+
+def _bass_hit(a, t: float) -> float:
+    """0..1: a hard bass note starting at t (the separated bass part; else the mix's low band)."""
+    p = (getattr(a, "parts", None) or {}).get("bass")
+    if p is None:
+        return float(a.flux_low[a.frame(t - 0.035):a.frame(t + 0.035) + 1].max())
+    v = p.strength(t)
+    top = getattr(p, "_top", None)
+    if top is None:
+        on = p.flux[[p.frame(x) for x in p.onsets]] if len(p.onsets) else p.flux
+        top = p._top = float(np.percentile(on, 100 * BASS_TOP)) if len(on) else 1.0
+    return v if v >= max(BASS_HIT, top) else 0.0
+
+
+def _flourish(a, t: float) -> int:
+    """How many quick notes the other instruments play in the 0.4 s after t (a guitar or violin run)."""
+    p = (getattr(a, "parts", None) or {}).get("other")
+    if p is None or not len(p.onsets):
+        return 0
+    i0, i1 = np.searchsorted(p.onsets, t + 0.03), np.searchsorted(p.onsets, t + 0.4)
+    return int(i1 - i0)
+
+
 def make_chains(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, spans: list | None = None,
-                arc_ends: set | None = None) -> list[dict]:
-    """Chains (burst sliders: an arrow cube and a short trail of slices, cut in one swing) where
-    the song plays a drum roll or a quick flutter (find_rolls): the cube on the roll's first hit,
-    the slices for the flutter after it, kept short like official chains. A song without rolls
-    gets none. arc_ends: (beat, color) of cubes arcs start or end on: no chain there."""
-    want = CHAINS_MAX.get(diff, 0)
-    if not want or len(notes) < 2:
+                arc_ends: set | None = None, character: dict | None = None) -> list[dict]:
+    """Chains (burst sliders: an arrow cube and a trail of slices, all cut in one swing) where the
+    music plays a burst: a drum roll or quick flutter (find_rolls), a hard bass hit, or a flourish
+    of the other instruments (a guitar or violin run) starting on a cube.
+    Shaped like official chains: the slices reach one or two cells on along the cut, arriving at
+    once with the head (CHAIN_SPAN_BEATS). How many follows the song (song_character's "chains",
+    CHAINS_PER_MIN). arc_ends: (beat, color) of cubes arcs start or end on: no chain there."""
+    if diff not in CHAIN_LINK or len(notes) < 2:
+        return []
+    dur_min = (notes[-1].t - notes[0].t) / 60
+    want = int(round(CHAINS_PER_MIN[diff] * (character or {}).get("chains", 0.7) * dur_min))
+    want = max(want, min(2, len(find_rolls(a))))           # (a drum roll is always worth one)
+    if want <= 0:
         return []
     beat = 60.0 / bpm
-    sc, squish = CHAIN_SHAPE[diff]
+    sc, reach = CHAIN_LINK[diff]
+    by_c = {c: sorted((n for n in notes if n.c == c), key=lambda n: n.t) for c in (0, 1)}
+    rolls = [t0 for t0, _, _ in find_rolls(a)]
     cands = []
-    for t0, t1, n_hits in find_rolls(a):
-        for n in notes:
-            if abs(n.t - t0) > 0.08 or n.d == 8 or (round(n.b, 4), n.c) in (arc_ends or set()):
-                continue
-            vx, vy = VEC[n.d]
-            tx, ty = n.x + vx, n.y + vy
+    for n in notes:
+        if n.d == 8 or (round(n.b, 4), n.c) in (arc_ends or set()):
+            continue
+        roll = any(abs(n.t - t0) <= 0.08 for t0 in rolls)
+        bass = _bass_hit(a, n.t)
+        fl = _flourish(a, n.t)
+        why = 3.0 if roll else 2.0 + bass if bass else 1.5 + 0.1 * fl if fl >= FLOURISH_N else 0.0
+        if not why:
+            continue
+        # the hand must be free right after (the chain is all cut in the head's swing)
+        hand = by_c[n.c]
+        i = hand.index(n)
+        if i + 1 < len(hand) and hand[i + 1].t - n.t < max(0.3, 0.5 * beat):
+            continue
+        vx, vy = VEC[n.d]
+        for k in range(reach, 0, -1):
+            tx, ty = n.x + k * vx, n.y + k * vy
             if not (0 <= tx <= 3 and 0 <= ty <= 2):
                 continue
-            nxt = next((m for m in notes if m.c == n.c and m.t > n.t), None)
-            if nxt is not None and nxt.t - n.t < 0.25 * beat + 0.2:
-                continue                                    # the hand must be free for the chain
-            if any(m.c != n.c and abs(m.t - n.t) < 0.5 * beat and (m.x, m.y) in ((n.x, n.y), (tx, ty)) for m in notes):
+            cells = {(n.x + j * vx, n.y + j * vy) for j in range(1, k + 1)}
+            if any(m is not n and abs(m.t - n.t) < 0.5 * beat and (m.x, m.y) in cells | {(n.x, n.y)} for m in notes):
                 continue
-            cands.append((n_hits + a.strength(t0), n, tx, ty))
+            cands.append((why + 0.05 * rng.random(), n, tx, ty))
             break
     cands.sort(key=lambda z: -z[0])
-    chains = []
-    for _, n, tx, ty in cands[:want]:
+    chains, taken = [], []
+    for _, n, tx, ty in cands:
+        if len(chains) >= want:
+            break
+        if any(abs(n.t - t) < CHAIN_GAP_S for t in taken):
+            continue
+        taken.append(n.t)
         chains.append({"b": round(n.b, 4), "x": n.x, "y": n.y, "c": n.c, "d": n.d,
-                       "tb": round(n.b + 0.25, 4), "tx": tx, "ty": ty, "sc": sc, "s": squish})
+                       "tb": round(n.b + CHAIN_SPAN_BEATS, 4), "tx": tx, "ty": ty, "sc": sc, "s": 1.0})
     chains.sort(key=lambda s: s["b"])
     return chains
 
@@ -587,10 +796,11 @@ def bomb_cell_free(x: int, y: int, bt: float, notes: list[Note], hands: dict, pa
 
 
 def make_bombs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, beats, arcs: list | None = None,
-               blades=None) -> list[Bomb]:
+               blades=None, character: dict | None = None) -> list[Bomb]:
     """A few bombs on free beats, each in a cell bomb_cell_free allows (away from the cubes, the arcs and
-    the hands' paths; with `blades`, from where the sabers swing as the preview moves them)."""
-    rate = BOMBS_PER_MIN[diff]
+    the hands' paths; with `blades`, from where the sabers swing as the preview moves them). How many
+    follows the song (song_character's "bombs": electronic songs more, ballads hardly any)."""
+    rate = BOMBS_PER_MIN[diff] * (character or {}).get("bombs", 1.0)
     paths = [arc_path(s, bpm) for s in (arcs or [])]
     if not rate or len(notes) < 4:
         return []
@@ -648,58 +858,58 @@ def clear_bomb_paths(notes: list[Note], bombs: list[Bomb], bpm: float, diff: str
     return out
 
 
+WALL_BEATS = {"Easy": (1.0, 2.0), "Normal": (1.0, 1.5), "Hard": (0.5, 1.0), "Expert": (0.5, 0.75), "ExpertPlus": (0.25, 0.5)}
+WALL_HIT_PCT = 0.9        # a wall starts on one of the song's hardest hits (onset strength percentile) ...
+WALL_BOTH_PCT = 0.985     # ... on the very hardest, on both sides at once
+WALL_HIDE_S = 1.0         # (a wall's lane stays clear of cubes this long after it passes: it hides them; as check.py)
+
+
 def make_walls(notes: list[Note], bombs: list[Bomb], a, bpm: float, diff: str, budget_s_per_min: float,
-               rng: random.Random, arcs: list | None = None) -> list[Wall]:
-    """Side-lane walls (all levels), centre-lane walls (Normal+), duck walls (Hard+), only where
-    nothing else is: no cube, bomb or arc path in the cells a wall takes away."""
+               rng: random.Random, arcs: list | None = None, character: dict | None = None,
+               beats=None) -> list[Wall]:
+    """Accent walls, the way official maps use them: short side-lane walls (a beat or less on the
+    harder levels) that start on the song's hardest hits, on one side or, on the very hardest, both,
+    while the cubes go on in the middle. Only in lanes with no cube, bomb or arc path while the wall
+    passes and right after (it hides them). How much follows the song (song_character's "walls":
+    rock and EDM more, smooth songs hardly any), around the human maps' wall time per minute."""
     if len(notes) < 2:
         return []
     beat = 60.0 / bpm
-    budget = budget_s_per_min * (notes[-1].t - notes[0].t) / 60.0
+    budget = budget_s_per_min * (character or {}).get("walls", 0.8) * (notes[-1].t - notes[0].t) / 60.0
     objs = [(n.t, n.x, n.y) for n in notes] + [(b.t, b.x, b.y) for b in bombs]
     objs += [(t, int(round(x)), int(round(y))) for s in (arcs or []) for t, x, y in arc_path(s, bpm)]
-    kinds = [("side", 0, 0, 1, 5), ("side", 3, 0, 1, 5)]
-    if diff != "Easy":
-        kinds += [("centre", 1, 0, 1, 5), ("centre", 2, 0, 1, 5)]
-    if diff in ("Hard", "Expert", "ExpertPlus"):
-        kinds += [("duck", 0, 2, 4, 3)]
     walls, used = [], 0.0
 
-    def free(t0, t1, kind, x):
-        # Cells the player can't reach while the wall passes:
-        #  side wall      -> its own lane
-        #  centre wall    -> its lane AND everything beyond it (you lean to the other side)
-        #  duck wall      -> every row above the bottom one (you are crouching)
-        if kind == "side":
-            lanes, rows = {x}, {0, 1, 2}
-        elif kind == "centre":
-            lanes, rows = ({0, 1} if x == 1 else {2, 3}), {0, 1, 2}
-        else:
-            lanes, rows = {0, 1, 2, 3}, {1, 2}
-        # A wall also hides what comes right behind it: keep its lanes clear for a
-        # while after it passes (about a second), not only while it passes.
-        hide = max(1.0, 2 * beat)
-        for (t, ox, oy) in objs:
-            if t0 - 0.4 <= t <= t1 + hide and ox in lanes and oy in rows:
+    def free(t0, t1, x):
+        for (t, ox, _) in objs:
+            if t0 - 0.3 <= t <= t1 + WALL_HIDE_S and ox == x:
                 return False
-        return all(not (t0 < wl.t_end + 0.5 and wl.t < t1 + 0.5) for wl in walls)
-
-    # candidate start times: every beat of the song, longest-quiet first per lane
-    t = notes[0].t + 2 * beat
-    starts = []
-    while t < notes[-1].t - 2 * beat:
-        starts.append(t)
-        t += beat
-    rng.shuffle(starts)
-    for t0 in starts:
-        if used >= budget:
+        return all(not (t0 < wl.t_end + 0.3 and wl.t < t1 + 0.3) or wl.x != x for wl in walls)
+    # where: the beats (and halves on the harder levels) the music hits hardest
+    grid = list(beats) if beats is not None and len(beats) else [notes[0].t + k * beat
+                                                                    for k in range(int((notes[-1].t - notes[0].t) / beat) + 1)]
+    if diff in ("Hard", "Expert", "ExpertPlus"):
+        grid += [(x + y) / 2 for x, y in zip(grid, grid[1:])]
+    cands = sorted(((a.percentile(t), t) for t in grid if notes[0].t + beat <= t <= notes[-1].t - beat),
+                   reverse=True)
+    side = rng.choice((0, 3))
+    for pct, t0 in cands:
+        if used >= budget or pct < WALL_HIT_PCT:
             break
-        for kind, x, y, w, h in rng.sample(kinds, len(kinds)):
-            length = beat * (rng.choice((1, 2)) if kind == "duck" else rng.choice((1, 2, 3)))
-            if free(t0, t0 + length, kind, x):
-                walls.append(Wall(round(t0 * bpm / 60.0, 4), x, y, round(length * bpm / 60.0, 4), w, h, t0, t0 + length))
+        length = beat * rng.choice(WALL_BEATS[diff])
+        sides = [side, 3 - side] if pct >= WALL_BOTH_PCT else [side, 3 - side][:1]
+        placed = False
+        for x in sides:
+            if free(t0, t0 + length, x):
+                walls.append(Wall(round(t0 * bpm / 60.0, 4), x, 0, round(length * bpm / 60.0, 4), 1, 5, t0, t0 + length))
                 used += length
-                break
+                placed = True
+            elif len(sides) == 1 and free(t0, t0 + length, 3 - x):
+                walls.append(Wall(round(t0 * bpm / 60.0, 4), 3 - x, 0, round(length * bpm / 60.0, 4), 1, 5, t0, t0 + length))
+                used += length
+                placed = True
+        if placed:
+            side = 3 - side                                 # (the next accent on the other side)
     clear_wall_entries(notes, walls, bpm)
     walls.sort(key=lambda wl: wl.b)
     return walls

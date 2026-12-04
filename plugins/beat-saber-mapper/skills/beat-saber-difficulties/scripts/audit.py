@@ -11,7 +11,9 @@ For each level it lists:
     landing cube need none, as in check.py (timing.off_time);
   - arcs that do not fit the voice: an arc in a sung line must start where a held note starts
     (or on the hook's hit the word is sung on from), run while the voice sings, and land as the
-    note ends;
+    note ends; a flow arc (from a cube to that hand's next cube, cut the other way, 0.4-2.4 s)
+    passes where the voice sings through it, or outside the lines a lead instrument holds its note
+    (elements.flow_fit, as the song builder places them);
   - held notes with no arc (those the level would follow: long enough for it, or the hook's);
   - sung line endings with no arcs, and hook words sung on with no arc;
   - shouted one-word lines ("Go!") not hit by a down double where the voice shouts them.
@@ -31,6 +33,7 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import numpy as np  # noqa: E402
 
 import audio as A  # noqa: E402
+import elements as E  # noqa: E402
 import placement as P  # noqa: E402
 import vocals  # noqa: E402
 from bsmap import arc_ends, load_song  # noqa: E402
@@ -110,6 +113,11 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     """The audit's context for a song folder (its audio, cached voice and lyrics file)."""
     song = song or load_song(folder)
     path = folder / song.song_file
+    prep = folder / ".bsmapper" / "audio_prep.json"
+    if source is not None and prep.exists() and abs(json.loads(prep.read_text(encoding="utf-8")).get("shift_s", 0.0)) > 0.001:
+        print(f"(--source left out: the song was made from its recording with the silence at its start cut or a "
+              f"lead-in added, so {source.name} is not on its timeline; the song's own audio is measured)", file=sys.stderr)
+        source = None
     # the recording the song was made from when given: converting it for the game (song.egg)
     # changes which hits a detector finds a little, not when they sound
     a = A.analyze(source or path)
@@ -123,6 +131,7 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     import create_song as CS
     import timing as TM
     a.voice, a.lyrics = voice, lyr
+    a.parts = vocals.parts(source or path) if voice else None   # (the held-lead measure of flow arcs)
     a.hook_words = CS.hook_words(title, lyr)                 # (as the generator picks them)
     music = TM.Music(a, voice.a if voice else None)
     return Context(a, voice, lyr, music, TM.Grid(music, song.bpm), TM.spb_of(song))
@@ -163,7 +172,24 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
     def misfit(th, c, tt, why, **kw):
         issues["arcs that do not fit the voice"].append(_item(f"{mmss(th)}-{mmss(tt)} {'LR'[c]}: {why}", th, tt, c=c, **kw))
 
+    hand_t = {c: sorted(n.t for n in notes if n.c == c) for c in (0, 1)}
+
+    def flow_arc(th, c, tt) -> bool:
+        """A flow arc (elements.connector_arcs): from a cube to that hand's next cube, cut the other
+        way, 0.4-2.4 s, the voice singing through it (or a lead holding its note outside the lines)."""
+        if not 0.38 <= tt - th <= 2.45:
+            return False
+        head = next((n for n in notes if n.c == c and abs(n.t - th) < 0.02), None)
+        tail = next((n for n in notes if n.c == c and abs(n.t - tt) < 0.02), None)
+        if head is None or tail is None or 8 in (head.d, tail.d) or any(th + 0.02 < t < tt - 0.02 for t in hand_t[c]):
+            return False
+        if E.swing_parity(c, head.d) == E.swing_parity(c, tail.d):
+            return False
+        return E.flow_fit(a, th, tt) >= E.CONNECT_FIT - 0.1    # (a little slack: timing fixes move cubes)
+
     for th, c, tt in arcs:
+        if flow_arc(th, c, tt):
+            continue
         if not any(l0 <= th <= l1 for l0, l1 in lines):
             if sung_share(voice, th, tt) < 0.3 and lyr:
                 misfit(th, c, tt, "between sung lines, over silence")

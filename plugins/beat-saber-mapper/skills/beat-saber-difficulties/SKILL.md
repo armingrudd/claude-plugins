@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.3.2"
+  version: "1.4.0"
 ---
 
 # Beat Saber difficulties
@@ -61,26 +61,37 @@ with `numpy` and `soundfile` (`pip install numpy soundfile`); `generate.py` (`--
 `fix_walls.py`, `difficulty.py rate` and `restore.py` also run without them. Audio: mp3,
 ogg/egg, wav or flac (an m4a/aac or wma file must be converted first).
 The scripts use no internet (`preview.py --serve` only listens on 127.0.0.1), except the
-optional voice separator and word aligner below, which download their models once. You use
+optional separators and word aligner below, which download their models once. You use
 the internet for two things, both read-only: the song's timed lyrics from lrclib.net, and
 watching its music video in the user's browser. The scripts read and write the song folders
 you point them at (and `merge.py` the game's `PlayerData.dat`, with a backup), plus their
 caches (separated voices, word times) in `%LOCALAPPDATA%/beat-saber-mapper` or
 `~/.cache/beat-saber-mapper`.
 
-**Optional: follow the voice** (`vocals.py`). With the free Demucs separator installed, the
-generator separates the song's voice from the music and follows it: where each sung note
-starts, notes the singer holds (an arc: one saber follows the voice while the other keeps the
-beat) and syllables sung again and again ("to-o-o-o": an arced burst, one saber cutting a cube
-on each syllable as fast as it is sung, the cubes linked by arcs), more of them on harder levels. It is a large install (PyTorch), so ask the user before installing it:
-`pip install demucs` (on a computer with an NVIDIA GPU, first
-`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128`, so it runs
-on the GPU in seconds instead of a minute or two). Its model (~80 MB) is downloaded on first
-use; separated voices are kept in `%LOCALAPPDATA%/beat-saber-mapper/vocals` (or
-`~/.cache/beat-saber-mapper/vocals`). Without it, songs are built from the mixed song alone.
-The report's `voice` line says which; tell the user. `python scripts/vocals.py "<song>"` lists
-what the voice does (held notes, runs). Before saying it is not installed or offering to
-install it, check with `python -m pip show demucs torch`: `pip install` often puts them in the
+**Optional: follow the voice and the instruments** (`vocals.py`). With a free separator
+installed, the generator splits the song into its voice and its instruments and follows them:
+where each sung note starts, notes the singer holds (an arc: one saber follows the voice while
+the other keeps the beat), syllables sung again and again ("to-o-o-o": an arced burst, one saber
+cutting a cube on each syllable as fast as it is sung, the cubes linked by arcs), flow arcs from
+one cut to the next while the voice sings on or a lead instrument holds its note, chains on bass
+hits and instrument flourishes, more of them on harder levels. Two separators, both large
+installs (PyTorch), so ask the user before installing either:
+- **Demucs** (`pip install demucs`; model ~80 MB): the voice, and the drums, bass and other
+  instruments as parts (the report's `parts`).
+- **MelBand-RoFormer**, a much cleaner voice (`pip install "audio-separator[gpu]"`, or
+  `audio-separator[cpu]` with no NVIDIA GPU; its model, ~0.9 GB, is downloaded once into
+  `%LOCALAPPDATA%/beat-saber-mapper/models`): used for the voice when installed, with Demucs
+  still giving the parts. Recommend both.
+
+On a computer with an NVIDIA GPU, first
+`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128`, so they run
+on the GPU in seconds instead of minutes. Separated voices and parts are kept in
+`%LOCALAPPDATA%/beat-saber-mapper/vocals` (or `~/.cache/beat-saber-mapper/vocals`). Without a
+separator, songs are built from the mixed song alone. The report's `voice` line says which (and
+the model); tell the user. Warnings about CUDA 13 libraries that onnxruntime prints when
+audio-separator loads are harmless (the voice model runs in PyTorch). `python scripts/vocals.py "<song>"` lists
+what the voice does (held notes, runs). Before saying a separator is not installed or offering to
+install it, check with `python -m pip show demucs audio-separator torch`: `pip install` often puts them in the
 user's own packages folder, which Python leaves out when started with `-I` or `-s`. The scripts
 add that folder back themselves, so never reinstall because of an import error under `-I`.
 
@@ -101,8 +112,16 @@ refuse while it runs (on Windows); before any other change to the library, check
 3. **Build** with `create_song.py`. Build into a folder of your own first when the user
    wants to approve each song, and copy the song folder into `CustomLevels` once they do.
 4. **Check, audit and preview** (sections E and F): `check.py` (timing against the music
-   included) and `audit.py`; fix what they list, look at the levels yourself, then show them to
-   the user and ask them to play one.
+   included) and `audit.py`; fix what they list (`fix_timing.py` for cubes with no sound under
+   them), look at the levels yourself, then show them to the user and ask them to play one.
+
+**The audio is prepared first** (built in): official songs start their first cube about 2 s in
+and end soon after the music. So the silence at the song's start is cut down to 2 s, a song
+whose music starts at once gets a short silent lead-in (no cube in the player's face the moment
+the song starts), and the silence at its end is cut to 1.5 s. The game's `song.egg` is this
+prepared audio; the timed lyrics move with it (pass the `.lrc` timed to the recording as it is).
+The report's `audio_prep` says what was done (`shift_s`: how much later everything sounds than in
+the recording).
 
 ```
 python scripts/create_song.py "<audio file>" --out "<folder>" --lyrics <file.lrc> --moves <file> --look <file> [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
@@ -116,8 +135,12 @@ Expert+ and thins it; `--style standard` uses only patterns common to human maps
 
 
 **Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`)
-and which look (`look`, and why) were used; whether the voice was separated (`voice`) and
-lyrics used (`lyrics_gaps`: see below); each level's rating; `density_catch_up` and
+and which look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and
+lyrics used (`lyrics_gaps`: see below); what the audio prep did (`audio_prep`); which elements
+suit the song (`elements`: how much it is sung, whether a lead instrument holds its notes, and
+the factors for arcs, chains, walls and bombs, as official maps use them: arcs where there is
+singing or a held lead, chains and walls mostly in rock, hip-hop and dance songs, bombs mostly in
+electronic songs, hardly any of either in a ballad); each level's rating; `density_catch_up` and
 `ladder_evened` when present. When even the top level is short of cubes (Expert+ "feels like
 Expert" by density), the song has no more sounds for it and Expert+ differs by speed (NJS):
 say so rather than filling it with cubes on no sound.
@@ -171,7 +194,7 @@ say so rather than filling it with cubes on no sound.
   look file a new song's look is picked from the audio's mood alone. The colours are checked
   so the hands stay easy to tell apart and visible (`color_notes`). Tell the user which look
   it was and why (the report's `look`).
-- **Words placed exactly** (optional, with Demucs and torchaudio: `align.py`): the timed lyrics
+- **Words placed exactly** (optional, with a separator and torchaudio: `align.py`): the timed lyrics
   are aligned to the separated voice (Meta's MMS aligner, a one-time 1.2 GB download; ask the
   user first), giving when each word is sung. Where it is sure, each chorus line's words get
   their place after the line's first hook word, and that place is used on every repeat. A word
@@ -283,7 +306,7 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
 ```
 python scripts/check.py "<song folder>"          # PROBLEM = real error, note = unusual for that difficulty
 python scripts/difficulty.py rate "<song folder>" # 1 = Easy ... 5 = Expert+, comparable across mappers
-python scripts/audit.py "<song folder>" --source "<the mp3 it was made from>"   # second-by-second sync audit (--json: as data)
+python scripts/audit.py "<song folder>"           # second-by-second sync audit (--json: as data; --source: see below)
 python scripts/sabers.py "<song folder>"           # every bomb's distance to the blades, as the preview swings and dodges them
 ```
 **Timing against the music** (check.py, from the song's audio and its separated voice when cached;
@@ -313,11 +336,15 @@ human-made level needs the user's OK, like any change to their levels.
 against the music and the separated voice (within 50 ms of a hit or a syllable attack; a steady
 run of cubes and an arc's landing cube need none, as in check.py), every arc against the voice
 (it starts where a held note starts or on the hook's hit the word is sung on from, the voice
-sings under it, it lands as the note ends on a cube), every held note the level should follow
+sings under it, it lands as the note ends on a cube; a flow arc, from a cube to that hand's next
+cube cut the other way, passes where the voice sings through it or, outside the sung lines, a
+lead instrument holds its note), every held note the level should follow
 (one that ends where no sound is in time to land on gets no arc, by design), and every shouted
 one-word line (a down double on the shout, also when it is sung on from the line before without
-a breath). Pass the original recording with `--source`: converting it for the game changes which
-hits a detector finds a little. Fix what it lists before asking the user to play; held notes
+a breath). For a song made from a recording whose start was not changed (no `shift_s` in its
+`audio_prep`) you may pass the recording with `--source`: converting it for the game changes which
+hits a detector finds a little. Where the prep cut or padded the start, the recording is not on
+the song's timeline, and `--source` is ignored (it says so). Fix what it lists before asking the user to play; held notes
 among powerful doubles show as "by design". Users notice arcs that start or end off the voice and
 cubes off the beat at once, and stop reviewing.
 Mention problems in the user's human-made levels; fix them only when the user asks.
