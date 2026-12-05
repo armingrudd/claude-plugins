@@ -37,17 +37,15 @@ import argparse
 import bisect
 import copy
 import json
-import shutil
 import sys
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
+import restore  # noqa: E402
 import timing as TM  # noqa: E402
 from bsmap import DIFF_RANK, Level, _version_of, arc_ends, load_song, parse_beatmap  # noqa: E402
 
-BACKUP_DIR = ".bsmapper"
 SUFFIX = ".before-fix_timing"
 EDGE_S = 0.06
 DRIFT_ROUNDS = 3       # measure again after a correction, up to this many times
@@ -437,21 +435,10 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
             print(f"{folder.name} {lv.difficulty}: {note}")
     if dry_run or not changed:
         return report
-    bdir = folder / BACKUP_DIR
-    bdir.mkdir(exist_ok=True)
-    mpath = bdir / "manifest.json"
-    man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
     for fn, lv in changed.items():
-        backup = bdir / (fn + SUFFIX)
-        if not backup.exists():
-            shutil.copy2(folder / fn, backup)
-        (folder / fn).write_text(json.dumps(lv.raw, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         rec = next(r for r in report if r["file"] == fn)
-        ed = [e for e in man.get("edited", []) if not (e["file"] == fn and e.get("what") == "fix_timing")]
-        ed.append({"file": fn, "backup": backup.name, "what": "fix_timing", "stats": {"changes": rec["changes"]},
-                   "when": datetime.now().isoformat(timespec="seconds")})
-        man["edited"] = ed
-    mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+        restore.record_edit(folder, fn, "fix_timing", SUFFIX, {"changes": rec["changes"]}, song.info_path.name)
+        (folder / fn).write_text(json.dumps(lv.raw, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return report
 
 
@@ -470,22 +457,9 @@ def _chain_heads(raw: dict) -> set:
 
 
 def undo(folder: Path, want: set | None) -> None:
-    bdir = folder / BACKUP_DIR
-    mpath = bdir / "manifest.json"
-    man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
     files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-    keep = []
-    for e in man.get("edited", []):
-        b = bdir / e["backup"]
-        if e.get("what") == "fix_timing" and b.exists() and (files is None or e["file"] in files):
-            shutil.copy2(b, folder / e["file"])
-            b.unlink()
-            print(f"{folder.name}: put back {e['file']} as it was before fix_timing")
-        else:
-            keep.append(e)
-    if man:
-        man["edited"] = keep
-        mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    for line in restore.undo_edits(folder, "fix_timing", files):
+        print(line)
 
 
 def main(argv=None):

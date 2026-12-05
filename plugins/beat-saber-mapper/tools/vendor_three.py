@@ -11,6 +11,7 @@ self-contained file (where the modules are data: URLs, which cannot resolve rela
 """
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 import shutil
@@ -50,25 +51,41 @@ def rewrite(text: str, rel: str) -> str:
 
 def main(argv=None) -> int:
     args = argv if argv is not None else sys.argv[1:]
-    if len(args) != 1:
+    if len(args) != 1 or args[0] in ("-h", "--help"):
         print(__doc__)
-        return 2
+        return 0 if args[:1] in (["-h"], ["--help"]) else 2
     pkg = Path(args[0])
-    version = __import__("json").loads((pkg / "package.json").read_text(encoding="utf-8"))["version"]
+    if not (pkg / "package.json").is_file():
+        print(f"{pkg} has no package.json: point this at the unpacked package's `package` folder")
+        return 2
+    version = json.loads((pkg / "package.json").read_text(encoding="utf-8"))["version"]
+    files = [(rel, pkg / rel) for rel in CORE] + [(a, pkg / "examples" / "jsm" / a) for a in ADDONS]
+    missing = [str(src) for _, src in files + [("LICENSE", pkg / "LICENSE")] if not src.is_file()]
+    if missing:
+        print("not in the package (nothing changed):\n  " + "\n  ".join(missing))
+        return 1
+    # (written next to the old copy first and swapped in at the end: a failure leaves the old one)
+    tmp = DEST.with_name(DEST.name + ".new")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    try:
+        for rel, src in files:
+            text = rewrite(src.read_text(encoding="utf-8"), rel)
+            left = IMPORT.findall(text)
+            if left:
+                raise SystemExit(f"{rel}: relative imports left: {left} (nothing changed)")
+            out = tmp / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(f"// three.js {version} (MIT, see LICENSE). Relative imports renamed for beat-saber-mapper's preview.\n"
+                           + text, encoding="utf-8")
+        shutil.copy2(pkg / "LICENSE", tmp / "LICENSE")
+        (tmp / "VERSION").write_text(version + "\n", encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     if DEST.exists():
         shutil.rmtree(DEST)
-    files = [(rel, pkg / rel) for rel in CORE] + [(a, pkg / "examples" / "jsm" / a) for a in ADDONS]
-    for rel, src in files:
-        text = rewrite(src.read_text(encoding="utf-8"), rel)
-        left = IMPORT.findall(text)
-        if left:
-            raise SystemExit(f"{rel}: relative imports left: {left}")
-        out = DEST / rel
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(f"// three.js {version} (MIT, see LICENSE). Relative imports renamed for beat-saber-mapper's preview.\n"
-                       + text, encoding="utf-8")
-    shutil.copy2(pkg / "LICENSE", DEST / "LICENSE")
-    (DEST / "VERSION").write_text(version + "\n", encoding="utf-8")
+    tmp.rename(DEST)
     print(f"three.js {version}: {len(files)} files -> {DEST}")
     return 0
 

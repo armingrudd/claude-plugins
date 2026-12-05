@@ -25,16 +25,14 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import shutil
 import sys
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
+import restore  # noqa: E402
 from bsmap import entry_cells, load_song, mod_positioned, wall_covers
 
-BACKUP_DIR = ".bsmapper"
 HIDE_S = 1.0      # a wall in a cube's cell must be gone this long before the cube arrives (check.py: 1 s)
 HIDE_PAD_S = 0.03 # ... plus this, so a cut wall never ends exactly HIDE_S before (rounding)
 GAP_S = 0.2       # ...and may come back this long after it
@@ -117,22 +115,10 @@ def main(argv=None):
     want = set(args.levels.split(",")) if args.levels else None
     if args.undo:
         for folder in map(Path, args.songs):
-            mpath = folder / BACKUP_DIR / "manifest.json"
-            man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
-            keep = []
             # (the level's own file: "Expert" must not also undo ExpertPlus)
             files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-            for e in man.get("edited", []):
-                src = folder / BACKUP_DIR / e["backup"]
-                if e.get("what") == "fix_walls" and src.exists() and (files is None or e["file"] in files):
-                    shutil.copy2(src, folder / e["file"])
-                    src.unlink()
-                    print(f"{folder.name}: put back the original {e['file']}")
-                else:
-                    keep.append(e)
-            if man:
-                man["edited"] = keep
-                mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+            for line in restore.undo_edits(folder, "fix_walls", files, legacy="fix_walls"):
+                print(line)
         return
     for folder in map(Path, args.songs):
         song = load_song(folder)
@@ -146,11 +132,7 @@ def main(argv=None):
             print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty} ({lvl.filename}): {json.dumps(stats)}")
             if args.dry_run:
                 continue
-            bdir = folder / BACKUP_DIR
-            bdir.mkdir(exist_ok=True)
-            orig = bdir / (lvl.filename + ".original")
-            if not orig.exists():
-                shutil.copy2(folder / lvl.filename, orig)
+            restore.record_edit(folder, lvl.filename, "fix_walls", ".original", stats, song.info_path.name, legacy="fix_walls")
             data = copy.deepcopy(lvl.raw)
             if lvl.version.startswith("4"):                  # moments + a table of shapes
                 table, moments = {}, []
@@ -162,13 +144,6 @@ def main(argv=None):
             else:
                 data["_obstacles" if lvl.version.startswith("2") else "obstacles"] = walls
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            mpath = bdir / "manifest.json"
-            man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
-            ed = [e for e in man.get("edited", []) if not (e["file"] == lvl.filename and e.get("what", "fix_walls") == "fix_walls")]
-            ed.append({"file": lvl.filename, "backup": orig.name, "what": "fix_walls", "stats": stats,
-                       "when": datetime.now().isoformat(timespec="seconds")})
-            man["edited"] = ed
-            mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

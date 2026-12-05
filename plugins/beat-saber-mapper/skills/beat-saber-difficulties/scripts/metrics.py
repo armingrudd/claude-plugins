@@ -176,7 +176,6 @@ def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
         m["any_gap_p10_s"] = any_gaps[int(0.10 * (len(any_gaps) - 1))]
 
     # doubles = both hands at once
-    times_red = [s[0].t for s in sws if s[0].c == 0]
     times_blue = [s[0].t for s in sws if s[0].c == 1]
     j = dbl = 0
     crossed = 0

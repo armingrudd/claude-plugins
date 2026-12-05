@@ -10,8 +10,12 @@ no problem marked, flow breaks included) and its server; then the tempo map (BPM
 an idle stretch, evening out a ladder, putting a longer recording under the song (swap_audio.py:
 lined up, filled on the beat, --undo and --finish), the voice cache (separated again by model, moved
 with a lead-in), badly timed lyrics, fix_timing's second look and bombs, a lead-in for a song that
-starts at once (swap_audio.py --lead-in), and the plugin's version check and update (no network).
-Uses no real music. Exit code 1 on any failure.
+starts at once (swap_audio.py --lead-in), the plugin's version check and update (no network),
+restore.py and the fixers' --undo keeping the order of the changes (and the song's own records),
+the scores merge.py and unmerge.py move (made-up player data), and the footprint check refusing a
+folder with no songs. Not covered: merging itself (it needs two recordings of one song) and
+mapper_moves.py (the test song has no human levels to learn from). Uses no real music. Exit code 1
+on any failure.
 """
 from __future__ import annotations
 
@@ -1206,6 +1210,178 @@ def version_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def restore_checks(tmp: Path) -> list[str]:
+    """restore.py and the fixers' --undo keep the order of the changes. Fixers run in turns
+    (fix_cubes, fix_arcs, fix_cubes again) are put back to the original by restore.py, which keeps
+    the song's own records (moves, look, lyrics, audio prep, sounds, a merge record); a tool's --undo
+    leaves a file as it is when another tool changed it later (another fixer, an evened ladder still
+    waiting) or while a swapped recording waits; a level built again with --replace loses its fix
+    records; a fix_walls record from before 1.4.5 still undoes. Made-up files: no level is built."""
+    import shutil
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    import generate
+    import restore as R
+    base = tmp / "restore"
+    fails = []
+
+    def song(name):
+        f = base / name
+        (f / ".bsmapper").mkdir(parents=True)
+        (f / "Info.dat").write_text("{}", encoding="utf-8")
+        (f / "Hard.dat").write_text("A", encoding="utf-8")
+        return f
+
+    def change(f, tool, new, name="Hard.dat", suffix=None):
+        R.record_edit(f, name, tool, suffix or f".before-{tool}", {"n": 1})
+        (f / name).write_text(new, encoding="utf-8")
+
+    def cur(f, name="Hard.dat"):
+        return (f / name).read_text(encoding="utf-8")
+
+    # fixers in turns: neither --undo goes over the other's later change; restore.py puts back the original
+    f = song("turns")
+    change(f, "fix_cubes", "B")
+    change(f, "fix_arcs", "C")
+    change(f, "fix_cubes", "D")
+    if len(R.load_manifest(f)["edited"]) != 2:
+        fails.append("restore: a fixer run twice on a file left two records of it")
+    for tool in ("fix_cubes", "fix_arcs"):
+        out = R.undo_edits(f, tool)
+        if cur(f) != "D" or "left as it is" not in out[0]:
+            fails.append(f"restore: {tool} --undo over another tool's later change: {out}")
+    own = ["audio_prep.json", "look.json", "lyrics.lrc", "merge.json", "moves.json", "sounds.json"]
+    for name in own:
+        (f / ".bsmapper" / name).write_text("{}", encoding="utf-8")
+    R.restore(f)
+    if cur(f) != "A":
+        fails.append(f"restore: after fixers in turns it put back {cur(f)!r}, not the original")
+    left = sorted(p.name for p in (f / ".bsmapper").iterdir())
+    if left != own:
+        fails.append(f"restore: the song's own records after restore.py: {left}")
+    # the right order (the later tool first) puts back the original and clears the copies
+    f = song("order")
+    change(f, "fix_cubes", "B")
+    change(f, "fix_arcs", "C")
+    R.undo_edits(f, "fix_arcs")
+    R.undo_edits(f, "fix_cubes")
+    if cur(f) != "A" or R.load_manifest(f).get("edited") or len(list((f / ".bsmapper").iterdir())) != 1:
+        fails.append("restore: fix_arcs --undo, then fix_cubes --undo did not put back the original and clear the copies")
+    if "nothing" not in R.undo_edits(f, "fix_cubes")[0]:
+        fails.append("restore: --undo with nothing to undo does not say so")
+    # an evened ladder still waiting that set the file aside after the fix: undo the ladder first
+    f = song("ladder")
+    change(f, "fix_cubes", "B")
+    lad = f / ".bsmapper" / f"ladder-{datetime.now() + timedelta(seconds=2):%Y%m%d-%H%M%S}"
+    lad.mkdir()
+    (lad / "ladder.json").write_text(json.dumps({"moved": ["Hard.dat"], "created": []}), encoding="utf-8")
+    out = R.undo_edits(f, "fix_cubes")
+    if cur(f) != "B" or "ladder.py" not in out[0]:
+        fails.append(f"restore: fix_cubes --undo while an evened ladder waits: {out}")
+    shutil.rmtree(lad)
+    R.undo_edits(f, "fix_cubes")
+    if cur(f) != "A":
+        fails.append("restore: fix_cubes --undo once the ladder was undone did not put back the original")
+    # a swapped recording waiting: --undo or --finish it first
+    f = song("swap")
+    change(f, "fix_arcs", "B")
+    (f / ".bsmapper" / "audio-swap-pending").mkdir()
+    out = R.undo_edits(f, "fix_arcs")
+    if cur(f) != "B" or "swap" not in out[0]:
+        fails.append(f"restore: fix_arcs --undo while a swapped recording waits: {out}")
+    # a level built again with --replace: its fix records and copies go
+    f = song("replace")
+    (f / "Easy.generated.dat").write_text("G1", encoding="utf-8")
+    change(f, "fix_cubes", "G2", "Easy.generated.dat")
+    (f / "Easy.generated.dat").write_text("G3", encoding="utf-8")
+    generate.write_manifest(f / ".bsmapper", SimpleNamespace(info_path=f / "Info.dat"), ["Easy.generated.dat"], {},
+                            replaced=True)
+    R.undo_edits(f, "fix_cubes")
+    if cur(f, "Easy.generated.dat") != "G3" or R.load_manifest(f).get("edited") \
+            or any(p.name.startswith("Easy.generated.dat.") for p in (f / ".bsmapper").iterdir()):
+        fails.append("restore: a level built again with --replace kept its old fix records")
+    # a fix_walls record from before 1.4.5 (no tool named), then idle_walls with the old shared name
+    f = song("legacy")
+    shutil.copy2(f / "Hard.dat", f / ".bsmapper" / "Hard.dat.original")
+    (f / "Hard.dat").write_text("B", encoding="utf-8")
+    R.save_manifest(f, {"info_file": "Info.dat", "generated": [],
+                        "edited": [{"file": "Hard.dat", "backup": "Hard.dat.original", "when": "2026-11-29T10:00:00"}]})
+    change(f, "idle_walls", "C", suffix=".original")
+    R.undo_edits(f, "idle_walls")
+    first = cur(f)
+    R.undo_edits(f, "fix_walls", legacy="fix_walls")
+    if (first, cur(f)) != ("B", "A"):
+        fails.append(f"restore: an old fix_walls record and idle_walls after it undid to {first!r}, {cur(f)!r}")
+    print("restore and --undo: order kept, the song's records kept" if not fails else "restore and --undo: FAILED")
+    return fails
+
+
+def merge_score_checks(tmp: Path) -> list[str]:
+    """merge.py moves the scores of the levels it keeps (and of the base version's other modes) to
+    the merged song; unmerge.py moves each back to its own version, and a score with nowhere to go
+    stays under the merged song's id. Made-up player data: the game's own is not read."""
+    import merge
+    import unmerge
+
+    def st(lid, d, mode="Standard", hs=1):
+        return {"levelId": lid, "difficulty": d, "beatmapCharacteristicName": mode, "highScore": hs}
+
+    def keys(stats):
+        return {(s["levelId"], s["difficulty"], s["beatmapCharacteristicName"]): s["highScore"] for s in stats}
+    a, b, m = "custom_level_A", "custom_level_B", "custom_level_M"
+    start = [st(a, 3, hs=10), st(a, 1, hs=11), st(a, 2, "OneSaber", 12), st(b, 2, "OneSaber", 13), st(b, 4, hs=14)]
+    pd = tmp / "merge-scores" / "PlayerData.dat"
+    pd.parent.mkdir(parents=True)
+    pd.write_text(json.dumps({"localPlayers": [{"favoritesLevelIds": [b, "x"], "levelsStatsData": start}]}),
+                  encoding="utf-8")
+    merge.migrate_playerdata(pd, {(a, 3): (m, 2), (b, 4): (m, 4)}, {a: m, b: m}, pd.parent / "backup", modes_from=a)
+    data = json.loads(pd.read_text(encoding="utf-8"))
+    player = data["localPlayers"][0]
+    fails = []
+    want = {(m, 2, "Standard"): 10, (a, 1, "Standard"): 11, (m, 2, "OneSaber"): 12, (b, 2, "OneSaber"): 13,
+            (m, 4, "Standard"): 14}
+    if keys(player["levelsStatsData"]) != want or player["favoritesLevelIds"] != [m, "x"]:
+        fails.append(f"merge: scores moved to {sorted(keys(player['levelsStatsData']))}, favourites {player['favoritesLevelIds']}")
+    player["levelsStatsData"].append(st(m, 0, hs=20))         # a level the merged song got after the merge
+    moved, stayed = unmerge.move_back(data, {"score_moves": [[a, 3, m, 2], [b, 4, m, 4]]}, m, a, {b})
+    if keys(player["levelsStatsData"]) != {**keys(start), (m, 0, "Standard"): 20} or (moved, stayed) != (3, 1) \
+            or player["favoritesLevelIds"] != [b, "x"]:
+        fails.append(f"unmerge: scores back to {sorted(keys(player['levelsStatsData']))} ({moved} moved, {stayed} stayed), "
+                     f"favourites {player['favoritesLevelIds']}")
+    print("merge and unmerge: scores moved and back" if not fails else "merge and unmerge: FAILED")
+    return fails
+
+
+def footprint_checks(tmp: Path) -> list[str]:
+    """tools/footprint_check.py refuses a folder with no songs (a wrong path must not pass), finds a
+    song whose title the repository holds, and passes a song it does not hold."""
+    import contextlib
+    import io
+    import uuid
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import footprint_check
+    lib = tmp / "footprint"
+    lib.mkdir()
+
+    def run():
+        with contextlib.redirect_stdout(io.StringIO()):
+            return footprint_check.main([str(lib)])
+    fails = []
+    if run() != 2:
+        fails.append("footprint check: a folder with no songs was not refused")
+    (lib / "one").mkdir()
+    info = lib / "one" / "Info.dat"
+    info.write_text(json.dumps({"_songName": "Example Song", "_songAuthorName": "Example Artist"}), encoding="utf-8")
+    if run() != 1:
+        fails.append("footprint check: a song title the repository holds was not found")
+    info.write_text(json.dumps({"_songName": f"T{uuid.uuid4().hex[:12]}", "_songAuthorName": f"A{uuid.uuid4().hex[:12]}"}),
+                    encoding="utf-8")
+    if run() != 0:
+        fails.append("footprint check: a song the repository does not hold was found")
+    print("footprint check: refuses an empty folder, finds and passes" if not fails else "footprint check: FAILED")
+    return fails
+
+
 def main() -> int:
     if any(a in ("-h", "--help") for a in sys.argv[1:]):
         print(__doc__)
@@ -1717,6 +1893,9 @@ def main() -> int:
         fails += lyrics_checks(Path(tmp))
         fails += fix_timing_more_checks(song, Path(tmp))
         fails += lead_in_checks(song, Path(tmp))
+        fails += restore_checks(Path(tmp))
+        fails += merge_score_checks(Path(tmp))
+        fails += footprint_checks(Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()

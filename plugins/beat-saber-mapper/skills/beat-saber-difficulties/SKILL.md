@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.4.4"
+  version: "1.4.5"
 ---
 
 # Beat Saber difficulties
@@ -117,25 +117,25 @@ installs (PyTorch), so ask the user before installing either:
   still giving the parts. Recommend both.
 
 On a computer with an NVIDIA GPU, first
-`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128`, so they run
-on the GPU in seconds instead of minutes. Separated voices and parts are kept in
-`%LOCALAPPDATA%/beat-saber-mapper/vocals` (or `~/.cache/beat-saber-mapper/vocals`); a voice an
-older model separated (Demucs) is separated again by RoFormer once it is installed, and the word
-times follow the voice they were found in. Without a
-separator, songs are built from the mixed song alone. The report's `voice` line says which (and
-the model); tell the user. Warnings about CUDA 13 libraries that onnxruntime prints when
-audio-separator loads are harmless (the voice model runs in PyTorch). `python scripts/vocals.py "<song>"` lists
-what the voice does (held notes, runs). Before saying a separator is not installed or offering to
-install it, check with `python -m pip show demucs audio-separator torch`: `pip install` often puts them in the
-user's own packages folder, which Python leaves out when started with `-I` or `-s`. The scripts
-add that folder back themselves, so never reinstall because of an import error under `-I`.
+`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128`, so they run on
+the GPU in seconds instead of minutes. Separated voices and parts are kept in
+`%LOCALAPPDATA%/beat-saber-mapper/vocals` (or `~/.cache/beat-saber-mapper/vocals`); a voice an older
+model separated (Demucs) is separated again by RoFormer once it is installed, and the word times
+follow the voice they were found in. Without a separator, songs are built from the mixed song alone.
+The report's `voice` line says which (and the model); tell the user. Warnings about CUDA 13
+libraries that onnxruntime prints when audio-separator loads are harmless (the voice model runs in
+PyTorch). `python scripts/vocals.py "<song>"` lists what the voice does (held notes, runs). Before
+saying a separator is not installed or offering to install it, check with
+`python -m pip show demucs audio-separator torch`: `pip install` often puts them in the user's own
+packages folder, which Python leaves out when started with `-I` or `-s`. The scripts add that folder
+back themselves, so never reinstall because of an import error under `-I`.
 
-Custom songs live in `<Beat Saber>/Beat Saber_Data/CustomLevels/<song folder>/`
-(Windows/Steam: `C:\Program Files (x86)\Steam\steamapps\common\Beat Saber\Beat Saber_Data\CustomLevels`).
-Folder names contain brackets and spaces: always quote paths (PowerShell:
-`-LiteralPath`). **Close Beat Saber before changing anything**: `merge.py` and `unmerge.py`
-refuse while it runs (on Windows); before any other change to the library, check yourself
-(Windows: `Get-Process "Beat Saber"`) and ask the user to close it.
+Custom songs live in `<Beat Saber>/Beat Saber_Data/CustomLevels/<song folder>/` (Windows/Steam:
+`C:\Program Files (x86)\Steam\steamapps\common\Beat Saber\Beat Saber_Data\CustomLevels`). Folder
+names contain brackets and spaces: always quote paths (PowerShell: `-LiteralPath`). **Close Beat
+Saber before changing anything**: `merge.py` and `unmerge.py` refuse while it runs (on Windows);
+before any other change to the library, check yourself (Windows: `Get-Process "Beat Saber"`) and ask
+the user to close it.
 
 ## A. Song from audio only
 
@@ -163,7 +163,7 @@ says so: offer `swap_audio.py --lead-in` (section G), which gives the song the s
 moves every level with it and gives the generated levels their opening beats.
 
 ```
-python scripts/create_song.py "<audio file>" --out "<folder>" --lyrics <file.lrc> --moves <file> --look <file> [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
+python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
 ```
 Each level is built on its own from the audio, with that difficulty's own targets: rhythm
 from the music's strong beats, moves bar by bar, two-hand hits on the strongest ones, every
@@ -172,17 +172,16 @@ has every rule; read it to explain a level, not to run anything. `--derived` ins
 Expert+ and thins it; `--style standard` uses only patterns common to human maps (no moves);
 `--no-elements` leaves out arcs, chains and bombs.
 
-
-**Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`)
-and which look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and
-lyrics used (`lyrics_gaps` and `lyrics_timing`: see below); what the audio prep did (`audio_prep`); which elements
-suit the song (`elements`: how much it is sung, whether a lead instrument holds its notes, and
-the factors for arcs, chains, walls and bombs, as official maps use them: arcs where there is
+**Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`) and which
+look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and lyrics used
+(`lyrics_gaps` and `lyrics_timing`: see below); what the audio prep did (`audio_prep`); which
+elements suit the song (`elements`: how much it is sung, whether a lead instrument holds its notes,
+and the factors for arcs, chains, walls and bombs, as official maps use them: arcs where there is
 singing or a held lead, chains and walls mostly in rock, hip-hop and dance songs, bombs mostly in
-electronic songs, hardly any of either in a ballad); each level's rating; `density_catch_up` and
-`ladder_evened` when present. When even the top level is short of cubes (Expert+ "feels like
-Expert" by density), the song has no more sounds for it and Expert+ differs by speed (NJS):
-say so rather than filling it with cubes on no sound.
+electronic songs, hardly any of them in a ballad); each level's rating; `density_catch_up` and
+`ladder_evened` when present. When even the top level is short of cubes (Expert+ "feels like Expert"
+by density), the song has no more sounds for it and Expert+ differs by speed (NJS): say so rather
+than filling it with cubes on no sound.
 
 - **The song's timed lyrics** (do this with the moves for any song with singing): look the
   song up on lrclib.net, a free public lyrics database, by artist, title and length only:
@@ -199,17 +198,16 @@ say so rather than filling it with cubes on no sound.
   when a song has dozens). Look the file over anyway: other notes would mislead the word aligner and
   the hook search.
   **Lyrics that leave singing out.** With the voice separated, the report's `lyrics_gaps` lists
-  stretches of 4 s or more where the voice sings but no line is (also printed as a warning).
-  Synced lyrics often skip a repeated chorus or write it as one label line ("Chorus 2x"), or
-  have wrong times in a stretch; there the levels treat the singing as an instrument (no
-  vocal entrances, no hook, no arcs). For each gap: if the lyrics show a skipped repeat, copy
-  that chorus's lines in with times moved to where it is sung (line the separated voice up with
-  the first chorus, `vocals.py` lists its notes), then build again; if the part is unclear, leave
-  it out and say so. A gap can also be an instrument the separator took for a voice (a sax or
-  synth lead in the intro or a solo): with no words there in the lyrics or the video, leave it.
-  Without lyrics the vocal entrances
-  come from the audio alone, which misses shouted or buried hooks. Tell the user whether lyrics
-  were used.
+  stretches of 4 s or more where the voice sings but no line is (also printed as a warning). Synced
+  lyrics often skip a repeated chorus or write it as one label line ("Chorus 2x"), or have wrong
+  times in a stretch; there the levels treat the singing as an instrument (no vocal entrances, no
+  hook, no arcs). For each gap: if the lyrics show a skipped repeat, copy that chorus's lines in
+  with times moved to where it is sung (line the separated voice up with the first chorus,
+  `vocals.py` lists its notes), then build again; if the part is unclear, leave it out and say so. A
+  gap can also be an instrument the separator took for a voice (a sax or synth lead in the intro or
+  a solo): with no words there in the lyrics or the video, leave it. Without lyrics the vocal
+  entrances come from the audio alone, which misses shouted or buried hooks. Tell the user whether
+  lyrics were used.
   **Badly timed lyrics.** The result closest in length can still be timed wrong: lines that come
   faster than anyone sings (a stretch squeezed into a few seconds), most lines lasting under a
   second with the last one long before the song ends, or every line a few seconds early or late
@@ -228,48 +226,46 @@ say so rather than filling it with cubes on no sound.
   whatever the shift: take another, or leave those lines out and say so. Files given with
   `--lyrics` are timed to the recording the song was made from, as lrclib times them; on a song
   folder the tools move them onto its audio (its lead-in), as they moved its own lyrics.
-- **The song's own moves** (do this before generating, when the user cares how it
-  plays, and only after their yes to the video: "First, once per task"): look at the song's
-  official music video in the user's browser, write down what
-  the dancers do (a cookie or sign-in wall in the way: `references/song-moves.md`, "Getting
-  to the video", says what to click and what to ask the user), and turn that into a small moves file for this one song. The method and
-  the file format are in `references/song-moves.md`. Pass the file with `--moves <file>`;
-  it is saved with the song (`<song folder>/.bsmapper/moves.json`) and found again on
-  later runs. This skill ships no moves for any particular song: they are worked out per
-  song and stay with the user's copy of it.
-  With no moves file (no video, or the user said no to it), the song's **type of music** (detected from the audio: pop,
-  four-on-the-floor, hip-hop, rock, ballad) picks general moves from
-  `references/moves/library.json` (part of the plugin: never edit it; moves for a song go in
-  that song's own moves file).
-  Tell the user which it was (the report's `moves` and `music_type`).
-- **The song's own look** (with the moves, in the same look at the video): the environment
-  and the colours should fit the song. From the official music video (its setting, light,
-  costumes, colours, mood); with no video (none, or the user said no to it), from what the song is (genre and era, the story of
-  its lyrics and title, the artist's visual style) and the mood the tool measures (the
-  report's `mood`: key, major/minor, energy, valence). Write a small look file for this one
-  song (method, environments grouped by look, and format in `references/song-look.md`) and
-  pass it with `--look <file>`; it is saved with the song (`.bsmapper/look.json`). With no
-  look file a new song's look is picked from the audio's mood alone. The colours are checked
-  so the hands stay easy to tell apart and visible (`color_notes`). Tell the user which look
-  it was and why (the report's `look`).
+- **The song's own moves** (for every new song, before building, once the user said yes to the
+  video: "First, once per task"): look at the song's official music video in the user's browser,
+  write down what the dancers do (a cookie or sign-in wall in the way: `references/song-moves.md`,
+  "Getting to the video", says what to click and what to ask the user), and turn that into a small
+  moves file for this one song. The method and the file format are in `references/song-moves.md`.
+  Pass the file with `--moves <file>`; it is saved with the song
+  (`<song folder>/.bsmapper/moves.json`) and found again on later runs. This skill ships no moves
+  for any particular song: they are worked out per song and stay with the user's copy of it. With no
+  moves file (no video, or the user said no to it), the song's **type of music** (detected from the
+  audio: pop, four-on-the-floor, hip-hop, rock, ballad) picks general moves from
+  `references/moves/library.json` (part of the plugin: never edit it; moves for a song go in that
+  song's own moves file). Tell the user which it was (the report's `moves` and `music_type`).
+- **The song's own look** (with the moves, in the same look at the video): the environment and the
+  colours should fit the song. From the official music video (its setting, light, costumes, colours,
+  mood); with no video (none, or the user said no to it), from what the song is (genre and era, the
+  story of its lyrics and title, the artist's visual style) and the mood the tool measures (the
+  report's `mood`: key, major/minor, energy, valence). Write a small look file for this one song
+  (method, environments grouped by look, and format in `references/song-look.md`) and pass it with
+  `--look <file>`; it is saved with the song (`.bsmapper/look.json`). With no look file a new song's
+  look is picked from the audio's mood alone. The colours are checked so the hands stay easy to tell
+  apart and visible (`color_notes`). Tell the user which look it was and why (the report's `look`).
 - **Words placed exactly** (optional, with a separator and torchaudio: `align.py`): the timed lyrics
-  are aligned to the separated voice (Meta's MMS aligner, a one-time 1.2 GB download; ask the
-  user first), giving when each word is sung. Where it is sure, each chorus line's words get
-  their place after the line's first hook word, and that place is used on every repeat. A word
-  sung twice in a row ("dance dance", "move move") is an arced burst of doubles: both sabers cut
-  both words, each carried by an arc from the first to the second (strong, not the strongest). A word it is not sure of gets no double rather than a wrong one. Lyrics in other scripts
-  are romanized for it. `python scripts/align.py "<song>"` lists every word's time.
+  are aligned to the separated voice (Meta's MMS aligner, a one-time 1.2 GB download; ask the user
+  first), giving when each word is sung. Where it is sure, each chorus line's words get their place
+  after the line's first hook word, and that place is used on every repeat. A word sung twice in a
+  row ("dance dance", "move move") is an arced burst of doubles: both sabers cut both words, each
+  carried by an arc from the first to the second (strong, not the strongest). A word it is not sure
+  of gets no double rather than a wrong one. Lyrics in other scripts are romanized for it.
+  `python scripts/align.py "<song>"` lists every word's time.
 - **Words**: players often say "chain" for any rapid run of cubes. In the game a chain is one
   arrow cube with a trail of slices cut in one swing; rapid separate cubes are a burst (short) or
   a stream (long). When a user's word could mean either, ask or show both; see
   references/elements.md for the names of everything in a level.
-- Title/artist come from the file's tags or a "Artist - Title" file name; pass
-  them if neither has them. Tags can be misspelled: compare them with the lyrics search result
-  (or the official video) and pass `--title`/`--artist` when they differ. Store notes in the title go to the game's subtitle ("Sunrise
-  (Radio Edit)" is shown as Sunrise / Radio Edit; also feat., remaster, version, soundtrack),
-  "[Explicit]" is dropped. The folder is `<Artist> - <Title> (generated)`.
+- Title/artist come from the file's tags or an "Artist - Title" file name; pass them if neither has
+  them. Tags can be misspelled: compare them with the lyrics search result (or the official video)
+  and pass `--title`/`--artist` when they differ. Store notes in the title go to the game's subtitle
+  ("Sunrise (Radio Edit)" is shown as Sunrise / Radio Edit; also feat., remaster, version,
+  soundtrack), "[Explicit]" is dropped. The folder is `<Artist> - <Title> (generated)`.
 - The tempo is measured exactly (a steady grid over the whole song, ~0.03%; a whole BPM when it
-  fits practically as well as the best), not rounded to the analysis frames (128 BPM used to come out 129.2).
+  fits practically as well as the best), not rounded to the analysis frames.
   If it looks wrong (half/double what the user expects, or notes feel off the beat), rerun
   with `--bpm <value>`. A song written with a rounded BPM gets its exact one without moving
   anything: `swap_audio.py "<song folder>" --retempo`.
@@ -287,8 +283,11 @@ say so rather than filling it with cubes on no sound.
   hits (every sound its difficulty may use is taken: often Expert+, or a short song) only gets the
   faster notes: the report's `pace_no_room` lists those; tell the user.
 - `--seed N` gives a different but equally valid variation.
-- Writes v3 levels (needed for arcs/chains), walls, a light show, a cover (the art embedded in
-  the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
+- `--force` builds again over a song folder this tool made earlier (any other folder of that
+  name is refused). The whole folder goes, its `.bsmapper` too: pass the same moves, look and
+  lyrics files again. Ask the user first when they approved that song.
+- Writes v3 levels by default (`--format`: Limits), walls, a light show, a cover (the art embedded
+  in the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
   existing song its art) and Info.dat; converts mp3/wav/flac to the Ogg that Beat Saber needs.
 
 ## B. Fill in the missing levels of a song (easier AND harder)
@@ -363,10 +362,13 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
 - Writes `<Artist> - <Title> (<mappers>)`, moves the originals to
   `CustomLevels (merged originals)` next to CustomLevels (the game doesn't see
   it), and moves scores/favourites in PlayerData.dat (backup inside the merged
-  folder's `.bsmapper/`). Scores of dropped levels stay with the archived originals.
+  folder's `.bsmapper/`). Scores of dropped levels stay with the archived originals. The merged
+  song's other modes (One Saber, ...) are the base version's, so only its scores there move.
 - Always show the dry-run table first (from → was → rated → now) and say which
   levels would be dropped; ask before merging if a dropped level matters.
-- Undo: `python scripts/unmerge.py "<merged folder>"`.
+- Undo: `python scripts/unmerge.py "<merged folder>"`. The originals come back, and each score
+  of the merged song moves back to the level it was made from (PlayerData.dat is backed up first;
+  a score with nowhere to go stays under the merged song's id).
 
 ## E. Check and rate
 
@@ -403,45 +405,44 @@ free cell or goes, as in fix_cubes. A level is changed only when its timing gets
 else gets worse (the preview's marks, the ladder's order); what it cannot do it says. Re-timing a
 human-made level needs the user's OK, like any change to their levels.
 **Audit every generated song before showing it** (`audit.py`): it checks every cube and double
-against the music and the separated voice (within 50 ms of a hit or a syllable attack; a steady
-run of cubes and an arc's landing cube need none, as in check.py), every arc against the voice
-(it starts where a held note starts or on the hook's hit the word is sung on from, the voice
-sings under it, it lands as the note ends on a cube; a flow arc, from a cube to that hand's next
-cube cut the other way, passes where the voice sings through it or, outside the sung lines, a
-lead instrument holds its note), every held note the level should follow
-(one that ends where no sound is in time to land on gets no arc, by design), and every shouted
-one-word line (a down double on the shout, also when it is sung on from the line before without
-a breath). For a song made from a recording whose start was not changed (no `shift_s` in its
-`audio_prep`) you may pass the recording with `--source`: converting it for the game changes which
-hits a detector finds a little. Where the prep cut or padded the start, the recording is not on
-the song's timeline, and `--source` is ignored (it says so). Fix what it lists before asking the user to play; held notes
-among powerful doubles show as "by design". Users notice arcs that start or end off the voice and
-cubes off the beat at once, and stop reviewing.
-Mention problems in the user's human-made levels; fix them only when the user asks.
-For "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall
-art (Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts
-walls a cube passes through. It never touches cubes, and it backs each file up first.
+against the music and the separated voice (within 50 ms of a hit or a syllable attack; a steady run
+of cubes and an arc's landing cube need none, as in check.py), every arc against the voice (it
+starts where a held note starts or on the hook's hit the word is sung on from, the voice sings under
+it, it lands as the note ends on a cube; a flow arc, from a cube to that hand's next cube cut the
+other way, passes where the voice sings through it or, outside the sung lines, a lead instrument
+holds its note), every held note the level should follow (one that ends where no sound is in time to
+land on gets no arc, by design), and every shouted one-word line (a down double on the shout, also
+when it is sung on from the line before without a breath). For a song made from a recording whose
+start was not changed (no `shift_s` in its `audio_prep`) you may pass the recording with `--source`:
+converting it for the game changes which hits a detector finds a little. Where the prep cut or
+padded the start, the recording is not on the song's timeline, and `--source` is ignored (it says
+so). Fix what it lists before asking the user to play; held notes among powerful doubles show as "by
+design". Users notice arcs that start or end off the voice and cubes off the beat at once, and stop
+reviewing. Mention problems in the user's human-made levels; fix them only when the user asks. For
+"notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall art
+(Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts walls a cube
+passes through. It never touches cubes, and it backs each file up first. Levels this plugin
+generated are left alone unless `--generated` (those too) or `--only-generated` (only those).
 ```
 python scripts/fix_walls.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_walls.py "<song folder>" --undo      # put the original level files back
 ```
 For an older **generated** song that `check.py` or the preview flags for quick crossovers, cubes
-hidden behind the other colour (vision blocks), swings blocked by another cube, flow breaks,
-arcs whose two cubes swing the same way or bombs on a saber's path, use `fix_cubes.py`
-(dry run first) instead of building it again: an approved song stays the song the user liked.
-A bomb on a saber's path moves to the nearest free cell at the same moment, or goes (bombs are
-only decoration in a generated level).
-It runs the same passes a new build runs, but keeps two-hand hits whole: a single cube in the
-way of a double moves, and between two doubles the later one moves as one piece (shape, row
-and cut directions kept). Arcs and chains move with their cubes; an arc whose two cubes swing the
-same way and cannot be turned is taken out (its cubes stay; the report's `arcs_removed`). A cube the passes take out
-goes back on the nearest spot of its hand's grid that breaks no rule and leaves the flow no
-worse (taking the up out of down-up-down leaves down-down); only one with no such spot is taken
-out (it says how many). A two-hand hit left side by side with a hand cutting towards the other
-is parted. v2 and v3 files (v4: not yet). Moved cubes may land by a wall, so run
+hidden behind the other colour (vision blocks), swings blocked by another cube, flow breaks, arcs
+whose two cubes swing the same way or bombs on a saber's path, use `fix_cubes.py` (dry run first)
+instead of building it again: an approved song stays the song the user liked. A bomb on a saber's
+path moves to the nearest free cell at the same moment, or goes (bombs are only decoration in a
+generated level). It runs the same passes a new build runs, but keeps two-hand hits whole: a single
+cube in the way of a double moves, and between two doubles the later one moves as one piece (shape,
+row and cut directions kept). Arcs and chains move with their cubes; an arc whose two cubes swing
+the same way and cannot be turned is taken out (its cubes stay; the report's `arcs_removed`). A cube
+the passes take out goes back on the nearest spot of its hand's grid that breaks no rule and leaves
+the flow no worse (taking the up out of down-up-down leaves down-down); only one with no such spot
+is taken out (it says how many). A two-hand hit left side by side with a hand cutting towards the
+other is parted. v2 and v3 files (v4: not yet). Moved cubes may land by a wall, so run
 `fix_walls.py --only-generated` after it (it leaves every human level as it is: hidden and
-swing-side walls there are the mapper's style) and check again. Changing an approved song
-needs the user's OK.
+swing-side walls there are the mapper's style) and check again. Changing an approved song needs the
+user's OK.
 ```
 python scripts/fix_cubes.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_walls.py "<song folder>" --only-generated --keep-mod-walls
@@ -471,6 +472,12 @@ python scripts/fix_arcs.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_arcs.py "<song folder>" --follow-voice --dry-run   # arcs over the singing, older generated songs
 python scripts/fix_arcs.py "<song folder>" --undo      # put the levels back as they were
 ```
+Each fixer's `--undo` puts back the files as they were before that tool first changed them. A
+file another fixer, `idle_walls.py` or an evened ladder (`ladder.py`, not undone) changed after
+it stays as it is, and the message says which tool to undo first; while a swapped recording
+waits, `--undo` or `--finish` that first. `restore.py` puts back the original of every file and
+takes out the added levels.
+
 The rating model orders levels of the same song correctly 99.8% of the time
 (held-out songs); exact labels differ between mappers, so expect ±1.
 
@@ -483,11 +490,11 @@ before you call your own levels finished, look at them yourself.
 python scripts/preview.py "<song folder>" --serve [--difficulty Expert]   # run in the background; prints {"url": ...}
 python scripts/preview.py "<song folder>" [--out <file.html>]            # one self-contained file (audio packed in) to keep or share
 ```
-- `--serve` runs a small server on this computer only (127.0.0.1, default port 8765, any
-  free one if taken). Start it as a background command and read the `url` it prints.
-  It rebuilds the page from the song's files on every load and the page **reloads itself
-  when a level file changes** (once the files have settled), keeping its level and place, so regenerated levels appear
-  by themselves. Stop the background command when done. It only reads the song folder.
+- `--serve` runs a small server on this computer only (127.0.0.1, default port 8765, any free one if
+  taken). Start it as a background command and read the `url` it prints. It rebuilds the page from
+  the song's files on every load and the page **reloads itself when a level file changes** (once the
+  files have settled), keeping its level and place, so regenerated levels appear by themselves. Stop
+  the background command when done. It only reads the song folder.
 - **Show it inside Claude**: if you have a built-in browser / preview pane (e.g. the Claude
   desktop app), open the URL there. Otherwise add `--open` (the user's default browser).
   A local file opened in a preview pane may be shown as a still snapshot with no sound,
@@ -523,15 +530,16 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
 you only, not shown to the user (no switch, no key): **hand paths** (each hand's line to its
 next cube: long reaches, crossovers, zig-zags), the **contact sheet** (the next 12 hit moments
 in one picture) and the **loop** (play a stretch again and again):
-- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`), `&compare=Expert`,
-  `&strip=12` (contact sheet from that moment), `&sabers=0` (sabers off), `&paths=1`,
-  `&loop=60-68` (seconds), `&style=0`, `&fx=0` (plain look), `&dodge=0` (a still view). One screenshot of a contact sheet with sabers shows
-  12 hit moments, where both blades are, and any marks.
+- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`), `&compare=Expert`, `&strip=12`
+  (contact sheet from that moment), `&sabers=0` (sabers off), `&paths=1`, `&loop=60-68` (seconds),
+  `&style=0`, `&fx=0` (plain look), `&dodge=0` (a still view). One screenshot of a contact sheet
+  with sabers shows 12 hit moments, where both blades are, and any marks.
 - `window.preview` in the page: `levels()` (ratings, problem and style-note counts, stats),
   `problems()` (index, time, beat, `sev` error/style, kind, text), `gotoProblem(i)`,
   `nextProblem()`, `level(name)`, `compare(name)`, `seek(t)`, `seekBeat(b)`, `strip(n)`,
-  `sabers(on)`, `dodge(on)`, `head(t)` (the lean/duck at a time), `paths(on)`, `styleNotes(on)`, `effects(on)`, `loop(a, b)` (`loop(null)` ends it),
-  `play()`, `pause()`, `state()` (includes a `link` to the current view).
+  `sabers(on)`, `dodge(on)`, `head(t)` (the lean/duck at a time), `paths(on)`, `styleNotes(on)`,
+  `effects(on)`, `loop(a, b)` (`loop(null)` ends it), `play()`, `pause()`, `state()` (includes a
+  `link` to the current view).
 - Loop: read `levels()` and `problems()`, look at the contact sheet around each problem
   and at a few ordinary stretches, compare neighbouring levels for the step in difficulty.
   Fix by regenerating (`create_song.py --into ... --replace`, another `--seed`, a better
@@ -558,21 +566,21 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
   end or more). Every object of every level and mode, the lights, the song's lyrics file, the
   preview start and a Cinema video's offset (`cinema-video.json`) move by exactly as much, and the
   voice separated from the old audio moves with it, as do the sounds heard in it
-  (`.bsmapper/sounds.json`: the moved audio, analysed again, misses a few faint hits, and the
-  checks would call their cubes off the music). The report gives `lead_in_s` (in beats:
-  `lead_in_beats`), where the music and the first object start now, and each level's problems
-  (the same as before). It changes the mapper's levels too (only their timing): ask the user first.
-  The generated levels (this plugin's, made while the song had no lead-in) leave out the music's
-  first seconds; they then get their **opening from the audio, the rest of each level kept as it
-  is**: the cubes, arcs and chains of the level `create_song.py --into --replace` would make now,
-  up to a beat before the level's own first object, the last of them left out until each hand
-  flows on into the level's own cubes as in a generated level and the join has no problem the
-  level did not have (the report's `opening`: cubes added per level, none where none fit). `--no-fill`
-  leaves the openings empty; building the levels again (`--into --replace`) is the other way, but
-  it changes their whole layout: only when the user asks. The old audio and files wait as after a
-  swap: check the song, then `--finish` (or `--undo`). The song's audio is encoded once more (Ogg
-  Vorbis, quality ~0.7). **When the user has the file the song's audio was made from**, or another
-  copy of the same recording and edit (a bought MP3 that was swapped in earlier), give it too
+  (`.bsmapper/sounds.json`: the moved audio, analysed again, misses a few faint hits, and the checks
+  would call their cubes off the music). The report gives `lead_in_s` (in beats: `lead_in_beats`),
+  where the music and the first object start now, and each level's problems (the same as before). It
+  changes the mapper's levels too (only their timing): ask the user first. The generated levels
+  (this plugin's, made while the song had no lead-in) leave out the music's first seconds; they then
+  get their **opening from the audio, the rest of each level kept as it is**: the cubes, arcs and
+  chains of the level `create_song.py --into --replace` would make now, up to a beat before the
+  level's own first object, the last of them left out until each hand flows on into the level's own
+  cubes as in a generated level and the join has no problem the level did not have (the report's
+  `opening`: cubes added per level, none where none fit). `--no-fill` leaves the openings empty;
+  building the levels again (`--into --replace`) is the other way, but it changes their whole
+  layout: only when the user asks. The old audio and files wait as after a swap: check the song,
+  then `--finish` (or `--undo`). The song's audio is encoded once more (Ogg Vorbis, quality ~0.7).
+  **When the user has the file the song's audio was made from**, or another copy of the same
+  recording and edit (a bought MP3 that was swapped in earlier), give it too
   (`"<audio file>" --lead-in`): it is lined up with the song's audio to the sample (the report's
   `source`: offset and match), and the new audio is made from it, encoded once instead of a second
   time; songs converted at a lower quality gain from it. It is refused when it is not the same
@@ -674,7 +682,6 @@ outside the human 10th-90th percentile range.
   `swap_audio.timing_check`, the report's `timing`), ratings for every level, and the problems
   the preview finds. Check the parts the tool made (filled stretches, new levels) separately
   from the parts it moved.
-
 - Beat Saber saves scores by song **folder name** and difficulty. Only
   `merge.py`/`unmerge.py` change those, and they move the scores. Don't rename
   song folders by hand.

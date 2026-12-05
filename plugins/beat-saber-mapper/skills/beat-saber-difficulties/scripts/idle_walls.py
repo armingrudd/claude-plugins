@@ -15,22 +15,22 @@ What it does, per Standard level (v2 and v3 files):
      wall (lean) per bar; Expert and Expert+ also a duck wall every fourth bar. Bars where the
      music is silent stay empty. Stretches the mapper already filled with walls (a quarter of the
      time or more) are left alone, and new walls keep clear of the mapper's own.
-  4. Backs up each changed file to .bsmapper/<file>.original (restore.py or --undo puts it back).
+  4. Backs up each changed file to .bsmapper/<file>.before-idle_walls (restore.py or --undo puts it
+     back).
 """
 from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import sys
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
+import restore  # noqa: E402
 from bsmap import load_song  # noqa: E402
 
-BACKUP_DIR = ".bsmapper"
+SUFFIX = ".before-idle_walls"   # the level file as it was before this tool (restore.py, --undo)
 LEAD_S = 2.5        # no walls in the first seconds of the song
 CLEAR_BEATS = 2.0   # beats kept clear before the cube that ends the stretch
 
@@ -118,22 +118,9 @@ def main(argv=None):
     ap.add_argument("--undo", action="store_true", help="put back the level files this tool changed")
     args = ap.parse_args(argv)
     folder = Path(args.song)
-    bdir = folder / BACKUP_DIR
-    mpath = bdir / "manifest.json"
     if args.undo:
-        man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
-        keep = []
-        for e in man.get("edited", []):
-            src = bdir / e["backup"]
-            if e.get("what") == "idle_walls" and src.exists():
-                shutil.copy2(src, folder / e["file"])
-                src.unlink()
-                print(f"put back the original {e['file']}")
-            else:
-                keep.append(e)
-        if man:
-            man["edited"] = keep
-            mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+        for line in restore.undo_edits(folder, "idle_walls"):
+            print(line)
         return 0
     song = load_song(folder)
     try:
@@ -153,21 +140,12 @@ def main(argv=None):
         report[lvl.difficulty] = {"walls_added": len(walls), "stretches_s": filled}
         if args.dry_run or not walls:
             continue
-        bdir.mkdir(exist_ok=True)
-        orig = bdir / (lvl.filename + ".original")
-        if not orig.exists():
-            shutil.copy2(folder / lvl.filename, orig)
+        restore.record_edit(folder, lvl.filename, "idle_walls", SUFFIX, report[lvl.difficulty], song.info_path.name)
         data = json.loads((folder / lvl.filename).read_text(encoding="utf-8-sig"))
         key = "_obstacles" if lvl.version.startswith("2") else "obstacles"
         tk = "_time" if key == "_obstacles" else "b"
         data[key] = sorted(list(data.get(key, [])) + walls, key=lambda o: o.get(tk, 0))
         (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
-        ed = [e for e in man.get("edited", []) if not (e["file"] == lvl.filename and e.get("what") == "idle_walls")]
-        ed.append({"file": lvl.filename, "backup": orig.name, "what": "idle_walls", "stats": report[lvl.difficulty],
-                   "when": datetime.now().isoformat(timespec="seconds")})
-        man["edited"] = ed
-        mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
     print(json.dumps(report, indent=1))
     return 0
 

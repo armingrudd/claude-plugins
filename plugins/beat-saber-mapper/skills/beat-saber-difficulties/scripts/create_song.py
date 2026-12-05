@@ -1259,7 +1259,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         save_song_lyrics(folder, args.lyrics, lyr_shift)
     if args.look:
         LK.save_look(folder, args.look)
-    write_manifest(bdir, song, new_files, report)
+    write_manifest(bdir, song, new_files, report, replaced=bool(getattr(args, "replace", False)))
     print(json.dumps(report, indent=1))
     return 0
 

@@ -901,7 +901,6 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
         if not any(s0 <= m["t"] <= s1 for s0, s1 in spans):
             m["sing"] = min(m.get("sing", 0.0), SUNG_ENTRY - 0.05)
             m["sing_lead"] = min(m.get("sing_lead", 0.0), SUNG_ENTRY - 0.05)
-    hook_times = hook_word_times(lyr, hooks)
     words = [w for w in (getattr(a, "words", None) or []) if w["score"] >= WORD_SURE]
     # each place a line sings the hook word is found by its own sound (a line singing it twice
     # sings it to different notes); a place sung only once in the song goes with the first

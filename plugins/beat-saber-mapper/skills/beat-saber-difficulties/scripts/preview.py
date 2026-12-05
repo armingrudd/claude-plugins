@@ -526,7 +526,6 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
         "live": bool(audio_url),
     }
     ids = [lv["id"] for lv in data["levels"]]
-    standard = [lv["id"] for lv in data["levels"] if not lv["mode"]]
     data["start"] = difficulty if difficulty in ids else start_level(data["levels"])
     data["mapper"] = song_mappers(song)
     cover = song_cover(song)                  # shown in the song card: served, or packed into the page if small

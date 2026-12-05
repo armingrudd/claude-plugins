@@ -7,7 +7,8 @@ of you, and it is saved with that song, like its moves (`references/song-moves.m
 
 A look is two things:
 
-- **The environment**: one of the game's 52 environments (the scene around the track).
+- **The environment**: one of the game's environments (the scene around the track): the 50 in
+  the table below (the game's other two, Multiplayer and Tutorial, are left out).
 - **The colours**: each hand's cubes, the two light colours (and their brighter "boost"
   versions), and the walls. Optional: without them the environment's own palette is used.
 
@@ -17,9 +18,10 @@ the user, and tell them where the look came from.
 
 ## 1. Find what the song looks like
 
-**First choice: the song's official music video**, when the user said yes to watching it (asked
-once per task: SKILL.md, "First, once per task"). Watch it in the user's browser and never
-download it (a cookie or sign-in wall in the way: `song-moves.md`, "Getting to the video"). Look at about 10 moments across the whole video and note:
+**First choice: the song's official music video**, when the user said yes to watching it (asked once
+per task: SKILL.md, "First, once per task"). Watch it in the user's browser and never download it (a
+cookie or sign-in wall in the way: `song-moves.md`, "Getting to the video"). Look at about 10
+moments across the whole video and note:
 
 - **The setting**: night or day, indoors or out; a city, a club, a stage, a desert, the sea,
   space, a forest, a graveyard...
@@ -64,8 +66,8 @@ shows a level in any of them: `preview.environment("NiceEnvironment")`.
   player must see each cube at a glance. Tradition is warm on the left and cool on the right;
   break it only when the song's colours ask for it.
 - **Lights** (`lightsLeft`, `lightsRight`): the scene's two light colours; often the hands'
-  colours or a step brighter. `boostLeft` / `boostRight` are the brighter versions the light
-  show switches to; leave them out to get a turn of the lights' colours.
+  colours or a step brighter. `boostLeft` / `boostRight` are the second pair the light show
+  switches to (boost); left out, they are the lights' colours with the hue turned 25°, as bright.
 - **Walls** (`walls`): something that reads as "danger" without looking like a cube: a darker
   shade of a warm colour usually works.
 
@@ -77,7 +79,7 @@ changed.
 
 ```json
 {
-  "song": "Example Song - Example Artist",
+  "song": "Example Artist - Example Song",
   "source": "Official music video on the artist's channel, looked through with the moves",
   "observed": [
     "night-time city streets, wet asphalt, neon signs",

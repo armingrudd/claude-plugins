@@ -34,6 +34,7 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFF_RANK, DIFFS, FLIP, Level, Note, Song, Wall, load_song,  # noqa: E402
                    offset_for_reaction, swing_parity)
 from metrics import grid_phase, level_metrics, metrical_weight, swing_dir, swings  # noqa: E402
+import restore  # noqa: E402
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
 BACKUP_DIR = ".bsmapper"
@@ -402,9 +403,12 @@ def backup(song: Song) -> Path:
     return bdir
 
 
-def write_manifest(bdir: Path, song: Song, files: list[str], report: dict):
+def write_manifest(bdir: Path, song: Song, files: list[str], report: dict, replaced: bool = False):
+    """Record the levels written (replaced: built again over earlier ones, whose fix records go)."""
     mpath = bdir / "manifest.json"
     man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
+    if replaced:
+        restore.forget_edits(man, bdir, set(files))
     for f in files:
         if f not in [g["file"] for g in man["generated"]]:
             man["generated"].append({"file": f, "created": datetime.now().isoformat(timespec="seconds")})
@@ -516,7 +520,7 @@ def main(argv=None):
         }
         if args.dry_run:
             continue
-        bdir = backup(song)
+        backup(song)
         (folder / lvl.filename).write_text(json.dumps(build_beatmap(src, notes, walls), separators=(",", ":")), encoding="utf-8")
         new_files.append(lvl.filename)
         set_level_entry(song, diff, lvl.filename, njs, offset,
@@ -524,7 +528,7 @@ def main(argv=None):
 
     if not args.dry_run and new_files:
         song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
-        write_manifest(folder / BACKUP_DIR, song, new_files, report)
+        write_manifest(folder / BACKUP_DIR, song, new_files, report, replaced=args.replace)
     print(json.dumps(report, indent=1))
     return 0
 

@@ -4,7 +4,8 @@
 
 Each hit moment is one small grid (3 rows x 4 lanes). Red (left hand) cubes are lower-case,
 blue (right hand) upper-case: d/D down, u/U up, l/L left, r/R right, and for diagonals
-q/Q up-left, e/E up-right, z/Z down-left, c/C down-right; o/O is a dot, * a bomb.
+q/Q up-left, e/E up-right, z/Z down-left, c/C down-right; o/O is a dot, * a bomb, and ? a cube
+with a direction the game does not know.
 """
 from __future__ import annotations
 
@@ -28,19 +29,25 @@ def main(argv=None):
     song = load_song(args.song)
     lv = next((x for x in song.levels if x.characteristic == "Standard" and x.difficulty == args.difficulty), None)
     if lv is None:
-        sys.exit("no such level")
-    start = args.start if args.start is not None else (lv.notes[0].b // 4) * 4
+        have = ", ".join(x.difficulty for x in song.levels if x.characteristic == "Standard") or "none"
+        sys.exit(f"no Standard {args.difficulty} level (it has: {have})")
+    if args.start is not None:
+        start = args.start
+    else:
+        start = (min(n.b for n in lv.notes) // 4) * 4 if lv.notes else 0.0
     end = start + 4 * args.bars
     moments: dict = {}
     for n in lv.notes:
         if start <= n.b < end:
-            g = GLYPH[n.d]
+            g = GLYPH[n.d] if 0 <= n.d < len(GLYPH) else "?"
             moments.setdefault(round(n.b, 3), {})[(n.x, n.y)] = g if n.c == 0 else g.upper()
     for b in lv.bombs:
         if start <= b.b < end:
             moments.setdefault(round(b.b, 3), {})[(b.x, b.y)] = "*"
     print(f"{song.folder.name} - {lv.difficulty} ({lv.filename}), beats {start:g}-{end:g}")
     keys = sorted(moments)
+    if not keys:
+        print("no cubes or bombs in these beats" if lv.notes or lv.bombs else "the level has no cubes or bombs")
     for i in range(0, len(keys), 12):
         row = keys[i:i + 12]
         print("  ".join(f"{b:6.2f}" for b in row))

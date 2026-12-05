@@ -25,23 +25,24 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   official Easy maps), harder levels add the music's own syncopation; loud sections get
   more hits, quiet ones fewer.
 
-- **Moves**: every bar plays a short move: one of the song's own (its moves file: SKILL.md, section A), or an
+- **Moves**: every bar plays a short move: one of the song's own (its moves file: SKILL.md, section
+  A), or an
   **idiom**, a 4-hit pattern that many human maps share (learned by `analyze_corpus.py`,
   stored in `corpus-stats.json`). `--style standard` uses idioms only. Bars that sound
-  like an earlier bar may replay its moves (at most ~20% of bars).
+  like an earlier bar may replay its moves (at most half of the bars on Easy, down to 30% on
+  Expert+).
 
-- **Two hands on the strong beats** (about 20-22% of hit moments: official maps 12-15%, popular
-  custom maps 25-28%, mostly on sung syllables; a singer coming in strong on
+- **Two hands on the strong beats** (about 14% of hit moments on Easy up to 23% on Expert+: official
+  maps 11-18%, popular custom maps 25-28%, mostly on sung syllables; a singer coming in strong on
   the beat, or just before it and landing on it, always gets one in place of a weaker beat, so a
-  shouted hook is a powerful double hit): on the very strongest
-  both hands swing the same way; the rest use the other two-hand shapes human maps use,
-  more of them on harder levels (same-way share: Easy 92%, Normal 85%, Hard 68%,
-  Expert 57%, Expert+ 44%, as in official maps). A song move's own two-hand step is used
-  on an accent when it fits. Two-hand hits sit on whole beats as in the official maps: at most
-  2% of a level's doubles off the beat on Easy, 5% Normal, 8% Hard, 12% Expert, 18% Expert+
-  (official: 1/4/9/12/17%); the weakest off-beat ones (a sung entrance or a hard hit on a
-  groove's offbeat, then the ending figure's stabs) become single cubes. Hooks, the finale and
-  a word sung twice stay doubles wherever they are sung.
+  shouted hook is a powerful double hit): on the very strongest both hands swing the same way; the
+  rest use the other two-hand shapes human maps use, more of them on harder levels (same-way share:
+  Easy 92%, Normal 85%, Hard 68%, Expert 57%, Expert+ 44%, as in official maps). A song move's own
+  two-hand step is used on an accent when it fits. Two-hand hits sit on whole beats as in the
+  official maps: at most 2% of a level's doubles off the beat on Easy, 5% Normal, 8% Hard, 12%
+  Expert, 18% Expert+ (official: 1/4/9/12/17%); the weakest off-beat ones (a sung entrance or a hard
+  hit on a groove's offbeat, then the ending figure's stabs) become single cubes. Hooks, the finale
+  and a word sung twice stay doubles wherever they are sung.
 
 - **Sweeps** (built in, Hard and up): on an accent both hands may cut the same diagonal way side
   by side (on Expert and Expert+ also the same sideways way): one body move, as in a dance.
@@ -82,9 +83,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   figure take their moment before anything else (a voice note starting just before a shout, a
   syllable of an arced burst); nothing crowds them.
 
-- **No quick crossovers** (built in): right after one hand's cube, the other hand's cube is never
-  in its lane or beyond (the arms would cross): within 0.6 s on Easy down to 0.15 s on Expert+
-  (human maps: none on Easy/Normal, a few slower ones on harder levels). The check and preview mark any.
+- **No quick crossovers** (built in): right after one hand's cube, the other hand's cube is never in
+  its lane or beyond (the arms would cross): within 0.6 s on Easy down to 0.15 s on Expert+ (human
+  maps: none on Easy/Normal, a few slower ones on harder levels). The check and preview mark any.
 
 - **No sabers swinging into each other** (built in): a cube side by side with the other hand's
   cube and swinging toward it steps a lane outward when the spot is free, else turns away; this
@@ -100,21 +101,20 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **No empty stretches while the music plays** (built in): each two beats where the music plays
   get at least their best hit, so a quieter verse never goes silent for two seconds.
 
-- **Every cube exactly on a sound, and in time** (built in): a cube's moment is a hit in the mix
-  or a syllable the voice attacks within 50 ms of a beat-grid place, and the cube goes exactly on
-  that sound, not on the grid (a band's hits drift from a strict grid by tens of milliseconds,
-  which players feel as "beats feel off"); a grid place with nothing sounding near gets no cube.
-  The sounds are heard in the song's own audio (song.egg, encoded before the levels are built),
-  the file check.py, the audit and the preview judge the cubes by: the encoding can drop a faint
-  hit the source file has. A sound more than 30 ms off the beat grid (its quarters and thirds) gets a cube only when it is
-  clear (stronger than 85% of the sounds within 8 s) or a syllable the voice attacks: a faint
-  sound off the beat is neither the beat nor anything heard clearly, and a cube there feels out
-  of time. A last pass checks every cube as check.py does (`timing.py`): one that another rule
-  left with no sound under it (more than 50 ms from every hit and syllable, and not inside a
-  steady run of cubes) or off the beat on a faint sound moves onto the nearest sound in time
-  within 0.2 s (one on the beat first, else a clear hit or a sung syllable), or goes; the cube a
-  hook word's arc lands on only snaps onto the beat. Then the safety
-  passes run again.
+- **Every cube exactly on a sound, and in time** (built in): a cube's moment is a hit in the mix or
+  a syllable the voice attacks within 50 ms of a beat-grid place, and the cube goes exactly on that
+  sound, not on the grid (a band's hits drift from a strict grid by tens of milliseconds, which
+  players feel as "beats feel off"); a grid place with nothing sounding near gets no cube. The
+  sounds are heard in the song's own audio (song.egg, encoded before the levels are built), the file
+  check.py, the audit and the preview judge the cubes by: the encoding can drop a faint hit the
+  source file has. A sound more than 30 ms off the beat grid (its quarters and thirds) gets a cube
+  only when it is clear (stronger than 85% of the sounds within 8 s) or a syllable the voice
+  attacks: a faint sound off the beat is neither the beat nor anything heard clearly, and a cube
+  there feels out of time. A last pass checks every cube as check.py does (`timing.py`): one that
+  another rule left with no sound under it (more than 50 ms from every hit and syllable, and not
+  inside a steady run of cubes) or off the beat on a faint sound moves onto the nearest sound in
+  time within 0.2 s (one on the beat first, else a clear hit or a sung syllable), or goes; the cube
+  a hook word's arc lands on only snaps onto the beat. Then the safety passes run again.
 
 - **The voice counts as a sound** (built in, with the voice separated and timed lyrics): a loud
   chorus buries the singer's syllables in the mix, so between the beats a syllable the separated
@@ -156,8 +156,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **An even ladder** (built in): a song with few sounds between the beats can leave one level
   much nearer the level below than the one above (cubes between beats need a sound under them,
   so a sparse song thins some difficulties more). A middle level whose step up is under 0.65 of
-  its step to the next is built busier (at exactly half a small change elsewhere flipped a whole
-  Normal between builds, and a Hard a third nearer Normal than Expert still played like Normal), a step at a time, toward the middle of its neighbours, never
+  its step to the next is built busier (0.65, not half: a Hard a third nearer Normal than Expert
+  still plays like Normal), a step at a time, toward the middle of its neighbours, never
   as busy as the next level; this runs twice, since a level made busier can leave the one below
   it low. The report's `ladder_evened` says which. When even the top level is short of cubes
   (Expert+ "feels like Expert" by density), the song has no more sounds for it; Expert+ still
@@ -173,51 +173,52 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   replays its cubes: the same on Easy and Normal, mirrored or turned to other angles on harder
   levels, so it reads as the same part but plays fresh.
 
-- **Chains and arcs follow the voice and the melody** (built in): chains go where the voice or
-  a melody runs on quickly from a hit, arcs where it holds a note started on the arc's first cube.
-  With the voice separated (SKILL.md, Setup: optional), they follow the singer exactly: an arc on each held
-  note (the other saber keeps the beat), and an arced burst on each run of re-sung syllables:
-  ONE saber cuts a cube on each syllable as quickly as they are sung (Expert+ every sixteenth,
-  Normal about every other one), the cubes linked by arcs (continuing the arc of a note held
-  just before), while the other saber rests. Runs sung right after a held note come first, and
-  a run in a repeat of a part that has one gets one too (every chorus). Never over a powerful double (the hook and the
-  finale come first).
+- **Chains and arcs follow the voice and the melody** (built in): chains go where the voice or a
+  melody runs on quickly from a hit, arcs where it holds a note started on the arc's first cube.
+  With the voice separated (SKILL.md, Setup: optional), they follow the singer exactly: an arc on
+  each held note (the other saber keeps the beat), and an arced burst on each run of re-sung
+  syllables: ONE saber cuts a cube on each syllable as quickly as they are sung (Expert+ every
+  sixteenth, Normal about every other one), the cubes linked by arcs (continuing the arc of a note
+  held just before), while the other saber rests. Runs sung right after a held note come first, and
+  a run in a repeat of a part that has one gets one too (every chorus). Never over a powerful double
+  (the hook and the finale come first).
 
 - **Held notes in a rough voice** (built in, with the voice separated): a raspy or shouted voice
-  ("Go!", a rough "to-mor-row") is only half pitched, and its wobble splits a held note into
-  pieces. Held notes are found with the raspy stretches counted as sung (on the clear pitch
-  next to them), a wobbling note and a short slide into it taken as one, and split where the
-  voice attacks a new syllable (a line sung on one note, "over and over", is no held note; an
-  attack that is also a hit in the mix is a drum bleeding into the voice, unless the voice dips
-  40% or more around it: a syllable rapped on the beat); the voice's notes, syllable starts and runs
-  still come from its clearly sung parts. The rhythm takes the hit each held note starts on (up
-  to 0.2 s before its pitch settles, since a word starts with its consonant), a held note with
-  no hit to start from gives its place to the next one, and the other hand's cubes in an arc's
-  way step a lane outward. A shouted hook held out gets an arc from its powerful double: both
-  sabers cut it, one follows the shout. A hook word sung straight on into its held last
-  syllable ("to-mor-rooow") gets its arc from the hook's double too, and a note held in a hook
-  line counts however short. An arc lands on a cube as the held note ends: the hand following it
-  cuts the hit there (or its next cube comes within 0.65 s of the note's end, and no later than
-  the next syllable the voice attacks: never on over the next words); with no such cube, no
-  arc. With the voice separated and timed lyrics, every arc follows the voice: the looser arcs
-  on a sound ringing on in the mix are not made (they land between lines over silence). An arc ending in the air with no cube reads as broken to players, and one
-  running on over silence reads wrong; the check reports any arc with no cube at its end. The level follows as many held notes as human maps
-  have arcs (about 3.5 a minute on Easy up to 9.5 on Expert+).
+  ("Go!", a rough "to-mor-row") is only half pitched, and its wobble splits a held note into pieces.
+  Held notes are found with the raspy stretches counted as sung (on the clear pitch next to them), a
+  wobbling note and a short slide into it taken as one, and split where the voice attacks a new
+  syllable (a line sung on one note, "over and over", is no held note; an attack that is also a hit
+  in the mix is a drum bleeding into the voice, unless the voice dips 40% or more around it: a
+  syllable rapped on the beat); the voice's notes, syllable starts and runs still come from its
+  clearly sung parts. The rhythm takes the hit each held note starts on (up to 0.2 s before its
+  pitch settles, since a word starts with its consonant), a held note with no hit to start from
+  gives its place to the next one, and the other hand's cubes in an arc's way step a lane outward. A
+  shouted hook held out gets an arc from its powerful double: both sabers cut it, one follows the
+  shout. A hook word sung straight on into its held last syllable ("to-mor-rooow") gets its arc from
+  the hook's double too, and a note held in a hook line counts however short. An arc lands on a cube
+  as the held note ends: the hand following it cuts the hit there (or its next cube comes within
+  0.65 s of the note's end, and no later than the next syllable the voice attacks: never on over the
+  next words); with no such cube, no arc. With the voice separated and timed lyrics, every arc
+  follows the voice: the looser arcs on a sound ringing on in the mix are not made (they land
+  between lines over silence). An arc ending in the air with no cube reads as broken to players, and
+  one running on over silence reads wrong; the check reports any arc with no cube at its end. The
+  level follows as many held notes as human maps have arcs (about 3.5 a minute on Easy up to 9.5 on
+  Expert+).
 
-- **A line's sung ending gets ONE arc** (built in, with the voice and timed lyrics): a line
-  ending in an exclamation ("my way, oh-ooh") is sung straight through at its end (0.6 s or
-  more without a breath, never into the next line, nor more than a second past a pause the lyrics
-  mark after it with an empty time tag: the "voice" heard in an instrumental part after the line is
-  a lead instrument, not its ending). Its arc starts where the exclamation starts:
-  the voice's first new attack after the held word, or where it steps to another note when that
-  comes clearly sooner (the word before it is a plain hit; an arc from it starts a hit early).
-  That holds when the note is sung again about a beat after it starts ("way, oh-OOH"). When the
-  voice holds on with no new attack within 1.15 beats (a slow "oh-ooooh" after a breath, as in
-  a bridge), the arc starts with the held note itself; a start a beat or more into it reads as
-  late. With no hit right there, a single cube goes exactly on it. The arc lands on a hit within
-  0.15 s of where the singing stops (a plain one before the next line's first word); the start
-  and landing hits are always taken. The cube arcs start and land on keep to their hand's side. No burst over each syllable (users find those
-  pointless here). Every repeat of the line is mapped the same way; it replaces the held notes
+- **A line's sung ending gets ONE arc** (built in, with the voice and timed lyrics): a line ending
+  in an exclamation ("my way, oh-ooh") is sung straight through at its end (0.6 s or more without a
+  breath, never into the next line, nor more than a second past a pause the lyrics mark after it
+  with an empty time tag: the "voice" heard in an instrumental part after the line is a lead
+  instrument, not its ending). Its arc starts where the exclamation starts: the voice's first new
+  attack after the held word, or where it steps to another note when that comes clearly sooner (the
+  word before it is a plain hit; an arc from it starts a hit early). That holds when the note is
+  sung again about a beat after it starts ("way, oh-OOH"). When the voice holds on with no new
+  attack within 1.15 beats (a slow "oh-ooooh" after a breath, as in a bridge), the arc starts with
+  the held note itself; a start a beat or more into it reads as late. With no hit right there, a
+  single cube goes exactly on it. The arc lands on a hit within 0.15 s of where the singing stops (a
+  plain one before the next line's first word); the start and landing hits are always taken. The
+  cube arcs start and land on keep to their hand's side. No burst over each syllable (users find
+  those pointless here). Every repeat of the line is mapped the same way; it replaces the held notes
   and runs inside it. The audit checks each ending has its arc, from that start, to its end.
 
 - **Every hook word and shout sung on gets its arc, every time** (built in, with the voice):
@@ -248,14 +249,14 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   arced burst over syllables that runs into a line's sung ending is left out (the ending gets
   its one arc), and a burst given up releases only the hands it took.
 
-- **Sung endings land on a cube** (built in): when the singing stops right before the next
-  line's first word (or a hook), the arc lands on that hit itself (a hit squeezed in just
-  before it would be dropped for it, leaving the arc nowhere to land). A sung ending's arc may
-  run up to 5 s (other arcs 2.8 s); its first and last hits are always taken (also off the beat).
-  A hook word's arc with no hit where the voice stops lands on a cube made on the voice's last
-  attack there; with no sound at all there (a quiet intro), it gets no arc, and the audit says
-  so (by design: a cube needs a sound under it). An exclamation's arc needs 0.6 s (a shorter one is a stray
-  flick). An arced burst needs at least 3 cubes, and a burst on a line the song sings three
+- **Sung endings land on a cube** (built in): when the singing stops right before the next line's
+  first word (or a hook), the arc lands on that hit itself (a hit squeezed in just before it would
+  be dropped for it, leaving the arc nowhere to land). A sung ending's arc may run up to 5 s (other
+  arcs 2.8 s); its first and last hits are always taken (also off the beat). A hook word's arc with
+  no hit where the voice stops lands on a cube made on the voice's last attack there; with no sound
+  at all there (a quiet intro), it gets no arc, and the audit says so (by design: a cube needs a
+  sound under it). An exclamation's arc needs 0.6 s (a shorter one is a stray flick). An arced burst
+  needs at least 3 cubes (4 on Normal; Easy has none), and a burst on a line the song sings three
   times or more but on fewer than half of its repeats is left out (a one-off reads as a stray).
 
 - **No bomb where a hand reaches up** (built in): a bomb in the middle or top row is never
@@ -369,50 +370,47 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 
 ## How the hook is found (with timed lyrics)
 
-Lyrics in any script work; when they never sing the title's words (a title in Latin letters,
-lyrics in another script), the hook is the word that opens the most lines (a chorus that
-starts every line with it). The lyrics say where
-the singing is: outside the sung lines a melody note (an intro's flute, a synth lead) gets no
-double hit. Each line's first sung note is a vocal entrance. The hook (the lines with the
-title's words) is found by its sound: timed lyrics are often half a second or more off, so the
-generator takes the sung note near those lines that they all sound alike on, and every beat or
-groove hit that sounds like it is the hook again, also in chants the lyrics leave out (an
-outro). Every one becomes a powerful same-way double hit. The hook words are the title's
-words without little ones ("the", "you") and without a title word the song sings in more than
-twice as many lines as the others (an everyday word there, in nearly every line). A title
-phrase of three such words or more is one hook carried by its last sung word (each of them a
-powerful double would fill a whole line with them). A hook found by its sound needs the
-voice singing on it (a hit in a breath or at a line's time tag before the first word is not
-the hook). A hit that
-sounds like the hook but sits inside a line that does not sing it (another word held on the
-hook's note) is not the hook. A line sung again (every chorus) gets its hook wherever any
-repeat of it has one: the repeats are lined up by the separated voice around the hook, and a
-hook missing in one is added there (one already found nearby is never moved: the hooks found
-are a little off from chorus to chorus). A line that opens with the hook word gets its first word as the
-hook too (a powerful double, an arc where it is held), also where the hook's sound was not
-found there (sung over other backing). Its hit goes where the voice comes in after its breath
-near the line's time (a strong beat just before can be the last syllable of the line before).
-Where the aligner places the hook words, a hook found by its sound in that line further than
-0.4 s from them goes (a syllable before it on the same note), and a hook word it is sure of
-gets its hook. A line that sings the hook and still has none (a line of just the title, sung
-over other backing: too short for the aligner, unlike any other chorus by its sound) gets it
-on the strong hit near where the line's syllables put the word (never on the words after it)
-that the voice sings on from; no such hit, no hook. A hook found by its sound outside the sung lines needs the voice singing there
-(else an instrument sounded like it). A title of several hook words sung one after the other
-is the title, not a word sung twice: no pair of arced doubles. A hook's arc follows the voice
-over gaps of up to 0.1 s between syllables (two title words sung as one phrase). A hook moved by `--hook-offset`
-stays the hook of its line, and a word the chorus line template places between the beats
-keeps its spot even where the sound there is too faint for an ordinary cube (the first
-"dance dance" of a chorus gets its pair like the rest). A hook word in the middle of a
-line ("you took me up tomorrow, tomorrow") is looked for as far into the line as its syllables
-are, not at the line's start, and a line that sings it twice (often to different notes) has
-each place found by its own sound. A line that is one shouted word ("Go!") is a powerful
-double where the voice starts it: the line's first strong attack (raspy ones too) from 0.4 s
-before its time tag to 0.9 s after (tags are often half a second early), on the nearest hit. Every hook comes down: where only one of a hook and a stab of
-the ending's figure fits (Easy), the hook is taken; in a run of stabs on every beat, the run
-starts (or is broken) so the hooks come down; and a hand that cut just before and cannot swing
-again in time leaves that last ordinary cube out. An ordinary line's big first hit is not worth
-two empty seconds: there the hands play on and it may come up.
+Lyrics in any script work; when they never sing the title's words (a title in Latin letters, lyrics
+in another script), the hook is the word that opens the most lines (a chorus that starts every line
+with it). The lyrics say where the singing is: outside the sung lines a melody note (an intro's
+flute, a synth lead) gets no double hit. Each line's first sung note is a vocal entrance. The hook
+(the lines with the title's words) is found by its sound: timed lyrics are often half a second or
+more off, so the generator takes the sung note near those lines that they all sound alike on, and
+every beat or groove hit that sounds like it is the hook again, also in chants the lyrics leave out
+(an outro). Every one becomes a powerful same-way double hit. The hook words are the title's words
+without little ones ("the", "you") and without a title word the song sings in more than twice as
+many lines as the others (an everyday word there, in nearly every line). A title phrase of three
+such words or more is one hook carried by its last sung word (each of them a powerful double would
+fill a whole line with them). A hook found by its sound needs the voice singing on it (a hit in a
+breath or at a line's time tag before the first word is not the hook). A hit that sounds like the
+hook but sits inside a line that does not sing it (another word held on the hook's note) is not the
+hook. A line sung again (every chorus) gets its hook wherever any repeat of it has one: the repeats
+are lined up by the separated voice around the hook, and a hook missing in one is added there (one
+already found nearby is never moved: the hooks found are a little off from chorus to chorus). A line
+that opens with the hook word gets its first word as the hook too (a powerful double, an arc where
+it is held), also where the hook's sound was not found there (sung over other backing). Its hit goes
+where the voice comes in after its breath near the line's time (a strong beat just before can be the
+last syllable of the line before). Where the aligner places the hook words, a hook found by its
+sound in that line further than 0.4 s from them goes (a syllable before it on the same note), and a
+hook word it is sure of gets its hook. A line that sings the hook and still has none (a line of just
+the title, sung over other backing: too short for the aligner, unlike any other chorus by its sound)
+gets it on the strong hit near where the line's syllables put the word (never on the words after it)
+that the voice sings on from; no such hit, no hook. A hook found by its sound outside the sung lines
+needs the voice singing there (else an instrument sounded like it). A title of several hook words
+sung one after the other is the title, not a word sung twice: no pair of arced doubles. A hook's arc
+follows the voice over gaps of up to 0.1 s between syllables (two title words sung as one phrase). A
+hook moved by `--hook-offset` stays the hook of its line, and a word the chorus line template places
+between the beats keeps its spot even where the sound there is too faint for an ordinary cube (the
+first "dance dance" of a chorus gets its pair like the rest). A hook word in the middle of a line
+("you took me up tomorrow, tomorrow") is looked for as far into the line as its syllables are, not
+at the line's start, and a line that sings it twice (often to different notes) has each place found
+by its own sound. A line that is one shouted word ("Go!") is a powerful double where the voice
+starts it: the line's first strong attack (raspy ones too) from 0.4 s before its time tag to 0.9 s
+after (tags are often half a second early), on the nearest hit. Every hook comes down: where only
+one of a hook and a stab of the ending's figure fits (Easy), the hook is taken; in a run of stabs on
+every beat, the run starts (or is broken) so the hooks come down; and a hand that cut just before
+and cannot swing again in time leaves that last ordinary cube out. An ordinary line's big first hit
+is not worth two empty seconds: there the hands play on and it may come up.
 
 ## In short
 

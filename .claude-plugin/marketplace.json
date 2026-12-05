@@ -9,7 +9,7 @@
     {
       "name": "beat-saber-mapper",
       "source": "./plugins/beat-saber-mapper",
-      "description": "Make Beat Saber custom songs and levels: a whole song (Easy to Expert+) from an audio file, the missing levels of a song you already have (easier and harder ones), merging duplicate maps of a song, checking levels (timing against the music too) and fixing them, and previewing them in 3D with a review of every problem, right inside Claude. Built on what human mappers do, measured from 826 hand-made levels.",
+      "description": "Make Beat Saber custom songs and levels: a whole song (Easy to Expert+) from an audio file, the missing levels of a song you already have (easier and harder ones), merging duplicate maps of a song, putting your own copy of the audio under a downloaded map, evening out levels that are too alike, checking levels (their timing against the music too) and fixing them, and previewing them in 3D with a review of every problem, right inside Claude. Built on what human mappers do, measured from 826 hand-made levels.",
       "category": "games",
       "tags": [
         "beat-saber",

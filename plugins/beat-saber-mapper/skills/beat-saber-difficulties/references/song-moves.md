@@ -6,8 +6,9 @@ skill ships no moves for any particular song; you work them out for the song in 
 you, and they are saved with that song.
 
 Without a moves file the generator still works: it uses general moves for the song's type of
-music (`moves/library.json`) mixed with patterns common to human maps. Do this extra step when
-the user cares about the result, and always tell them which of the two was used.
+music (`moves/library.json`) mixed with patterns common to human maps. Do this step for every
+new song once the user said yes to the video (below), and always tell them which of the two was
+used.
 
 ## 1. Look at the song's video
 
@@ -85,7 +86,6 @@ How to design them:
   design it as a down cut side by side in the middle (or both hands down on one row): it feels
   powerful. A step that is too weak for a strong moment (sideways, mixed rows) is replaced by a
   stronger shape there.
-
 - **Show the shape, not every cube.** The generator bends each step to the hand's
   forehand/backhand flow and moves it to a spot human mappers use (down cuts end up in the
   bottom row, nothing at eye height in the middle on easier levels). You set where the arms
@@ -109,7 +109,7 @@ How to design them:
 
 ```json
 {
-  "song": "Example Song - Example Artist",
+  "song": "Example Artist - Example Song",
   "source": "Official music video on the artist's channel (YouTube), looked through frame by frame",
   "observed": [
     "0:40 the singer points at the sky with one arm",
@@ -154,7 +154,7 @@ python scripts/create_song.py --into "<song folder>" --replace
 
 The report's `moves` line says "this song's own moves" when the file was used, or
 "general <type> moves" when it was not. `restore.py` removes generated levels but keeps
-the moves file.
+the song's own files (moves, look, lyrics).
 
 ## 5. Check the result
 

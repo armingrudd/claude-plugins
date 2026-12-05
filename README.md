@@ -32,7 +32,7 @@ yes, does this update for you.
 
 | Plugin | What it does |
 | --- | --- |
-| [beat-saber-mapper](plugins/beat-saber-mapper) | Makes Beat Saber custom songs and levels: a whole song from an audio file, the missing levels of a song you already have, merging duplicate maps of a song, checking levels (timing against the music too) and fixing them, and a 3D preview that marks every problem, inside Claude. |
+| [beat-saber-mapper](plugins/beat-saber-mapper) | Makes Beat Saber custom songs and levels: a whole song from an audio file, the missing levels of a song you already have, merging duplicate maps of a song, putting your own copy of the audio under a downloaded map, evening out levels that are too alike, checking levels (timing against the music too) and fixing them, and a 3D preview that marks every problem, inside Claude. |
 
 ## Layout
 

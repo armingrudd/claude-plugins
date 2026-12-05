@@ -54,15 +54,15 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 
 <sub>A made-up demo track mapped by the plugin; rebuilt with `tools/demo/record_demo.py`.</sub>
 
-`preview.py` plays a song's levels (Standard, One Saber, No Arrows and Lawless; not 360°/90°) in 3D with the music, in the map's own
-colours, environment and lights, with sabers cutting every cube. It is made for judging a
-level before you play it:
+`preview.py` plays a song's levels (Standard, One Saber, No Arrows and Lawless; not 360°/90°) in 3D
+with the music, in the map's own colours, environment and lights, with sabers cutting every cube. It
+is made for judging a level before you play it:
 
-- **Problems marked:** flow breaks, cubes in or hidden behind walls, walls on a swing's side,
-  cubes on one spot, bombs on a cube or on a saber's path, crossed or colliding hands, blocked
-  swings and arcs through a cube are marked on the cube and the timeline and listed in the review panel, and so
-  is the timing against the song: cubes with no sound under them or off the beat, and a level or
-  a stretch of it out of sync. In human-made levels, rules mappers break on purpose show as quiet
+- **Problems marked:** flow breaks, cubes in or hidden behind walls, walls on a swing's side, cubes
+  on one spot, bombs on a cube or on a saber's path, crossed or colliding hands, blocked swings and
+  arcs through a cube are marked on the cube and the timeline and listed in the review panel, and so
+  is the timing against the song: cubes with no sound under them or off the beat, and a level or a
+  stretch of it out of sync. In human-made levels, rules mappers break on purpose show as quiet
   style notes instead (being out of sync is never style).
 - **Numbers for every level:** the 1-5 rating, problem count, cubes and swings per second,
   busiest stretches, note speed, reaction time, cut turns and saber travel.
@@ -129,12 +129,13 @@ Claude's browser pane in the desktop app, or in your default browser from a term
    the song's own levels are the yardstick, not the label.
 
 What the human maps look like, in numbers:
-[`difficulty-rules.md`](skills/beat-saber-difficulties/references/difficulty-rules.md);
-mapping guides, official vs custom maps and player ratings:
-[`mapping-research.md`](skills/beat-saber-difficulties/references/mapping-research.md).
-Raw aggregates: [`corpus-stats.json`](skills/beat-saber-difficulties/references/corpus-stats.json)
-and the rating model [`difficulty-model.json`](skills/beat-saber-difficulties/references/difficulty-model.json)
-(no map content, no song names).
+[`difficulty-rules.md`](skills/beat-saber-difficulties/references/difficulty-rules.md); mapping
+guides, official vs custom maps and player ratings:
+[`mapping-research.md`](skills/beat-saber-difficulties/references/mapping-research.md). Raw
+aggregates: [`corpus-stats.json`](skills/beat-saber-difficulties/references/corpus-stats.json) and
+the rating model
+[`difficulty-model.json`](skills/beat-saber-difficulties/references/difficulty-model.json) (no map
+content, no song names).
 
 ## How good is it?
 
@@ -150,8 +151,8 @@ range:
 
 | Features inside the range (of 51) | Easy | Normal | Hard | Expert | Expert+ |
 |---|---|---|---|---|---|
-| With the voice separator | 50 | 48 | 47 | 49 | 43 |
-| Without it | 49 | 46 | 46 | 48 | 41 |
+| With the voice separator | 49 | 49 | 48 | 49 | 44 |
+| Without it | 48 | 47 | 46 | 48 | 43 |
 
 Most of what is outside is on purpose:
 - **Cubes exactly on their sound**, a few hundredths of a second off the grid, so fewer count as
@@ -163,13 +164,18 @@ Most of what is outside is on purpose:
   10th percentile is 4.2).
 - **Note speed climbs a step a level** (10, 11, 12 from Easy to Hard; official maps keep 10),
   and a level made busier may reach the next level's speed: Normal is typically 12, Hard 13.
-- **Fewer crossovers and far reaches** on Expert and Expert+ (no quick crossovers is a safety
-  rule), **no stacked cubes**, and the first cube a little earlier.
+- **Fewer crossovers and far reaches** on Expert+ (no quick crossovers is a safety rule), and
+  **no stacked cubes**.
 
-Still apart from the official maps: a few more straight up and down cuts on Hard and Expert+,
-and hands that move a little less on Normal and Hard. Without the voice separator, two-hand hits
-on Expert and Expert+ also go the same way more often (73-79%, against 44-57%), easy levels turn
-back straight more often, and Hard uses the middle row a little less.
+Still apart from the official maps: a few more straight up cuts on Hard and down cuts on
+Expert+, easy levels that turn back straight a little more often, hands that move a little less
+on Hard, a few more two-hand hits on Expert (21%, at the top of the official range), two-hand
+hits on Expert+ that go the same way a little more often (63%, against at most 62%), and the
+left hand's share of Expert+ a hair over the range (50.2%). Without the voice separator a few
+more fall just outside: two-hand hits on Expert and Expert+ go the same way more often (72-80%,
+against a median of 44-57%) and come a little more often, more straight up cuts on Normal and
+Expert+, hands that move less on Normal and stay put a little more on Hard, the middle row a
+little less on Hard and the bottom row a hair more on Easy.
 
 **Whole songs from audio only** (`tools/eval_from_audio.py`, 123 human levels of 46 custom
 songs; the generator gets nothing but the audio file, here with the voice separator):
@@ -177,20 +183,21 @@ songs; the generator gets nothing but the audio file, here with the voice separa
 | median | Generated | Naive (strongest sounds) | Human |
 |---|---|---|---|
 | Generated swings at a moment a human used | **68%** | 60% | – |
-| Human swings the generated level also has | 68% | 70% | – |
-| Swings per second | 3.15 | 3.20 | 3.36 |
+| Human swings the generated level also has | 65% | 71% | – |
+| Swings per second | 3.22 | 3.21 | 3.36 |
 | Levels with errors (`check.py`, timing against the music included) | **0** | 0 | – |
-| Levels of each song rated in the right order | **77/77** | – | – |
+| Neighbouring levels of a song rated in the right order | **77/77** pairs | – | – |
 
 Generated levels rate a little easier than custom maps with the same label (3.3 vs 3.5 on
 the 1-5 scale): they follow the official maps' patterns, and custom mappers label harder.
 
 **Timing and arcs over the singing** (built from the audio, the voice separated, nothing
-written): on 12 test songs the generator used to put 184 cubes on faint sounds off the beat
-(in 33 of 60 levels); it now puts none, with the same number of cubes within half a percent.
-On 10 songs with timed lyrics, the audit's items (`audit.py`: held notes, hook words and sung
-endings with no arc, arcs that do not fit the voice) went from 58 to 28 with the arcs that
-complete the voice's held notes, the cube count unchanged and songs about 5% slower to build.
+written): on 12 test songs (60 levels) no cube lands on a faint sound off the beat; without
+that rule 184 did, in 33 of the levels, and the number of cubes is the same within half a
+percent. On 10 songs with timed lyrics, the arcs that complete the voice's held notes halve the
+audit's items (`audit.py`: held notes, hook words and sung endings with no arc, arcs that do
+not fit the voice; 28 instead of 58) with the same number of cubes, and songs take about 5%
+longer to build.
 
 **The second method, easier levels thinned from the hardest one** (`tools/evaluate.py`,
 53 human Easy/Normal/Hard levels):
@@ -203,20 +210,24 @@ complete the voice's held notes, the cube count unchanged and songs about 5% slo
 | Swings on whole beats | **86%** | 53% | 87% |
 
 **Beat finding** (`tools/eval_beats.py`): tempo right (or exactly double/half) on 46/46
-songs; a median 80% of human notes sit within 35 ms of the tracked half-beat grid (14% on a
+songs; a median 84% of human notes sit within 35 ms of the tracked half-beat grid (14% on a
 shifted grid).
 
 **Difficulty rating** (`difficulty.py`, held out song by song): levels of a song put in
 the right order 99.8% of the time, exact label 76%.
 
 **Self-test** (`tools/selftest.py`): builds a whole song from a synthetic drum track and
-checks every level and every promise above, writes it in all three file formats and reads
-each back, and fills a two-level song with the three missing levels and checks their order. It
-also puts cubes where nothing sounds and moves a stretch of a level 50 ms late, and checks that
-both are found and put right (and undone byte for byte), cuts a wall across a lane twice (the
-second run finds nothing), makes an arc over a held note, and checks the preview server (ranges,
-other host names refused, the page's security policy). Uses no real music; run it after any
-change.
+checks every level against the rules above, writes it in all three file formats and reads each
+back, and fills a two-level song with the three missing levels and checks their order. It also
+puts cubes where nothing sounds and moves a stretch of a level 50 ms late, and checks that both
+are found and put right (and undone byte for byte), cuts a wall across a lane twice (the second
+run finds nothing), makes an arc over a held note, evens a ladder, swaps in a longer recording
+and gives a song a lead-in (each undone too), runs fixers in turns and checks that `--undo` and
+`restore.py` keep their order and the song's own records, moves made-up scores through a merge
+and back, and checks the preview server (ranges, other host names refused, the page's security
+policy) and that the footprint check refuses a folder with no songs. Not covered: merging itself
+(it needs two recordings of one song) and `mapper_moves.py` (the test song has no human levels to
+learn from). Uses no real music; run it after any change.
 
 Caveats: numbers cannot say whether a level is *fun*; play one before trusting it for many
 songs. The Easy to Hard rules mostly describe Beat Games' house style, because few custom
@@ -279,8 +290,10 @@ python fix_arcs.py    "<CustomLevels>/<song>" --follow-voice --dry-run   # older
 python preview.py     "<CustomLevels>/<song>" --serve --open             # watch and review the levels in the browser
 ```
 
-Close Beat Saber first. Human-made levels are never overwritten; every change
-can be undone (`restore.py`, `unmerge.py`).
+Close Beat Saber first. Adding levels never overwrites a human-made one. The tools that change
+levels in place (`fix_*.py`, `idle_walls.py`, `ladder.py`, `swap_audio.py`) keep a copy of each
+file first and put it back with `--undo`; `restore.py` takes out the added levels and puts back
+every original; `unmerge.py` undoes a merge.
 
 ## What it runs and touches
 
@@ -289,29 +302,29 @@ So you know exactly what installing it means:
 - **It is one skill and a set of Python scripts.** No hooks, no background processes, no
   MCP servers, nothing that runs by itself. The scripts run only when Claude (or you) run
   them.
-- **Internet, only for these:** the scripts upload nothing. With the optional voice
-  separators installed, they download their models once (Demucs about 80 MB, MelBand-RoFormer
-  about 0.9 GB; Claude asks before installing either), and the optional word
-  aligner its own (Meta's MMS, about 1.2 GB; Claude asks first). The skill has Claude look up
-  the song's timed lyrics on [lrclib.net](https://lrclib.net) (a free public lyrics database,
-  searched by artist, title and length) and, if you say yes when Claude asks, *watch* the
-  official music video in your browser for the song's own moves and look; it never downloads a
-  video. At the start of a task, `plugin_version.py` reads the plugin's newest version number
-  from its marketplace on GitHub (two small files; nothing about you or your songs is sent), and
-  only when you say yes to an update does it run Claude Code's own `claude plugin update`. The one thing that opens a
-  port is `preview.py --serve`, and only on 127.0.0.1 (this computer), while you or Claude run
-  it. It answers only requests addressed to this computer by name (a web page that points its
-  own domain at it is refused), serves only that song's files and the bundled three.js, and the
-  page is served with a content security policy that lets it load nothing from the internet.
+- **Internet, only for these:** the scripts upload nothing. With the optional voice separators
+  installed, they download their models once (Demucs about 80 MB, MelBand-RoFormer about 0.9 GB;
+  Claude asks before installing either), and the optional word aligner its own (Meta's MMS, about
+  1.2 GB; Claude asks first). The skill has Claude look up the song's timed lyrics on
+  [lrclib.net](https://lrclib.net) (a free public lyrics database, searched by artist, title and
+  length) and, if you say yes when Claude asks, *watch* the official music video in your browser for
+  the song's own moves and look; it never downloads a video. At the start of a task,
+  `plugin_version.py` reads the plugin's newest version number from its marketplace on GitHub (two
+  small files; nothing about you or your songs is sent), and only when you say yes to an update does
+  it run Claude Code's own `claude plugin marketplace update` and `claude plugin update`. The one
+  thing that opens a port is `preview.py --serve`, and only on 127.0.0.1 (this computer), while you
+  or Claude run it. It answers only requests addressed to this computer by name (a web page that
+  points its own domain at it is refused), serves only that song's files and the bundled three.js,
+  and the page is served with a content security policy that lets it load nothing from the internet.
 - **Files it reads and writes:** the song folders you point it at, inside Beat Saber's
-  `CustomLevels`. It adds level files, edits `Info.dat`, and keeps a backup of everything
-  it changes in a `.bsmapper` folder inside the song (`restore.py` puts it back).
-  `merge.py` also moves scores between songs in the game's `PlayerData.dat`, after backing
-  it up, and moves the merged originals to a folder next to `CustomLevels`. With the voice
-  separators, separated voices, parts and word times are cached in `%LOCALAPPDATA%\beat-saber-mapper`
-  (Windows) or `~/.cache/beat-saber-mapper`, the RoFormer model in its `models` folder there, and
-  the other models in PyTorch's own cache. A voice an older model separated is separated again
-  once RoFormer is installed, and word times are kept per voice.
+  `CustomLevels`. It adds level files, edits `Info.dat`, and keeps a backup of everything it changes
+  in a `.bsmapper` folder inside the song (`restore.py` puts it back). `merge.py` also moves scores
+  between songs in the game's `PlayerData.dat`, after backing it up, and moves the merged originals
+  to a folder next to `CustomLevels`; `unmerge.py` moves them back, after backing it up again. With
+  the voice separators, separated voices, parts and word times are cached in
+  `%LOCALAPPDATA%\beat-saber-mapper` (Windows) or `~/.cache/beat-saber-mapper`, the RoFormer model
+  in its `models` folder there, and the other models in PyTorch's own cache. A voice an older model
+  separated is separated again once RoFormer is installed, and word times are kept per voice.
 - **No personal data, no telemetry, no credentials.**
 - **One third-party library:** the preview's 3D view uses [three.js](https://threejs.org) (MIT),
   shipped inside the plugin (`skills/beat-saber-difficulties/scripts/vendor/three`, with its
@@ -328,7 +341,7 @@ is used here only to say what the tool is for.
 ## Tests
 
 ```
-python tools/selftest.py                               # builds a song from a synthetic drum track, checks every promise
+python tools/selftest.py                               # builds a song from a synthetic drum track and checks it
 python tools/footprint_check.py "<CustomLevels>"       # before pushing: no title, artist, mapper, lyric line or quoted lyric of your library in the plugin
 claude plugin validate --strict .                      # manifest and layout
 claude plugin eval . --scaffold --allow-tools Bash     # behaviour: three cases in evals/ (uses your Claude account)
@@ -350,11 +363,12 @@ checkout of this repository:
   into `SKILL.md`, add a case to `tools/selftest.py`, then build the song again to check it.
 - **After a change to the generator, measure it** (nothing is written with `--simulate`):
   `python tools/audit.py --ref "<folder of human-made songs>" --gen "<CustomLevels>" --simulate 14`.
-  An empty list of features outside the human range, for every difficulty, is the bar to keep.
-- **Re-learning the rules:** `python scripts/analyze_corpus.py "<CustomLevels>" --out <folder>`,
-  copy `corpus-stats.json` over `references/corpus-stats.json`, and refit the rating model:
-  `python scripts/difficulty.py fit <folder>/levels.csv`. Generated levels (`*.generated.dat`)
-  are ignored. Keep `levels.csv` private: it names songs.
+  The bar to keep: no feature outside the human range but the known, deliberate ones (above).
+- **Re-learning the rules** (the skill's folder is `skills/beat-saber-difficulties`):
+  `python <skill>/scripts/analyze_corpus.py "<CustomLevels>" --out <folder>`, copy
+  `corpus-stats.json` over `<skill>/references/corpus-stats.json`, and refit the rating model:
+  `python <skill>/scripts/difficulty.py fit <folder>/levels.csv`. Generated levels
+  (`*.generated.dat`) are ignored. Keep `levels.csv` private: it names songs.
 - **The moves library** (`references/moves/library.json`) takes general moves only, never a
   particular song's.
 - **Before a release:** the tests above and `footprint_check.py`, then raise `version` in
@@ -391,7 +405,7 @@ skills/beat-saber-difficulties/
                          timing.py (cubes against the music, drift), create_song.py,
                          generate.py, merge.py, unmerge.py, check.py, audit.py (sync with the
                          music and the voice), fix_timing.py, fix_walls.py, fix_cubes.py,
-                         fix_arcs.py, cover_art.py, restore.py,
+                         fix_arcs.py, cover_art.py, restore.py (undo added levels and fixes),
                          swap_audio.py (your own recording under a song, a lead-in),
                          ladder.py (even out a ladder), idle_walls.py, mapper_moves.py
                          (a mapper's favourite phrases), vocals.py (the separated voice),

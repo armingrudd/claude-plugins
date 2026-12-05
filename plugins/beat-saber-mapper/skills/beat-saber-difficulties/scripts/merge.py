@@ -18,7 +18,8 @@ What it does:
      (turn off with --no-fill).
   4. Writes the merged song as a new folder "<Artist> - <Title> (<mappers>)",
      moves the original folders to an archive folder outside CustomLevels, and
-     moves scores/favourites in PlayerData.dat to the new levels (backup first).
+     moves scores/favourites in PlayerData.dat to the new levels (backup first;
+     the scores of levels it does not keep stay with their own version).
 
 Undo: python unmerge.py "<merged song folder>"
 """
@@ -310,9 +311,11 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
 # ---------------------------------------------------------------------------
 # PlayerData
 # ---------------------------------------------------------------------------
-def migrate_playerdata(pd_path: Path, mapping: dict, id_map: dict, backup_dir: Path) -> dict:
+def migrate_playerdata(pd_path: Path, mapping: dict, id_map: dict, backup_dir: Path, modes_from: str | None = None) -> dict:
     """mapping: (old_level_id, old_diff_int) -> (new_level_id, new_diff_int), Standard only.
-    id_map: old_level_id -> new_level_id (favourites, other modes)."""
+    id_map: old_level_id -> new_level_id (favourites). modes_from: the base version's level id; the
+    merged song's other modes (One Saber, ...) are its levels, so only its scores in them move (the
+    other versions' stay with them, as the scores of dropped levels do)."""
     res = {"updated_scores": 0, "updated_favourites": 0, "files": []}
     for name in (pd_path.name, pd_path.name + ".bak"):
         p = pd_path.with_name(name)
@@ -331,7 +334,7 @@ def migrate_playerdata(pd_path: Path, mapping: dict, id_map: dict, backup_dir: P
                     if key in mapping:
                         st["levelId"], st["difficulty"] = mapping[key]
                         res["updated_scores"] += 1
-                else:
+                elif lid == modes_from:
                     st["levelId"] = id_map[lid]
             favs = player.get("favoritesLevelIds", [])
             if any(f in id_map for f in favs):
@@ -547,7 +550,8 @@ def main(argv=None):
             manifest["originals"].append({"from": str(s.folder), "archived_to": str(dst)})
         pd = Path(args.playerdata)
         if pd.exists():
-            manifest["playerdata"] = migrate_playerdata(pd, mapping, id_map, bdir / "playerdata-backup")
+            manifest["playerdata"] = migrate_playerdata(pd, mapping, id_map, bdir / "playerdata-backup",
+                                                        modes_from=f"custom_level_{base.folder.name}")
             manifest["playerdata"]["path"] = str(pd)
         else:
             manifest["playerdata"] = {"skipped": f"{pd} not found"}

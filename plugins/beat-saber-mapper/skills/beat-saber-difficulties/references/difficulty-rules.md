@@ -68,11 +68,12 @@ A **swing** is one hit with one hand. Notes of the same hand that are less than 
 
 ## Idioms
 
-`corpus-stats.json` keeps, per difficulty, the 80 most common 4-hit patterns that appear in
-at least four different songs (so they are shared vocabulary, not one song's map), and up
-to 60 two-hand shapes under the same rule (27 on Easy, 43 on Normal, 60 from Hard up). The most common idiom at every difficulty is
-left down, right down, left up, right up, in the two inner bottom spots; then variations
-that start with an up cut, swap the order of the hands, repeat a hand, or go out sideways.
+`corpus-stats.json` keeps, per difficulty, the 80 most common 4-hit patterns that appear in at least
+four different songs (so they are shared vocabulary, not one song's map), and up to 60 two-hand
+shapes under the same rule (27 on Easy, 43 on Normal, 60 from Hard up). The most common idiom at
+every difficulty is left down, right down, left up, right up, in the two inner bottom spots; then
+variations that start with an up cut, swap the order of the hands, repeat a hand, or go out
+sideways.
 
 ## How human mappers make an easier level from a harder one
 
@@ -99,17 +100,18 @@ cube or clash with the other hand.
 
 ## Rating difficulty across mappers
 
-Mappers disagree on labels: the same density can be "Normal" for one and "Hard" for
-another. A linear model on swings per second, note speed, fastest same-hand gap,
-crossovers, diagonals, reaction time and turn strain (`difficulty-model.json`, fitted on the
-labelled levels) rates any level on 1 = Easy ... 5 = Expert+. Turn strain is how far a hand's
-next cut turns away from swinging straight back (down then up 0°, down then right 90°, down then
-down 180°; cuts more than 1.5 s apart left out): the wrist work of "tech" levels, hard at a
-modest density. Tested song by song on songs it was not fitted on, it orders the levels of a
-song correctly 99.8% of the time; its rounded rating equals the mapper's label 76% of the time
-(the rest is mapper disagreement, mostly ±1). Strongest factors: density, note speed,
-crossovers. How far the sabers travel between cubes was tried too and left out: in human maps
-harder levels do not move further per cut, they cut more often (already counted).
+Mappers disagree on labels: the same density can be "Normal" for one and "Hard" for another. A
+linear model (`difficulty-model.json`, fitted on the labelled levels) rates any level on 1 = Easy
+... 5 = Expert+ from nine factors: swings per second, swings in the busiest 4 seconds, the fastest
+same-hand gap, reaction time, note speed, the share of cubes between the beats, diagonals,
+crossovers and turn strain. Turn strain is how far a hand's next cut turns away from swinging
+straight back (down then up 0°, down then right 90°, down then down 180°; cuts more than 1.5 s apart
+left out): the wrist work of "tech" levels, hard at a modest density. Tested song by song on songs
+it was not fitted on, it orders the levels of a song correctly 99.8% of the time; its rounded rating
+equals the mapper's label 76% of the time (the rest is mapper disagreement, mostly ±1). Strongest
+factors: density, note speed, crossovers. How far the sabers travel between cubes was tried too and
+left out: in human maps harder levels do not move further per cut, they cut more often (already
+counted).
 
 ## Reading note for anyone re-measuring
 

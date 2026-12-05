@@ -39,9 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import sys
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -51,8 +49,8 @@ from metrics import swing_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
 import elements as EL  # noqa: E402
+import restore  # noqa: E402
 
-BACKUP_DIR = ".bsmapper"
 SUFFIX = ".before-fix_cubes"
 ARC_FIELDS = ("b", "c", "x", "y", "d", "mu", "tb", "tx", "ty", "tc", "tmu", "m")
 
@@ -459,24 +457,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
     want = set(args.levels.split(",")) if args.levels else None
     for folder in map(Path, args.songs):
-        bdir = folder / BACKUP_DIR
-        mpath = bdir / "manifest.json"
-        man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
         if args.undo:
-            keep = []
             # (the level's own file: "Expert" must not also undo ExpertPlus)
             files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-            for e in man.get("edited", []):
-                b = bdir / e["backup"]
-                if e.get("what") == "fix_cubes" and b.exists() and (files is None or e["file"] in files):
-                    shutil.copy2(b, folder / e["file"])
-                    b.unlink()
-                    print(f"{folder.name}: put back {e['file']} as it was before fix_cubes")
-                else:
-                    keep.append(e)
-            if man:
-                man["edited"] = keep
-                mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
+            for line in restore.undo_edits(folder, "fix_cubes", files):
+                print(line)
             continue
         song = load_song(folder)
         hear = {}                                            # (the song's onset curve, read once when a level has bombs)
@@ -493,17 +478,8 @@ def main(argv=None):
             print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {json.dumps(stats)}")
             if data is None or args.dry_run:
                 continue
-            bdir.mkdir(exist_ok=True)
-            backup = bdir / (lvl.filename + SUFFIX)
-            if not backup.exists():
-                shutil.copy2(folder / lvl.filename, backup)
+            restore.record_edit(folder, lvl.filename, "fix_cubes", SUFFIX, stats, song.info_path.name)
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {"info_file": song.info_path.name, "generated": []}
-            ed = [e for e in man.get("edited", []) if not (e["file"] == lvl.filename and e.get("what") == "fix_cubes")]
-            ed.append({"file": lvl.filename, "backup": backup.name, "what": "fix_cubes", "stats": stats,
-                       "when": datetime.now().isoformat(timespec="seconds")})
-            man["edited"] = ed
-            mpath.write_text(json.dumps(man, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
