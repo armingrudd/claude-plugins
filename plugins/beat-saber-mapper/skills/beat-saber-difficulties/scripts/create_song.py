@@ -166,11 +166,46 @@ def save_song_lyrics(folder: Path, path: str, shift_s: float = 0.0) -> None:
     if not shift_s:
         shutil.copy2(path, dst)
         return
+    dst.write_text(move_lrc(Path(path).read_text(encoding="utf-8-sig"), lambda t: t + shift_s), encoding="utf-8")
 
-    def moved(m):
-        t = max(0.0, int(m.group(1)) * 60 + float(m.group(2)) + shift_s)
-        return f"[{int(t // 60):02d}:{t % 60:05.2f}]"
-    dst.write_text(re.sub(r"\[(\d+):(\d+(?:\.\d+)?)\]", moved, Path(path).read_text(encoding="utf-8-sig")), encoding="utf-8")
+
+LRC_TIME = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
+
+
+def move_lrc(text: str, f) -> str:
+    """LRC text with every time tag moved to f(its time in seconds) (at 0 at the earliest); a tag f
+    gives None for goes, and a line whose tags all went goes with it."""
+    def tag(m):
+        t = f(int(m.group(1)) * 60 + float(m.group(2)))
+        if t is None:
+            return ""
+        t = round(max(0.0, t), 2)
+        return f"[{int(t // 60):02d}:{t - 60 * int(t // 60):05.2f}]"
+    out = []
+    for ln in text.splitlines():
+        moved = LRC_TIME.sub(tag, ln)
+        if not LRC_TIME.search(ln) or LRC_TIME.search(moved):
+            out.append(moved)
+    return "\n".join(out) + "\n"
+
+
+def audio_prep_shift(folder: Path) -> float:
+    """How much later everything sounds in a song's audio than in the recording it was made from:
+    its audio prep's shift_s (create_song's lead-in or trim, swap_audio.py --lead-in); 0 without one."""
+    p = Path(folder) / ".bsmapper" / "audio_prep.json"
+    try:
+        return float(json.loads(p.read_text(encoding="utf-8")).get("shift_s", 0.0) or 0.0) if p.exists() else 0.0
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def lyrics_shift(folder: Path, path: str | None) -> float:
+    """How far lyrics given with --lyrics move onto a song's audio: they are timed to the recording
+    the song was made from (lrclib's timing), so by audio_prep_shift; the song's own saved lyrics are
+    on its audio already."""
+    if not path or Path(path).resolve() == (Path(folder) / ".bsmapper" / LYRICS_FILE).resolve():
+        return 0.0
+    return audio_prep_shift(folder)
 
 
 # ---------------------------------------------------------------------------
@@ -181,30 +216,53 @@ LEAD_IN_S = 2.0          # the music starts this far into the song: the first cu
 SILENCE_DB = 50.0        # this far under the song's loud level: silence
 HEAD_CUT_SLACK_S = 0.5   # silence at the start longer than the lead-in by more than this is cut down to it
 TAIL_KEEP_S = 1.5        # silence kept after the music ends (official songs: under ~1 s, the last cube 2-6 s before)
+TAIL_AFTER_LAST_S = 1.0  # a song with levels: its end is never cut closer than this after its last object
 
 
-def prepare_audio(src: Path, workdir: Path) -> tuple[Path, dict]:
-    """The song's audio as the game should play it: the silence at its start cut down or padded so the
-    music begins LEAD_IN_S in, the silence at its end cut to TAIL_KEEP_S. Returns (the file to build
-    from: src itself when nothing changes, else a float WAV in workdir; what was done, with shift_s:
-    how much later everything sounds than in src, which the lyrics move by)."""
-    y, sr = sf.read(str(src), dtype="float32", always_2d=True)
-    mono = y.mean(axis=1)
+def silence_edges(y: np.ndarray, sr: int) -> tuple[float, float] | None:
+    """Seconds of silence at a recording's start and at its end (y: samples, or samples x
+    channels): quieter than SILENCE_DB under its loud level. None when it is too short or silent."""
+    mono = y.mean(axis=1) if y.ndim > 1 else y
     hop = max(1, int(0.02 * sr))
     n = len(mono) // hop
     if n < 50:
-        return src, {}
+        return None
     db = 10 * np.log10((mono[:n * hop].reshape(n, hop) ** 2).mean(axis=1) + 1e-12)
     heard = np.nonzero(db > np.percentile(db, 95) - SILENCE_DB)[0]
     if not len(heard):
+        return None
+    return heard[0] * hop / sr, (len(mono) - (heard[-1] + 1) * hop) / sr
+
+
+def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = None,
+                  beat_s: float | None = None) -> tuple[Path, dict]:
+    """The song's audio as the game should play it: the silence at its start cut down or padded so the
+    music begins LEAD_IN_S in, the silence at its end cut to TAIL_KEEP_S. Returns (the file to build
+    from: src itself when nothing changes, else a float WAV in workdir; what was done, with shift_s:
+    how much later everything sounds than in src, which the lyrics move by).
+    For a song that already has levels (swap_audio.py --lead-in): keep = (its first object, where its
+    last one ends) in seconds, which no cut reaches (the first object stays LEAD_IN_S in or more,
+    the last ends TAIL_AFTER_LAST_S before the end or more); beat_s = one beat: the start is padded
+    or cut by whole beats, so the levels keep their beat grid."""
+    y, sr = sf.read(str(src), dtype="float32", always_2d=True)
+    edges = silence_edges(y, sr)
+    if edges is None:
         return src, {}
-    head = heard[0] * hop / sr
-    tail = (len(mono) - (heard[-1] + 1) * hop) / sr
+    head, tail = edges
     pad = max(0.0, LEAD_IN_S - head)
     cut = head - LEAD_IN_S if head > LEAD_IN_S + HEAD_CUT_SLACK_S else 0.0
     tail_cut = tail - TAIL_KEEP_S if tail > TAIL_KEEP_S + 0.5 else 0.0
+    if keep is not None:
+        cut = min(cut, max(0.0, keep[0] - LEAD_IN_S))
+        tail_cut = min(tail_cut, max(0.0, len(y) / sr - keep[1] - TAIL_AFTER_LAST_S))
+    if beat_s:
+        import math
+        pad = math.ceil(pad / beat_s - 1e-6) * beat_s if pad >= 0.05 else 0.0
+        cut = math.floor(cut / beat_s + 1e-6) * beat_s
     info = {"head_silence_s": round(head, 2), "tail_silence_s": round(tail, 2), "pad_s": round(pad, 2),
-            "cut_start_s": round(cut, 2), "cut_end_s": round(tail_cut, 2), "shift_s": round(pad - cut, 3)}
+            "cut_start_s": round(cut, 2), "cut_end_s": round(tail_cut, 2), "shift_s": round(pad - cut, 6)}
+    if beat_s:
+        info["shift_beats"] = round((pad - cut) / beat_s)
     if pad < 0.05 and cut <= 0 and tail_cut <= 0:
         info["shift_s"] = 0.0
         return src, info
@@ -540,6 +598,52 @@ def unlyriced_singing(a: A.Audio) -> list[tuple[float, float]]:
     return [(round(s, 1), round(e, 1)) for s, e in out if e - s >= UNLYRICED_MIN_S]
 
 
+CRAMMED_WPS = 8.0         # lines in a row whose words come faster than this many a second (nobody sings that
+CRAMMED_WORDS = 10        # fast; at least this many words): their time tags are wrong there
+RUSHED_LINE_S = 1.0       # a line of 3 words or more lasting under this is rushed; when RUSHED_SHARE of the
+RUSHED_SHARE = 0.25       # lines are, the times look squeezed (made for a shorter or faster version)
+EARLY_END = 0.7           # (then also said: the last line comes before this share of the song)
+TAIL_SINGING_S = 8.0      # the voice singing this long after the last lyric line: the lyrics stop early
+
+
+def lyrics_timing_notes(lines: list | None, duration: float | None = None) -> list[str]:
+    """Signs that synced lyrics are badly timed (the search result closest in length can be): lines
+    in a row whose words come faster than anyone sings (a verse squeezed into a few seconds, the last
+    lines stacked at the end), or a quarter of the lines or more lasting under a second (the times
+    of a shorter or faster version; the lyrics then also end early). One note per finding, saying
+    where; an empty list when nothing looks wrong."""
+    if not lines:
+        return []
+    mm = lambda t: f"{int(t // 60)}:{t % 60:04.1f}"  # noqa: E731
+    words = [len(WORD.findall(text)) for _, text, _ in lines]
+    notes = []
+    crammed = [False] * len(lines)
+    for i in range(len(lines)):
+        for j in range(i + 1, min(len(lines), i + 8)):
+            w = sum(words[i:j + 1])
+            if w >= CRAMMED_WORDS and w > CRAMMED_WPS * max(lines[j][2] - lines[i][0], 1e-3):
+                crammed[i:j + 1] = [True] * (j - i + 1)
+    i = 0
+    while i < len(lines):
+        if not crammed[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(lines) and crammed[j + 1]:
+            j += 1
+        notes.append(f"{j - i + 1} lines ({sum(words[i:j + 1])} words) in {lines[j][2] - lines[i][0]:.1f} s at "
+                     f"{mm(lines[i][0])}: faster than anyone sings, so their times are wrong there")
+        i = j + 1
+    rushed = sum(1 for (t0, _, t1), w in zip(lines, words) if w >= 3 and t1 - t0 < RUSHED_LINE_S)
+    if len(lines) >= 8 and rushed >= RUSHED_SHARE * len(lines):
+        n = (f"{rushed} of {len(lines)} lines last under {RUSHED_LINE_S:.0f} s: the times look squeezed "
+             "(made for a shorter or faster version of the song)")
+        if duration and lines[-1][0] < EARLY_END * duration:
+            n += f", and the last line comes at {mm(lines[-1][0])} of {mm(duration)}"
+        notes.append(n)
+    return notes
+
+
 def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
     """The song's voice on its own (vocals.py, when the Demucs separator is installed): where
     each sung note starts becomes the generator's "sung note" signal (instead of a guess from the
@@ -554,9 +658,7 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
         if vocals.available():
             a.voice = vocals.voice(Path(src))
             a.voice_src = str(src)
-            stem = vocals.cached_stem(Path(src)) or vocals.stem_path(Path(src))
-            meta = stem.with_suffix(".json") if stem is not None else None
-            model = json.loads(meta.read_text(encoding="utf-8")).get("model") if meta is not None and meta.exists() else None
+            model = vocals.stem_model(vocals.cached_stem(Path(src)))
         # the drums, bass and other instruments on their own (Demucs): held lead notes and bass hits
         a.parts = vocals.parts(Path(src))
     except Exception as e:                                  # never let the extra stop a build
@@ -598,6 +700,13 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
         print("the voice sings with no lyric line at " + ", ".join(info["lyrics_gaps"])
               + " (a repeated chorus left out or written as a label, or wrong times): look at the lyrics there",
               file=sys.stderr)
+        last = max(t1 for _, _, t1 in a.lyrics)
+        tail = [(s_, e_) for s_, e_ in gaps if s_ >= last - 1.0]
+        if sum(e_ - s_ for s_, e_ in tail) >= TAIL_SINGING_S:
+            note = (f"the voice sings on after the last lyric line ({mm(tail[0][0])}-{mm(tail[-1][1])}): the lyrics "
+                    "stop early (squeezed times or a shorter version), or those are ad-libs")
+            info.setdefault("lyrics_timing", []).append(note)
+            print("lyrics timing: " + note, file=sys.stderr)
 
 
 def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], chains: list[dict]) -> int:
@@ -699,6 +808,12 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     a = a or A.analyze(src)
     # timed lyrics: where each sung line starts, and which lines carry the hook (the title's words)
     a.lyrics = lyrics or []
+    if info is not None and a.lyrics:
+        notes = lyrics_timing_notes(a.lyrics, a.duration)
+        if notes:
+            info["lyrics_timing"] = notes
+            for n in notes:
+                print("lyrics timing: " + n + " (compare other search results: align.py --lyrics)", file=sys.stderr)
     attach_voice(a, src, info)
     a.hook_words = hook_words(title, a.lyrics)
     a.hook_offset = hook_offset
@@ -943,7 +1058,7 @@ GRID_DRIFT_S = 0.03      # a grid whose fit to the beat changes more than this a
 
 
 def grid_offsets(grid, a: A.Audio, win_s: float = 30.0) -> list[tuple[float, float]]:
-    """Where the beat really is against the grid, stretch by stretch: (middle of the stretch,
+    """Where the beat really is against the grid, stretch by stretch: (each stretch's middle,
     offset in seconds that puts the grid on the strongest sounds, within a quarter beat)."""
     grid = np.asarray(grid, dtype=float)
     if len(grid) < 8:
@@ -998,6 +1113,32 @@ def remap_lights(events: list[dict], song, bpm: float) -> list[dict]:
     return [{**e, "_time": round(song.sec_to_beat(e["_time"] * 60.0 / bpm), 4)} for e in events]
 
 
+def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = None):
+    """The levels `wanted` made from an existing song's own audio as --into makes them: on the beat
+    grid of its levels, with its moves and lyrics (args.moves / args.lyrics, else the song's saved
+    ones), each tuned to rate between the levels that stay. Writes nothing. Returns (analysis, bpm,
+    beats, generator song, {difficulty: Level}, build info, how far given lyrics moved)."""
+    a = a or A.analyze(folder / song.song_file)
+    grid = human_grid(song, a)
+    lyr_shift = lyrics_shift(folder, getattr(args, "lyrics", None))
+    info: dict = {}
+    # the levels that stay, rated on one scale: the new ones are tuned to fit between them
+    import difficulty
+    stay = {lv.difficulty: difficulty.score(level_metrics(song, lv)) or 0.0 for lv in song.levels
+            if lv.characteristic == "Standard" and lv.notes and lv.difficulty not in wanted}
+    _, bpm, beats, gsong, levels = build_levels(folder / song.song_file, wanted, bpm=song.bpm, seed=args.seed,
+                                                title=song.title, artist=song.artist,
+                                                a=a, independent=not args.derived, with_elements=not args.no_elements,
+                                                style=args.style, choreo=song_moves(folder, args.moves),
+                                                lyrics=shift_lyrics(song_lyrics(folder, getattr(args, "lyrics", None)), lyr_shift),
+                                                pace=getattr(args, "pace", 0.0),
+                                                hook_offset=getattr(args, "hook_offset", 0.0),
+                                                beats_override=grid, info=info,
+                                                neighbours=None if args.derived else stay,
+                                                njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted})
+    return a, bpm, beats, gsong, levels, info, lyr_shift
+
+
 def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     """Add audio-based levels to an existing song (its own audio and BPM), with the
     same backup/manifest as generate.py, so restore.py undoes it."""
@@ -1025,29 +1166,19 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it. "
                  "To make easier levels from the song's own map instead, use generate.py --no-audio.")
     readable_audio(folder / song.song_file)
-    a = A.analyze(folder / song.song_file)
-    grid = human_grid(song, a)
+    a, bpm, beats, gsong, levels, info, lyr_shift = build_into(folder, song, args, wanted)
+    edges = silence_edges(*sf.read(str(folder / song.song_file), dtype="float32", always_2d=True))
     human = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated),
                    key=lambda lv: DIFF_RANK[lv.difficulty])
-    info: dict = {}
-    # the levels that stay, rated on one scale: the new ones are tuned to fit between them
-    import difficulty
-    stay = {lv.difficulty: difficulty.score(level_metrics(song, lv)) or 0.0 for lv in song.levels
-            if lv.characteristic == "Standard" and lv.notes and lv.difficulty not in wanted}
-    _, bpm, beats, gsong, levels = build_levels(folder / song.song_file, wanted, bpm=song.bpm, seed=args.seed,
-                                                title=song.title, artist=song.artist,
-                                                a=a, independent=not args.derived, with_elements=not args.no_elements,
-                                                style=args.style, choreo=song_moves(folder, args.moves),
-                                                lyrics=song_lyrics(folder, getattr(args, "lyrics", None)),
-                                                pace=getattr(args, "pace", 0.0),
-                                                hook_offset=getattr(args, "hook_offset", 0.0),
-                                                beats_override=grid, info=info,
-                                                neighbours=None if args.derived else stay,
-                                                njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted})
     if fmt == "v2":
         drop_v2_extras(levels)
     report = {"song": folder.name, "method": "audio, Expert+ then derived" if args.derived else "audio, each level on its own",
               "format": fmt, "bpm": bpm, **{k: v for k, v in info.items() if k not in ("music_profile", "ladder")}, "levels": {}}
+    if edges and edges[0] < LEAD_IN_S - 0.05:
+        from placement import FIRST_CUBE_S
+        report["lead_in"] = (f"the music starts {edges[0]:.1f} s in, with no lead-in: the new levels leave out what comes "
+                             f"before {FIRST_CUBE_S} s. swap_audio.py --lead-in adds one: it moves every level of the song "
+                             "(ask the user) and gives the generated ones their opening")
     for d, lv in levels.items():
         m = level_metrics(gsong, lv, a)
         report["levels"][d] = {**info.get("ladder", {}).get(d, {}),
@@ -1093,7 +1224,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     if args.moves:
         save_song_moves(folder, args.moves)
     if getattr(args, "lyrics", None):
-        save_song_lyrics(folder, args.lyrics)
+        save_song_lyrics(folder, args.lyrics, lyr_shift)
     if args.look:
         LK.save_look(folder, args.look)
     write_manifest(bdir, song, new_files, report)
@@ -1117,7 +1248,8 @@ def readable_audio(src: Path) -> None:
                  "not damaged.")
 
 
-def main(argv=None):
+def make_parser() -> argparse.ArgumentParser:
+    """The command line (swap_audio.py builds levels with its defaults too)."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("audio", nargs="?", help="audio file (not needed with --into)")
     ap.add_argument("--out", help="folder to create the song folder in (e.g. CustomLevels)")
@@ -1155,6 +1287,11 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="replace an existing generated folder of the same name")
+    return ap
+
+
+def main(argv=None):
+    ap = make_parser()
     args = ap.parse_args(argv)
 
     wanted = [d.strip() for d in args.difficulties.split(",") if d.strip()] if args.difficulties else None
@@ -1162,6 +1299,9 @@ def main(argv=None):
         if d not in DIFFS:
             sys.exit(f"Unknown difficulty {d}; use {', '.join(DIFFS)}")
     if args.into:
+        if (Path(args.into) / ".bsmapper" / "audio-swap-pending").exists():   # (swap_audio.py --remake builds in it itself)
+            sys.exit(f"{Path(args.into).name}: an audio swap or lead-in is waiting (swap_audio.py): check it, then "
+                     "--finish it (or --undo it) before building levels on it.")
         return add_into(Path(args.into), args, wanted)
     wanted = wanted or list(DIFFS)
     if not args.audio or not args.out:

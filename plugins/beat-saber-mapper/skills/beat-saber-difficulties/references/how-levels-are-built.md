@@ -9,8 +9,11 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   2 s, a song whose music starts at once gets a short silent lead-in so the first cube comes about
   2 s in (never a cube in the face the moment the song starts), and the silence at the end is cut
   to 1.5 s. Everything below, the lyrics and the game's audio use the prepared audio. A song that
-  already has levels (`--into`) keeps its audio as it is (they are timed to it); its new levels
-  still put no cube in its first 2 s or so.
+  already has levels (`--into`) keeps its audio as it is (they are timed to it); when its music
+  starts at once, its new levels put no cube in its first 2 s or so (they leave out its opening
+  beats), until `swap_audio.py --lead-in` gives it the same lead-in, moving every level by whole
+  beats; the generated levels then get those beats from the level that would be made now, joined
+  so the hands flow on, the rest of each kept as it is.
 
 - Finds the tempo, every beat (follows tempo drift in live recordings) and where the
   bars start, then builds **each level on its own** from the audio (`placement.py`) with

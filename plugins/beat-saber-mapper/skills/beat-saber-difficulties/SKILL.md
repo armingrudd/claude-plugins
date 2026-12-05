@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.4.1"
+  version: "1.4.2"
 ---
 
 # Beat Saber difficulties
@@ -27,6 +27,7 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | Arcs that end in the air (no cube of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
 | To see / play a song's levels without the game, or to review what was generated | `preview.py` (section F) |
 | Their own copy of a song's audio (bought, ripped) to put under a custom song; a longer or different version | `swap_audio.py` (section G; undo: `--undo`) |
+| A song that starts at once (a cube in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
 | A song whose levels are too alike ("Easy feels like Hard", "Hard and Expert are the same", a squeezed ladder) | `ladder.py` (section H; undo: `--undo`) |
 | A long stretch with nothing to do (a spoken intro, a quiet break) | `idle_walls.py` (section I; undo: `--undo`) |
 
@@ -86,7 +87,9 @@ installs (PyTorch), so ask the user before installing either:
 On a computer with an NVIDIA GPU, first
 `pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128`, so they run
 on the GPU in seconds instead of minutes. Separated voices and parts are kept in
-`%LOCALAPPDATA%/beat-saber-mapper/vocals` (or `~/.cache/beat-saber-mapper/vocals`). Without a
+`%LOCALAPPDATA%/beat-saber-mapper/vocals` (or `~/.cache/beat-saber-mapper/vocals`); a voice an
+older model separated (Demucs) is separated again by RoFormer once it is installed, and the word
+times follow the voice they were found in. Without a
 separator, songs are built from the mixed song alone. The report's `voice` line says which (and
 the model); tell the user. Warnings about CUDA 13 libraries that onnxruntime prints when
 audio-separator loads are harmless (the voice model runs in PyTorch). `python scripts/vocals.py "<song>"` lists
@@ -121,8 +124,10 @@ whose music starts at once gets a short silent lead-in (no cube in the player's 
 the song starts), and the silence at its end is cut to 1.5 s. The game's `song.egg` is this
 prepared audio; the timed lyrics move with it (pass the `.lrc` timed to the recording as it is).
 The report's `audio_prep` says what was done (`shift_s`: how much later everything sounds than in
-the recording). With `--into` the song's audio stays as it is (its levels are timed to it); the
-new levels still put no cube in its first 2 s or so.
+the recording). With `--into` the song's audio stays as it is (its levels are timed to it). When
+its music starts at once, the new levels leave out its first 2 s or so and the report's `lead_in`
+says so: offer `swap_audio.py --lead-in` (section G), which gives the song the same lead-in,
+moves every level with it and gives the generated levels their opening beats.
 
 ```
 python scripts/create_song.py "<audio file>" --out "<folder>" --lyrics <file.lrc> --moves <file> --look <file> [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
@@ -137,7 +142,7 @@ Expert+ and thins it; `--style standard` uses only patterns common to human maps
 
 **Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`)
 and which look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and
-lyrics used (`lyrics_gaps`: see below); what the audio prep did (`audio_prep`); which elements
+lyrics used (`lyrics_gaps` and `lyrics_timing`: see below); what the audio prep did (`audio_prep`); which elements
 suit the song (`elements`: how much it is sung, whether a lead instrument holds its notes, and
 the factors for arcs, chains, walls and bombs, as official maps use them: arcs where there is
 singing or a held lead, chains and walls mostly in rock, hip-hop and dance songs, bombs mostly in
@@ -172,6 +177,24 @@ say so rather than filling it with cubes on no sound.
   Without lyrics the vocal entrances
   come from the audio alone, which misses shouted or buried hooks. Tell the user whether lyrics
   were used.
+  **Badly timed lyrics.** The result closest in length can still be timed wrong: lines that come
+  faster than anyone sings (a stretch squeezed into a few seconds), most lines lasting under a
+  second with the last one long before the song ends, or every line a few seconds early or late
+  (timed to a version with a longer or shorter intro). The build prints `lyrics timing:` and the
+  report's `lyrics_timing` says what it found (also a voice that sings on long after the last
+  line). Then, and whenever lrclib has several results near the song's length, compare them on the
+  separated voice (needs the word aligner):
+  ```
+  python scripts/align.py "<song folder or audio file>" --lyrics <candidate.lrc> --summary
+  python scripts/align.py "<song folder or audio file>" --lyrics <candidate.lrc> --find-shift --summary --save <shifted.lrc>
+  ```
+  It prints how many of the candidate's words the aligner is sure of, and the same timing notes:
+  take the candidate with the most sure words. `--find-shift` looks for the one constant shift that
+  lines the candidate up with the voice; when the shifted candidate has clearly more sure words,
+  build with the file `--save` wrote. A candidate with crammed or squeezed stretches is wrong there
+  whatever the shift: take another, or leave those lines out and say so. Files given with
+  `--lyrics` are timed to the recording the song was made from, as lrclib times them; on a song
+  folder the tools move them onto its audio (its lead-in), as they moved its own lyrics.
 - **The song's own moves** (do this before generating, when the user cares how it
   plays): look at the song's official music video in the user's browser, write down what
   the dancers do (a cookie or sign-in wall in the way: `references/song-moves.md`, "Getting
@@ -256,6 +279,13 @@ python scripts/create_song.py --into "<song folder>" [--difficulties Hard,Expert
   the limit of what is playable), tell the user which level and why.
 - A level whose slot is taken is left alone even if it is empty (some mappers put a
   lightshow with no cubes in the Easy slot). Say so; replace it only if the user asks.
+- **No lead-in** (the report's `lead_in`): the song's music starts at once, so the new levels
+  leave out its first 2 s or so (a cube the moment the song starts would hit the player in the
+  face). Offer `swap_audio.py "<song folder>" --lead-in` (section G; with the user's own copy of
+  the audio when they have one): silence before the music,
+  every level, the mapper's too, moved later by exactly as much, and the generated levels given
+  their opening beats. With the user's OK run it, check the song, then `--finish` it (`--into`
+  refuses while a swap or lead-in waits).
 - The new files are named `<Difficulty>Standard.audio.generated.dat`. Undo with
   `restore.py "<song folder>"`. After changing the song's moves, look or lyrics file,
   `--into "<song folder>" --replace` builds the song's audio-made levels again.
@@ -330,7 +360,10 @@ thinned from it takes the same correction), and in levels made from the audio mo
 cube onto the nearest sound in time within 0.2 s (one on the beat first, else a clear hit or a
 sung syllable) or takes it out (an arc's landing cube only snaps onto the beat; an arc's or
 chain's first cube is never taken out), then smooths the flow as fix_cubes does and cuts a wall a
-moved cube now stands beside. A level is changed only when its timing gets better and nothing
+moved cube now stands beside. A cube still off time after that gets a second look, smallest
+change first: onto another sound in time, or onto a beat (a quarter or third) with a sound within
+50 ms, up to 0.25 s away, else taken out. A bomb a moved cube leaves on a saber's path moves to a
+free cell or goes, as in fix_cubes. A level is changed only when its timing gets better and nothing
 else gets worse (the preview's marks, the ladder's order); what it cannot do it says. Re-timing a
 human-made level needs the user's OK, like any change to their levels.
 **Audit every generated song before showing it** (`audit.py`): it checks every cube and double
@@ -479,7 +512,35 @@ python scripts/swap_audio.py "<song folder>" --undo                     # or put
 python scripts/swap_audio.py "<song folder>" "<audio file>" --remake    # not the same recording
 python scripts/swap_audio.py "<song folder>" --refill 96.6-194.2        # make filled parts again
 python scripts/swap_audio.py "<song folder>" --retempo [BPM]           # exact BPM, nothing moves
+python scripts/swap_audio.py "<song folder>" --lead-in [--dry-run] [--no-fill]   # silence before the music, levels move
+python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the same, the audio made from the user's copy
 ```
+- **Lead-in** (`--lead-in`, for a song that already has levels; a new song gets one when it is
+  built): when the music starts at once, silence is added before it so it starts about 2 s in, in
+  whole beats, so every level keeps its beat grid; a much longer silence at the start or end is cut,
+  never into a level's objects (the first stays 2 s in or more, the last ends a second before the
+  end or more). Every object of every level and mode, the lights, the song's lyrics file, the
+  preview start and a Cinema video's offset (`cinema-video.json`) move by exactly as much, and the
+  voice separated from the old audio moves with it, as do the sounds heard in it
+  (`.bsmapper/sounds.json`: the moved audio, analysed again, misses a few faint hits, and the
+  checks would call their cubes off the music). The report gives `lead_in_s` (in beats:
+  `lead_in_beats`), where the music and the first object start now, and each level's problems
+  (the same as before). It changes the mapper's levels too (only their timing): ask the user first.
+  The generated levels (this plugin's, made while the song had no lead-in) leave out the music's
+  first seconds; they then get their **opening from the audio, the rest of each level kept as it
+  is**: the cubes, arcs and chains of the level `create_song.py --into --replace` would make now,
+  up to a beat before the level's own first object, the last of them left out until each hand
+  flows on into the level's own cubes as in a generated level and the join has no problem the
+  level did not have (the report's `opening`: cubes added per level, none where none fit). `--no-fill`
+  leaves the openings empty; building the levels again (`--into --replace`) is the other way, but
+  it changes their whole layout: only when the user asks. The old audio and files wait as after a
+  swap: check the song, then `--finish` (or `--undo`). The song's audio is encoded once more (Ogg
+  Vorbis, quality ~0.7). **When the user has the file the song's audio was made from**, or another
+  copy of the same recording and edit (a bought MP3 that was swapped in earlier), give it too
+  (`"<audio file>" --lead-in`): it is lined up with the song's audio to the sample (the report's
+  `source`: offset and match), and the new audio is made from it, encoded once instead of a second
+  time; songs converted at a lower quality gain from it. It is refused when it is not the same
+  recording and edit (another edit, a rip that drifts): swap it in first, then add the lead-in.
 - Lines the old recording up with the new one in 4-second pieces, keeps the pieces that
   form long steady stretches (a chorus that matches another chorus for a moment is ignored),
   and follows a slow drift (a rip that runs 0.3% fast). Moves every object of every level and

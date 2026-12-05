@@ -9,7 +9,9 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   instruments: a powerful two-hand hit on every hook, arcs on held notes and flowing on through
   sung lines, bursts on syllables sung again and again, chains on bass hits and flourishes.
   The audio is prepared first: silence at the ends trimmed, and a short lead-in so the first
-  cube never comes the moment the song starts.
+  cube never comes the moment the song starts. Lyrics timed badly (lines crammed together,
+  squeezed, or all a few seconds off) are flagged, and search results can be compared on the
+  song's own voice.
 - **Fill in missing levels** of a song you already have, easier and harder ones: a song
   that only has Expert+ gets Easy to Expert, and one that stops at Hard gets Expert and
   Expert+. Each new level is built from the audio and tuned so it rates between the levels
@@ -24,6 +26,14 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   your version has that the old one lacked (the album version of a radio edit) are filled at
   each level's own density. A different remix gets new levels that borrow the old mapper's
   favourite phrases. The old audio waits until you have checked the result.
+- **A lead-in for a song that starts at once**: a song you already have whose music starts the
+  moment it begins (a cube in your face) gets a short silence before the music, and every level
+  moves later by exactly as much, in whole beats, so the mapper's grid stays as it was; the
+  lyrics, the preview start and a Cinema video's offset move with it. Levels the plugin generated
+  then get their opening beats from the audio, the rest of each kept as it is. Too long a silence
+  at the start or end is cut. Give it the file the song's audio came from (your bought copy) and
+  the new audio is made from that, so it is not encoded a second time. The old audio waits until
+  you have checked the result.
 - **Even out a ladder**: when a song's levels are too alike (an Easy that plays like a Hard,
   Hard and Expert the same), human levels are moved to the label they play like or set aside,
   and the gaps are made from the audio, evenly between the levels that stay.
@@ -290,7 +300,8 @@ So you know exactly what installing it means:
   it up, and moves the merged originals to a folder next to `CustomLevels`. With the voice
   separators, separated voices, parts and word times are cached in `%LOCALAPPDATA%\beat-saber-mapper`
   (Windows) or `~/.cache/beat-saber-mapper`, the RoFormer model in its `models` folder there, and
-  the other models in PyTorch's own cache.
+  the other models in PyTorch's own cache. A voice an older model separated is separated again
+  once RoFormer is installed, and word times are kept per voice.
 - **No personal data, no telemetry, no credentials.**
 - **One third-party library:** the preview's 3D view uses [three.js](https://threejs.org) (MIT),
   shipped inside the plugin (`skills/beat-saber-difficulties/scripts/vendor/three`, with its
@@ -371,10 +382,11 @@ skills/beat-saber-difficulties/
                          generate.py, merge.py, unmerge.py, check.py, audit.py (sync with the
                          music and the voice), fix_timing.py, fix_walls.py, fix_cubes.py,
                          fix_arcs.py, cover_art.py, restore.py,
-                         swap_audio.py (your own recording under a song), ladder.py (even
-                         out a ladder), idle_walls.py, mapper_moves.py (a mapper's favourite
-                         phrases), vocals.py (the separated voice), align.py (lyric word
-                         times), look.py (environment and colours), userpkgs.py,
+                         swap_audio.py (your own recording under a song, a lead-in),
+                         ladder.py (even out a ladder), idle_walls.py, mapper_moves.py
+                         (a mapper's favourite phrases), vocals.py (the separated voice),
+                         align.py (lyric word times), look.py (environment and colours),
+                         userpkgs.py,
                          preview.py + preview_page.html + preview_gl.js (3D preview and review),
                          vendor/three (three.js, MIT, for the 3D view)
 tools/                   audit.py (compare with human maps), show.py (read a level as text),

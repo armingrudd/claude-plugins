@@ -4,6 +4,10 @@ fix_timing.py and the song builder.
 
 The music here is the song's onset strength, the mixed song's and the separated voice's where
 vocals.py has it cached already (nothing is separated here), and its sounds are the onsets of both.
+After swap_audio.py --lead-in the sounds heard in the recording before it moved count too
+(carried_sounds): the same music, shifted by whole beats, not whole analysis frames, and encoded
+again, puts some faint hits just under the onset picker's bar (and others just over it), and their
+cubes would read as having no sound under them.
 
 Off-time cubes, in levels made from the audio (they promise every cube on a sound):
   - "no sound": no hit of the mix and no syllable attack of the voice within SILENT_S;
@@ -25,10 +29,14 @@ after the detected hits (the median of 96 human levels), so offsets are measured
 """
 from __future__ import annotations
 
+import json
+import zlib
 from pathlib import Path
 
 import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
+
+SOUNDS_FILE = "sounds.json"   # in the song's .bsmapper: the sounds of its recording before a lead-in moved it
 
 # off-time cubes
 SILENT_S = 0.05        # no sound this close: "no sound" (as audit.py: off the music)
@@ -69,6 +77,51 @@ def grid_mult(map_bpm: float | None, tracked_bpm: float) -> int:
     return 1
 
 
+def file_crc(path) -> str:
+    """The file's CRC-32 (as vocals.py keys its cache)."""
+    c = 0
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            c = zlib.crc32(chunk, c)
+    return f"{c:08x}"
+
+
+_CARRIED: dict = {}
+
+
+def carried_sounds(path) -> dict | None:
+    """The sounds heard in a song's recording before swap_audio.py --lead-in moved it, on the moved
+    recording's timeline ({"mix": onsets, "voice": syllable attacks, None when its voice was not
+    separated}), when `path` is still the file that lead-in wrote (its .bsmapper/sounds.json names
+    it, with its size and checksum). None otherwise. The music is the same, so these are its sounds
+    as much as those heard in it now (Music counts both)."""
+    if not path:
+        return None
+    p = Path(path)
+    sj = p.parent / ".bsmapper" / SOUNDS_FILE
+    try:
+        st = p.stat()
+        if not sj.exists():
+            return None
+        key = (str(p.resolve()), st.st_mtime_ns, st.st_size, sj.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _CARRIED:
+        out = None
+        try:
+            d = json.loads(sj.read_text(encoding="utf-8"))
+            if d.get("audio") == p.name and d.get("size") == st.st_size and d.get("crc") == file_crc(p):
+                out = {k: None if d.get(k) is None else np.sort(np.asarray(d[k], dtype=float)) for k in ("mix", "voice")}
+                if out["mix"] is None:
+                    out = None
+        except (OSError, ValueError, TypeError):
+            out = None
+        while len(_CARRIED) >= 8:
+            _CARRIED.pop(next(iter(_CARRIED)))
+        _CARRIED[key] = out
+    return _CARRIED[key]
+
+
 class Music:
     """The song's onset strength (the mix and, when given, the separated voice) and its sounds."""
 
@@ -86,6 +139,11 @@ class Music:
         self._frames = np.arange(len(self.env), dtype=float)
         self.voice_onsets = np.sort(np.asarray(voice.onsets, dtype=float)) if voice is not None else np.zeros(0)
         self.mix_onsets = np.array(mix.onsets, dtype=float)      # (a copy: a caller may add the voice's to mix.onsets)
+        carried = carried_sounds(getattr(mix, "path", None))
+        if carried:                   # (after a lead-in: also this music's sounds as heard before it moved)
+            self.mix_onsets = np.sort(np.concatenate([self.mix_onsets, carried["mix"]]))
+            if voice is not None and carried["voice"] is not None:
+                self.voice_onsets = np.sort(np.concatenate([self.voice_onsets, carried["voice"]]))
         self.onsets = np.unique(np.round(np.concatenate([self.mix_onsets, self.voice_onsets]), 4))
 
     def at(self, t) -> np.ndarray:
@@ -313,6 +371,7 @@ def clear_sound(t: float, music: Music, grid: Grid) -> bool:
 MOVE_S = 0.2           # an off-time cube moves at most this far (and a quarter of the mapped beat) onto a sound in time
 TAIL_SNAP_S = 0.07     # an arc's landing cube (or a first cube) off the beat snaps onto it this far at most
 MIN_GAP_S = 0.07       # a moved cube keeps this far from the cube moments before and after it
+REACH_S = 0.25         # the second look (fix_options) reaches this far
 
 
 def plan_fixes(times, music: Music, grid: Grid, spb: float, tails=(), heads=()) -> tuple[dict, set, dict]:
@@ -367,6 +426,39 @@ def plan_fixes(times, music: Music, grid: Grid, spb: float, tails=(), heads=()) 
     return moves, drops, why
 
 
+def fix_options(t: float, times, music: Music, grid: Grid, tails=(), heads=()) -> list:
+    """Every way to put the off-time moment t right, smallest change first, for a moment plan_fixes'
+    way leaves off time (it had none, or it would add a mark): onto a sound in time by clear_sound,
+    or onto a grid point (a quarter or third of the mapped beat) with a sound within SILENT_S (in
+    time by off_time's rule), up to REACH_S away and never closer than MIN_GAP_S to the moments
+    around it; last, taking it out (None), unless it is an arc's landing cube (tails) or an arc's or
+    chain's first cube (heads)."""
+    T = moments(times)
+    if not len(T):
+        return []
+    k = int(np.argmin(np.abs(T - t)))
+    lo = float(T[k - 1]) + MIN_GAP_S if k > 0 else -1e9
+    hi = float(T[k + 1]) - MIN_GAP_S if k + 1 < len(T) else 1e9
+    on = music.onsets
+    opts = {}
+    for s in on[(on >= t - REACH_S) & (on <= t + REACH_S)]:
+        s = float(s)
+        if lo <= s <= hi and abs(s - t) > 1e-3 and clear_sound(s, music, grid):
+            opts[round(s, 4)] = s
+    if grid.trusted and len(on):
+        for p in grid.points(t - REACH_S, t + REACH_S):
+            if lo <= p <= hi and abs(p - t) > 1e-3 and abs(float(music.nearest(p)[0]) - p) <= SILENT_S:
+                opts.setdefault(round(p, 4), p)
+    out: list = sorted(opts.values(), key=lambda x: abs(x - t))
+
+    def near(arr) -> bool:
+        arr = np.asarray(list(arr), dtype=float)
+        return bool(len(arr)) and float(np.min(np.abs(arr - t))) < 0.003
+    if not near(tails) and not near(heads):
+        out.append(None)
+    return out
+
+
 # ---- drift ----
 
 def _scores(music: Music, times: np.ndarray, lags: np.ndarray) -> np.ndarray:
@@ -381,7 +473,7 @@ def best_lag(music: Music, times: np.ndarray, max_lag: float = MAX_LAG_S, penalt
 
 def lag_curve(music: Music, times: np.ndarray, win: float, step: float = 1.0) -> list[dict]:
     """Per window (win s, every step s): the lag that fits best, how much it stands out, and
-    whether it is trusted (stands out, and is not at the end of the range)."""
+    whether it is trusted (stands out, and is not at the range's edge)."""
     lags = np.arange(-MAX_LAG_S, MAX_LAG_S + 1e-9, LAG_STEP_S)
     pen = 1.0 - 0.10 * np.abs(lags) / MAX_LAG_S
     out = []

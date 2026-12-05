@@ -16,7 +16,7 @@ For each level it lists:
     (elements.flow_fit, as the song builder places them);
   - held notes with no arc (those the level would follow: long enough for it, or the hook's);
   - sung line endings with no arcs, and hook words sung on with no arc;
-  - shouted one-word lines ("Go!") not hit by a down double where the voice shouts them.
+  - shouted one-word lines ("Go!") with no down double where the voice shouts them.
 Exit code 1 when anything is listed. --all lists every item, not only the first ten of each.
 The song builder and fix_arcs.py use the same checks (level_items) on levels in memory.
 """
@@ -43,7 +43,7 @@ ARC_START_S = 0.12      # an arc starts this close to its held note (or on the h
 ARC_SUNG = 0.6          # ... the voice sings at least this share of the time from its start to the note's end
 ARC_END_EARLY_S = 0.15  # ... and it lands no earlier than this before the note ends
 KINDS = ("cubes off any sound", "doubles off any sound", "arcs that do not fit the voice", "held notes with no arc",
-         "sung line endings with no arcs", "hook words sung on with no arc", "shouts not hit by a down double")
+         "sung line endings with no arcs", "hook words sung on with no arc", "shouts with no down double")
 WORD = re.compile(r"[^\W_]+")
 
 
@@ -318,7 +318,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             continue
         hit = [g for t, g in by_t.items() if -0.2 <= t - vs <= 0.08 and len(g) == 2]
         if not hit or not any(all(n.d in (1, 6, 7) for n in g) for g in hit):
-            issues["shouts not hit by a down double"].append(_item(f"{mmss(vs)} \"{text}\"", vs))
+            issues["shouts with no down double"].append(_item(f"{mmss(vs)} \"{text}\"", vs))
     return issues, by_design
 
 

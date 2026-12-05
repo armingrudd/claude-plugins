@@ -18,6 +18,13 @@ Usage:
    cubes. Then fix_cubes.py's passes smooth what a removal left (a flow break, ...), an arc left with
    a cube in its way goes (its cubes stay), and a wall a moved or turned cube now stands beside or
    behind is cut around it as fix_walls.py cuts it (walls are scenery in a generated level).
+   A cube still off time after that (its way had none, or would add a mark) gets a second look
+   (timing.fix_options), smallest change first: onto another sound in time, or onto a grid point (a
+   quarter or third of the mapped beat) with a sound within 50 ms, up to 0.25 s away; else taken out.
+   The first way that puts it right and adds no mark is kept.
+3. Bombs (levels made from the audio): a moved or removed cube can leave a bomb where a saber now
+   swings; in every level changed here such a bomb moves to a free cell or goes, as fix_cubes.py's
+   pass 8 does (elements.clear_bomb_paths).
 A level is changed only when its timing gets better and nothing else gets worse: the preview's marks
 (errors in any level; in a generated level its style notes too) do not grow and the song's ladder
 stays in order. Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_timing
@@ -27,6 +34,7 @@ levels and stays as it is).
 from __future__ import annotations
 
 import argparse
+import bisect
 import copy
 import json
 import shutil
@@ -279,8 +287,23 @@ def _apply_plan(song, lv, moves_t: dict, drops_t: set) -> tuple[Level, int, int]
     beat_of: dict = {}
     for n in lv.notes:
         beat_of.setdefault(round(n.t, 4), n.b)
-    mv = {round(beat_of[t], 3): round(beat_of[t] + (nt - t) * bps(beat_of[t]), 4) for t, nt in moves_t.items() if t in beat_of}
-    dp = {round(beat_of[t], 3) for t in drops_t if t in beat_of}
+    keys = sorted(beat_of)
+
+    def cube(t: float):
+        """The cube moment a planned moment stands for (timing's moments are rounded by numpy, which
+        can differ from round() in the 4th decimal: a lookup by value would miss the cube)."""
+        i = bisect.bisect_left(keys, t)
+        k = min((keys[j] for j in (i - 1, i) if 0 <= j < len(keys)), key=lambda x: abs(x - t), default=None)
+        return k if k is not None and abs(k - t) <= 0.0015 else None
+    mv, dp = {}, set()
+    for t, nt in moves_t.items():
+        k = cube(t)
+        if k is not None:
+            mv[round(beat_of[k], 3)] = round(beat_of[k] + (nt - k) * bps(beat_of[k]), 4)
+    for t in drops_t:
+        k = cube(t)
+        if k is not None:
+            dp.add(round(beat_of[k], 3))
     if not mv and not dp:
         return lv, 0, 0
     out = level_from(song, lv, move_cubes(lv.raw, mv, dp))
@@ -293,26 +316,39 @@ def _off_count(song, lv, music, grid, spb) -> int:
     return len(TM.off_time([n.t for n in lv.notes], music, grid, spb, TM.arc_tail_times(lv)))
 
 
-def fix_off_time(song, lv, music, grid, spb) -> tuple[Level, int, int]:
-    """The level with its off-time cubes put right (timing.plan_fixes): all at once when that adds
-    no mark, else one moment at a time, each kept only if it adds none."""
+def _heads(lv) -> list[float]:
+    """The moments of the cubes an arc or a chain starts on (never taken out)."""
     by = {(round(n.b, 3), n.c): n.t for n in lv.notes}
     heads = [by[(round(hb, 3), c)] for hb, c, _ in arc_ends(lv.raw) if (round(hb, 3), c) in by]
-    heads += [n.t for n in lv.notes if (round(n.b, 3), n.c) in _chain_heads(lv.raw)]
-    moves_t, drops_t, _ = TM.plan_fixes([n.t for n in lv.notes], music, grid, spb, TM.arc_tail_times(lv), heads)
-    if not moves_t and not drops_t:
-        return lv, 0, 0
-    other0 = marks(lv, None)[1]
-    off0 = _off_count(song, lv, music, grid, spb)
-    full, nm, nd = _apply_plan(song, lv, moves_t, drops_t)
-    if marks(full, None)[1] <= other0 and _off_count(song, full, music, grid, spb) < off0:
-        return full, nm, nd
+    return heads + [n.t for n in lv.notes if (round(n.b, 3), n.c) in _chain_heads(lv.raw)]
+
+
+def fix_off_time(song, lv, music, grid, spb) -> tuple[Level, int, int]:
+    """The level with its off-time cubes put right (timing.plan_fixes): all at once when that adds
+    no mark, else one moment at a time, each kept only if it adds none. Then a second look at each
+    moment still off time (timing.fix_options, smallest change first): the first way that puts it
+    right and adds no mark is kept."""
+    moves_t, drops_t, _ = TM.plan_fixes([n.t for n in lv.notes], music, grid, spb, TM.arc_tail_times(lv), _heads(lv))
     cur, done_m, done_d = lv, 0, 0
-    for t in sorted(set(moves_t) | drops_t):
-        trial, m, d = _apply_plan(song, cur, {t: moves_t[t]} if t in moves_t else {}, {t} if t in drops_t else set())
-        if (m or d) and marks(trial, None)[1] <= marks(cur, None)[1] \
-                and _off_count(song, trial, music, grid, spb) < _off_count(song, cur, music, grid, spb):
-            cur, done_m, done_d = trial, done_m + m, done_d + d
+    if moves_t or drops_t:
+        other0 = marks(lv, None)[1]
+        off0 = _off_count(song, lv, music, grid, spb)
+        full, nm, nd = _apply_plan(song, lv, moves_t, drops_t)
+        if marks(full, None)[1] <= other0 and _off_count(song, full, music, grid, spb) < off0:
+            cur, done_m, done_d = full, nm, nd
+        else:
+            for t in sorted(set(moves_t) | drops_t):
+                trial, m, d = _apply_plan(song, cur, {t: moves_t[t]} if t in moves_t else {}, {t} if t in drops_t else set())
+                if (m or d) and marks(trial, None)[1] <= marks(cur, None)[1] \
+                        and _off_count(song, trial, music, grid, spb) < _off_count(song, cur, music, grid, spb):
+                    cur, done_m, done_d = trial, done_m + m, done_d + d
+    for o in TM.off_time([n.t for n in cur.notes], music, grid, spb, TM.arc_tail_times(cur)):
+        off_now, marks_now = _off_count(song, cur, music, grid, spb), marks(cur, None)[1]
+        for nt in TM.fix_options(o["t"], [n.t for n in cur.notes], music, grid, TM.arc_tail_times(cur), _heads(cur)):
+            trial, m, d = _apply_plan(song, cur, {o["t"]: nt} if nt is not None else {}, {o["t"]} if nt is None else set())
+            if (m or d) and marks(trial, None)[1] <= marks_now and _off_count(song, trial, music, grid, spb) < off_now:
+                cur, done_m, done_d = trial, done_m + m, done_d + d
+                break
     return cur, done_m, done_d
 
 
@@ -382,6 +418,23 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
         report.append(rec)
         if ok:
             changed[lv.filename] = cur
+    # a cube moved or taken out can leave a bomb where a saber now swings (sabers.py): in each changed
+    # level made by this tool such a bomb moves to a free cell or goes, as fix_cubes.py's pass 8 does
+    hear = None
+    for fn, lv in list(changed.items()):
+        if not (lv.generated and lv.bombs and _version_of(lv.raw)[0] in "23"):
+            continue
+        import fix_cubes
+        import sabers as SB
+        if hear is None:
+            hear = (SB.song_onset(song), SB.song_duration(song))
+        data, bst = fix_cubes.fix_bomb_paths(song, lv, None, *hear)
+        if data is not None and bst.get("bombs_on_blades"):
+            changed[fn] = level_from(song, lv, data)
+            note = (f"{bst['bombs_moved']} bombs moved off a saber's path, "
+                    f"{bst['bombs_removed_from_blades']} taken out")
+            next(r for r in report if r["file"] == fn)["changes"].append(note)
+            print(f"{folder.name} {lv.difficulty}: {note}")
     if dry_run or not changed:
         return report
     bdir = folder / BACKUP_DIR

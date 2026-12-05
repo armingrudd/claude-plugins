@@ -122,6 +122,7 @@ def assign_labels(items: list[dict]) -> list[dict]:
 V3_TIMED = ["colorNotes", "bombNotes", "waypoints", "basicBeatmapEvents", "colorBoostBeatmapEvents", "rotationEvents",
             "lightColorEventBoxGroups", "lightRotationEventBoxGroups", "lightTranslationEventBoxGroups", "vfxEventBoxGroups"]
 V2_TIMED = ["_notes", "_events", "_waypoints"]
+CUSTOM_TIMED = ("_bookmarks", "_customEvents", "bookmarks", "customEvents")   # (editor bookmarks, mod events: in customData)
 
 
 def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> tuple[dict, int, int]:
@@ -216,6 +217,17 @@ def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> t
         raw["bpmEvents"] = []   # times are now on the base song's single tempo
     else:
         raise ValueError(f"Level format v{lvl.version} can't be merged")
+    cd = raw.get("_customData" if major == "2" else "customData")
+    for key in CUSTOM_TIMED if isinstance(cd, dict) else ():
+        if isinstance(cd.get(key), list):
+            tk = "_time" if key.startswith("_") else "b"
+            out = []
+            for o in cd[key]:
+                nb = to_base(o.get(tk, 0)) if isinstance(o, dict) else None
+                if nb is not None and nb >= 0:
+                    o[tk] = nb
+                    out.append(o)
+            cd[key] = out
     return raw, kept, dropped
 
 

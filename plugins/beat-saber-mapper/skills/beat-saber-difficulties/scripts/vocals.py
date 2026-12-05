@@ -11,7 +11,8 @@ Without them every function here returns None and the generator works from the m
     python vocals.py "<song folder or audio file>"      # separate and print what the voice does
 
 The separated voice is kept in a cache (cache_dir(), one file per recording) and reused, the
-other parts as a small file of their sound features (no audio). From the voice:
+other parts as a small file of their sound features (no audio). A voice an older model separated
+(Demucs) is separated again once the RoFormer model is installed. From the voice:
   - notes: each sung note (start, end, pitch), from the voice's onsets and its pitch;
   - holds: notes the singer holds or glides on (an arc fits: the saber follows the voice);
   - runs: one syllable sung again and again quickly ("to-o-o-o", "na-na-na"): an arced burst
@@ -20,6 +21,7 @@ other parts as a small file of their sound features (no audio). From the voice:
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import zlib
 from pathlib import Path
@@ -51,6 +53,7 @@ NOTE_DIP = 0.25                # a syllable sung again: the voice dips at least 
 
 
 ROFORMER = "vocals_mel_band_roformer.ckpt"    # audio-separator's MelBand-RoFormer vocal model
+ROFORMER_NAME = "mel_band_roformer"           # (the model a cached voice was separated by, as its note says)
 PARTS = ("drums", "bass", "other")
 
 
@@ -99,7 +102,8 @@ def cache_dir() -> Path:
 
 def cached_stem(src: Path) -> Path | None:
     """The voice already separated from `src` (or from the recording it was converted from:
-    alias), without separating anything. None when there is none."""
+    alias), without separating anything, whatever model separated it (stem_model). None when there
+    is none."""
     try:
         key = _crc(Path(src))
     except OSError:
@@ -115,6 +119,17 @@ def cached_stem(src: Path) -> Path | None:
     return out if out.exists() else None
 
 
+def stem_model(stem: Path | None) -> str | None:
+    """The model that separated a cached voice (ROFORMER_NAME, "htdemucs"), from its note in the
+    cache; None when the note does not say."""
+    if stem is None:
+        return None
+    try:
+        return json.loads(Path(stem).with_suffix(".json").read_text(encoding="utf-8")).get("model")
+    except Exception:
+        return None
+
+
 def alias(converted: Path, original: Path) -> bool:
     """Record that `converted` (a song's song.egg) is the same recording as `original`, whose
     voice is separated already, so checking the song later finds that voice."""
@@ -123,6 +138,30 @@ def alias(converted: Path, original: Path) -> bool:
         return False
     (cache_dir() / f"{_crc(Path(converted))}.json").write_text(
         json.dumps({"audio_crc": _crc(Path(converted)), "same_as": stem.stem}), encoding="utf-8")
+    return True
+
+
+def carry_over(old: Path, new: Path, shift_s: float, duration_s: float) -> bool:
+    """Keep the voice separated from `old` for `new`, the same recording with silence added or cut
+    at its start (swap_audio.py --lead-in), so it is not separated again: the voice moved shift_s
+    later (earlier when < 0) and cut or padded to duration_s. False when `old` has none cached."""
+    stem = cached_stem(old)
+    if stem is None:
+        return False
+    x, sr = sf.read(str(stem), dtype="float32")
+    if x.ndim > 1:
+        x = x.mean(axis=1)
+    if sr != SR:
+        x = _resample(x, sr, SR)
+    k = int(round(shift_s * SR))
+    x = np.concatenate([np.zeros(k, dtype=np.float32), x]) if k >= 0 else x[-k:]
+    n = int(round(duration_s * SR))
+    x = x[:n] if len(x) >= n else np.concatenate([x, np.zeros(n - len(x), dtype=np.float32)])
+    key = _crc(Path(new))
+    cache_dir().mkdir(parents=True, exist_ok=True)
+    _write_flac(cache_dir() / f"{key}.flac", x)
+    (cache_dir() / f"{key}.json").write_text(json.dumps({"audio_crc": key, "model": stem_model(stem), "moved_from": stem.stem,
+                                                        "shift_s": round(shift_s, 6)}), encoding="utf-8")
     return True
 
 
@@ -162,7 +201,7 @@ def _roformer_voice(y: np.ndarray, sr: int) -> np.ndarray:
 
 def _demucs_model(name: str = "htdemucs"):
     """Demucs' model from the local caches, with no network call (Demucs 4.1 asks the
-    HuggingFace hub for it on every load); downloaded the first time only."""
+    HuggingFace hub for it on every load); downloaded once only."""
     import os
     from demucs.pretrained import get_model
     try:
@@ -244,33 +283,33 @@ def _key_of(src: Path) -> str | None:
 
 
 def stem_path(src: Path, folder: Path | None = None) -> Path | None:
-    """The voice separated from `src`, kept in cache_dir() and reused while the recording is
-    the same (a voice separated earlier by another model is kept). None when no separator is
-    installed. Separating also keeps the other parts' sound features (parts()) when Demucs is
-    installed."""
+    """The voice separated from `src`, kept in cache_dir() and reused while the recording is the
+    same. A voice separated earlier by an older model (Demucs, or a note that names no model) is
+    separated again by RoFormer once that is installed (the recording's note then points to the new
+    voice; if RoFormer fails, the earlier voice is kept). None when no separator is installed and no
+    voice was separated. Separating also keeps the other parts' sound features (parts()) when Demucs
+    is installed and they are not kept yet."""
     src = Path(src)
     key = _crc(src)
     cache = cache_dir()
     out, meta = cache / f"{key}.flac", cache / f"{key}.json"
-    if out.exists() and meta.exists():
-        try:
-            if json.loads(meta.read_text(encoding="utf-8")).get("audio_crc") == key:
-                return out
-        except Exception:
-            pass
-    have = cached_stem(src)                                 # (converted from a recording separated already)
-    if have is not None:
+    have = cached_stem(src)                                 # (its own, or the recording it was converted from)
+    if have is not None and (stem_model(have) == ROFORMER_NAME or not roformer_available()):
         return have
     if not available():
-        return None
+        return have
+    kept_parts = cache / f"{_key_of(src)}.parts.npz"       # (read before a converted file's note is replaced)
     y, sr = sf.read(str(src), dtype="float32", always_2d=True)
     voc, model, stems = None, None, None
     if roformer_available():
         try:
-            voc, model = _roformer_voice(y, sr), "mel_band_roformer"
+            voc, model = _roformer_voice(y, sr), ROFORMER_NAME
         except Exception as e:                              # (a missing model download, an old version...)
-            print(f"RoFormer voice separation failed ({e}); using Demucs", file=sys.stderr)
-    if demucs_available():
+            print(f"RoFormer voice separation failed ({e}); "
+                  + ("keeping the voice separated earlier" if have is not None else "using Demucs"), file=sys.stderr)
+            if have is not None:
+                return have
+    if demucs_available() and (voc is None or not kept_parts.exists()):
         try:
             stems = _demucs_stems(y, sr)
         except Exception as e:
@@ -278,12 +317,14 @@ def stem_path(src: Path, folder: Path | None = None) -> Path | None:
         if voc is None and stems is not None:
             voc, model = stems["vocals"], "htdemucs"
     if voc is None:
-        return None
+        return have
     cache.mkdir(parents=True, exist_ok=True)
     _write_flac(out, voc)
     meta.write_text(json.dumps({"audio_crc": key, "model": model}), encoding="utf-8")
     if stems is not None:
         _save_parts(key, stems)
+    elif kept_parts.exists() and kept_parts.name != f"{key}.parts.npz":
+        shutil.copy2(kept_parts, cache / f"{key}.parts.npz")   # (the same recording: its parts as kept)
     return out
 
 
@@ -501,7 +542,7 @@ class Voice:
 
     def _holds(self, notes: list[dict], runs: list[list[dict]]) -> list[dict]:
         """Notes held at least HOLD_MIN_S. A held note the voice wobbles on (a rasp, a tremolo) is
-        split by its loudness dips into notes sung on one from the other on one pitch; those not
+        split by its loudness dips into notes sung on, each after another, on one pitch; those not
         in a run ("o-o-o") are one held note again."""
         in_run = {id(n) for r in runs for n in r}
         out, cur = [], None

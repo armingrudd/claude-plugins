@@ -7,8 +7,10 @@ folder, runs create_song.py on it, and checks the result the way check.py does, 
 this tool promises: no problems, hits on the beat, down cuts in the bottom row, no top row on
 Easy/Normal, levels in order of difficulty, and the preview page (every level and object in it,
 no problem marked, flow breaks included) and its server; then the tempo map (BPMInfo.dat), walls for
-an idle stretch, evening out a ladder, and putting a longer recording under the song (swap_audio.py:
-lined up, filled on the beat, --undo and --finish). Uses no real music. Exit code 1 on any failure.
+an idle stretch, evening out a ladder, putting a longer recording under the song (swap_audio.py:
+lined up, filled on the beat, --undo and --finish), the voice cache (separated again by model, moved
+with a lead-in), badly timed lyrics, fix_timing's second look and bombs, and a lead-in for a song that
+starts at once (swap_audio.py --lead-in). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
 
@@ -585,7 +587,7 @@ def _check(song, diff: str, stats: dict) -> list[str]:
 
 
 def wall_cut_checks(song, tmp: Path) -> list[str]:
-    """fix_walls.py cuts a wall that covers cubes, and a second run finds nothing more to cut."""
+    """fix_walls.py cuts a wall that covers cubes, and a second run finds no wall left to cut."""
     import contextlib
     import io
     import fix_walls
@@ -671,6 +673,429 @@ def voice_arc_checks(song) -> list[str]:
         fails.append("voice arcs: the landing cube does not turn far enough from the arc's first cube")
     print(f"voice arcs: one arc {t0:.2f}-{land.t:.2f} s, {e['removed']} cubes of that hand taken out")
     return fails
+
+
+def voice_cache_checks(tmp: Path) -> list[str]:
+    """vocals.py's cache knows which model separated a voice: an older model's voice is separated
+    again once RoFormer is installed (and kept when that fails), a RoFormer voice is reused; word
+    times are kept per voice content; a lead-in's voice is the old one moved (carry_over). The
+    separators are stood in for: no model runs, and the cache is a temporary one."""
+    import contextlib
+    import io
+    import os
+    import align
+    import vocals
+    fails = []
+    env = os.environ.get("LOCALAPPDATA")
+    saved = {k: getattr(vocals, k) for k in ("roformer_available", "demucs_available", "available", "_roformer_voice")}
+    os.environ["LOCALAPPDATA"] = str(tmp / "appdata")
+    try:
+        src = tmp / "voice-test.wav"
+        sf.write(str(src), (np.random.default_rng(5).standard_normal(3 * SR) * 0.1).astype(np.float32), SR)
+        key = vocals._crc(src)
+        cache = vocals.cache_dir()
+        cache.mkdir(parents=True)
+        vocals._write_flac(cache / f"{key}.flac", np.full(3 * SR, 0.02, np.float32))
+        (cache / f"{key}.json").write_text(json.dumps({"audio_crc": key, "model": "htdemucs"}), encoding="utf-8")
+        runs = []
+
+        def roformer(y, sr):
+            runs.append(len(y))
+            return np.full(len(y), 0.05, np.float32)
+
+        def broken(y, sr):
+            raise RuntimeError("no model")
+        vocals.roformer_available = vocals.available = lambda: True
+        vocals.demucs_available = lambda: False
+        vocals._roformer_voice = roformer
+        stem = vocals.stem_path(src)
+        if len(runs) != 1 or vocals.stem_model(stem) != vocals.ROFORMER_NAME:
+            fails.append(f"voice cache: an older model's voice was not separated again ({len(runs)} runs, "
+                         f"model {vocals.stem_model(stem)})")
+        vocals.stem_path(src)
+        if len(runs) != 1:
+            fails.append("voice cache: a voice RoFormer separated was separated again")
+        lyr = [(1.0, "la la", 2.0)]
+        words = align._cache_file(stem, lyr)
+        x, _ = sf.read(str(stem), dtype="float32")
+        vocals._write_flac(stem, x * 0.5)                   # (separated again: same file name, another voice)
+        if align._cache_file(stem, lyr) == words:
+            fails.append("voice cache: word times are kept by the voice's file name, not by the voice")
+        (cache / f"{key}.json").write_text(json.dumps({"audio_crc": key, "model": "htdemucs"}), encoding="utf-8")
+        vocals._roformer_voice = broken
+        with contextlib.redirect_stderr(io.StringIO()):
+            kept = vocals.stem_path(src)
+        if kept is None or not kept.exists():
+            fails.append("voice cache: a failed RoFormer run lost the voice separated earlier")
+        new = tmp / "voice-test-lead-in.wav"
+        sf.write(str(new), np.concatenate([np.zeros(SR // 2, np.float32), sf.read(str(src), dtype="float32")[0]]), SR)
+        if not vocals.carry_over(src, new, 0.5, 3.5):
+            fails.append("voice cache: a lead-in found no voice to move")
+        else:
+            v_new, _ = sf.read(str(vocals.cached_stem(new)), dtype="float32")
+            v_old, _ = sf.read(str(vocals.cached_stem(src)), dtype="float32")
+            if (len(v_new) != int(3.5 * SR) or np.abs(v_new[:SR // 2]).max() > 1e-6
+                    or not np.allclose(v_new[SR // 2:], v_old, atol=1e-4)):
+                fails.append("voice cache: the voice moved by a lead-in is not the old one 0.5 s later")
+            if vocals.stem_model(vocals.cached_stem(new)) != vocals.stem_model(vocals.cached_stem(src)):
+                fails.append("voice cache: the moved voice lost the note of its model")
+    finally:
+        for k, v in saved.items():
+            setattr(vocals, k, v)
+        if env is None:
+            os.environ.pop("LOCALAPPDATA", None)
+        else:
+            os.environ["LOCALAPPDATA"] = env
+    print("voice cache: separated again by model, word times per voice, moved with a lead-in" if not fails
+          else "voice cache: FAILED")
+    return fails
+
+
+def lyrics_checks(tmp: Path) -> list[str]:
+    """Badly timed lyrics are flagged (lines crammed faster than anyone sings; a squeezed file that
+    ends early) and well timed ones are not; lyrics given with --lyrics move by the song's audio prep
+    shift (not the song's own saved ones), and moving LRC times keeps the tags whole."""
+    fails = []
+    syl = "la na da ba ta ka pa ma sa ra"                    # (made-up syllables)
+    good = [(4.0 * i, syl, 4.0 * i + 3.5) for i in range(1, 20)]
+    if create_song.lyrics_timing_notes(good, 90.0):
+        fails.append(f"lyrics timing: well timed lines flagged: {create_song.lyrics_timing_notes(good, 90.0)}")
+    crammed = good[:10] + [(44.0 + 0.4 * k, syl, 44.4 + 0.4 * k) for k in range(6)]
+    if not any("faster than anyone sings" in n for n in create_song.lyrics_timing_notes(crammed, 90.0)):
+        fails.append("lyrics timing: 60 words in 2.4 s not flagged")
+    squeezed = [(1.0 + 0.8 * i, "la na da ba", 1.7 + 0.8 * i) for i in range(30)]
+    if not any("squeezed" in n and "last line" in n for n in create_song.lyrics_timing_notes(squeezed, 90.0)):
+        fails.append(f"lyrics timing: a squeezed file ending at 0:24 of 1:30 not flagged: "
+                     f"{create_song.lyrics_timing_notes(squeezed, 90.0)}")
+    moved = create_song.move_lrc("[ar:x]\n[00:59.996]la la\n[00:00.50]na\n", lambda t: None if t < 1.0 else t + 2.0)
+    if moved != "[ar:x]\n[01:02.00]la la\n":
+        fails.append(f"lyrics: LRC times not moved whole: {moved!r}")
+    f = tmp / "lyrics-shift"
+    (f / ".bsmapper").mkdir(parents=True)
+    (f / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"shift_s": 1.5}), encoding="utf-8")
+    if (create_song.lyrics_shift(f, str(tmp / "found.lrc")) != 1.5
+            or create_song.lyrics_shift(f, str(f / ".bsmapper" / "lyrics.lrc")) != 0.0
+            or create_song.lyrics_shift(tmp, str(tmp / "found.lrc")) != 0.0):
+        fails.append("lyrics: --lyrics not moved by the song's audio prep shift (or its own lyrics moved again)")
+    print("lyrics: badly timed ones flagged, moved with the audio" if not fails else "lyrics: FAILED")
+    return fails
+
+
+def _blade_spot(song, lv):
+    """(moment, x, y) right where a blade swings in lv, so a bomb there is on its path; None if none."""
+    import elements as E
+    import sabers as SB
+    bl = SB.level_blades(song, lv, SB.song_onset(song))
+    hand = [n for n in lv.notes if n.c == 1]
+    for a_, b_ in zip(hand, hand[1:]):
+        t = (a_.t + b_.t) / 2
+        if 0.4 < b_.t - a_.t < 1.2 and not any(abs(o.t - t) < 0.6 for o in lv.bombs):
+            spot = next(((t, x, y) for x, y in E.BOMB_CELLS if bl.clearance(t, x, y)[0] < 0.15
+                         and not any(abs(n.t - t) < 0.1 and (n.x, n.y) == (x, y) for n in lv.notes)), None)
+            if spot:
+                return spot
+    return None
+
+
+def fix_timing_more_checks(song, tmp: Path) -> list[str]:
+    """fix_timing.py's second look and its bombs: a planned moment a hair off its cube's own (numpy
+    rounds the 4th decimal its own way) still finds the cube; fix_options lists its ways nearest first,
+    taking out last and never for an arc's first cube; a bomb on a saber's path in a level it changes
+    moves off it."""
+    import contextlib
+    import io
+    import fix_timing as FT
+    import sabers as SB
+    import timing as TM
+    fails = []
+    lv = next(x for x in song.levels if x.difficulty == "Hard")
+    n0 = lv.notes[len(lv.notes) // 2]
+    m = FT._apply_plan(song, lv, {round(n0.t, 4) + 0.0004: n0.t + 0.05}, set())[1]
+    m2 = FT._apply_plan(song, lv, {round(n0.t, 4) + 0.01: n0.t + 0.05}, set())[1]
+    if m != 1 or m2 != 0:
+        fails.append(f"fix_timing: a planned moment 0.4 ms off its cube moved {m} cubes (want 1), one 10 ms off {m2} (want 0)")
+    music = TM.music_of(song.folder / song.song_file)
+    grid = TM.grid_of(music, song.bpm)
+    ts = [n.t for n in lv.notes]
+    for t in ts[10:40]:
+        opts = TM.fix_options(t, ts, music, grid)
+        near = [abs(o - t) for o in opts[:-1]]
+        if not opts or opts[-1] is not None or near != sorted(near) or any(d > TM.REACH_S + 1e-9 for d in near):
+            fails.append(f"fix_options at {t:.3f}: not nearest first within reach, taking out last: {opts}")
+            break
+        if None in TM.fix_options(t, ts, music, grid, heads=(t,)):
+            fails.append("fix_options: an arc's first cube may be taken out")
+            break
+    # a level fix_timing changes, with a bomb where a blade swings
+    f = _copy_song(song, tmp, "fix-timing-bombs")
+    raw = json.loads((f / lv.filename).read_text(encoding="utf-8"))
+    for b in (65.26, 69.26):                                 # (cubes where nothing sounds, as in timing_checks)
+        if not any(abs(float(o.get("b", 0)) - b) < 1.0 and o.get("c", 0) == 0 for o in raw["colorNotes"]):
+            raw["colorNotes"].append({"b": b, "x": 1, "y": 0, "c": 0, "d": 1, "a": 0})
+    spot = _blade_spot(song, lv)
+    if spot is None:
+        fails.append("fix_timing bombs: no spot on a blade's path to test with")
+    else:
+        raw.setdefault("bombNotes", []).append({"b": round(song.sec_to_beat(spot[0]), 4), "x": spot[1], "y": spot[2]})
+        raw["bombNotes"].sort(key=lambda o: o.get("b", 0))
+        raw["colorNotes"].sort(key=lambda o: o.get("b", 0))
+        (f / lv.filename).write_text(json.dumps(raw), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            FT.main([str(f), "--levels", "Hard"])
+        after = load_song(f)
+        lv2 = next(x for x in after.levels if x.difficulty == "Hard")
+        bad = SB.bomb_findings(SB.level_blades(after, lv2, SB.song_onset(after)), lv2.bombs, True)
+        if bad or "bombs moved off a saber's path" not in out.getvalue():
+            fails.append(f"fix_timing: a bomb left on a saber's path ({len(bad)} on one after it)")
+    print("fix_timing: rounding-proof plan, second look nearest first, bombs kept off the sabers" if not fails
+          else "fix_timing (1.4.2): FAILED")
+    return fails
+
+
+def lead_in_checks(song, tmp: Path) -> list[str]:
+    """swap_audio.py --lead-in on a song whose music starts at once (the test song with its first
+    1.5 s cut off and every object 1.5 s earlier, as a downloaded map can be): create_song.py --into
+    says it has no lead-in; silence is added in whole beats so the music starts about 2 s in; every
+    cube moves by exactly that, the lyrics, the preview start and a Cinema video's offset with it; no
+    level gets a problem; a write that fails half way and --undo leave every file as it was; --into
+    waits while it is pending; made from another copy of the recording instead, it is the same lead-in
+    with the copy's audio, and another edit of it is refused; the generated levels (with no cube in the music's first 2 s, as made
+    without a lead-in) get their opening from the audio and keep the rest as it was, a mapper's level
+    only moves; once finished, a second run finds nothing to change. The voices the lead-ins carry
+    over into the voice cache (vocals.carry_over: voice, parts, note) and the word times aligned on
+    them are taken out of it again."""
+    import vocals
+    cache = vocals.cache_dir()
+    had = set(cache.glob("*.json")) if cache.exists() else set()
+    try:
+        return _lead_in_run(song, tmp)
+    finally:
+        for j in (set(cache.glob("*.json")) - had) if cache.exists() else ():
+            try:
+                if j.name.startswith("words-"):
+                    j.unlink(missing_ok=True)
+                elif "moved_from" in json.loads(j.read_text(encoding="utf-8")):
+                    for p in cache.glob(j.stem + ".*"):
+                        p.unlink(missing_ok=True)
+            except (OSError, ValueError, TypeError):
+                pass
+
+
+def _lead_in_run(song, tmp: Path) -> list[str]:
+    import contextlib
+    import io
+    import swap_audio as SA
+    fails = []
+    f = _copy_song(song, tmp, "lead-in")
+    cut = 1.5
+    y, sr = sf.read(str(f / "song.egg"), dtype="float32", always_2d=True)
+    sf.write(str(tmp / "lead-in-cut.wav"), y[int(cut * sr):], sr)
+    (f / "song.egg").unlink()
+    create_song.write_audio(tmp / "lead-in-cut.wav", f / "song.egg")
+    from placement import FIRST_CUBE_S
+    files, _ = SA.move_levels(load_song(f), f, lambda t: t - cut if t >= cut else None, {})
+    for name, raw in files.items():
+        if not name.startswith("Hard"):          # (generated on this audio: nothing before FIRST_CUBE_S)
+            for k in ("colorNotes", "bombNotes", "obstacles", "sliders", "burstSliders"):
+                if k in raw:
+                    raw[k] = [o for o in raw[k] if o.get("b", 0) * 60.0 / song.bpm >= FIRST_CUBE_S]
+        (f / name).write_text(json.dumps(raw), encoding="utf-8")
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    for st in info["_difficultyBeatmapSets"]:                 # (Hard is the mapper's: it starts at once)
+        for e in st["_difficultyBeatmaps"]:
+            if e["_difficulty"] == "Hard" and e["_beatmapFilename"].endswith(".generated.dat"):
+                (f / e["_beatmapFilename"]).rename(f / "HardStandard.dat")
+                e["_beatmapFilename"] = "HardStandard.dat"
+    info["_previewStartTime"] = max(0.0, float(info.get("_previewStartTime", 0)) - cut)
+    easy = [e for st in info["_difficultyBeatmapSets"] for e in st["_difficultyBeatmaps"] if e["_difficulty"] == "Easy"]
+    for st in info["_difficultyBeatmapSets"]:                 # (no Easy: --into has a level to plan)
+        st["_difficultyBeatmaps"] = [e for e in st["_difficultyBeatmaps"] if e["_difficulty"] != "Easy"]
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    for e in easy:
+        (f / e["_beatmapFilename"]).unlink()
+    (f / ".bsmapper").mkdir(exist_ok=True)
+    lrc = "[00:01.00]la la la\n[00:08.50]na na\n"
+    (f / ".bsmapper" / "lyrics.lrc").write_text(lrc, encoding="utf-8")
+    (f / "cinema-video.json").write_text(json.dumps({"videoID": "x", "offset": 100}), encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        create_song.main(["--into", str(f), "--difficulties", "Easy", "--dry-run"])
+    if '"lead_in"' not in out.getvalue():
+        fails.append("create_song --into: a song with no lead-in is not reported (lead_in)")
+    start = load_song(f)
+    t0 = {lv.filename: sorted(n.t for n in lv.notes) for lv in start.levels}
+    b0 = {lv.filename: sorted(n.b for n in lv.notes) for lv in start.levels}
+
+    def files_now():
+        return {p.relative_to(f).as_posix(): p.read_bytes() for p in f.rglob("*") if p.is_file()}
+    before = files_now()
+    real = create_song.write_audio
+
+    def broken(src_, dst_):
+        Path(dst_).write_bytes(b"half")
+        raise OSError("in use")
+    create_song.write_audio = broken
+    try:
+        SA.lead_in(f)
+        fails.append("lead-in: a write that failed did not stop it")
+    except OSError:
+        if files_now() != before:
+            fails.append("lead-in: a write that failed half way left the song changed")
+    finally:
+        create_song.write_audio = real
+    import timing as TM
+    silent0 = _silent_cubes(start, TM.music_of(f / "song.egg"))
+    r = SA.lead_in(f, fill=False)
+    shift, beats, beat = r.get("lead_in_s"), r.get("lead_in_beats"), 60.0 / song.bpm
+    if not shift or beats is None or abs(shift - beats * beat) > 1e-3 or not 1.9 <= r.get("music_starts_s", 0) <= 2.05 + beat:
+        fails.append(f"lead-in: {shift} s ({beats} beats); the music now starts at {r.get('music_starts_s')} s")
+        return fails
+    new = load_song(f)
+    for lv in new.levels:
+        t1, b1 = sorted(n.t for n in lv.notes), sorted(n.b for n in lv.notes)
+        if len(t1) != len(t0[lv.filename]) or any(abs(a + shift - b) > 5e-4 for a, b in zip(t0[lv.filename], t1)):
+            fails.append(f"lead-in {lv.difficulty}: the cubes did not move by {shift} s")
+        if any(abs(b - a - beats) > 1e-3 for a, b in zip(b0[lv.filename], b1)):
+            fails.append(f"lead-in {lv.difficulty}: the cubes did not move by whole beats")
+        if r["levels"][lv.difficulty]["problems"]:
+            fails.append(f"lead-in {lv.difficulty}: {r['levels'][lv.difficulty]['problems']} problems")
+    if (f / ".bsmapper" / "lyrics.lrc").read_text(encoding="utf-8") != create_song.move_lrc(lrc, lambda t: t + shift):
+        fails.append("lead-in: the lyrics did not move with the audio")
+    if json.loads((f / "cinema-video.json").read_text(encoding="utf-8"))["offset"] != round(100 - shift * 1000):
+        fails.append("lead-in: the Cinema video's offset did not move with the audio")
+    new_prev = json.loads((f / "Info.dat").read_text(encoding="utf-8"))["_previewStartTime"]
+    if abs(new_prev - info["_previewStartTime"] - shift) > 0.011:
+        fails.append("lead-in: the preview start did not move with the audio")
+    if abs(json.loads((f / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8"))["shift_s"] - shift) > 1e-3:
+        fails.append("lead-in: audio_prep.json does not say how far the song moved")
+    if TM.carried_sounds(f / "song.egg") is None:
+        fails.append("lead-in: the sounds heard in the old recording did not move with it (.bsmapper/sounds.json)")
+    else:                                        # (the same music: no cube on no sound that was on one)
+        silent1 = {k: [round(t - shift, 3) for t in v] for k, v in _silent_cubes(new, TM.music_of(f / "song.egg")).items()}
+        more = {k: [t for t in v if all(abs(t - b) > 0.002 for b in silent0.get(k, []))] for k, v in silent1.items()}
+        if any(more.values()):
+            fails.append(f"lead-in: cubes on a sound before it now on none: {more}")
+    try:
+        create_song.main(["--into", str(f), "--difficulties", "Easy", "--dry-run"])
+        fails.append("create_song --into: built on a song whose lead-in waits")
+    except SystemExit as e:
+        if "waiting" not in str(e.code):
+            fails.append(f"create_song --into while a lead-in waits: {e.code}")
+    SA.undo(f)
+    if files_now() != before:
+        fails.append("lead-in --undo: the song's files are not back as they were")
+    fails += _lead_in_copy_checks(f, tmp, y[int(cut * sr):], sr, shift, t0, files_now, before)
+    with contextlib.redirect_stdout(io.StringIO()):
+        r2 = SA.lead_in(f)                                    # (now with the generated levels' openings)
+    filled = _opening_checks(f, r2, t0, shift, beat, fails)
+    SA.finish(f)
+    if TM.carried_sounds(f / "song.egg") is None:
+        fails.append("lead-in --finish: .bsmapper/sounds.json is gone or no longer names song.egg")
+    again = SA.lead_in(f, dry_run=True)
+    if "nothing to change" not in str(again.get("lead_in")) or SA.pending_dir(f).exists():
+        fails.append(f"lead-in: after --finish, a second run: {again.get('lead_in', again.get('lead_in_s'))}")
+    print(f"lead-in: {shift:.3f} s ({beats} beats), every cube moved by it, lyrics/preview/video too, undone, "
+          f"the same made from another copy of the recording (another edit refused), "
+          f"generated openings filled ({filled} cubes, the mapper's level only moved), finished"
+          if not fails else "lead-in: FAILED")
+    return fails
+
+
+def _lead_in_copy_checks(f: Path, tmp: Path, y, sr: int, shift: float, t0: dict, files_now, before: dict) -> list[str]:
+    """--lead-in from another copy of the song's recording (y: the file its audio was made from),
+    here 0.3 s later and quieter, so the new audio shows its source: it lines up to the
+    sample, the lead-in and every cube's move are the ones made from the song's own audio, the new
+    audio is the copy's, audio_prep.json names the copy and how far the song moved from it, and
+    --undo puts every file back. Another edit of it (3.3 s cut out of its middle) is refused and
+    changes nothing."""
+    import swap_audio as SA
+    fails = []
+    off, gain = 0.3, 0.8
+    cp = tmp / "lead-in-copy.wav"
+    sf.write(str(cp), np.concatenate([np.zeros((int(off * sr), y.shape[1]), np.float32), y * gain]), sr)
+    r = SA.lead_in(f, fill=False, src=cp)
+    got = r.get("source") or {}
+    if abs(got.get("offset_ms", 0) - off * 1000) > 0.05 or got.get("match", 0) < 0.95:
+        fails.append(f"lead-in from a copy: lined up at {got.get('offset_ms')} ms (match {got.get('match')}), not {off * 1000:.0f} ms")
+    if abs(r.get("lead_in_s", 0) - shift) > 1e-3:
+        fails.append(f"lead-in from a copy: {r.get('lead_in_s')} s, from the song's own audio {shift:.3f} s")
+    for lv in load_song(f).levels:
+        t1 = sorted(n.t for n in lv.notes)
+        if len(t1) != len(t0[lv.filename]) or any(abs(a + shift - b) > 5e-4 for a, b in zip(t0[lv.filename], t1)):
+            fails.append(f"lead-in from a copy {lv.difficulty}: the cubes did not move by {shift} s")
+    new, _ = sf.read(str(f / "song.egg"), dtype="float32", always_2d=True)
+    i = int(round(shift * sr))
+    n = min(len(y), len(new) - i)
+    level = float(np.sqrt(np.mean(new[i:i + n] ** 2)) / np.sqrt(np.mean(y[:n] ** 2)))
+    if abs(level - gain) > 0.03:
+        fails.append(f"lead-in from a copy: the new audio is not made from the copy (level {level:.2f}, the copy's {gain})")
+    ap = json.loads((f / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8"))
+    if ap.get("source") != cp.name or abs(ap.get("shift_s", 0) - (shift - off)) > 1e-3:
+        fails.append(f"lead-in from a copy: audio_prep.json says {ap.get('source')}, {ap.get('shift_s')} s")
+    SA.undo(f)
+    if files_now() != before:
+        fails.append("lead-in from a copy --undo: the song's files are not back as they were")
+    other = tmp / "lead-in-other-edit.wav"
+    k = len(y) // 2
+    sf.write(str(other), np.concatenate([y[:k], y[k + int(3.3 * sr):]]), sr)
+    try:
+        SA.lead_in(f, fill=False, src=other)
+        fails.append("lead-in from another edit (3.3 s cut out of it) was not refused")
+    except SystemExit as e:
+        if "not a copy" not in str(e.code):
+            fails.append(f"lead-in from another edit: {e.code}")
+    if files_now() != before or SA.pending_dir(f).exists():
+        fails.append("lead-in from another edit: the song changed although it was refused")
+    return fails
+
+
+def _silent_cubes(song, music) -> dict:
+    """{generated level file: times of its cubes with no sound under them (timing.off_time)}."""
+    import timing as TM
+    if music is None:
+        return {}
+    grid = TM.grid_of(music, song.bpm)
+    return {lv.filename: sorted(round(o["t"], 3) for o in TM.off_time([n.t for n in lv.notes], music, grid, TM.spb_of(song),
+                                                                      TM.arc_tail_times(lv)) if o["kind"] == "silent")
+            for lv in song.levels if lv.generated and lv.notes}
+
+
+def _opening_checks(f: Path, r: dict, t0: dict, shift: float, beat: float, fails: list) -> int:
+    """After a lead-in with fill: each generated level has new cubes only in its opening (from about
+    2 s to a beat before its own first object), its own cubes moved as they were, and no problem; the
+    mapper's level only moved. Returns the cubes added."""
+    import swap_audio as SA
+    op = r.get("opening")
+    if not isinstance(op, dict):
+        fails.append(f"lead-in opening: {op}")
+        return 0
+    total = 0
+    for lv in load_song(f).levels:
+        if lv.characteristic != "Standard":
+            continue
+        ts, old = sorted(n.t for n in lv.notes), [x + shift for x in t0[lv.filename]]
+        if not lv.generated:
+            if lv.difficulty in op or len(ts) != len(old) or any(abs(a - b) > 5e-4 for a, b in zip(old, ts)):
+                fails.append(f"lead-in opening: the mapper's {lv.difficulty} changed")
+            continue
+        e = op.get(lv.difficulty)
+        if not isinstance(e, dict):
+            fails.append(f"lead-in opening {lv.difficulty}: {e}")
+            continue
+        own = e["own_first_s"] - 0.006
+        added, kept = [x for x in ts if x < own], [x for x in ts if x >= own]
+        total += len(added)
+        if len(added) != e.get("cubes") or len(kept) != len(old) or any(abs(a - b) > 5e-4 for a, b in zip(old, kept)):
+            fails.append(f"lead-in opening {lv.difficulty}: {len(added)} cubes added ({e.get('cubes')} said), "
+                         f"own cubes {len(old)} -> {len(kept)}")
+        if added and (added[0] < 1.85 or added[-1] > e["own_first_s"] - beat + 0.01):
+            fails.append(f"lead-in opening {lv.difficulty}: cubes at {added[0]:.2f}-{added[-1]:.2f} s, outside the opening")
+        if added and not SA._join_flows(lv, own, lv.difficulty):
+            fails.append(f"lead-in opening {lv.difficulty}: a hand cuts the same way again into the level's own cubes")
+        if r["levels"][lv.difficulty]["problems"]:
+            fails.append(f"lead-in opening {lv.difficulty}: {r['levels'][lv.difficulty]['problems']} problems")
+    if not total:
+        fails.append(f"lead-in opening: no generated level got cubes in its opening: {op}")
+    return total
 
 
 def main() -> int:
@@ -1179,6 +1604,10 @@ def main() -> int:
         fails += idle_wall_checks(song, Path(tmp))
         fails += ladder_checks(song, Path(tmp))
         fails += swap_checks(song, Path(tmp))
+        fails += voice_cache_checks(Path(tmp))
+        fails += lyrics_checks(Path(tmp))
+        fails += fix_timing_more_checks(song, Path(tmp))
+        fails += lead_in_checks(song, Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()

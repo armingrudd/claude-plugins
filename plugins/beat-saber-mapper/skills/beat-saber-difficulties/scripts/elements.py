@@ -228,7 +228,7 @@ def _sung(a, t: float) -> float:
 
 
 def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, spans: list | None = None) -> list[dict]:
-    """Arcs where the music holds a sound from one hit of a hand to its next: a note held over
+    """Arcs where a sound is held from one hit of a hand to its next: a note held over
     the gap (the mix keeps ringing), or a sung or bowed note held in the melody (a voice, a
     violin). Songs made mostly of held melody get a few more; never a lot."""
     dur_min = (notes[-1].t - notes[0].t) / 60 if len(notes) > 1 else 1
@@ -435,8 +435,8 @@ CONNECT_RUN_MAX = 4       # at most this many arcs one after another on one hand
 def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str, rng: random.Random,
                    character: dict | None = None) -> list[dict]:
     """Arcs linking a hand's cut to its next one while the voice sings on (or a lead instrument
-    holds its note) between them: the flow arcs of official maps (1-2 beats long, from a cut to the
-    next cut of that hand, over legato singing or a bowed or held lead). On Expert and Expert+ the
+    holds its note) between them: the flow arcs of official maps (1-2 beats long, from a cut to that
+    hand's following cut, over legato singing or a bowed or held lead). On Expert and Expert+ the
     other hand may keep playing under one (a one-hand arc); arcs may follow one another on one
     hand (the bow going back and forth). How many follows the song (song_character's "arcs"):
     a song sung all through gets ARCS_SUNG per minute, counting the arcs it has; an instrumental
@@ -679,8 +679,8 @@ def _flourish(a, t: float) -> int:
 
 def make_chains(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, spans: list | None = None,
                 arc_ends: set | None = None, character: dict | None = None) -> list[dict]:
-    """Chains (burst sliders: an arrow cube and a trail of slices, all cut in one swing) where the
-    music plays a burst: a drum roll or quick flutter (find_rolls), a hard bass hit, or a flourish
+    """Chains (burst sliders: an arrow cube and a trail of slices, all cut in one swing) on a burst
+    in the song: a drum roll or quick flutter (find_rolls), a hard bass hit, or a flourish
     of the other instruments (a guitar or violin run) starting on a cube.
     Shaped like official chains: the slices reach one or two cells on along the cut, arriving at
     once with the head (CHAIN_SPAN_BEATS). How many follows the song (song_character's "chains",
@@ -767,8 +767,8 @@ BOMB_CELLS = [(x, 0) for x in (0, 3, 1, 2)] + [(x, 2) for x in (1, 2)]   # where
 def bomb_cell_free(x: int, y: int, bt: float, notes: list[Note], hands: dict, paths: list, clear: float,
                    walls=(), blades=None) -> bool:
     """Whether a generated bomb may go in cell (x, y) at bt seconds: away from cubes (`clear` s), from
-    the path of every arc, from where a hand reaches for its next cube (in_reach), from the line a
-    hand travels between its hit before and after, out of every wall, and with `blades`
+    the path of every arc, from where a hand reaches for its next cube (in_reach), from a hand's
+    straight way between its hit before and after, out of every wall, and with `blades`
     (sabers.Blades) at least sabers.BLADE_CLEAR from where the sabers swing as the preview moves them
     (the wind-up before a cut, the follow-through after it, where a blade waits in between)."""
     for n in notes:

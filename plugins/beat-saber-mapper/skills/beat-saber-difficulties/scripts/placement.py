@@ -225,8 +225,8 @@ def _clashes(red_xy, red_d: int, blue_xy, blue_d: int) -> bool:
 
 
 def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
-    """Last pass over a finished level: no hand turns less than 90 degrees between cuts within
-    a second (a flow break: the hand has to wind back). The passes that keep two-hand hits apart
+    """Last pass over a finished level: no hand turns less than 90 degrees between cuts less than
+    1 s apart (a flow break: the hand has to wind back). The passes that keep two-hand hits apart
     and swings unblocked, and the two-hand shapes themselves, can leave such a turn; this turns
     the cube to the closest
     direction on the same forehand/backhand side that turns far enough, does not swing into
@@ -329,8 +329,8 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
 # rhythm
 # ---------------------------------------------------------------------------
 def bar_phase(a: A.Audio, beats, mapper_grid: bool = False) -> int:
-    """Which beat of the grid is beat 1 of the bar (0-3): where the bass drum and the changes
-    in the music (new chord, new section) fall most often. mapper_grid: the grid was set by a
+    """Which beat of the grid is a bar's beat 1 (0-3): where the bass drum and the song's
+    changes (new chord, new section) fall most often. mapper_grid: the grid was set by a
     human mapper, who usually puts beat 0 on a bar line, so beat 0 gets a head start."""
     idx = [i for i in range(1, len(beats) - 1) if 1.0 < beats[i] < a.duration - 1.0]
     if len(idx) < 16:
@@ -398,7 +398,8 @@ def groove_profile(a: A.Audio, beats, bar: int = 0) -> np.ndarray:
 # No cube sooner than this (official maps: the first cube 1.9-4 s in). A new song's audio gets a
 # lead-in so its music starts at 2 s (its first beat, a hair sooner by the analysis frames, still
 # counts); a song that already has levels keeps its audio as it is (they are timed to it), so this
-# keeps its new levels from opening with a cube in the player's face.
+# keeps its new levels from opening with a cube in the player's face, leaving out its opening beats
+# until swap_audio.py --lead-in gives it a lead-in too (create_song's report says so: lead_in).
 FIRST_CUBE_S = 1.9
 
 
@@ -1177,10 +1178,10 @@ def clear_vision(notes, diff: str) -> int:
 
 
 def mark_finale_echoes(moms: list[dict], a: A.Audio, beat_s: float) -> list[float]:
-    """The figure the song ends on (its finale) often comes earlier too, at the end of a chorus
+    """The figure the song ends on (its finale) often comes earlier too, as a chorus ends
     or before a drop: the band hitting hard together. Wherever the song plays it again
     (audio.sound_similarity over the finale's length), its strong hits are strong moments like
-    the finale's (powerful same-way doubles); the strong hits of the bar after it, which the
+    the finale's (powerful same-way doubles); the strong hits of the following bar, which the
     music plays lighter, are lighter doubles (other shapes, not both coming down). Returns where
     it was found."""
     fin = sorted(m["t"] for m in moms if m.get("finale"))
@@ -1213,7 +1214,7 @@ def mark_finale_echoes(moms: list[dict], a: A.Audio, beat_s: float) -> list[floa
 
 
 def mark_final_hit(moms: list[dict], a: A.Audio) -> float | None:
-    """The song's ending. Where the music stops (the last moment still loud), the song's last
+    """The song's ending. Where its music stops (the last moment still loud), the song's last
     hit there is its final hit, and the strong beats just before it (FINALE_S) its finale: they
     all count as strong vocal-entrance-like moments, so they get both hands and the powerful
     double hits (an odd number of them, so the alternating doubles end coming down). Returns the

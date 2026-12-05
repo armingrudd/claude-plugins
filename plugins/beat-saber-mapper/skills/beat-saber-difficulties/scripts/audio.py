@@ -502,7 +502,7 @@ def _melody_onsets(diff: np.ndarray, freqs: np.ndarray, tonal: np.ndarray) -> np
 
 def _tonal_hold(logmag: np.ndarray, freqs: np.ndarray) -> np.ndarray:
     """Per frame, 0..1: a note held in the melody range (a sung or bowed tone, 250 Hz - 4 kHz):
-    the spectrum there stays the same shape from one moment to the next (~45 ms later), as it
+    the spectrum there keeps its shape from one moment to the following one (~45 ms on), as it
     does while a voice or a violin holds a note and does not over drums, strums or speech."""
     m = (freqs >= 250) & (freqs < 4000)
     x = logmag[:, m].astype(np.float32)
