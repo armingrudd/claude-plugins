@@ -25,6 +25,9 @@ claude plugin marketplace update armingrudd
 claude plugin update beat-saber-mapper@armingrudd
 ```
 
+beat-saber-mapper also checks for a newer version at the start of each task and, if you say
+yes, does this update for you.
+
 ## Plugins
 
 | Plugin | What it does |

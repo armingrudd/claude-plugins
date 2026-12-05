@@ -9,8 +9,9 @@ Easy/Normal, levels in order of difficulty, and the preview page (every level an
 no problem marked, flow breaks included) and its server; then the tempo map (BPMInfo.dat), walls for
 an idle stretch, evening out a ladder, putting a longer recording under the song (swap_audio.py:
 lined up, filled on the beat, --undo and --finish), the voice cache (separated again by model, moved
-with a lead-in), badly timed lyrics, fix_timing's second look and bombs, and a lead-in for a song that
-starts at once (swap_audio.py --lead-in). Uses no real music. Exit code 1 on any failure.
+with a lead-in), badly timed lyrics, fix_timing's second look and bombs, a lead-in for a song that
+starts at once (swap_audio.py --lead-in), and the plugin's version check and update (no network).
+Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
 
@@ -1098,6 +1099,113 @@ def _opening_checks(f: Path, r: dict, t0: dict, shift: float, beat: float, fails
     return total
 
 
+def version_checks(tmp: Path) -> list[str]:
+    """plugin_version.py, with no network: versions compare as numbers; an installed copy finds its
+    marketplace and the newest version there (on GitHub, else the marketplace's copy on this
+    computer); a copy loaded before an update points to the new one; --update runs Claude Code's
+    two commands, never with --yes, and names the new copy. And plugin.json and SKILL.md give the
+    same version, the one the check reads."""
+    import plugin_version as PV
+    fails = []
+    for a, b in (("1.4.10", "1.4.9"), ("2.0.0", "1.99.99"), ("1.5.0", "1.5.0-beta"), ("1.4.1", "1.4")):
+        if not PV.newer(a, b) or PV.newer(b, a):
+            fails.append(f"plugin_version: {a} is not newer than {b}")
+    if PV.newer("1.4", "1.4.0") or PV.newer("1.4.0", "1.4"):
+        fails.append("plugin_version: 1.4 and 1.4.0 are not the same version")
+    plugins = tmp / "claude-config" / "plugins"
+
+    def copy(ver: str) -> Path:
+        root = plugins / "cache" / "mkt" / "bsm" / ver
+        (root / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+        (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "bsm", "version": ver}), encoding="utf-8")
+        return root
+
+    def registry(ver: str, root: Path) -> None:
+        (plugins / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {"bsm@mkt": [
+            {"scope": "user", "installPath": str(root), "version": ver}]}}), encoding="utf-8")
+
+    old, new = copy("1.0.2"), copy("1.0.10")
+    registry("1.0.2", old)
+    clone = plugins / "marketplaces" / "mkt"
+    (plugins / "known_marketplaces.json").write_text(json.dumps({"mkt": {
+        "source": {"source": "git", "url": "https://github.com/someone/market.git"},
+        "installLocation": str(clone), "lastUpdated": "2026-01-01T00:00:00.000Z"}}), encoding="utf-8")
+    cat = json.dumps({"name": "mkt", "plugins": [{"name": "bsm", "source": "./plugins/bsm"}]})
+    newest, asked = ["1.0.10"], []
+
+    def fetch(url: str) -> bytes:
+        asked.append(url)
+        if url.endswith("/.claude-plugin/marketplace.json"):
+            return cat.encode()
+        if url.endswith("/plugins/bsm/.claude-plugin/plugin.json"):
+            return json.dumps({"name": "bsm", "version": newest[0]}).encode()
+        raise OSError("no such file: " + url)
+
+    def offline(url: str) -> bytes:
+        raise OSError("offline")
+
+    info = PV.check(old, fetch)
+    if (info["status"], info["installed"], info["latest"]) != ("behind", "1.0.2", "1.0.10"):
+        fails.append(f"plugin_version: 1.0.2 installed and 1.0.10 the newest gave {info['status']} ({info.get('reason')})")
+    if not asked or any(not u.startswith("https://raw.githubusercontent.com/someone/market/HEAD/") for u in asked):
+        fails.append(f"plugin_version: read {asked}")
+    newest[0] = "1.0.2"
+    if PV.check(old, fetch)["status"] != "up-to-date":
+        fails.append("plugin_version: the newest version, installed, is not up-to-date")
+    if PV.check(old, offline)["status"] != "unknown":
+        fails.append("plugin_version: offline with no copy of the marketplace on the computer is not unknown")
+    (clone / ".claude-plugin").mkdir(parents=True)
+    (clone / ".claude-plugin" / "marketplace.json").write_text(cat, encoding="utf-8")
+    (clone / "plugins" / "bsm" / ".claude-plugin").mkdir(parents=True)
+    (clone / "plugins" / "bsm" / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "bsm", "version": "1.1.0"}), encoding="utf-8")
+    info = PV.check(old, offline)
+    if (info["status"], info["latest"], info["latest_from"]) != ("behind", "1.1.0", "local"):
+        fails.append(f"plugin_version: offline, the marketplace's copy on the computer gave "
+                     f"{info['status']} {info['latest']} {info['latest_from']}")
+    dev = tmp / "dev-copy"
+    (dev / ".claude-plugin").mkdir(parents=True)
+    (dev / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "bsm", "version": "0.9.0"}), encoding="utf-8")
+    asked.clear()
+    if PV.check(dev, fetch)["status"] != "unknown" or asked:
+        fails.append("plugin_version: a development copy was checked against a marketplace")
+    # updated after this conversation loaded 1.0.2: the task goes on with the new copy
+    newest[0] = "1.0.10"
+    registry("1.0.10", new)
+    info = PV.check(old, fetch)
+    if info["status"] != "updated" or Path(info["scripts"]) != new / "skills" / PV.SKILL / "scripts":
+        fails.append(f"plugin_version: a copy loaded before an update gave {info['status']}, {info.get('scripts')}")
+    # --update: Claude Code's two commands (never --yes), then the new copy named
+    registry("1.0.2", old)
+    ran = []
+
+    def cli_run(cmd, cwd=None):
+        ran.append(cmd[1:])
+        if cmd[1:3] == ["plugin", "update"]:
+            registry("1.0.10", new)
+        return 0, "done"
+
+    ok, _, got = PV.update(PV.check(old, fetch), run=cli_run, cli="claude")
+    want = [["plugin", "marketplace", "update", "mkt"], ["plugin", "update", "bsm@mkt", "--scope", "user"]]
+    if not ok or ran != want or got.get("skill_md") != str(new / "skills" / PV.SKILL / "SKILL.md"):
+        fails.append(f"plugin_version --update: ran {ran}, gave {ok} {got}")
+    # an update that does not take, and no command line: not updated, the commands named for the user
+    registry("1.0.2", old)
+    failed = PV.update(PV.check(old, fetch), run=lambda cmd, cwd=None: (1, "failed"), cli="claude")
+    no_cli = PV.update(PV.check(old, fetch), run=cli_run, cli="")
+    if failed[0] or no_cli[0] or len(ran) != 2 or not all(
+            "claude plugin update bsm@mkt" in "\n".join(r[1]) for r in (failed, no_cli)):
+        fails.append("plugin_version --update: a failed update, or no command line, was not reported "
+                     "with the commands to run")
+    plug = json.loads((Path(__file__).resolve().parent.parent / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    front = (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
+    skill_v = next((ln.split(":", 1)[1].strip().strip('"') for ln in front.splitlines()
+                    if ln.strip().startswith("version:")), None)
+    if skill_v != plug.get("version"):
+        fails.append(f"versions: plugin.json says {plug.get('version')}, SKILL.md {skill_v}")
+    return fails
+
+
 def main() -> int:
     if any(a in ("-h", "--help") for a in sys.argv[1:]):
         print(__doc__)
@@ -1600,6 +1708,7 @@ def main() -> int:
         fails += saber_checks(song)
         fails += wall_cut_checks(song, Path(tmp))
         fails += page_code_checks()
+        fails += version_checks(Path(tmp))
         fails += voice_arc_checks(song)
         fails += idle_wall_checks(song, Path(tmp))
         fails += ladder_checks(song, Path(tmp))

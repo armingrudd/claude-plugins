@@ -11,6 +11,11 @@ the user cares about the result, and always tell them which of the two was used.
 
 ## 1. Look at the song's video
 
+Only with the user's yes, asked once per task for all its songs, before you open YouTube or any
+other video page (SKILL.md, "First, once per task"). With a no, skip this page and open no video,
+a live performance included: build without a moves file (general moves for the song's type of
+music), and say so.
+
 1. Find the song's **official music video** (the artist's own channel; not fan edits,
    lyric videos or dance covers). Never download the video; just watch it. **Which
    browser** (see "Getting to the video" below): the user's own browser when you can drive
@@ -45,6 +50,8 @@ signed in to or changed in your account". Offer:
   themselves, then tells you to go on. Never type a password for them.
 - **Skip the video**: work out the moves and colours from the song itself (step 4, and
   `song-look.md`'s "No video" path), and say so in the report.
+
+The answer holds for the task's other songs too: do not ask again for each.
 
 ## 2. Turn what you saw into moves
 

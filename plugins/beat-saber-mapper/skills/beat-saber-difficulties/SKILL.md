@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.4.3"
+  version: "1.4.4"
 ---
 
 # Beat Saber difficulties
@@ -30,6 +30,36 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | A song that starts at once (a cube in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
 | A song whose levels are too alike ("Easy feels like Hard", "Hard and Expert are the same", a squeezed ladder) | `ladder.py` (section H; undo: `--undo`) |
 | A long stretch with nothing to do (a spoken intro, a quiet break) | `idle_walls.py` (section I; undo: `--undo`) |
+
+## First, once per task
+
+Do these two before anything else in a task the user gives you, and only once for the whole
+task: a request for several songs (an album, a folder, "all my songs") gets one check and one
+question, never one per song. A follow-up on the same songs ("make it faster") is the same task.
+
+1. **Is the plugin the newest version?** Run `python scripts/plugin_version.py` (Setup says
+   where the scripts are). Its line starts with the status:
+   - `behind`: a newer version is in the marketplace. Recommend updating and ask the user, with
+     both versions ("<newest> of the plugin is out, you have <installed>: update it first?").
+     Yes: run `python scripts/plugin_version.py --update`, then read the SKILL.md it names and do
+     the whole task with that version and its scripts folder (this section is then done: do not
+     run it again). No, or the update fails: do the task with the installed version.
+   - `updated`: the plugin was updated after this conversation loaded it. Do the task with the
+     new copy it names (its SKILL.md and scripts folder), without asking.
+   - `up-to-date`, or `unknown` (offline, a development copy): go on, and say nothing about it.
+2. **May you watch the songs' music videos?** Only when the task would look at one (a new song's
+   moves and look, section A; new moves or a new look for a song), and before you open YouTube or
+   any other video page. Ask: "May I watch the official music video of <song> on YouTube, in the
+   browser, for its dance moves and colours? Nothing is downloaded." (several songs: name them all
+   in the one question). Yes: watch them as `references/song-moves.md` says. No: open no video
+   page during this task, a live performance included, and make every song as if it had no
+   video: no moves file (general moves for its type of music) and its look from what the song is
+   and its mood (`references/song-look.md`, "No video"). Tell the user that is where the moves
+   and look came from.
+
+When both apply, ask them together, in one message. The answers hold for the whole task: every
+song in it, and after an update. With no one to answer (an unattended or scheduled run), take
+both as no: no update, no video.
 
 ## Limits (say these up front when relevant)
 
@@ -62,8 +92,10 @@ with `numpy` and `soundfile` (`pip install numpy soundfile`); `generate.py` (`--
 `fix_walls.py`, `difficulty.py rate` and `restore.py` also run without them. Audio: mp3,
 ogg/egg, wav or flac (an m4a/aac or wma file must be converted first).
 The scripts use no internet (`preview.py --serve` only listens on 127.0.0.1), except the
-optional separators and word aligner below, which download their models once. You use
-the internet for two things, both read-only: the song's timed lyrics from lrclib.net, and
+optional separators and word aligner below, which download their models once, and
+`plugin_version.py`, which reads the newest version number from the plugin's marketplace on
+GitHub (nothing about the user is sent). You use the internet for two things, both read-only:
+the song's timed lyrics from lrclib.net, and, when the user says yes ("First, once per task"),
 watching its music video in the user's browser. The scripts read and write the song folders
 you point them at (and `merge.py` the game's `PlayerData.dat`, with a backup), plus their
 caches (separated voices, word times) in `%LOCALAPPDATA%/beat-saber-mapper` or
@@ -111,7 +143,8 @@ refuse while it runs (on Windows); before any other change to the library, check
 
 1. **Timed lyrics** from lrclib.net (below), saved as an `.lrc` file.
 2. **The song's own moves and look** from its official music video (below), saved as a
-   moves file and a look file.
+   moves file and a look file, when the user said yes to the video ("First, once per task").
+   With a no: no moves file, and a look file from what the song is.
 3. **Build** with `create_song.py`. Build into a folder of your own first when the user
    wants to approve each song, and copy the song folder into `CustomLevels` once they do.
 4. **Check, audit and preview** (sections E and F): `check.py` (timing against the music
@@ -196,21 +229,22 @@ say so rather than filling it with cubes on no sound.
   `--lyrics` are timed to the recording the song was made from, as lrclib times them; on a song
   folder the tools move them onto its audio (its lead-in), as they moved its own lyrics.
 - **The song's own moves** (do this before generating, when the user cares how it
-  plays): look at the song's official music video in the user's browser, write down what
+  plays, and only after their yes to the video: "First, once per task"): look at the song's
+  official music video in the user's browser, write down what
   the dancers do (a cookie or sign-in wall in the way: `references/song-moves.md`, "Getting
   to the video", says what to click and what to ask the user), and turn that into a small moves file for this one song. The method and
   the file format are in `references/song-moves.md`. Pass the file with `--moves <file>`;
   it is saved with the song (`<song folder>/.bsmapper/moves.json`) and found again on
   later runs. This skill ships no moves for any particular song: they are worked out per
   song and stay with the user's copy of it.
-  With no moves file, the song's **type of music** (detected from the audio: pop,
+  With no moves file (no video, or the user said no to it), the song's **type of music** (detected from the audio: pop,
   four-on-the-floor, hip-hop, rock, ballad) picks general moves from
   `references/moves/library.json` (part of the plugin: never edit it; moves for a song go in
   that song's own moves file).
   Tell the user which it was (the report's `moves` and `music_type`).
 - **The song's own look** (with the moves, in the same look at the video): the environment
   and the colours should fit the song. From the official music video (its setting, light,
-  costumes, colours, mood); with no video, from what the song is (genre and era, the story of
+  costumes, colours, mood); with no video (none, or the user said no to it), from what the song is (genre and era, the story of
   its lyrics and title, the artist's visual style) and the mood the tool measures (the
   report's `mood`: key, major/minor, energy, valence). Write a small look file for this one
   song (method, environments grouped by look, and format in `references/song-look.md`) and

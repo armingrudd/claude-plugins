@@ -94,6 +94,8 @@ Claude's browser pane in the desktop app, or in your default browser from a term
    song's official video and writes a small moves file for it, which stays with your copy
    of the song), general moves for its type of music, or an *idiom*, a 4-hit pattern that
    many human maps share. The plugin ships the method, not moves for particular songs.
+   Claude asks you before it opens YouTube, once for all the songs of a request; say no and
+   it makes them as if they had no video.
    The same look at the video gives the song its **look**: the environment and colours that
    fit it (a graveyard at night for a horror song, warm light for a summer hit). With no
    video, Claude goes by the song's genre, lyrics and artist and the mood in the audio (major
@@ -234,6 +236,11 @@ claude plugin install beat-saber-mapper@armingrudd
 or, inside a session: `/plugin marketplace add armingrudd/claude-plugins`, then
 `/plugin install beat-saber-mapper@armingrudd`.
 
+**Updates.** At the start of each task Claude checks whether a newer version is in the
+marketplace. If there is one, it asks you first: say yes and it updates the plugin and does the
+task with the new version; say no and it goes on with the one you have. A request for many songs
+gets this question once.
+
 Then ask Claude things like *"make a Beat Saber song from this mp3"*, *"this custom
 song has no Expert, add the missing levels"* or *"I have three versions of the same
 song, merge them"*. It needs Python 3.10+ with `numpy` and `soundfile` on the computer
@@ -287,8 +294,11 @@ So you know exactly what installing it means:
   about 0.9 GB; Claude asks before installing either), and the optional word
   aligner its own (Meta's MMS, about 1.2 GB; Claude asks first). The skill has Claude look up
   the song's timed lyrics on [lrclib.net](https://lrclib.net) (a free public lyrics database,
-  searched by artist, title and length) and *watch* the official music video in your browser
-  for the song's own moves and look; it never downloads a video. The one thing that opens a
+  searched by artist, title and length) and, if you say yes when Claude asks, *watch* the
+  official music video in your browser for the song's own moves and look; it never downloads a
+  video. At the start of a task, `plugin_version.py` reads the plugin's newest version number
+  from its marketplace on GitHub (two small files; nothing about you or your songs is sent), and
+  only when you say yes to an update does it run Claude Code's own `claude plugin update`. The one thing that opens a
   port is `preview.py --serve`, and only on 127.0.0.1 (this computer), while you or Claude run
   it. It answers only requests addressed to this computer by name (a web page that points its
   own domain at it is refused), serves only that song's files and the bundled three.js, and the
@@ -386,7 +396,8 @@ skills/beat-saber-difficulties/
                          ladder.py (even out a ladder), idle_walls.py, mapper_moves.py
                          (a mapper's favourite phrases), vocals.py (the separated voice),
                          align.py (lyric word times), look.py (environment and colours),
-                         userpkgs.py,
+                         userpkgs.py, plugin_version.py (is this the newest version;
+                         the update on your yes),
                          preview.py + preview_page.html + preview_gl.js (3D preview and review),
                          vendor/three (three.js, MIT, for the 3D view)
 tools/                   audit.py (compare with human maps), show.py (read a level as text),
