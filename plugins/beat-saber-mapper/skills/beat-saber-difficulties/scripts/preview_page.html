@@ -2106,6 +2106,9 @@ function findLevel(name) {
 }
 function applyHash() {
   const p = new URLSearchParams(location.hash.slice(1));
+  // settings kept for another song (another song is served at this address now): start afresh,
+  // on the first level and at the start of the song
+  if (p.has("song") && p.get("song") !== SONG.song) { history.replaceState(null, "", location.pathname + location.search); return false; }
   if (p.has("level")) { const lv = findLevel(p.get("level")); if (lv) selectLevel(lv); }
   setCompare(p.has("compare") ? findLevel(p.get("compare")) : null);
   if (p.has("t")) seek(parseFloat(p.get("t")) || 0);
@@ -2123,7 +2126,7 @@ function applyHash() {
   return p.has("t") || p.has("beat") || !!loop;
 }
 function stateHash() {
-  const p = new URLSearchParams({ level: level.id, t: now().toFixed(2) });
+  const p = new URLSearchParams({ song: SONG.song, level: level.id, t: now().toFixed(2) });
   if (cmpLevel) p.set("compare", cmpLevel.id);
   if (strip) p.set("strip", strip);
   if (showPaths) p.set("paths", "1");
@@ -2186,7 +2189,7 @@ window.preview = {
 if (!SONG.audio) say("No audio in this page: only the hit sounds play.");
 resize();
 selectLevel(SONG.levels.find(l => l.id === SONG.start) || SONG.levels[SONG.levels.length - 1]);
-if (!applyHash() && level.notes.length) time = Math.max(0, level.notes[0][0] - level.hj - 0.5);
+applyHash();    // (no settings in the address: the first level, Hard, from the start of the song)
 requestAnimationFrame(frame);
 </script>
 <script type="module">

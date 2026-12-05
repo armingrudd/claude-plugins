@@ -13,9 +13,8 @@ with a lead-in), badly timed lyrics, fix_timing's second look and bombs, a lead-
 starts at once (swap_audio.py --lead-in), the plugin's version check and update (no network),
 restore.py and the fixers' --undo keeping the order of the changes (and the song's own records),
 the scores merge.py and unmerge.py move (made-up player data), and the footprint check refusing a
-folder with no songs. Not covered: merging itself (it needs two recordings of one song) and
-mapper_moves.py (the test song has no human levels to learn from). Uses no real music. Exit code 1
-on any failure.
+folder with no songs, and mapper_moves.py on a made-up human level. Not covered: merging itself
+(it needs two recordings of one song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
 
@@ -84,6 +83,12 @@ def preview_checks(song, fmt: str) -> list[str]:
     if not packed or "window.GL3D" not in html:
         fails.append(f"preview ({fmt}): the 3D view (three.js) is not packed into the page")
     data = json.loads(m.group(1))
+    # it opens on Hard (a generated song has every level), and it knows its song: a page that
+    # another song's server takes over starts afresh instead of keeping the old level and place
+    if data["start"] != "Hard":
+        fails.append(f"preview ({fmt}): the page opens on {data['start']}, not on Hard")
+    if not re.fullmatch(r"[0-9a-f]{8}", str(data.get("song"))) or 'p.get("song") !== SONG.song' not in html:
+        fails.append(f"preview ({fmt}): the page does not know which song it shows")
     if not data["audio"] or len(re.search(r'<script id="audio" type="text/plain">([^<]*)<', html).group(1)) < 1000:
         fails.append(f"preview ({fmt}): the audio is not in the page")
     for lv in song.levels:
@@ -135,11 +140,18 @@ def serve_checks(song) -> list[str]:
             fails.append("serve: a path outside the vendor folder was served")
         except urllib.error.HTTPError:
             pass
+        # the page is built once for each state of the song's files (loads after the first are
+        # quick), and again when a file changes
+        first = httpd.page()[0]
+        if httpd.page()[0] is not first:
+            fails.append("serve: the page is built again on every load")
         stamp = get("stamp").read()
         lv = song.levels[0]
         (song.folder / lv.filename).write_bytes((song.folder / lv.filename).read_bytes() + b" ")
         if get("stamp").read() == stamp:
             fails.append("serve: changing a level file does not change the stamp")
+        if httpd.page()[0] is first:
+            fails.append("serve: the page is not built again after a level file changed")
         size = (song.folder / song.song_file).stat().st_size
         if len(get("audio").read()) != size:
             fails.append("serve: the audio is not served whole")
@@ -432,6 +444,60 @@ def timing_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def shout_checks() -> list[str]:
+    """A line that is one shouted word ("Vela!") is hit where the voice starts it, however its hit was
+    found: with the voice an eighth ahead of the beat, 0.1 s behind it, or 0.3 s before where the word
+    aligner put it, the hit moves onto the voice's attack; one the voice starts within 0.06 s of stays;
+    and --hook-offset moves a shouted hook from where the voice starts it (an eighth later: back on the
+    beat). A shout's consonant, heard just before its pitched note, is where it is hit; a shouted hook
+    word the aligner puts half a second early (on a beat) gets its hook where the voice starts it, not
+    there. The voice is stood in for."""
+    import types
+    import placement as P
+    fails = []
+    beat = 60.0 / 128
+    moms = [{"t": k * beat, "pos": float(k)} for k in range(40)]
+    # (where the voice starts the shout, the hit it was found on)
+    cases = [(8 * beat - beat / 2, 8 * beat), (12 * beat + 0.1, 12 * beat), (20 * beat - 0.3, 20 * beat), (28 * beat + 0.02, 28 * beat)]
+    lyr = [(vs - 0.2, w, vs + 1.0) for (vs, _), w in zip(cases, ("Vela", "Suni", "Ko", "Mira"))]
+    a = types.SimpleNamespace(voice=types.SimpleNamespace(rough=[{"t": vs, "strength": 1.0, "joined": False} for vs, _ in cases], notes=[]),
+                              voice_attacks=np.array([vs for vs, _ in cases]), hook_offset=0.0)
+    hits = [next(m for m in moms if abs(m["t"] - t) < 1e-9) for _, t in cases]
+    got = P.shouts_on_voice(moms, a, hits, lyr)
+    want = [vs for vs, _ in cases[:3]] + [cases[3][1]]
+    if any(abs(g["t"] - w) > 0.03 for g, w in zip(got, want)):
+        fails.append(f"shouts: hit at {[round(g['t'], 3) for g in got]} s, not where the voice starts them ({[round(w, 3) for w in want]})")
+    a.hook_offset = beat / 2
+    back = P.shouts_on_voice(moms, a, hits[:1], lyr)
+    if abs(back[0]["t"] - cases[0][1]) > 0.03:
+        fails.append(f"shouts: --hook-offset does not move a shouted hook from where the voice starts it ({back[0]['t']:.3f} s)")
+    # the consonant: the voice's attack 0.07 s before its pitched note starts, the beat 0.15 s before that
+    vs = 32 * beat + 0.22
+    a2 = types.SimpleNamespace(voice=types.SimpleNamespace(rough=[{"t": vs, "strength": 1.0, "joined": False}], notes=[]),
+                               voice_attacks=np.array([vs - 0.07]), hook_offset=0.0)
+    m32 = next(m for m in moms if abs(m["t"] - 32 * beat) < 1e-9)
+    got = P.shouts_on_voice(moms, a2, [m32], [(vs - 0.1, "Vela", vs + 1.0)])
+    if abs(got[0]["t"] - (vs - 0.07)) > 0.01:
+        fails.append(f"shouts: a shout's consonant {vs - 0.07:.3f} s is not where it is hit ({got[0]['t']:.3f} s)")
+    # a shouted hook word ("Vela!", the title) the aligner is sure of but puts on the beat before the voice
+    vs = 36 * beat + 0.02
+    a3 = types.SimpleNamespace(voice=types.SimpleNamespace(rough=[{"t": vs, "strength": 1.0, "joined": False}], notes=[]),
+                               voice_attacks=np.array([vs]), hook_offset=0.0,
+                               words=[{"t": 35 * beat, "end": 35 * beat + 0.4, "word": "Vela", "line": 1, "k": 0, "score": 0.9}])
+    lyr3 = [(30 * beat, "Mira tolu sen ko", 35 * beat), (vs + 0.1, "Vela", vs + 1.0)]
+    got = P.hooks_from_words(moms, a3, [], lyr3, {"vela"})
+    if [round(m["t"], 3) for m in got] != [round(36 * beat, 3)]:
+        fails.append(f"shouts: a shouted hook word the aligner puts early gets its hook at {[round(m['t'], 3) for m in got]} s, "
+                     f"not where the voice starts it ({vs:.3f} s)")
+    a3.hook_offset = beat
+    got = P.hooks_from_words(moms, a3, [], lyr3, {"vela"})
+    if [round(m["t"], 3) for m in got] != [round(37 * beat, 3)]:
+        fails.append(f"shouts: --hook-offset does not move a hook placed by the aligner ({[round(m['t'], 3) for m in got]} s)")
+    print("shouts: on the voice an eighth early, late, after the aligner's time and on its consonant; a shouted hook "
+          "word goes where the voice starts it; --hook-offset reaches them" if not fails else "shouts: FAILED")
+    return fails
+
+
 def audit_timing_checks(song) -> list[str]:
     """audit.py judges timing as check.py does: a steady run through a quiet beat and an arc's
     landing cube need no sound of their own, a lone cube with none is listed; an arc lands only on a
@@ -492,6 +558,22 @@ def audit_timing_checks(song) -> list[str]:
         if E.wall_entry_blocks(lv3.notes, lv3.walls):
             fails.append("fix_timing: a wall beside a cube's swing is left after it")
     print(f"audit timing: off-sound {off}, voice start ok, wall cut ok: {not fails}")
+    return fails
+
+
+def audit_lyrics_checks(song, tmp: Path) -> list[str]:
+    """audit.py reads a song's lyrics as the generator does: a section label ("Bridge:") is no
+    line (the audit took it for a one-word shout)."""
+    import audit
+    f = _copy_song(song, tmp, "audit-lyrics")
+    (f / ".bsmapper").mkdir(exist_ok=True)
+    (f / ".bsmapper" / "lyrics.lrc").write_text("[00:04.00]Bridge:\n[00:05.00]Mira tolu sen ana\n[00:09.00]Hey!\n"
+                                                "[00:10.00]\n", encoding="utf-8")
+    ctx = audit.song_context(f)
+    fails = []
+    if [text for _, text, _ in ctx.lyr] != ["Mira tolu sen ana", "Hey!"]:
+        fails.append(f"audit lyrics: not read as the generator reads them: {[text for _, text, _ in ctx.lyr]}")
+    print("audit lyrics: section labels are no lines" if not fails else "audit lyrics: FAILED")
     return fails
 
 
@@ -631,13 +713,97 @@ def page_code_checks() -> list[str]:
     return fails
 
 
+def blade_time_checks(wav: Path) -> list[str]:
+    """The song builder judges its bombs on the sabers as check.py and the page move them, from the times
+    the level file holds (a cube's beat is written to 4 decimals): how hard each cut is swung is ranked
+    against all the level's cuts, and a ten-thousandth of a second can change that rank."""
+    import contextlib
+    import io
+    import create_song
+    import sabers as SB
+    from bsmap import Level, parse_beatmap
+    fails = []
+    with contextlib.redirect_stdout(io.StringIO()):
+        a, bpm, beats, s_, levels = create_song.build_levels(wav, ["Expert"], seed=1)
+    lv = levels["Expert"]
+    data = json.loads(json.dumps(create_song.level_json(lv, beats, a, bpm)))
+    ver, n_, b_, w_, a2, c2, _ = parse_beatmap(data)
+    back = s_.timeline(Level(lv.difficulty, "Standard", lv.filename, ver, lv.njs, lv.offset, n_, b_, w_, a2, c2, data, []))
+    mine = create_song.level_blades(lv, a, beats, bpm, lv.raw.get("sliders", []), lv.walls)
+    theirs = SB.level_blades(s_, back, mine.onset, mine.duration)
+    off = sum(1 for n in lv.notes if round(n.t, 4) != round(round(n.b, 4) * 60.0 / bpm, 4))
+    if mine.notes != theirs.notes or sorted(mine.walls) != sorted(theirs.walls) \
+            or [(s["t"], s["tt"]) for s in mine.arcs] != [(s["t"], s["tt"]) for s in theirs.arcs]:
+        fails.append("bombs: the build's sabers do not move as check.py's (cube, wall or arc times differ)")
+    if [k["s"] for c in (0, 1) for k in mine.cuts[c]] != [k["s"] for c in (0, 1) for k in theirs.cuts[c]]:
+        fails.append("bombs: the build ranks how hard its cuts are swung differently from check.py")
+    print(f"bombs: the build's sabers are check.py's ({off} of {len(lv.notes)} cubes a hair off their written time)"
+          if not fails else "bombs: FAILED")
+    return fails
+
+
+def voice_arc_more_checks(song) -> list[str]:
+    """voice_arcs.try_span takes the arcs audit.py takes, on a level of a few cubes over the test song's
+    beats: a held note with no cube where it starts gets its arc from the hand's cube 0.4 s before
+    while the voice sings on into it (not over silence); a sung ending's arc never starts where the
+    audit would not count it (0.12 s before it, or so late it cannot cover three quarters of it); an arc the
+    caller refuses is taken back and another landing tried; and a next cube that leaves no landing cut
+    a turn from both gives way."""
+    import audio
+    import timing as TM
+    import voice_arcs as VA
+    from bsmap import Level, Note
+    fails = []
+    a = audio.analyze(song.folder / song.song_file)
+    music = TM.music_for(a)
+    grid = TM.Grid(music, song.bpm)
+    bpb = song.bpm / 60.0
+    beat_of = lambda t: t * bpb  # noqa: E731
+
+    def level(red):
+        # (the right hand keeps the beat on its own side; the left hand's cubes as given)
+        blue = [Note(round(t * bpb, 4), 3, 0, 1, 1 if k % 2 == 0 else 0, 0, t) for k, t in enumerate((39.5, 41.0, 41.5, 42.5, 43.0))]
+        red_ = [Note(round(t * bpb, 4), 1, 0, 0, d, 0, t) for t, d in red]
+        return Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 14.0, 0.0, sorted(blue + red_, key=lambda n: n.t), [], [])
+
+    def span(lv, kind, t0, t1, **kw):
+        return VA.try_span(lv, [], [], kind, t0, t1, music, grid, beat_of, [], **kw)
+    # a held note 40.4-42.0 s, the left hand's cube 0.4 s before it (down), its next at 44.0 s
+    red = [(40.0, 1), (44.0, 1)]
+    e = span(level(red), "held", 40.4, 42.0, sung=lambda x, y: 1.0)
+    if e is None or abs(e["head"] - 40.0) > 1e-3:
+        fails.append(f"voice arcs: a held note with the voice sung on into it got no arc from the cube 0.4 s before ({e})")
+    if span(level(red), "held", 40.4, 42.0, sung=lambda x, y: 0.0) is not None:
+        fails.append("voice arcs: a held note's arc starts 0.4 s early over silence")
+    # a cube 0.12 s before a sung ending (the audit counts from 0.1 s), or 0.22 s into one 0.8 s long
+    # (so late it cannot cover three quarters of it), starts no arc (the right hand's cube may start one)
+    for t_head, t0, t1 in ((40.0, 40.12, 41.72), (39.8, 39.58, 40.38)):
+        e = span(level([(t_head, 1), (44.0, 1)]), "ending", t0, t1)
+        if e is not None and (e["head"] < t0 - 0.1 or min(t1, e["land"]) - max(t0, e["head"]) < 0.75 * (t1 - t0)):
+            fails.append(f"voice arcs: a sung ending's arc starts where the audit would not count it ({e['head'] - t0:+.2f} s)")
+    # the caller refuses the first landing: the next one is tried
+    calls = []
+    e = span(level(red), "held", 40.0, 42.0, accept=lambda: calls.append(1) or len(calls) > 1)
+    if e is None or len(calls) < 2:
+        fails.append(f"voice arcs: a refused arc was not followed by another try ({len(calls)} tries)")
+    # the left hand's next cube 0.5 s after the landing cuts up: no landing cut turns from both the
+    # first cube (down) and it, so it gives way
+    e = span(level([(40.0, 1), (42.5, 0), (44.5, 1)]), "held", 40.0, 42.0)
+    if e is None or not any(abs(n.t - 42.5) < 1e-3 for n in e["gone"]):
+        fails.append("voice arcs: a next cube that leaves no landing cut did not give way")
+    print("voice arcs: a held note's arc from 0.4 s before over singing; a sung ending's arc only where the audit "
+          "counts it; another landing after a refused one; a next cube in the way gives way" if not fails
+          else "voice arcs (more): FAILED")
+    return fails
+
+
 def voice_arc_checks(song) -> list[str]:
     """voice_arcs.complete on a held note the audit lists (a stand-in audit): one hand's cubes over it
     give way to an arc from its first cube to a landing cube on a sound near where the note ends."""
     import audio
     import timing as TM
     import voice_arcs as VA
-    from bsmap import Level
+    from bsmap import Level, Note
     fails = []
     src = next(x for x in song.levels if x.difficulty == "Hard")
     a = audio.analyze(song.folder / song.song_file)
@@ -676,7 +842,34 @@ def voice_arc_checks(song) -> list[str]:
         fails.append("voice arcs: the hand still has cubes under its arc, or more than allowed were taken out")
     if VA.angle(head.d, land.d) < 135:
         fails.append("voice arcs: the landing cube does not turn far enough from the arc's first cube")
-    print(f"voice arcs: one arc {t0:.2f}-{land.t:.2f} s, {e['removed']} cubes of that hand taken out")
+    # a landing spot crossing the other hand's cube there in another row is not used (the preview marks
+    # a crossing in one row only, check.py any in a generated level): with a right-hand cube in the top
+    # row of the lane left of the first spot tried, the arc lands on another spot
+    import copy
+    real_spots = VA.spots
+    notes2 = [copy.copy(n) for n in src.notes]
+    blue = next((n for n in notes2 if n.c == 1 and abs(n.t - land.t) <= 0.02), None)
+    if blue is None:
+        blue = Note(round(land.t * song.bpm / 60.0, 4), 2, 2, 1, 1, 0, land.t)
+        notes2 = sorted(notes2 + [blue], key=lambda n: n.t)
+    blue.x, blue.y, blue.d = 0, 2, 1
+    VA.spots = lambda c, head_, d: [(1, 0), (0, 0), (0, 1)]
+    VA.level_audit = lambda ctx, lv_, arcs_, sec_of: (
+        {} if any(abs(sec_of(s["b"]) - t0) < 0.01 for s in arcs_) else {"held notes with no arc": [{"t0": t0, "t1": t1}]})
+    try:
+        lv2 = Level(src.difficulty, src.characteristic, src.filename, src.version, src.njs, src.offset, notes2,
+                    list(src.bombs), list(src.walls), raw=src.raw)
+        k2 = VA.complete(lv2, [dict(s) for s in src.raw.get("sliders", [])], [dict(s) for s in src.raw.get("burstSliders", [])],
+                         Ctx(), music, grid, lambda t: t * song.bpm / 60.0, lambda b: b * 60.0 / song.bpm)
+    finally:
+        VA.spots, VA.level_audit = real_spots, real
+    land2 = k2[0]["added"] if k2 else None
+    if land2 is None:
+        fails.append("voice arcs: no arc made where one landing spot crosses the other hand")
+    elif any(abs(o.t - land2.t) <= 0.02 and o.c != land2.c and (land2.x > o.x if land2.c == 0 else land2.x < o.x) for o in lv2.notes):
+        fails.append(f"voice arcs: the landing cube ({land2.x}, {land2.y}) crosses the other hand's cube there")
+    print(f"voice arcs: one arc {t0:.2f}-{land.t:.2f} s, {e['removed']} cubes of that hand taken out; with the other "
+          f"hand's cube in the way it lands on {(land2.x, land2.y) if land2 else None}")
     return fails
 
 
@@ -744,6 +937,23 @@ def voice_cache_checks(tmp: Path) -> list[str]:
                 fails.append("voice cache: the voice moved by a lead-in is not the old one 0.5 s later")
             if vocals.stem_model(vocals.cached_stem(new)) != vocals.stem_model(vocals.cached_stem(src)):
                 fails.append("voice cache: the moved voice lost the note of its model")
+        # the same audio written again as a float WAV (create_song's prepared audio, on every
+        # build) keeps its key: libsndfile's PEAK chunk holds the time of writing and is left out;
+        # a file without one keeps the key it always had (the whole file's checksum)
+        import zlib
+        if vocals._crc(src) != f"{zlib.crc32(src.read_bytes()):08x}":
+            fails.append("voice cache: a WAV without a PEAK chunk got a new key (its kept voice is lost)")
+        once, again = tmp / "voice-test-float.wav", tmp / "voice-test-float-again.wav"
+        for p in (once, again):
+            with sf.SoundFile(str(p), "w", samplerate=SR, channels=1, format="WAV", subtype="FLOAT") as f:
+                f.write(sf.read(str(src), dtype="float32")[0])
+        raw = bytearray(again.read_bytes())
+        at = raw.find(b"PEAK")
+        if at >= 0:                                         # (written a minute later)
+            raw[at + 12:at + 16] = (int.from_bytes(raw[at + 12:at + 16], "little") + 60).to_bytes(4, "little")
+            again.write_bytes(bytes(raw))
+            if vocals._crc(once) != vocals._crc(again):
+                fails.append("voice cache: the same audio written again gets another key (the time in its PEAK chunk)")
     finally:
         for k, v in saved.items():
             setattr(vocals, k, v)
@@ -753,6 +963,76 @@ def voice_cache_checks(tmp: Path) -> list[str]:
             os.environ["LOCALAPPDATA"] = env
     print("voice cache: separated again by model, word times per voice, moved with a lead-in" if not fails
           else "voice cache: FAILED")
+    return fails
+
+
+def audio_edge_checks(tmp: Path) -> list[str]:
+    """create_song's audio prep: a recording that starts and stops mid-sound gets its lead-in, a
+    fade-in (no click after the silence), a fade-out where it was cut off and silence after it; one
+    that is silent at both ends is not faded."""
+    fails = []
+    n = 12 * SR
+    y = (0.5 * np.cos(2 * np.pi * 220 * np.arange(n) / SR)).astype(np.float32)
+    y[0] = y[-1] = 0.5                                      # (heard at once, and to the last sample)
+    src = tmp / "edges.wav"
+    sf.write(str(src), y, SR, subtype="FLOAT")
+    dst, info = create_song.prepare_audio(src, tmp)
+    out, _ = sf.read(str(dst), dtype="float32")
+    pad, tail = int(round(info.get("pad_s", 0) * SR)), int(round(info.get("tail_added_s", 0) * SR))
+    music = out[pad:len(out) - tail]
+    if (info.get("fade_in_s") != create_song.FADE_IN_S or info.get("fade_out_s") != create_song.FADE_OUT_S[0]
+            or abs(info.get("tail_added_s", 0) - create_song.TAIL_KEEP_S) > 0.05 or len(music) != n):
+        fails.append(f"audio edges: a recording cut off at both ends was not faded and given a tail: {info}")
+    elif (np.abs(out[:pad]).max() > 0 or abs(music[0]) > 0.01 or np.abs(out[len(out) - tail:]).max() > 0
+          or np.abs(music[-200:]).max() > 0.01 or np.abs(music[-3 * SR:-2 * SR]).max() < 0.45):
+        fails.append("audio edges: the fades or the silence around the music are not where they belong")
+    quiet = np.concatenate([np.zeros(SR, np.float32), y[:5 * SR] * np.hanning(5 * SR).astype(np.float32),
+                            np.zeros(2 * SR, np.float32)])
+    sf.write(str(tmp / "quiet-edges.wav"), quiet, SR, subtype="FLOAT")
+    _, info2 = create_song.prepare_audio(tmp / "quiet-edges.wav", tmp)
+    if any(k in info2 for k in ("fade_in_s", "fade_out_s", "tail_added_s")):
+        fails.append(f"audio edges: a recording with silence at both ends was faded: {info2}")
+    print("audio edges: a cut-off recording faded, with silence after it" if not fails else "audio edges: FAILED")
+    return fails
+
+
+def lyrics_compare_checks(tmp: Path) -> list[str]:
+    """align.compare (align.py --lyrics a b --find-shift): the constant shift the voice's loudness
+    points to is kept only when the aligner is clearly surer of the words with it. Where every line's
+    voice comes in 2 s after its time tag, the loudness says +2 s for both candidates; the aligner
+    (stood in for) is sure of one as written (its shift is not kept: on rap the loudness misleads)
+    and of the other only 2 s later (kept); the one with the most sure words comes first."""
+    import align
+    fails = []
+    tags = [3.0, 7.5, 11.0, 16.0, 19.5, 24.0, 28.5, 33.0]
+    y = np.zeros(40 * SR, np.float32)
+    rng = np.random.default_rng(9)
+    for t in tags:                                          # (the voice: 2.5 s from 2 s after each tag)
+        y[int((t + 2.0) * SR):int((t + 4.5) * SR)] = rng.standard_normal(int(2.5 * SR)).astype(np.float32) * 0.3
+    vp = tmp / "compare-voice.wav"
+    sf.write(str(vp), y, SR)
+    nxt = tags[1:] + [37.0]
+    as_written = [(t, "Mira tolu sen", e) for t, e in zip(tags, nxt)]
+    late = [(t, "Vela suni ko ra", e) for t, e in zip(tags, nxt)]
+    truth = {"Mira": tags, "Vela": [t + 2.0 for t in tags]}
+
+    def aligner(_vp, lines):
+        true = truth[lines[0][1].split()[0]]
+        return [{"t": t0, "word": w, "line": i, "k": k, "score": 0.9 if abs(t0 - true[i]) < 0.3 else 0.1}
+                for i, (t0, text, _) in enumerate(lines) for k, w in enumerate(text.split())]
+    rows = align.compare(vp, [("as written", as_written), ("late", late)], find=True, align=aligner)
+    by = {r["name"]: r for r in rows or []}
+    if not rows or abs(by["as written"].get("found", 0.0) - 2.0) > 0.3:     # (it looks a quarter second ahead)
+        fails.append(f"lyrics compare: the voice's loudness did not point 2 s late ({by.get('as written', {}).get('found')})")
+    elif by["as written"]["shift"] != 0.0 or by["as written"]["sure"] != 24:
+        fails.append(f"lyrics compare: a shift the aligner does not agree with was kept ({by['as written']['shift']:+.2f} s, "
+                     f"{by['as written']['sure']} words sure)")
+    elif abs(by["late"]["shift"] - 2.0) > 0.3 or by["late"]["sure"] != 32:
+        fails.append(f"lyrics compare: a shift the aligner agrees with was not kept ({by['late']['shift']:+.2f} s)")
+    elif rows[0]["name"] != "late":
+        fails.append("lyrics compare: the candidate with the most sure words does not come first")
+    print("lyrics compare: a loudness shift kept only when the aligner agrees; the surest candidate first"
+          if not fails else "lyrics compare: FAILED")
     return fails
 
 
@@ -782,7 +1062,30 @@ def lyrics_checks(tmp: Path) -> list[str]:
             or create_song.lyrics_shift(f, str(f / ".bsmapper" / "lyrics.lrc")) != 0.0
             or create_song.lyrics_shift(tmp, str(tmp / "found.lrc")) != 0.0):
         fails.append("lyrics: --lyrics not moved by the song's audio prep shift (or its own lyrics moved again)")
-    print("lyrics: badly timed ones flagged, moved with the audio" if not fails else "lyrics: FAILED")
+    # a section label that stands for singing the lyrics leave out ("Chorus x2"): it is kept with
+    # the lines (moved with them), and the voice's singing after it becomes a sung line with no
+    # words; after an "Instrumental" label, or with no label, that singing stays unlyriced
+    import types
+    lrc = tmp / "labels.lrc"
+    lrc.write_text("[00:02.00]Mira tolu sen\n[00:08.00]\n[00:18.50]Chorus x2\n[00:19.00]\n", encoding="utf-8")
+    read = create_song.shift_lyrics(create_song.song_lyrics(None, str(lrc)), 1.5)
+    if list(read or []) != [(3.5, "Mira tolu sen", 9.5)] or getattr(read, "labels", None) != [(20.0, "Chorus x2")]:
+        fails.append(f"lyrics: a section label not kept (and moved) with the lines: {read} {getattr(read, 'labels', None)}")
+    hop = 0.02
+    rms = np.zeros(int(60 / hop), np.float32)
+    rms[int(3.5 / hop):int(9 / hop)] = 1.0                  # (the written line)
+    rms[int(21 / hop):int(33 / hop)] = 1.0                  # (sung with no line over it)
+    voice = types.SimpleNamespace(a=types.SimpleNamespace(rms=rms, hop_s=hop))
+    for label, want in (("Chorus x2", True), ("Instrumental", False), (None, False)):
+        lyr = create_song.Lyrics(list(read or []), [(20.0, label)] if label else [])
+        a_ = types.SimpleNamespace(voice=voice, lyrics=lyr)
+        got = create_song.unwritten_singing(a_)
+        wordless = [(round(t0), round(t1)) for t0, text, t1 in a_.lyrics if text == create_song.UNWRITTEN]
+        if want and (len(got) != 1 or wordless != [(21, 33)] or [x[1] for x in a_.lyrics][0] != "Mira tolu sen"):
+            fails.append(f"lyrics: the singing after a {label!r} label is no sung line with no words: {got} {wordless}")
+        if not want and (got or wordless):
+            fails.append(f"lyrics: the singing after {label!r} became a sung line: {got}")
+    print("lyrics: badly timed ones flagged, moved with the audio, labels kept" if not fails else "lyrics: FAILED")
     return fails
 
 
@@ -1486,6 +1789,25 @@ def main() -> int:
         got_ = cover_art.embedded_cover(fake_mp3)
         if not got_ or got_[1] != ".png" or got_[0] != png:
             fails.append(f"cover: the art embedded in an mp3 was not read ({got_ and got_[1]})")
+        # cover_art.py gives a song with the gradient cover.png its art (a JPEG here): the file is
+        # written and Info.dat shows it (v2 and v4)
+        import contextlib
+        import io
+        jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 40
+        frame = b"\x00" + b"image/jpeg\x00" + b"\x03" + b"front\x00" + jpg
+        art_mp3 = Path(tmp) / "art-jpg.mp3"
+        art_mp3.write_bytes(b"ID3\x03\x00\x00" + bytes([0, 0, 0, len(frame) + 10]) + b"APIC" + len(frame).to_bytes(4, "big")
+                            + b"\x00\x00" + frame + b"\xff\xfb" + b"\x00" * 100)
+        for key_, info_ in (("_coverImageFilename", {"_version": "2.1.0", "_coverImageFilename": "cover.png"}),
+                            ("coverImageFilename", {"version": "4.0.0", "coverImageFilename": "cover.png"})):
+            d_ = Path(tmp) / f"cover-{key_}"
+            d_.mkdir()
+            (d_ / "Info.dat").write_text(json.dumps(info_), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                cover_art.main([str(art_mp3), str(d_)])
+            shown = json.loads((d_ / "Info.dat").read_text(encoding="utf-8")).get(key_)
+            if shown != "cover.jpg" or not (d_ / "cover.jpg").is_file() or (d_ / "cover.jpg").read_bytes() != jpg:
+                fails.append(f"cover: cover_art.py wrote the art, but Info.dat ({key_}) shows {shown}")
         # timed lyrics: a section label is a pause; translations after most lines go, a sung echo stays
         tags_ = [(1.0, "Chorus x2:"), (2.0, "Vela suni ko (the river runs so wide)"), (3.0, "Mira tolu (a lantern on the hill)"),
                  (4.0, "Suni vela (the river runs again)"), (5.0, "Paper boats (oh, oh)")]
@@ -1552,9 +1874,35 @@ def main() -> int:
             got_ = [a_ for _, a_, _ in FA.plan(lvC, types_.SimpleNamespace(bpm=60.0))]
             if got_ != want_:
                 fails.append(f"fix_arcs: a crowded arc in {fn_} planned {got_}, expected {want_}")
+        # fix_arcs --follow-voice writes each cube with its own entry: a landing cube on the beat and
+        # spot of a cube taken out for it, with another cut, keeps its own cut (not the old cube's)
+        ent_ = [{"b": 8.0, "x": 1, "y": 0, "c": 0, "d": 1, "customData": {"k": 1}}, {"b": 9.0, "x": 1, "y": 0, "c": 0, "d": 1}]
+        got_e = FA.cube_entries(ent_, [na_(8.0, 1, 0, 0, 1), na_(9.0, 1, 0, 0, 0)])
+        if [o.get("d", 0) for o in got_e] != [1, 0] or got_e[0] is not ent_[0]:
+            fails.append(f"fix_arcs: a landing cube on a removed cube's spot was written with the old cube's cut ({got_e})")
         if not create_song.move_flow_notes({"stiff": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 1, 1]}]}}) or \
                 create_song.move_flow_notes({"flows": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 1, 3]}, {"R": [3, 0, 2]}]}}):
             fails.append("moves: move_flow_notes does not tell a stiff move from a flowing one")
+        # mapper_moves.py learns only phrases that flow: a made-up human level whose most repeated
+        # phrase has the left hand cutting down twice in a row (a reset) gives the flowing one only
+        import types as types_m
+        import mapper_moves as MM
+        from bsmap import Note as N_m
+        stiff_ = [{0: (1, 0, 1)}, {1: (2, 0, 0)}, {0: (1, 0, 1)}, {1: (2, 0, 1)}]
+        flowing_ = [{0: (1, 0, 1)}, {1: (2, 0, 1)}, {0: (1, 1, 0)}, {1: (2, 1, 0)}]
+        hn_, t_m = [], 1.0
+        for phrase_, reps_ in ((stiff_, 5), (flowing_, 3)):
+            for _ in range(reps_):
+                for st_ in phrase_:
+                    hn_ += [N_m(0.0, x_, y_, c_, d_, 0, t_m) for c_, (x_, y_, d_) in st_.items()]
+                    t_m += 0.5
+                t_m += 2.0
+        lv_m = types_m.SimpleNamespace(characteristic="Standard", notes=hn_, generated=False, difficulty="Expert")
+        got_m = MM.mapper_moves(types_m.SimpleNamespace(levels=[lv_m]))
+        if len(got_m) != 1 or create_song.move_flow_notes(got_m) or \
+                [{k_: tuple(v_) for k_, v_ in st_.items()} for st_ in next(iter(got_m.values()))["steps"]] != \
+                [{"LR"[c_]: v_ for c_, v_ in st_.items()} for st_ in flowing_]:
+            fails.append(f"moves: mapper_moves.py learned a phrase that does not flow: {got_m}")
         if not hasattr(a, "sing") or not 0 <= float(a.sing.max()) <= 1:
             fails.append("audio: no sung-note onsets (audio.sing)")
         # timed lyrics: a line with the title's word marks the moment it starts on as a strong vocal entrance
@@ -1780,12 +2128,24 @@ def main() -> int:
         if not (AU.in_hook_line(11.0, lyr_, {"moonbeam"}) and not AU.in_hook_line(15.0, lyr_, {"moonbeam"})
                 and not AU.in_hook_line(11.0, lyr_, set())):
             fails.append("audit: a hook word's arc early in a long hook line is not judged as the hook's")
-        # no wall beside a cube on the side its swing comes from
+        # no wall beside a cube on the side its swing comes from, and none fix_walls.py would cut
         import elements as EW_
+        import fix_walls as FW_
         for lv in song.levels:
             wb = EW_.wall_entry_blocks(lv.notes, lv.walls)
             if wb:
                 fails.append(f"{lv.difficulty}: {len(wb)} cubes with a wall on their swing's side (e.g. at {wb[0][0].t:.2f} s)")
+            if FW_.fix_level(song, lv, True)[0] is not None:
+                fails.append(f"{lv.difficulty}: fix_walls.py cuts walls the generator placed: {FW_.fix_level(song, lv, True)[1]}")
+        # ... also a wall that ends 0.15 s before a cube cut from its lane (fix_walls.py's window is
+        # 0.2 s, the preview marks it within 0.1 s): the generator cuts it as fix_walls.py would
+        from bsmap import Note as NW_, Wall as WW_, entry_cells as EC_, wall_covers as WC_
+        cube = NW_(4.0, 1, 0, 1, 3, 0, 2.0)                  # (cut to the right: the swing comes from lane 0)
+        walls_ = [WW_(2.0, 0, 0, 1.7, 1, 5, 1.0, 1.85)]
+        EW_.clear_wall_entries([cube], walls_, 120.0)
+        if any(w.t - FW_.SIDE_S + FW_.EDGE_S < cube.t < w.t_end + FW_.SIDE_S - FW_.EDGE_S
+               and any(WC_(w, cx, cy) for cx, cy in EC_(cube.x, cube.y, cube.d)) for w in walls_):
+            fails.append(f"walls: a generated wall 0.15 s before a cube cut from its lane is left: {walls_}")
         # fix_cubes.py (old levels): a double right after a double on the other colour's spot moves
         # as one piece and keeps its shape; a single in the way of a double moves instead of it;
         # an arc moves with its cube
@@ -1830,6 +2190,15 @@ def main() -> int:
         fb = [nt(50.0, 1, 0, 0, 1), nt(50.4, 1, 0, 0, 1), nt(50.2, 2, 0, 1, 1), nt(50.8, 2, 0, 1, 0)]
         if FC._flow_breaks(fb, -1e9, 1e9) != 1 or FC._flow_breaks(FC.fix_notes(fb, "Hard", 10.0), -1e9, 1e9):
             fails.append("fix_cubes: a flow break (down, down within 0.4 s) was not fixed")
+        # ... also on Easy (no dots) where the second down is in a two-hand hit that cannot turn
+        # without the hands swinging into each other: the two-hand hit before turns up instead, while
+        # the final hit stays as it is
+        fe = [nt(60.0, 2, 0, 1, 2), nt(60.5, 0, 0, 0, 1), nt(62.2, 0, 0, 0, 1), nt(62.2, 1, 0, 1, 1),
+              nt(62.757, 0, 1, 0, 3), nt(62.757, 2, 0, 1, 1)]
+        fe_left = FC.fix_notes(fe, "Easy", 10.0)
+        if FC._flow_breaks(fe_left, -1e9, 1e9) or any(FC.problems(fe_left, "Easy", 10.0)) or \
+                [(n.d) for n in fe_left if n.t > 62.7] != [3, 1] or len(fe_left) != 6:
+            fails.append(f"fix_cubes: an Easy flow break into a two-hand hit was not fixed: {[(n.t, n.c, n.d) for n in fe_left]}")
         # fix_cubes: v2 files (a song whose levels are v2 gets v2 levels) are fixed too
         v2n = [nt(40.0, 1, 0, 0, 1), nt(40.1, 2, 0, 0, 1)]
         v2n[1].c, v2n[1].x = 1, 0                                  # blue on red's far side right after it
@@ -1881,16 +2250,22 @@ def main() -> int:
         fails += tempo_map_checks(song, Path(tmp))
         fails += timing_checks(song, Path(tmp))
         fails += audit_timing_checks(song)
+        fails += shout_checks()
+        fails += audit_lyrics_checks(song, Path(tmp))
         fails += saber_checks(song)
+        fails += blade_time_checks(wav)
         fails += wall_cut_checks(song, Path(tmp))
         fails += page_code_checks()
         fails += version_checks(Path(tmp))
         fails += voice_arc_checks(song)
+        fails += voice_arc_more_checks(song)
         fails += idle_wall_checks(song, Path(tmp))
         fails += ladder_checks(song, Path(tmp))
         fails += swap_checks(song, Path(tmp))
         fails += voice_cache_checks(Path(tmp))
         fails += lyrics_checks(Path(tmp))
+        fails += lyrics_compare_checks(Path(tmp))
+        fails += audio_edge_checks(Path(tmp))
         fails += fix_timing_more_checks(song, Path(tmp))
         fails += lead_in_checks(song, Path(tmp))
         fails += restore_checks(Path(tmp))

@@ -2,7 +2,9 @@
 
     python cover_art.py "<audio file>" "<song folder>"   # write the folder's cover from the file's art
 
-Returns the image bytes and their extension (".jpg" or ".png"), or None when the file has none.
+The song's Info.dat is pointed at the new cover (an older cover file stays in the folder).
+embedded_cover() returns the image bytes and their extension (".jpg" or ".png"), or None when the
+file has none.
 """
 from __future__ import annotations
 
@@ -121,6 +123,29 @@ def embedded_cover(path: str | Path) -> tuple[bytes, str] | None:
     return (img, _kind(img)) if img else None
 
 
+def set_cover(folder: str | Path, name: str) -> str | None:
+    """Point the song's Info.dat at the cover file `name` (v2 `_coverImageFilename`, v4
+    `coverImageFilename`). Returns the name it showed before ("" for none), or None when it already
+    shows `name` or the folder has no Info.dat."""
+    import json
+    import bsmap
+    try:
+        path = bsmap._find_info(Path(folder))
+    except FileNotFoundError:
+        return None
+    info = bsmap.read_json(path)
+    if "_coverImageFilename" in info or "coverImageFilename" in info:
+        key = "_coverImageFilename" if "_coverImageFilename" in info else "coverImageFilename"
+    else:
+        key = "coverImageFilename" if str(info.get("version", "")).startswith("4") else "_coverImageFilename"
+    old = info.get(key)
+    if old == name:
+        return None
+    info[key] = name
+    path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+    return old or ""
+
+
 def main(argv=None):
     args = (argv or sys.argv[1:])
     if len(args) != 2:
@@ -132,6 +157,9 @@ def main(argv=None):
     out = Path(args[1]) / ("cover" + ext)
     out.write_bytes(img)
     print(out)
+    was = set_cover(args[1], out.name)
+    if was is not None:
+        print(f"Info.dat now shows {out.name}" + (f" (it showed {was}, which stays in the folder)" if was else ""))
 
 
 if __name__ == "__main__":

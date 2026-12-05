@@ -14,9 +14,11 @@ address and window.preview, not in the page's menus) each hand's path can be sho
 can loop, and a contact sheet shows the next hit moments at a glance. Nothing is loaded from
 the internet.
 
---serve   runs a small server on this computer only (127.0.0.1) and prints its URL. The
-          page is rebuilt from the song's files on every load and reloads itself when they
-          change, so a level that is regenerated shows up by itself. Stop it with Ctrl+C.
+--serve   runs a small server on this computer only (127.0.0.1) and prints its URL at once
+          ({"url": ...}; open it right away, the page comes as soon as it is built), then the
+          levels' report. The page is built again when the song's files change and reloads
+          itself, so a level that is regenerated shows up by itself. Stop it with Ctrl+C.
+The page opens on Hard (or the level nearest to it) at the start of the song.
 (file)    writes one self-contained HTML file with the audio packed in, to share or open
           anywhere. Default: a `bsmapper-preview` folder in the system's temp folder (the
           song folder is not touched).
@@ -251,22 +253,20 @@ def find_problems(lvl, timing: dict | None = None, blades=None) -> list[dict]:
     return out
 
 
-def rating(song, lvl) -> float | None:
-    try:
-        s = score(level_metrics(song, lvl))
-        return None if s is None else round(s, 2)
-    except Exception:   # the rating is a nice-to-have; never fail the preview over it
-        return None
-
-
-def movement(song, lvl) -> dict:
-    """How the sabers move: cut turns (degrees from swinging straight back, part of the rating)
-    and saber travel (grid cells a second, both hands)."""
+def rating_and_movement(song, lvl) -> tuple[float | None, dict]:
+    """The level's 1-5 rating, and how the sabers move: cut turns (degrees from swinging straight
+    back, part of the rating) and saber travel (grid cells a second, both hands). Both are
+    nice-to-haves: never fail the preview over them."""
     try:
         m = level_metrics(song, lvl)
-        return {"turn": round(m.get("turn_deg", 0.0), 1), "travel": round(m.get("travel_per_s", 0.0), 2)}
-    except Exception:
-        return {}
+    except Exception:  # noqa: BLE001
+        return None, {}
+    try:
+        s = score(m)
+        rated = None if s is None else round(s, 2)
+    except Exception:  # noqa: BLE001
+        rated = None
+    return rated, {"turn": round(m.get("turn_deg", 0.0), 1), "travel": round(m.get("travel_per_s", 0.0), 2)}
 
 
 # the game's standard colours (The First, 0-255): left/right cubes, left/right lights, walls
@@ -448,6 +448,7 @@ def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
     for a in arcs + chains:
         a["t"], a["tt"] = sec(float(a.pop("b"))), sec(float(a.pop("tb")))
     mode = MODES.get(lvl.characteristic, lvl.characteristic)
+    rated, move = rating_and_movement(song, lvl)
     return {
         # Standard levels keep their plain id (old links still work); other modes are e.g. "OneSaber-Expert"
         "id": lvl.difficulty if lvl.characteristic == "Standard" else f"{lvl.characteristic}-{lvl.difficulty}",
@@ -464,8 +465,8 @@ def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
         "arcs": arcs,
         "chains": chains,
         "problems": find_problems(lvl, timing, blades),
-        "rated": rating(song, lvl),
-        "move": movement(song, lvl),
+        "rated": rated,
+        "move": move,
         "colors": level_colors(song, lvl),
         "environment": environment_of(song, lvl),
         "lights": light_events(song, lvl),
@@ -521,6 +522,9 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
         "title": song.title or song.folder.name,
         "artist": song.artist,
         "folder": song.folder.name,
+        # (names the song in the settings a page keeps over a reload: another song served at the
+        # same address later starts afresh, on the first level and at the start)
+        "song": f"{zlib.crc32(song.folder.resolve().name.encode('utf-8')):08x}",
         "bpm": song.bpm,
         "levels": [level_data(song, lv, timings.get(id(lv)), blades.get(id(lv))) for lv in levels],
         "live": bool(audio_url),
@@ -603,17 +607,32 @@ def song_stamp(folder: Path) -> str:
     return str(abs(hash("|".join(parts))))
 
 
+def files_stamp(folder: Path) -> tuple:
+    """The song's files and its records as they are now (name, size, time): a page built for
+    one state of them is served again until one changes."""
+    out = []
+    for d in (folder, folder / ".bsmapper"):
+        if d.is_dir():
+            for p in sorted(d.iterdir()):
+                if p.is_file():
+                    st = p.stat()
+                    out.append((d.name, p.name, st.st_size, st.st_mtime_ns))
+    return tuple(out)
+
+
 def serve(folder: Path, difficulty: str | None, port: int, with_audio: bool, open_it: bool) -> None:
-    """Serve the page on this computer only (127.0.0.1). The page is rebuilt from the song's
-    files on every load and reloads itself when they change, so regenerated levels show up
-    by themselves."""
+    """Serve the page on this computer only (127.0.0.1). The address is printed at once, so the
+    page can be opened while it is built (the browser waits for it); it is built again only when
+    the song's files change, and reloads itself then, so regenerated levels show up by
+    themselves."""
     httpd, url = make_server(folder, difficulty, port, with_audio)
-    _, report = build_page(folder, difficulty, with_audio, audio_url="/audio")
+    print(json.dumps({"url": url}), flush=True)
+    if open_it:
+        webbrowser.open(url)
+    _, report = httpd.page()                   # (the first load gets this page, not a second build)
     report["url"] = url
     report["stop"] = "Ctrl+C, or end this process"
     print(json.dumps(report, indent=1), flush=True)
-    if open_it:
-        webbrowser.open(url)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -621,9 +640,24 @@ def serve(folder: Path, difficulty: str | None, port: int, with_audio: bool, ope
 
 
 def make_server(folder: Path, difficulty: str | None = None, port: int = 0, with_audio: bool = True):
-    """The preview server (not started yet) and its URL."""
+    """The preview server (not started yet; it already listens, so a browser opened now waits for
+    it) and its URL. `server.page()` is the page and its report, built once for each state of the
+    song's files."""
     import http.server
     import socketserver
+    import threading
+
+    folder = Path(folder)
+    built: dict = {}
+    lock = threading.Lock()
+
+    def page() -> tuple[str, dict]:
+        key = files_stamp(folder)
+        with lock:
+            if built.get("key") != key:
+                built["page"] = build_page(folder, difficulty, with_audio, audio_url="/audio")
+                built["key"] = key
+            return built["page"]
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -658,7 +692,7 @@ def make_server(folder: Path, difficulty: str | None = None, port: int = 0, with
                 return self._send(403, b"forbidden", "text/plain")
             try:
                 if path in ("/", "/index.html"):
-                    html, _ = build_page(folder, difficulty, with_audio, audio_url="/audio")
+                    html, _ = page()
                     self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {"Content-Security-Policy": PAGE_CSP})
                 elif path.startswith("/vendor/three/"):
                     f = (VENDOR / path[len("/vendor/three/"):]).resolve()
@@ -710,6 +744,7 @@ def make_server(folder: Path, difficulty: str | None = None, port: int = 0, with
         httpd = Server(("127.0.0.1", port), Handler)
     except OSError:
         httpd = Server(("127.0.0.1", 0), Handler)   # port taken: any free one
+    httpd.page = page
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"
 
 

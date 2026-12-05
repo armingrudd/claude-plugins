@@ -237,7 +237,8 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
     two-hand hits and quick passages plainer than human maps.) Where no direction turns far
     enough without blocking or clashing (a cube sits on the side the turn would enter from), the
     swing becomes a dot, which the hand hits whichever way it is already moving; never on Easy,
-    which has no dots."""
+    which has no dots: there the hand's previous cut is turned instead (with its two-hand hit's other
+    cube when that went the same way), so the hit stays as it is (a song's final down hit)."""
     quick_s, win = 0.0, reset_window(diff)
     window = entry_window(njs)
     srt = sorted(notes, key=lambda n: n.t)
@@ -280,6 +281,41 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
                         return False
         return True
 
+    def next_dir(n):
+        """Direction and time of this hand's next swing (None if there is none)."""
+        m = next((m for m in srt if m.c == n.c and m.t > n.t + 0.07), None)
+        return (m.d, m.t) if m is not None else (None, None)
+
+    def flows_around(n, o, prev, nxt) -> bool:
+        """Cutting n in direction o turns far enough from the hand's cut before (prev) and into
+        its cut after (nxt), each (direction, time) or (None, None)."""
+        for (dd, tt), dt in ((prev, n.t - (prev[1] or 0.0)), (nxt, (nxt[1] or 0.0) - n.t)):
+            if dd is not None and dd != 8 and turn_angle(dd, o) < turn_needed(dt, quick_s, win):
+                return False
+        return True
+
+    def turn_before(sws, i) -> bool:
+        """(Easy, no dots) swing i can turn no way: the hand's previous swing is turned instead, to the
+        closest direction that flows from the cut before it and into swing i, blocking and clashing
+        with nothing; its two-hand hit's other cube turns with it when it went the same way (and its
+        own hand still flows). False when no direction does."""
+        pv = sws[i - 1]
+        pd = pv[-1].d
+        partner = [m for m in srt if m.c != pv[0].c and abs(m.t - pv[0].t) < 0.02 and m.d == pd]
+        before = (sws[i - 2][-1].d, sws[i - 2][-1].t) if i >= 2 else (None, None)
+        after = (sws[i][0].d, sws[i][0].t)
+        options = [o for o in range(8) if allowed(o) and o != pd and flows_around(pv[0], o, before, after)
+                   and fits(pv, o, partner)]
+        if partner:
+            options = [o for o in options if fits(partner, o, pv)
+                       and flows_around(partner[0], o, prev_dir(partner[0]), next_dir(partner[-1]))]
+        if not options:
+            return False
+        best = min(options, key=lambda o: turn_angle(pd, o))
+        for n in pv + partner:
+            n.d = best
+        return True
+
     fixed = 0
     for c in (0, 1):
         sws = swings_of(c)
@@ -318,6 +354,7 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
                 elif diff != "Easy":
                     best = 8                               # no way turns far enough: a dot
                 else:
+                    fixed += turn_before(sws, i)           # (Easy has no dots)
                     continue
             for n in sw:
                 n.d = best
@@ -562,6 +599,18 @@ def _voice_start(a: A.Audio, t0: float) -> float | None:
     return min(n["t"] for n in near)                           # the line's first strong attack
 
 
+def _shout_starts(a: A.Audio, lyr: list) -> dict[int, float]:
+    """The lines that are one shouted word ("Go!"), each with where the voice starts it (line
+    index -> _voice_start); a line the voice shows no start for is left out."""
+    out = {}
+    for i, (t0, text, _) in enumerate(lyr):
+        if len(re.findall(r"[^\W_]+", text)) == 1:
+            vs = _voice_start(a, t0)
+            if vs is not None:
+                out[i] = vs
+    return out
+
+
 def _in_other_line(t: float, lyr: list, hooks: set) -> bool:
     """Is t inside a sung line (3 words or more) that has no hook word, from just before it starts
     (the singer coming in) to near its end, and in no line that sings the hook? A hit there that
@@ -612,10 +661,15 @@ def hooks_from_words(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list, 
     """Where the aligner (align.py) places the line's hook words, the hook is there: a hook found
     by its sound in that line but HOOK_WORD_OFF_S or more away from all of them is another sound
     that resembles it (a syllable sung just before, on the same note), and goes; a hook word the
-    aligner is sure of (WORD_SURE) with no hook near it gets one, on the hit nearest to it."""
+    aligner is sure of (WORD_SURE) with no hook near it gets one, on the hit nearest to it. A hook
+    word that is a line of its own, shouted ("Go!"), is where the voice starts it: the aligner can
+    put a raspy word a few tenths of a second off. Every time moves by --hook-offset, like the hooks."""
     words = [w for w in (getattr(a, "words", None) or []) if _is_hook(w["word"], hooks)]
     if not words or not lyr:
         return hits
+    off = float(getattr(a, "hook_offset", 0.0) or 0.0)
+    shouts = _shout_starts(a, lyr)
+    words = [{**w, "t": shouts.get(w["line"], w["t"]) + off} for w in words]
     seen: dict[int, list[float]] = {}
     for w in words:
         if w["score"] >= HOOK_WORD_SEEN:
@@ -719,20 +773,21 @@ def hooks_from_lines(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list, 
     Returns the hits, with the added ones."""
     if getattr(a, "voice", None) is None or not lyr or not hooks:
         return hits
+    off = float(getattr(a, "hook_offset", 0.0) or 0.0)    # (every hook moves by --hook-offset)
     out = list(hits)
     for i, (t0, text, t1) in enumerate(lyr):
         if not _is_hook(text, hooks):
             continue
         nxt = lyr[i + 1][0] if i + 1 < len(lyr) else (t1 or t0 + 4.0)
-        if any(t0 - 0.5 <= m["t"] < nxt for m in out):
+        if any(t0 - 0.5 + off <= m["t"] < nxt + off for m in out):
             continue                                        # (the line has its hook)
         toks = re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower())
         syl = [_syllables(w) for w in toks]
         end = t1 if t1 and t1 > t0 else nxt
         dur = min(max(end - t0, 0.5), 6.0)
         for k in (k for k, w in enumerate(toks) if _is_hook(w, hooks)):
-            e = t0 + dur * sum(syl[:k]) / sum(syl)
-            e_end = t0 + dur * sum(syl[:k + 1]) / sum(syl)
+            e = t0 + off + dur * sum(syl[:k]) / sum(syl)
+            e_end = t0 + off + dur * sum(syl[:k + 1]) / sum(syl)
             hi = min(e + LINE_HOOK_WIN_S[1], e_end + LINE_HOOK_PAST_S)
             cand = [m for m in moms if _strong(m) and e + LINE_HOOK_WIN_S[0] <= m["t"] <= hi
                     and not _unsung(a, m["t"]) and all(abs(m["t"] - o["t"]) >= 0.3 for o in out)]
@@ -742,20 +797,31 @@ def hooks_from_lines(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list, 
     return sorted(out, key=lambda m: m["t"])
 
 
-SHOUT_LATE_S = 0.06       # a shouted hook the voice starts this long after its beat ...
+SHOUT_OFF_S = 0.06        # a shout the voice starts this long before or after its hit ...
 SHOUT_SNAP_S = 0.05       # ... goes on the hit this close to where the voice starts
+SHOUT_ATTACK_S = 0.1      # ... or on the voice's attack up to this much before it (a shout's consonant, before its pitched vowel)
 
 
 def shouts_on_voice(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list) -> list[dict]:
-    """A hook sung as a line of its own ("Go!") is found on the beat by its sound, but a singer
-    often shouts it a little behind the drum: with the voice starting SHOUT_LATE_S or more after
-    that beat, the hook's hit (its double, and the arc from it) goes where the voice starts.
-    A hit 0.1 s before the voice reads as early. Returns the hits, moved where needed."""
+    """A hook sung as a line of its own ("Go!") is found on the beat by its sound or where the word
+    aligner puts it, but a singer often shouts it off the drum: a little behind it, or an eighth
+    ahead of it. With the voice starting the line SHOUT_OFF_S or more before or after the hit, the
+    hook's hit (its double, and the arc from it) goes where the voice starts it, as audit.py looks for
+    it, moved by --hook-offset. A hit 0.1 s before the voice reads as early, an eighth after it as
+    late. Returns the hits, moved where needed, a shout's marked "shout"."""
     if getattr(a, "voice", None) is None or not lyr:
         return hits
-    # (a hook found by its sound right where a line is one shouted word: that shout)
-    shouts = [t0 for t0, text, _ in lyr if len(re.findall(r"[^\W_]+", text)) == 1]
-    return [shout_on_voice(moms, a, m) if any(-0.6 <= m["t"] - t0 <= 1.0 for t0 in shouts) else m for m in hits]
+    off = float(getattr(a, "hook_offset", 0.0) or 0.0)
+    # (a hook found near a line that is one shouted word: that shout)
+    shouts = [(lyr[i][0], v) for i, v in _shout_starts(a, lyr).items()]
+    out = []
+    for m in hits:
+        vs = [v for t0, v in shouts if -0.6 <= m["t"] - off - t0 <= 1.0]
+        if vs:
+            m = shout_on_voice(moms, a, m, min(vs, key=lambda v: abs(v + off - m["t"])), off)
+            m["shout"] = True                               # (comes down in a run of powerful doubles)
+        out.append(m)
+    return out
 
 
 def line_entry(moms: list[dict], a: A.Audio, t0: float, m: dict) -> dict:
@@ -780,23 +846,22 @@ def line_entry(moms: list[dict], a: A.Audio, t0: float, m: dict) -> dict:
     return m
 
 
-def shout_on_voice(moms: list[dict], a: A.Audio, m: dict) -> dict:
-    """The moment a shout chosen at m (a beat) is really hit on: where the voice starts it, when
-    that is SHOUT_LATE_S or more after m: the voice's attack there, a moment made there if none
-    is that close (a copy of m: as strong; m stays a plain hit). With no attack heard there, m."""
-    v = getattr(a, "voice", None)
-    if v is None:
+def shout_on_voice(moms: list[dict], a: A.Audio, m: dict, vs: float, off: float = 0.0) -> dict:
+    """The moment a shout chosen at m is really hit on: where the voice starts it (vs, the line's
+    _voice_start), moved by off (--hook-offset), when that is SHOUT_OFF_S or more before or after m:
+    the voice's attack there (or up to SHOUT_ATTACK_S before it: a word's consonant comes before the
+    pitched note), a moment made there if none is that close (a copy of m: as strong; m stays a plain
+    hit); with no attack heard there, the moment nearest it within SHOUT_SNAP_S; else m (a cube needs
+    a sound under it)."""
+    target = vs + off
+    if abs(target - m["t"]) < SHOUT_OFF_S:
         return m
-    notes = getattr(v, "rough", None) or v.notes
-    starts = [n["t"] for n in notes if -0.1 <= n["t"] - m["t"] <= 0.25 and not n["joined"] and n["strength"] >= 0.6]
-    if not starts or min(starts) - m["t"] < SHOUT_LATE_S:
-        return m
-    vs = min(starts)
     va = getattr(a, "voice_attacks", None)
-    att = [float(x) for x in (va if va is not None else []) if -0.03 <= x - vs <= SHOUT_SNAP_S + 0.01]
+    att = [float(x) for x in (va if va is not None else []) if -SHOUT_ATTACK_S <= x - target <= SHOUT_SNAP_S + 0.01]
     if not att:
-        return m                                            # (no attack heard there: a cube needs a sound under it)
-    T = float(min(att, key=lambda x: abs(x - vs)))
+        near = [x for x in moms if abs(x["t"] - target) <= SHOUT_SNAP_S]
+        return min(near, key=lambda x: abs(x["t"] - target)) if near else m
+    T = float(min(att, key=lambda x: abs(x - target)))
     near = [x for x in moms if abs(x["t"] - T) <= 0.025]
     if near:
         return min(near, key=lambda x: abs(x["t"] - T))
@@ -936,8 +1001,8 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
     hits = hooks_from_words(moms, a, hits, lyr, hooks)
     hits = stamp_hooks_on_repeats(moms, a, hits, lyr, hooks)
     hits = hooks_from_words(moms, a, hits, lyr, hooks)      # (a stamped hook the aligner places elsewhere goes too)
-    hits = shouts_on_voice(moms, a, hits, lyr)
     hits = hooks_from_lines(moms, a, hits, lyr, hooks)      # (a hook line still without its hook)
+    hits = shouts_on_voice(moms, a, hits, lyr)              # (then each one a line of its own: where the voice starts it)
     for m in hits:
         m["sing"] = m["sing_lead"] = 1.0
         m["lyric"] = "hook"
@@ -971,8 +1036,8 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
         pair_id = 0
         for h in sorted(m["t"] for m in hits):
             placed = [(hook_word if len(hooks) == 1 else None, next(m for m in hits if m["t"] == h))]
-            for word, off, is_hook in stamps:
-                t = h + off            # every hook found by its sound (timed lyrics often leave out repeated lines)
+            for word, after, is_hook in stamps:     # (after the hook; `off` stays --hook-offset, used below)
+                t = h + after          # every hook found by its sound (timed lyrics often leave out repeated lines)
                 near = [m for m in moms if abs(m["t"] - t) <= TEMPLATE_SNAP_S]
                 if not near:
                     spare = [m for m in (getattr(a, "spare_moments", None) or []) if abs(m["t"] - t) <= TEMPLATE_SNAP_S]
@@ -1029,7 +1094,9 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
         # where the voice starts it
         shout = len(re.findall(r"[^\W_]+", text)) == 1
         ref, snap = (first_word[li], WORD_SNAP_S) if li in first_word else (t0, LYRIC_SNAP_S)
-        voiced = shout and li not in first_word and _voice_start(a, t0) is not None
+        # (where the voice starts it, also where the aligner is sure of the word: a shout is raspy,
+        # and the aligner can put it a few tenths of a second late)
+        voiced = shout and _voice_start(a, t0) is not None
         if voiced:
             ref, snap = _voice_start(a, t0), WORD_SNAP_S
         if shout and any(m.get("lyric") == "hook" and abs(m["t"] - ref) <= 0.6 for m in moms):
@@ -1047,11 +1114,13 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
             best = min(near, key=lambda m: abs(m["t"] - ref))
         else:
             best = max(near, key=lambda m: _vocal(m) + 0.2 * m["metric"] - 0.8 * abs(m["t"] - ref))
-        if shout:
-            best = shout_on_voice(moms, a, best)            # (shouted a little behind the beat: on the voice)
-        elif hook and li not in first_word:
+        if voiced:
+            best = shout_on_voice(moms, a, best, ref, off if hook else 0.0)   # (shouted off the beat: on the voice)
+        elif hook and not shout and li not in first_word:
             best = line_entry(moms, a, t0, best)            # (the hook word opening the line: where the voice comes in)
         level = 1.0 if hook or shout else SUNG_ENTRY + 0.05
+        if shout:
+            best["shout"] = True
         best["sing"] = max(best.get("sing", 0.0), level)
         best["sing_lead"] = max(best.get("sing_lead", 0.0), level)
         if best.get("lyric") != "hook":                     # (a hook stays the hook)
@@ -2626,15 +2695,17 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     # other hand rests (a short breath before the big hit)
     # in a run of powerful doubles one beat apart (they alternate down and up), a second hook an
     # odd number of hits after the first would come up: the hit before it becomes an ordinary
-    # one that sets the hands up again, so every hook comes down
+    # one that sets the hands up again, so every hook comes down. A shout right after a hook
+    # word ("...vela suni? | Suni!") is the one shouted down: the hook word before it gives way
     vs = sorted(very_ids)
     start = None
     for a_, b_ in zip([None] + vs, vs):
         if a_ is None or b_ != a_ + 1 or chosen[b_]["t"] - chosen[a_]["t"] > 0.75:
             start, key = b_, None
         if chosen[b_].get("lyric") == "hook" and not chosen[b_].get("finale"):
-            if key is not None and (b_ - key) % 2 == 1 and b_ - 1 > start and not chosen[b_ - 1].get("lyric") \
-                    and not chosen[b_ - 1].get("finale"):
+            if key is not None and (b_ - key) % 2 == 1 and not chosen[b_ - 1].get("finale") and (
+                    (b_ - 1 > start and not chosen[b_ - 1].get("lyric"))
+                    or (chosen[b_].get("shout") and not chosen[b_ - 1].get("shout") and b_ - 1 == a_)):
                 very_ids.discard(b_ - 1)
                 start = b_
             key = b_

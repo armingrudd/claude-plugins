@@ -100,7 +100,16 @@ LYRICS_FILE = "lyrics.lrc"
 LRC_LINE = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)")
 
 
-def song_lyrics(folder: Path | None, path: str | None = None) -> list[tuple[float, str, float]] | None:
+class Lyrics(list):
+    """Timed lyric lines [(start s, line, end s), ...], with the section labels the file had
+    (`labels`: [(time s, label)]; the lines pause there, unwritten_singing reads them)."""
+
+    def __init__(self, lines=(), labels=()):
+        super().__init__(lines)
+        self.labels = list(labels)
+
+
+def song_lyrics(folder: Path | None, path: str | None = None) -> Lyrics | None:
     """The song's timed lyrics: the .lrc file given with --lyrics, else the one saved with the
     song. [(start s, line, end s), ...] of the lines that have words; a line ends where the next
     time tag starts (an empty one marks a pause), at most 10 s on. None when there are none."""
@@ -115,10 +124,11 @@ def song_lyrics(folder: Path | None, path: str | None = None) -> list[tuple[floa
         if m:
             tags.append((int(m.group(1)) * 60 + float(m.group(2)), m.group(3).strip()))
     tags.sort()
+    labels = [(t, text) for t, text in tags if text and SECTION_LABEL.match(text)]
     tags = clean_lyrics(tags)
     lines = [(t, text, min(tags[i + 1][0] if i + 1 < len(tags) else t + 10.0, t + 10.0))
              for i, (t, text) in enumerate(tags) if text]
-    return lines or None
+    return Lyrics(lines, labels) if lines else None
 
 
 # a label word followed only by a number, "x2", "part 2" or a ": who sings" note, never a sung line
@@ -133,7 +143,8 @@ TRANSLATED_SHARE = 0.25  # this share of the lines ending in a bracketed phrase 
 
 
 def clean_lyrics(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
-    """What is sung, not notes about it: a section label ("Chorus x2") becomes a pause, and when
+    """What is sung, not notes about it: a section label ("Chorus x2") becomes a pause (the singing a
+    label stands for is found from the voice: unwritten_singing), and when
     most lines end in a bracketed phrase of three words or more, those are translations (a sung
     echo, "(oh, yeah)", is short and comes now and then) and go. The time tags stay.
     A line that is nothing but a bracketed phrase is a backing vocal sung on its own (a chorus
@@ -217,6 +228,11 @@ SILENCE_DB = 50.0        # this far under the song's loud level: silence
 HEAD_CUT_SLACK_S = 0.5   # silence at the start longer than the lead-in by more than this is cut down to it
 TAIL_KEEP_S = 1.5        # silence kept after the music ends (official songs: under ~1 s, the last cube 2-6 s before)
 TAIL_AFTER_LAST_S = 1.0  # a song with levels: its end is never cut closer than this after its last object
+EDGE_DB = -55.0          # a recording whose first or last sample is louder than this (dBFS) starts or stops mid-sound:
+FADE_IN_S = 0.002        # ... it fades in this fast (no click after the silent lead-in; the attack stays as it is)
+FADE_OUT_S = (1.5, 0.5)  # ... and out over its last 1.5 s when it is cut off loud (CUT_LOUD_DB), else 0.5 s
+CUT_LOUD_DB = -40.0
+SHORT_TAIL_S = 0.3       # with less silence than this after the music, silence is added up to TAIL_KEEP_S
 
 
 def silence_edges(y: np.ndarray, sr: int) -> tuple[float, float] | None:
@@ -237,7 +253,9 @@ def silence_edges(y: np.ndarray, sr: int) -> tuple[float, float] | None:
 def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = None,
                   beat_s: float | None = None) -> tuple[Path, dict]:
     """The song's audio as the game should play it: the silence at its start cut down or padded so the
-    music begins LEAD_IN_S in, the silence at its end cut to TAIL_KEEP_S. Returns (the file to build
+    music begins LEAD_IN_S in, the silence at its end cut to TAIL_KEEP_S (added up to it when the
+    recording stops at once); a recording that starts or stops mid-sound faded in (FADE_IN_S) or
+    out (FADE_OUT_S) there, so it does not click on or stop dead. Returns (the file to build
     from: src itself when nothing changes, else a float WAV in workdir; what was done, with shift_s:
     how much later everything sounds than in src, which the lyrics move by).
     For a song that already has levels (swap_audio.py --lead-in): keep = (its first object, where its
@@ -263,14 +281,35 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
             "cut_start_s": round(cut, 2), "cut_end_s": round(tail_cut, 2), "shift_s": round(pad - cut, 6)}
     if beat_s:
         info["shift_beats"] = round((pad - cut) / beat_s)
-    if pad < 0.05 and cut <= 0 and tail_cut <= 0:
+    # a recording that starts or stops mid-sound (its first or last sample heard: cut from a longer
+    # one, or a song that ends on a hit): faded there, and silence after it
+    i0, i1 = int(round(cut * sr)), len(y) - int(round(tail_cut * sr))
+    first_db, last_db = (20 * np.log10(max(float(np.abs(y[i]).max()), 1e-9)) for i in (i0, i1 - 1))
+    fade_in = FADE_IN_S if first_db > EDGE_DB else 0.0
+    fade_out = (FADE_OUT_S[0] if last_db > CUT_LOUD_DB else FADE_OUT_S[1]) if last_db > EDGE_DB else 0.0
+    tail_add = TAIL_KEEP_S - tail if tail < SHORT_TAIL_S else 0.0
+    for k, v in (("fade_in_s", fade_in), ("fade_out_s", fade_out), ("tail_added_s", round(tail_add, 2))):
+        if v:
+            info[k] = v
+    if pad < 0.05 and cut <= 0 and tail_cut <= 0 and not (fade_in or fade_out or tail_add):
         info["shift_s"] = 0.0
         return src, info
-    body = y[int(round(cut * sr)):len(y) - int(round(tail_cut * sr))].copy()
+    body = y[i0:i1].copy()
     k = min(len(body), int(0.05 * sr))
     if tail_cut > 0 and k:
         body[-k:] *= np.linspace(1.0, 0.0, k, dtype=np.float32)[:, None]     # (only silence is cut; no click)
-    out = np.concatenate([np.zeros((int(round(pad * sr)), y.shape[1]), dtype=np.float32), body])
+
+    def half_cosine(n: int, rising: bool) -> np.ndarray:
+        w = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, n))).astype(np.float32)
+        return (w if rising else w[::-1])[:, None]
+    if fade_in:
+        n = min(len(body), max(2, int(round(fade_in * sr))))
+        body[:n] *= half_cosine(n, True)
+    if fade_out:
+        n = min(len(body), int(round(fade_out * sr)))
+        body[len(body) - n:] *= half_cosine(n, False)
+    out = np.concatenate([np.zeros((int(round(pad * sr)), y.shape[1]), dtype=np.float32), body,
+                          np.zeros((int(round(tail_add * sr)), y.shape[1]), dtype=np.float32)])
     dst = Path(workdir) / (re.sub(r"[^\w.-]+", "_", src.stem)[:40] + ".prepared.wav")
     with sf.SoundFile(str(dst), "w", samplerate=sr, channels=y.shape[1], format="WAV", subtype="FLOAT") as f:
         for i in range(0, len(out), 65536):                  # (in blocks: libsndfile and a whole song at once)
@@ -279,10 +318,12 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
 
 
 def shift_lyrics(lines: list | None, s: float) -> list | None:
-    """Timed lyric lines [(start, text, end)] moved s seconds later (prepare_audio's shift)."""
+    """Timed lyric lines [(start, text, end)] moved s seconds later (prepare_audio's shift), their
+    section labels too."""
     if not lines or not s:
         return lines
-    return [(max(0.0, t0 + s), text, max(0.0, t1 + s)) for t0, text, t1 in lines]
+    return Lyrics([(max(0.0, t0 + s), text, max(0.0, t1 + s)) for t0, text, t1 in lines],
+                  [(max(0.0, t + s), x) for t, x in getattr(lines, "labels", [])])
 
 
 def save_song_moves(folder: Path, path: str) -> None:
@@ -604,6 +645,46 @@ CRAMMED_WORDS = 10        # fast; at least this many words): their time tags are
 RUSHED_LINE_S = 1.0       # a line of 3 words or more lasting under this is rushed; when RUSHED_SHARE of the
 RUSHED_SHARE = 0.25       # lines are, the times look squeezed (made for a shorter or faster version)
 EARLY_END = 0.7           # (then also said: the last line comes before this share of the song)
+UNWRITTEN = "\u2026"     # the text of a sung line whose words the lyrics leave out (it has no words)
+# a label for a sung part (not an intro, outro or instrumental part)
+SUNG_LABEL = re.compile(r"(?i)^\W*(?:chorus|chrous|verse|pre-?chorus|bridge|hook|refrain|repeat)\b")
+
+
+LABEL_PART_S = 30.0       # a part a label stands for is sung within this long after it, each time it is sung ("x2")
+
+
+def unwritten_singing(a: A.Audio) -> list[tuple[float, float]]:
+    """Where a section label in the timed lyrics ("Chorus x2", "Chorus 2 x") stands for singing
+    the lyrics do not write out: the voice's stretches with no line over them (unlyriced_singing)
+    that start after such a label, before the next written line and within LABEL_PART_S for each
+    time the label says the part is sung. Each becomes a sung line with no words (UNWRITTEN) in
+    a.lyrics, so the singing there is mapped as singing (vocal entrances, held notes), not as an
+    instrument; nothing in it is placed by its words (a hook word, a shout). Returns those
+    stretches."""
+    lyr = getattr(a, "lyrics", None) or []
+    if getattr(a, "voice", None) is None:
+        return []
+    starts = sorted(t0 for t0, text, _ in lyr if text != UNWRITTEN)
+    spans = []
+    for tl, text in getattr(lyr, "labels", []):
+        if SUNG_LABEL.match(text):
+            m = re.search(r"(\d+)\s*[x×]|[x×]\s*(\d+)", text.lower())
+            times = max(1, min(4, int(m.group(1) or m.group(2)))) if m else 1
+            nxt = next((t for t in starts if t > tl + 0.05), float("inf"))
+            spans.append((tl, min(nxt, tl + LABEL_PART_S * times)))
+    if not spans:
+        return []
+    out = []
+    for s, e in unlyriced_singing(a):
+        for l0, l1 in spans:
+            if l0 - 1.0 <= s < l1:
+                out.append((s, min(e, l1)))
+                break
+    if out:
+        a.lyrics = Lyrics(sorted(list(lyr) + [(s, UNWRITTEN, e) for s, e in out]), lyr.labels)
+    return out
+
+
 TAIL_SINGING_S = 8.0      # the voice singing this long after the last lyric line: the lyrics stop early
 
 
@@ -673,6 +754,13 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
     if a.voice is None:
         return
     a.voice.split_holds(a.onsets)                          # (a held note ends at the next syllable's attack)
+    unwritten = unwritten_singing(a)                       # (lines with no words in a.lyrics)
+    if unwritten and info is not None:
+        mm_ = lambda t: f"{int(t // 60)}:{t % 60:04.1f}"  # noqa: E731
+        info["lyrics_unwritten"] = [f"{mm_(s)}-{mm_(e)}" for s, e in unwritten]
+        print("sung where a section label stands for lines the lyrics do not write out, at "
+              + ", ".join(info["lyrics_unwritten"]) + ": mapped as singing with no words (write the lines in to "
+              "place their hook words and shouts too)", file=sys.stderr)
     sing = np.zeros_like(a.flux)
     for n in a.voice.notes:
         f = a.frame(n["t"])
@@ -728,21 +816,51 @@ def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], cha
     return len(kept)
 
 
-def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=()):
+def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(), light_notes=None):
     """The level's sabers as the preview will move them (sabers.Blades): its cubes, arcs, walls and
-    lights (as make_lights will write them), with the strength of the music it is made from."""
+    lights (as make_lights will write them, from light_notes when the song shows another level's
+    lights), with the strength of the music it is made from. Every time is the one check.py and the
+    page read from the file (a cube's beat is written to 4 decimals): how hard each cut is swung is
+    ranked against all the level's cuts, and a ten-thousandth of a second can change that rank, and
+    with it where a blade swings."""
     import preview as PV
     import sabers as SB
-    lights = [[round(e["_time"] * 60.0 / bpm, 4), e["_type"], e["_value"], e.get("_floatValue", 1)]
-              for e in make_lights(lv.notes, beats, a, bpm) if e["_type"] in PV.LIGHT_TYPES]
+    sec = lambda b: round(b * 60.0 / bpm, 4)  # noqa: E731
+    lights = [[sec(e["_time"]), e["_type"], e["_value"], e.get("_floatValue", 1)]
+              for e in make_lights(lv.notes if light_notes is None else light_notes, beats, a, bpm) if e["_type"] in PV.LIGHT_TYPES]
     lights.sort(key=lambda e: e[0])
     end = max([n.t for n in lv.notes] + [w.t_end for w in walls] + [0.0]) + 2
-    return SB.Blades([(round(n.t, 4), n.x, n.y, n.c, n.d) for n in sorted(lv.notes, key=lambda n: (n.b, n.c, n.x, n.y))],
+    return SB.Blades([(sec(b), x, y, c, d) for b, c, x, y, d in sorted((round(n.b, 4), n.c, n.x, n.y, n.d) for n in lv.notes)],
                      bpm=bpm, njs=round(lv.njs, 2) if lv.njs > 0.01 else 16.0,
-                     arcs=[{**s, "t": round(s["b"] * 60.0 / bpm, 4), "tt": round(s["tb"] * 60.0 / bpm, 4)} for s in arcs],
-                     walls=[(round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h) for w in walls if w.d > 0 and w.w and w.h],
+                     arcs=[{**s, "t": sec(s["b"]), "tt": sec(s["tb"])} for s in arcs],
+                     walls=[(sec(w.b), sec(w.b + max(w.d, 0)), w.x, w.y, w.w, w.h) for w in walls if w.d > 0 and w.w and w.h],
                      lights=lights[:PV.MAX_LIGHT_EVENTS], onset=SB.page_onset(a.path) if getattr(a, "path", None) else None,
                      duration=max(end, float(getattr(a, "duration", 0) or 0)))
+
+
+def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_notes=None) -> int:
+    """Each bomb of the level kept clear of its sabers as the preview will move them
+    (elements.clear_bomb_paths): one they swing within reach of moves to the nearest free cell at that
+    moment, or goes. Returns how many moved or went."""
+    import elements as E
+    if not lv.bombs:
+        return 0
+    moved = E.clear_bomb_paths(lv.notes, lv.bombs, bpm, lv.difficulty, arcs,
+                               level_blades(lv, a, beats, bpm, arcs, lv.walls, light_notes), lv.walls)
+    lv.bombs = [new for _, new in moved if new is not None]
+    return sum(1 for old, new in moved if new is not old)
+
+
+def bombs_for_format(levels: dict, fmt: str, a: A.Audio, beats, bpm: float) -> None:
+    """The bombs checked again for what the file format changes about the swings: v2 has no arcs for a
+    hand to follow, and a new v4 song lights every level with one show, made from its hardest level
+    (how hard a cut is swung follows the lights too)."""
+    if fmt not in ("v2", "v4") or not levels:
+        return
+    hardest = levels[max(levels, key=lambda d: DIFF_RANK[d])]
+    for lv in levels.values():
+        if fmt == "v2" or lv is not hardest:
+            settle_bombs(lv, a, beats, bpm, (lv.raw or {}).get("sliders", []), hardest.notes if fmt == "v4" else None)
 
 
 def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):
@@ -777,9 +895,8 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
                             character) if with_elements else []
     lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs,
                             character, beats)
-    if lv.bombs and lv.walls:
-        moved = E.clear_bomb_paths(lv.notes, lv.bombs, bpm, d, arcs, level_blades(lv, a, beats, bpm, arcs, lv.walls), lv.walls)
-        lv.bombs = [new for _, new in moved if new is not None]
+    if lv.walls:
+        settle_bombs(lv, a, beats, bpm, arcs)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
     lv.arcs, lv.chains = len(arcs), len(chains)
     lv.version = "3.3.0"
@@ -1204,6 +1321,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
                    key=lambda lv: DIFF_RANK[lv.difficulty])
     if fmt == "v2":
         drop_v2_extras(levels)
+        bombs_for_format(levels, fmt, a, beats, bpm)
     report = {"song": folder.name, "method": "audio, Expert+ then derived" if args.derived else "audio, each level on its own",
               "format": fmt, "bpm": bpm, **{k: v for k, v in info.items() if k not in ("music_profile", "ladder")}, "levels": {}}
     if edges and edges[0] < LEAD_IN_S - 0.05:
@@ -1366,6 +1484,7 @@ def main(argv=None):
     fmt = args.format or "v3"
     if fmt == "v2":
         drop_v2_extras(levels)
+    bombs_for_format(levels, fmt, a, beats, bpm)
     vibe = LK.song_vibe(play, binfo.get("music_profile") or {})
     lk = LK.load_look(None, args.look) or LK.auto_look(vibe)
     report = {"title": title, "artist": artist, "format": fmt, "bpm": bpm, "duration_s": round(a.duration, 1),

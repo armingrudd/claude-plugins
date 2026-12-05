@@ -51,15 +51,6 @@ def mmss(t: float) -> str:
     return f"{int(t // 60)}:{t % 60:05.2f}"
 
 
-def read_lrc(path: Path) -> list:
-    out = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)", line)
-        if m:
-            out.append((int(m.group(1)) * 60 + float(m.group(2)), m.group(3).strip()))
-    return [(t, x, (out[i + 1][0] if i + 1 < len(out) else t + 4.0)) for i, (t, x) in enumerate(out) if x]
-
-
 def sung_share(voice, t0: float, t1: float) -> float:
     """How much of t0..t1 the voice sings: its loudness (a raspy voice is barely pitched)."""
     if t1 <= t0:
@@ -125,12 +116,14 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     voice = vocals.Voice(stem) if stem else None
     if voice:
         voice.split_holds(a.onsets)                          # (as the generator does)
-    lrc = folder / ".bsmapper" / "lyrics.lrc"
-    lyr = read_lrc(lrc) if lrc.exists() else []
-    title = (song.info.get("_songName") or song.info.get("song", {}).get("title") or song.title or "").lower()
     import create_song as CS
+    title = (song.info.get("_songName") or song.info.get("song", {}).get("title") or song.title or "").lower()
     import timing as TM
-    a.voice, a.lyrics = voice, lyr
+    # the lyrics as the generator reads them: section labels are no lines, and the singing a label
+    # stands for is a line with no words
+    a.voice, a.lyrics = voice, CS.song_lyrics(folder) or []
+    CS.unwritten_singing(a)
+    lyr = a.lyrics
     a.parts = vocals.parts(source or path) if voice else None   # (the held-lead measure of flow arcs)
     a.hook_words = CS.hook_words(title, lyr)                 # (as the generator picks them)
     music = TM.Music(a, voice.a if voice else None)

@@ -5,13 +5,17 @@ alignment model once (about 1.2 GB). Without them word_times() returns None and 
 places the hook by its sound alone.
 
     python align.py "<song folder>"        # print every lyric word with the time it is sung
-    python align.py "<song folder or audio file>" --lyrics <file.lrc> [--shift S | --find-shift] [--summary] [--save out.lrc]
-        # another timed lyrics file (a search result to compare with others): how many of its words
-        # the aligner is sure of, and notes on badly timed lines; --find-shift first looks for the
-        # constant shift that lines its lines up with the voice (a version a few seconds longer);
-        # --save writes the file with that shift applied. Lyrics given with --lyrics are timed to the
-        # recording the song was made from (as lrclib times them): on a song folder they are moved
-        # by its audio prep (create_song's lead-in, swap_audio.py --lead-in) as its own lyrics were.
+    python align.py "<song folder or audio file>" --lyrics <file.lrc> [<file.lrc> ...] [--shift S | --find-shift] [--summary] [--save out.lrc]
+        # other timed lyrics files (search results to compare): for each, how many of its words the
+        # aligner is sure of and notes on badly timed lines (crammed or squeezed times), and with
+        # several, which one has the most sure words; --find-shift first looks for the constant
+        # shift that lines its lines up with the voice (a version a few seconds longer) and keeps it
+        # only when the aligner is clearly surer of the words with it (on rap, where the voice never
+        # stops, the voice's loudness alone often points to a wrong shift); --save writes the file
+        # (the best of several) with the shift kept applied. Lyrics given with --lyrics are timed to
+        # the recording the song was made from (as lrclib times them): on a song folder they are
+        # moved by its audio prep (create_song's lead-in, swap_audio.py --lead-in) as its own
+        # lyrics were.
 
 Timed lyrics give each line's start, often half a second or more off; the aligner finds each
 word inside its line from the voice itself. Lyrics in other scripts are romanized first (the
@@ -34,6 +38,8 @@ import soundfile as sf
 PAD_S = 1.0          # a line is searched this far before its time tag and past the next one
 SURE = 0.45          # a word aligned this surely counts as sure (as the build report counts them)
 SHIFT_SPAN_S = 8.0   # find_shift looks this far either way
+SHIFT_GAIN = 1.1     # ... and its shift is kept when the aligner is sure of this many times the words with it ...
+SHIFT_MORE = 5       # ... and this many more
 MIN_LINE_SCORE = 0.25  # a line the aligner fits worse than this (not sung as written there) is left out
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
 
@@ -181,6 +187,45 @@ def find_shift(voice_path: Path, lyrics: list, span: float = SHIFT_SPAN_S, step:
     return best
 
 
+def shifted(lyrics: list, s: float) -> list:
+    """The lines moved s seconds later (< 0: earlier); a line that would start before 0 goes."""
+    return [(t0 + s, text, t1 + s) for t0, text, t1 in lyrics if t0 + s >= 0] if s else list(lyrics)
+
+
+def sure_count(words: list | None) -> int:
+    return sum(1 for w in words or [] if w["score"] >= SURE)
+
+
+def compare(voice_path: Path, cands: list, find: bool = False, align=None) -> list[dict] | None:
+    """Timed lyrics candidates (search results) against the separated voice: cands [(name, lines)].
+    For each {"name", "lines" (as aligned), "shift" (the constant shift kept), "words" (word_times),
+    "sure", "total" (words the aligner can read)}; with find, also "found" (find_shift's shift, by
+    the voice's loudness), "score"/"score0" (its loudness score with and without it), "sure0" and
+    "sure_found" (the sure words without and with it). A found shift is kept only when the aligner
+    is sure of SHIFT_GAIN times the words with it, and SHIFT_MORE more: where the voice never stops
+    (rap) its loudness can point anywhere. Returns them best first (most sure words), None without
+    the aligner. align(voice_path, lines): the aligner (word_times; a stand-in in the self-test)."""
+    align = align or word_times
+    out = []
+    for name, lines in cands:
+        ws = align(voice_path, lines)
+        if ws is None:
+            return None
+        row = {"name": name, "lines": lines, "shift": 0.0, "words": ws, "sure": sure_count(ws),
+               "total": sum(1 for _, text, _ in lines for w in WORD.findall(text) if romanize(w))}
+        if find:
+            f, score = find_shift(voice_path, lines)
+            row.update(found=f, score=score, score0=find_shift(voice_path, lines, span=0.0)[1], sure0=row["sure"])
+            if abs(f) >= 0.05:
+                moved = shifted(lines, f)
+                ws2 = align(voice_path, moved)
+                row["sure_found"] = sure_count(ws2)
+                if row["sure_found"] >= SHIFT_GAIN * row["sure"] + SHIFT_MORE:
+                    row.update(lines=moved, shift=f, words=ws2, sure=row["sure_found"])
+        out.append(row)
+    return sorted(out, key=lambda r: -r["sure"])
+
+
 if __name__ == "__main__":
     import argparse
     import bsmap
@@ -188,53 +233,75 @@ if __name__ == "__main__":
     import vocals
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("song", help="a song folder, or an audio file (then give --lyrics)")
-    ap.add_argument("--lyrics", help="timed lyrics (.lrc) to align instead of the song's own (a search result to compare "
-                    "with others). On a song made by create_song they are moved as its own lyrics were (its lead-in)")
+    ap.add_argument("--lyrics", nargs="+", help="timed lyrics (.lrc) to align instead of the song's own: a search result, "
+                    "or several to compare (the one with the most sure words is named). On a song made by create_song "
+                    "they are moved as its own lyrics were (its lead-in)")
     ap.add_argument("--shift", type=float, default=0.0, help="move the lyrics this many seconds later (< 0: earlier) first")
-    ap.add_argument("--find-shift", action="store_true", help="first find the constant shift that lines the lyrics up "
-                    "with the voice (find_shift), and align with it")
+    ap.add_argument("--find-shift", action="store_true", help="first look for the constant shift that lines the lyrics up "
+                    "with the voice (find_shift, by the voice's loudness), and keep it when the aligner is clearly surer of "
+                    "the words with it")
     ap.add_argument("--summary", action="store_true", help="print only the counts and the notes, not every word")
-    ap.add_argument("--save", help="with --lyrics: write them to this file with the shift (--shift, or the one --find-shift "
-                    "found) applied, timed to the recording the song was made from like any file given to create_song.py --lyrics "
-                    "(from the song's own lyrics too: build with it, do not copy it over them)")
+    ap.add_argument("--save", help="with --lyrics: write them (the one with the most sure words, of several) to this file "
+                    "with the shift (--shift, and the one --find-shift kept) applied, timed to the recording the song was "
+                    "made from like any file given to create_song.py --lyrics (from the song's own lyrics too: build with "
+                    "it, do not copy it over them)")
     args = ap.parse_args()
     arg = Path(args.song)
-    shift = args.shift
     to_source = 0.0       # (the song's audio -> the recording it was made from: how --save times the file)
     if args.save and not args.lyrics:
         sys.exit("--save needs --lyrics")
     if arg.is_dir():
         audio = arg / bsmap.load_song(arg).song_file
-        shift += create_song.lyrics_shift(arg, args.lyrics)
         to_source = create_song.audio_prep_shift(arg)
-        lyr = create_song.song_lyrics(None if args.lyrics else arg, args.lyrics)
+    elif not args.lyrics:
+        sys.exit("give --lyrics <file.lrc> with an audio file")
     else:
-        if not args.lyrics:
-            sys.exit("give --lyrics <file.lrc> with an audio file")
-        audio, lyr = arg, create_song.song_lyrics(None, args.lyrics)
-    vp = vocals.stem_path(audio)
-    if lyr is None or vp is None:
-        sys.exit("needs timed lyrics (the song's .bsmapper/lyrics.lrc, or --lyrics) and a voice separator for its voice")
-    moved = lambda ls, s_: [(t0 + s_, text, t1 + s_) for t0, text, t1 in ls if t0 + s_ >= 0]  # noqa: E731
-    if args.find_shift:
-        found, score = find_shift(vp, moved(lyr, shift))
-        print(f"best constant shift {found:+.2f} s (score {score:.2f} of 2; unshifted "
-              f"{find_shift(vp, moved(lyr, shift), span=0.0)[1]:.2f})")
-        shift += found
-    lyr = moved(lyr, shift) if shift else lyr
+        audio = arg
+    files = args.lyrics or [None]
+    cands, base = [], {}
+    for f in files:
+        lyr = create_song.song_lyrics(arg if f is None else None, f)
+        if lyr is None:
+            print(f"{f or arg.name}: no timed lines")
+            continue
+        base[f] = args.shift + (create_song.lyrics_shift(arg, f) if arg.is_dir() else 0.0)
+        cands.append((f, shifted(lyr, base[f])))
+    if not cands:
+        sys.exit("needs timed lyrics (the song's .bsmapper/lyrics.lrc, or --lyrics)")
+    duration = sf.info(str(audio)).duration
+    vp = vocals.stem_path(audio) if available() else None
+    rows = compare(vp, cands, args.find_shift) if vp is not None else None
+    if rows is None:
+        # (no aligner or no voice: the timing notes alone, which need neither)
+        for f, lines in cands:
+            notes = create_song.lyrics_timing_notes(lines, duration)
+            print(f"{Path(f).name if f else arg.name}: " + ("; ".join(notes) if notes else "no timing notes"))
+        sys.exit("the aligner is not available (needs torchaudio)" if vp is not None or not available()
+                 else "needs a voice separator for the song's voice")
+    for r in sorted(rows, key=lambda r: files.index(r["name"])):
+        label = f"{Path(r['name']).name}: " if len(cands) > 1 else ""
+        if not args.summary and len(cands) == 1:
+            for w in r["words"]:
+                print(f"{int(w['t'] // 60)}:{w['t'] % 60:05.2f}  line {w['line']:2d}  {w['word']}  ({w['score']:.2f})")
+        if "found" in r:
+            line = (f"{label}best constant shift by the voice's loudness {r['found']:+.2f} s (score {r['score']:.2f} of 2; "
+                    f"unshifted {r['score0']:.2f})")
+            if "sure_found" in r:
+                line += (f": {r['sure_found']} words sure with it, {r['sure0']} without, "
+                         + ("kept" if r["shift"] else "not kept (the aligner is not clearly surer with it)"))
+            print(line)
+        print(f"{label}{r['sure']} words sure, {len(r['words'])} aligned, of {r['total']} words in {len(r['lines'])} lines "
+              f"(shift {base[r['name']] + r['shift']:+.2f} s)")
+        for note in create_song.lyrics_timing_notes(r["lines"], duration):
+            print(f"{label}note: {note}")
+    best = rows[0]
+    if len(rows) > 1:
+        print(f"most sure words: {Path(best['name']).name} ({best['sure']} of {best['total']})"
+              + ("; its notes say where its times are wrong there: leave those lines out"
+                 if create_song.lyrics_timing_notes(best["lines"], duration) else ""))
     if args.save:
-        own = shift - to_source
-        Path(args.save).write_text(create_song.move_lrc(Path(args.lyrics).read_text(encoding="utf-8-sig"),
+        own = base[best["name"]] + best["shift"] - to_source
+        Path(args.save).write_text(create_song.move_lrc(Path(best["name"]).read_text(encoding="utf-8-sig"),
                                                         lambda t: None if t + own < 0 else t + own), encoding="utf-8")
-        print(f"saved {args.save} (times moved {own:+.2f} s)")
-    ws = word_times(vp, lyr)
-    if ws is None:
-        sys.exit("the aligner is not available (needs torchaudio)")
-    if not args.summary:
-        for w in ws:
-            print(f"{int(w['t'] // 60)}:{w['t'] % 60:05.2f}  line {w['line']:2d}  {w['word']}  ({w['score']:.2f})")
-    total = sum(1 for _, text, _ in lyr for w in WORD.findall(text) if romanize(w))
-    print(f"{sum(1 for w in ws if w['score'] >= SURE)} words sure, {len(ws)} aligned, of {total} words in "
-          f"{len(lyr)} lines (shift {shift:+.2f} s)")
-    for note in create_song.lyrics_timing_notes(lyr, sf.info(str(audio)).duration):
-        print("note:", note)
+        print(f"saved {args.save}" + (f" from {Path(best['name']).name}" if len(rows) > 1 else "")
+              + f" (times moved {own:+.2f} s)")

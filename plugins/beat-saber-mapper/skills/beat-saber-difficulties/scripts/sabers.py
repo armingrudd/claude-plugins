@@ -129,6 +129,29 @@ def rest_key(c: int, t: float) -> dict:
 _ONSETS: dict = {}
 
 
+def _fast_len(n: int, step: int = 1) -> int:
+    """The smallest length >= n, a multiple of step, whose prime factors are 2, 3 and 5 only (a
+    fast FFT size); n itself when step has other prime factors."""
+    s = step
+    for p in (2, 3, 5):
+        while s % p == 0:
+            s //= p
+    if s != 1:
+        return n
+    best, p2 = None, 1
+    while p2 < 2 * n + 2:
+        p3 = p2
+        while p3 < 2 * n + 2:
+            p5 = p3
+            while p5 < 2 * n + 2:
+                if p5 >= n and p5 % step == 0 and (best is None or p5 < best):
+                    best = p5
+                p5 *= 5
+            p3 *= 3
+        p2 *= 2
+    return best or n
+
+
 def page_onset(path) -> tuple | None:
     """The page's onset curve of an audio file (preview_page.html analyseSong): (env, loud, dt), the
     sharpness of each loudness jump (mostly in the low end) and how loud the part is, both 0-1, every
@@ -150,21 +173,27 @@ def page_onset(path) -> tuple | None:
         return None
     y = y[:, :2].mean(axis=1).astype(np.float64)
     SR, HOP = 22050, 256
+    # (the FFTs run on the audio padded with silence to a length made of small factors: a song's
+    # own length can have large prime factors, which makes them several times slower)
     if sr != SR and len(y):                                 # (the page decodes at 22050 Hz)
         n_out = max(1, int(round(len(y) * SR / sr)))
-        spec = np.fft.rfft(y)
-        keep = n_out // 2 + 1
+        q = sr // math.gcd(int(sr), SR)                      # (a padded length that resamples exactly)
+        L = _fast_len(len(y), q)
+        n_out_l = L * SR // sr
+        spec = np.fft.rfft(y, L)
+        keep = n_out_l // 2 + 1
         spec = spec[:keep] if len(spec) >= keep else np.pad(spec, (0, keep - len(spec)))
-        y = np.fft.irfft(spec, n=n_out) * (n_out / len(y))
+        y = (np.fft.irfft(spec, n=n_out_l) * (n_out_l / L))[:n_out]
     n = len(y) // HOP
     if n < 8:
         _ONSETS[key] = None
         return None
     k = 1 - math.exp(-2 * math.pi * 160 / SR)               # the page's one-pole low pass at 160 Hz
     m = len(y)
-    f = np.fft.rfftfreq(m, 1.0 / SR)
+    L = _fast_len(m)
+    f = np.fft.rfftfreq(L, 1.0 / SR)
     H = k / (1 - (1 - k) * np.exp(-2j * math.pi * f / SR))
-    lp = np.fft.irfft(np.fft.rfft(y) * H, n=m)
+    lp = np.fft.irfft(np.fft.rfft(y, L) * H, n=L)[:m]
     ea = (y[:n * HOP].reshape(n, HOP) ** 2).sum(axis=1)
     el = (lp[:n * HOP].reshape(n, HOP) ** 2).sum(axis=1)
     all_ = np.log(1e-7 + ea / HOP).astype(np.float32)

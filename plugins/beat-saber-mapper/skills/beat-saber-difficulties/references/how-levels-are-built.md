@@ -277,10 +277,17 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   it out) in songs made before this rule.
 
 - **A shout lands on the voice** (built in): a line that is one shouted word ("Go!") is
-  found on the beat, but singers often shout a little behind the drum. When the voice starts it
-  0.06 s or more after that beat and its attack is heard there, the shout's down double (and
-  the arc from it) goes on the voice's attack instead; a hit 0.1 s before the voice reads as
-  early. With no attack heard there it stays on the beat (a cube needs a sound under it).
+  found on the beat (or where the word aligner puts it), but singers often shout a little behind
+  the drum, or an eighth ahead of it, and the aligner can put a raspy shout half a second early or
+  late. When the voice starts it 0.06 s or more before or after that hit, the shout's down double
+  (and the arc from it) goes on the voice's attack instead (or on its consonant, heard up to 0.1 s
+  before the pitched note), also when the shout is the song's hook: the hook word the aligner
+  placed goes where the voice starts it too, and `--hook-offset` moves it from there. A hit 0.1 s
+  before the voice reads as early, an eighth after it as late. With no attack heard there it goes
+  on the nearest hit within 0.05 s of where the voice starts, and with none it stays (a cube needs
+  a sound under it). A shout right after the line's own hook word ("...vela suni? | Suni!") is the
+  one that comes down: the hook word's double before it gives way to an ordinary hit that sets the
+  hands up (two powerful doubles that close would alternate down and up).
   A singer who goes straight on from the line before into the shout, with no breath, starts it
   as a new note only when it comes in at least 1.5 times as strong as the note before it:
   that jump is the shout (a note sung on at the same strength is still the line before).
@@ -314,16 +321,21 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **Every held note, hook word and sung ending the level follows gets its arc** (built in, with
   the voice separated and timed lyrics; `voice_arcs.py`): where the arcs above leave one of these
   without an arc (as `audit.py` lists them: the level was too busy around it), one saber follows
-  the voice and the other keeps the beat. The arc starts on that hand's cube where the singing
-  starts; that hand's cubes while the voice is followed make way (six at most, never an arc's end
-  or a chain's first cube), and a landing cube goes on a sound near where the singing stops (on
-  the beat where one is, before the next syllable is sung on). Its cut turns at least 135 degrees
-  from the arc's first cube and at least 90 from the hand's next cube when that comes within
-  0.75 s, so the flow goes on. A spot that would bring a new mark in the preview, an arc over
-  another arc of the same hand, an arc whose two cubes swing the same way, or one that leaves a
-  cube out of time is not used, and each arc is kept only if the audit's items drop with it. On
-  ten test songs this halved the items the audit lists (58 to 28) and left the number of cubes
-  the same. `fix_arcs.py --follow-voice` gives levels made earlier the same arcs.
+  the voice and the other keeps the beat. The arc starts on that hand's cube where the audit looks
+  for it: within 0.12 s of a held note's start, or 0.1 s before to 0.26 s after a sung ending's
+  start and early enough to cover three quarters of it. A held note with no cube there takes the
+  hand's cube up to 0.6 s before it, when the voice sings on from that cube into the note (the
+  audit counts such an arc too). That hand's cubes while the voice is followed make way (six at
+  most, never an arc's end or a chain's first cube), and a landing cube goes on a sound near where
+  the singing stops (on the beat where one is, before the next syllable is sung on). Its cut turns
+  at least 135 degrees from the arc's first cube and at least 90 from the hand's next cube when
+  that comes within 0.75 s, so the flow goes on; a next cube that leaves no such cut makes way too.
+  A spot that would bring a new mark in the preview, an arc over another arc of the same hand, an
+  arc whose two cubes swing the same way, or one that leaves a cube out of time is not used, and
+  an arc is kept only if the audit's items drop with it: one that does not is taken back and the
+  next spot, cut or hand is tried. `fix_arcs.py --follow-voice` gives levels made earlier the same
+  arcs: on 76 songs made before these rules (380 levels) it found arcs for a third of the items
+  their audit listed (535 to 359), taking out under two of that hand's cubes for each.
 
 - **Arced bursts only on a syllable sung again** (built in): a voice running on one note is
   a burst only where it holds a syllable out ("o-o-o", "oh-ooh", a last word sung on:

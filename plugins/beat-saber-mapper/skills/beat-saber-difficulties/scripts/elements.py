@@ -915,12 +915,13 @@ def make_walls(notes: list[Note], bombs: list[Bomb], a, bpm: float, diff: str, b
     return walls
 
 
-WALL_ENTRY_PAD_S = 0.1     # a wall this close in time to a cube counts as beside it
+WALL_ENTRY_PAD_S = 0.1     # a wall this close in time to a cube counts as beside it (check.py, the preview)
+WALL_ENTRY_CUT_S = 0.2     # a generated wall keeps this far from a cube on its swing's side (as fix_walls.py cuts)
 
 
-def wall_entry_blocks(notes: list[Note], walls: list[Wall]) -> list:
-    """(cube, wall) pairs: a wall right beside a cube on the side its swing comes from (a "->"
-    cube with a wall on its left): the saber would have to come through the wall."""
+def wall_entry_blocks(notes: list[Note], walls: list[Wall], pad: float = WALL_ENTRY_PAD_S) -> list:
+    """(cube, wall) pairs: a wall right beside a cube (within `pad` s) on the side its swing comes
+    from (a "->" cube with a wall on its left): the saber would have to come through the wall."""
     from bsmap import entry_cells, wall_covers
     out = []
     for n in notes:
@@ -928,22 +929,24 @@ def wall_entry_blocks(notes: list[Note], walls: list[Wall]) -> list:
         if not cells:
             continue
         for w in walls:
-            if w.t - WALL_ENTRY_PAD_S <= n.t <= w.t_end + WALL_ENTRY_PAD_S and any(wall_covers(w, cx, cy) for cx, cy in cells):
+            if w.t - pad <= n.t <= w.t_end + pad and any(wall_covers(w, cx, cy) for cx, cy in cells):
                 out.append((n, w))
                 break
     return out
 
 
 def clear_wall_entries(notes: list[Note], walls: list[Wall], bpm: float) -> int:
-    """Walls are scenery: where one stands on the side a cube's swing comes from, the wall is cut
-    short around that cube (the longer part kept, dropped when too short). Returns how many."""
+    """Walls are scenery: where one stands on the side a cube's swing comes from, up to
+    WALL_ENTRY_CUT_S before or after the cube (fix_walls.py's window, so it finds nothing to cut in
+    a generated level), the wall is cut short around that cube (the longer part kept, dropped when
+    too short). Returns how many."""
     done = 0
     for _ in range(len(walls) * 2 + 5):
-        hits = wall_entry_blocks(notes, walls)
+        hits = wall_entry_blocks(notes, walls, WALL_ENTRY_CUT_S - 0.005)
         if not hits:
             break
         n, w = hits[0]
-        parts = [(w.t, n.t - 0.2), (n.t + 0.2, w.t_end)]
+        parts = [(w.t, n.t - WALL_ENTRY_CUT_S), (n.t + WALL_ENTRY_CUT_S, w.t_end)]
         t0, t1 = max(parts, key=lambda p: p[1] - p[0])
         walls.remove(w)
         if t1 - t0 >= 0.3:

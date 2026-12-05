@@ -4,18 +4,24 @@ song builder for every level it makes from the audio, and by fix_arcs.py for lev
 
 For each such stretch (t0..t1, where the singing starts and stops), in time order:
   - the arc's first cube: that hand's cube where the stretch starts (as audit.py looks for it: within
-    0.12 s of a held note's start, 0.03 s of a hook word's double, 0.15 s before to 0.26 s after a
-    sung ending's start); never a dot, never a cube that already starts or ends an arc or a chain;
+    0.12 s of a held note's start, 0.03 s of a hook word's double, 0.1 s before to 0.26 s after a
+    sung ending's start, early enough for the arc to cover three quarters of it); for a held note
+    with none there, the hand's cube up to VOICE_LEAD_S before it while the voice sings on from it
+    into the note (as audit.py takes such an arc too); never a dot, never a cube that already starts
+    or ends an arc or a chain;
   - that hand's cubes while the voice is followed are taken out (at most MAX_REMOVE; none that is an
     arc's end or a chain's first cube). The other hand is not touched: it keeps the beat;
   - a landing cube goes on a sound near where the singing stops (on the beat where one is), at least
     MIN_ARC_S after the first cube (over three quarters of a sung ending), MIN_SWING_S before the
     hand's next cube, and before the next syllable is sung on;
   - its cut turns at least 135 degrees from the first cube's, and at least 90 from the hand's next
-    cube when that comes within FLOW_RESET_S (no flow break);
+    cube when that comes within FLOW_RESET_S (no flow break); where that next cube leaves no such
+    cut, it is taken out too (within MAX_REMOVE);
   - its spot: a few natural places for that hand; one that brings any new preview mark near it (a
-    hidden cube, crossed or clashing hands, a blocked swing, a shared spot, a cube in the arc's way)
-    is not used. With no cut and spot that fit, the stretch stays as it was.
+    hidden cube, crossed or clashing hands, a blocked swing, a shared spot, a cube in the arc's way),
+    or crosses the other hand's cube at that moment in another row, is not used. An arc the audit
+    would not count (its items do not drop) is taken back and the next spot, cut or hand is tried.
+    With none that fits, the stretch stays as it was.
 The hand with fewer cubes to take out goes first. Levels thinned from a human map are not changed.
 """
 from __future__ import annotations
@@ -26,6 +32,7 @@ import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import elements as E
 import timing as TM
 from bsmap import DIR_VEC, Level, Note
+from metrics import DOUBLE_S
 
 MAX_REMOVE = 6         # cubes of the following hand taken out for one arc, at most
 MIN_ARC_S = 0.35       # an arc at least this long
@@ -34,7 +41,9 @@ FLOW_RESET_S = 0.75    # (as the preview: a hand cutting again within this needs
 WINDOW_S = 2.0         # preview marks are compared this far around an arc
 KINDS = {"held notes with no arc": "held", "hook words sung on with no arc": "hook", "sung line endings with no arcs": "ending"}
 # where the arc's first cube may be (before, after the stretch's start) and how early it may land
-HEAD = {"held": (0.12, 0.12, 0.15), "hook": (0.03, 0.03, 0.32), "ending": (0.15, 0.26, 0.35)}
+HEAD = {"held": (0.12, 0.12, 0.15), "hook": (0.03, 0.03, 0.32), "ending": (0.1, 0.26, 0.35)}
+VOICE_LEAD_S = 0.6     # a held note's arc may start this long before it ...
+SUNG_SHARE = 0.6       # ... on the hand's cube there, when the voice sings this share of the time from it to the note
 
 
 def angle(a: int, b: int) -> float:
@@ -102,9 +111,12 @@ def taken(arcs: list[dict], chains: list[dict]) -> set:
 
 
 def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: float, t1: float,
-             music: TM.Music, grid: TM.Grid, beat_of, voice_onsets) -> dict | None:
+             music: TM.Music, grid: TM.Grid, beat_of, voice_onsets, sung=None, accept=None) -> dict | None:
     """One arc over t0..t1: lv.notes and arcs changed in place and the edit returned, or None
-    (nothing changed). beat_of(t): the level's beat at time t."""
+    (nothing changed). beat_of(t): the level's beat at time t. sung(a, b): the share of a..b the
+    voice sings (audit.sung_share; without it a held note's arc starts only where the note does).
+    accept(): whether the level with the arc just placed is kept (complete(): the audit's items
+    drop); refused, it is taken back and the next spot, cut or hand is tried."""
     lead, late_head, early = HEAD[kind]
     notes = sorted(lv.notes, key=lambda n: n.t)
     ends = taken(arcs, chains)
@@ -114,13 +126,19 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
     options = []
     for c in (0, 1):
         hand = [n for n in notes if n.c == c]
-        heads = [n for n in hand if -lead <= n.t - t0 <= late_head and n.d != 8 and (round(n.b, 3), c) not in ends]
+        free = [n for n in hand if n.d != 8 and (round(n.b, 3), c) not in ends]
+        heads = [n for n in free if -lead <= n.t - t0 <= late_head]
+        if kind == "ending":                                # (early enough to cover three quarters of it)
+            heads = [n for n in heads if n.t - t0 <= 0.25 * (t1 - t0)]
+        if not heads and kind == "held" and sung is not None:
+            # (the hand's cube a little before the note, the voice singing on from it into the note)
+            heads = [n for n in free if -VOICE_LEAD_S <= n.t - t0 < -lead and sung(n.t, t0) >= SUNG_SHARE]
         if not heads:
             continue
         x = min(heads, key=lambda n: abs(n.t - t0))
         first = x.t + MIN_ARC_S
         if kind == "ending":                                # (arcs over at least 75% of a sung ending)
-            first = max(first, x.t + 0.75 * (t1 - t0))
+            first = max(first, max(x.t, t0) + 0.75 * (t1 - t0))
         tt = landing_time(music, grid, t1, early, first, syllable_limit)
         if tt is None:
             continue
@@ -132,6 +150,10 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             continue                                       # (one saber follows one arc at a time)
         nxt = [n for n in hand if n.t >= tt + MIN_SWING_S and n not in gone]
         y = nxt[0] if nxt else None
+        # (the hand's next cube leaves no landing cut a turn from both: it gives way too, when it may)
+        if y is not None and not cuts_for(x.d, y.d, y.t - tt) and len(gone) < MAX_REMOVE and (round(y.b, 3), c) not in ends:
+            gone = gone + [y]
+            y = nxt[1] if len(nxt) > 1 else None
         other_busy = sum(1 for n in notes if n.c != c and x.t < n.t < tt)
         options.append((len(gone), -other_busy, c, x, tt, gone, y))
     options.sort(key=lambda o: (o[0], o[1]))
@@ -144,6 +166,10 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             for sx, sy in spots(c, x, d):
                 if any(abs(o.t - tt) < 0.03 and (o.x, o.y) == (sx, sy) for o in lv.notes):
                     continue
+                # crossed hands with the other hand's cube there, in any rows (the preview marks a
+                # crossing in one row only; check.py, any crossing in a generated level)
+                if any(abs(o.t - tt) <= DOUBLE_S and o.c != c and (sx > o.x if c == 0 else sx < o.x) for o in lv.notes):
+                    continue
                 land = Note(round(beat_of(tt), 4), sx, sy, c, d, 0, tt)
                 lv.notes.append(land)
                 lv.notes.sort(key=lambda o: o.t)
@@ -151,7 +177,7 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
                     arc = {"b": round(x.b, 4), "c": c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
                            "tb": land.b, "tx": sx, "ty": sy, "tc": d, "tmu": 1, "m": 0}
                     arcs.append(arc)
-                    if local_marks(lv, arcs, x.t, tt, spb) <= before:
+                    if local_marks(lv, arcs, x.t, tt, spb) <= before and (accept is None or accept()):
                         placed = land
                         break
                     arcs.remove(arc)
@@ -203,25 +229,28 @@ def complete(lv: Level, arcs: list[dict], chains: list[dict], ctx, music: TM.Mus
     each kept only if the audit's items drop with it and no cube is left out of time. lv.notes and
     arcs change in place; returns the edits kept. beat_of(t) / sec_of(b): the level's beat at a time,
     and the time of a beat."""
+    import audit
     voice_on = [float(u) for u in ctx.voice.a.onsets] if ctx.voice is not None else []
+    sung = (lambda a, b: audit.sung_share(ctx.voice, a, b)) if ctx.voice is not None else None  # noqa: E731
     cur = level_audit(ctx, lv, arcs, sec_of)
     off = off_count(lv, arcs, music, grid, sec_of)
     kept = []
     for kind, t0, t1 in missing(cur):
         if (kind, t0, t1) not in missing(cur):             # (an arc made for an earlier stretch covers this one too)
             continue
-        e = try_span(lv, arcs, chains, kind, t0, t1, music, grid, beat_of, voice_on)
-        if e is None:
-            continue
-        new = level_audit(ctx, lv, arcs, sec_of)
-        new_off = off_count(lv, arcs, music, grid, sec_of)
-        if count(new) < count(cur) and no_worse(new_off, off):
-            cur, off = new, new_off
+        got = {}
+
+        def accept():
+            # (kept only if the audit's items drop and no cube is left out of time: an arc that
+            # takes more than it gives is taken back, and try_span tries the next place)
+            new = level_audit(ctx, lv, arcs, sec_of)
+            new_off = off_count(lv, arcs, music, grid, sec_of)
+            if count(new) < count(cur) and no_worse(new_off, off):
+                got.update(new=new, off=new_off)
+                return True
+            return False
+        e = try_span(lv, arcs, chains, kind, t0, t1, music, grid, beat_of, voice_on, sung=sung, accept=accept)
+        if e is not None:
+            cur, off = got["new"], got["off"]
             kept.append(e)
-            continue
-        # (it took more than it gave: the hand's cubes back, the landing cube and its arc out)
-        lv.notes.remove(e["added"])
-        lv.notes.extend(e["gone"])
-        lv.notes.sort(key=lambda o: o.t)
-        arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
     return kept

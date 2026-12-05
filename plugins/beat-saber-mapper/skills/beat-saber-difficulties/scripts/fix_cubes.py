@@ -14,7 +14,8 @@ What it changes, with the same passes a new build runs (placement.py):
   4. Two-hand hits never end up on one spot or with crossed hands.
   5. A hand cutting the same way again with no time to reset (a flow break, as the preview marks
      it) gets the cube turned to the closest direction that turns far enough (placement's last
-     flow pass, smooth_turns).
+     flow pass, smooth_turns); where no direction does (a two-hand hit that would swing into the
+     other hand) it becomes a dot, and on Easy, which has no dots, the hand's previous cut is turned.
   6. An arc whose two cubes swing the same way (down, arc, down) gets its first cube turned, or
      the single cube before it left out (elements.turn_arc_heads, as a new build does); one that
      can be fixed neither way is taken out (the report's arcs_removed).

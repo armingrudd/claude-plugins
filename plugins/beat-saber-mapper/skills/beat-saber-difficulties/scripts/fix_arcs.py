@@ -9,8 +9,8 @@ already and its timed lyrics in .bsmapper/lyrics.lrc): every held note, hook wor
 ending audit.py lists with no arc gets one, as the song builder makes them (voice_arcs.py: one saber
 follows the voice, its cubes there taken out, a landing cube where the singing stops; the other keeps
 the beat), and a hook word's arc that lands before the word stops is made again to where it stops.
-A level is changed only if the audit's items drop, the preview's marks do not grow and the song's
-ladder stays in order.
+A level is changed only if the audit's items drop, the preview's marks, arcs whose two cubes swing
+the same way and cubes out of time do not grow, and the song's ladder stays in order.
 
 An arc that ends with no cube reads as broken. (One that runs on into another arc of its colour,
 a ribbon of arcs, is fine: the ribbon's last arc needs the cube.) For each one, whichever suits:
@@ -270,16 +270,24 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
              "hook_arcs_refit": refit, "cubes_removed": sum(e["removed"] for e in kept)}
     if not kept and not refit:
         return None, stats
-    # the file: the cubes as they are now (each kept with its own entry), the arcs normalised
-    key = lambda b, c, x, y: (round(float(b), 3), c, x, y)  # noqa: E731
-    by_key = {key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0)): o for o in raw.get("colorNotes", [])}
-    out = []
-    for n in sorted(lv.notes, key=lambda n: n.b):
-        o = by_key.get(key(n.b, n.c, n.x, n.y))
-        out.append(o if o is not None else {"b": round(n.b, 4), "x": n.x, "y": n.y, "c": n.c, "d": n.d, "a": 0})
-    raw["colorNotes"] = out
+    # the file: the cubes as they are now, the arcs normalised
+    raw["colorNotes"] = cube_entries(raw.get("colorNotes", []), lv.notes)
     raw["sliders"] = sorted(arcs, key=lambda s: s["b"])
     return raw, stats
+
+
+def cube_entries(entries: list[dict], notes: list) -> list[dict]:
+    """A v3 level's cubes as file entries, in beat order: a cube that was in the file keeps its own
+    entry (with all it carries), a new one gets a plain one. An entry is a cube's own only with its
+    cut too: a landing cube can take the spot of a cube taken out for it, on the same beat, with
+    another cut (written with the old entry, the arc's two cubes would swing the same way)."""
+    key = lambda b, c, x, y, d: (round(float(b), 3), int(c), int(x), int(y), int(d))  # noqa: E731
+    by_key = {key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0), o.get("d", 0)): o for o in entries}
+    out = []
+    for n in sorted(notes, key=lambda n: n.b):
+        o = by_key.get(key(n.b, n.c, n.x, n.y, n.d))
+        out.append(o if o is not None else {"b": round(n.b, 4), "x": n.x, "y": n.y, "c": n.c, "d": n.d, "a": 0})
+    return out
 
 
 def _voice_setup(folder: Path, song):

@@ -37,12 +37,14 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   with a short sword cut on every cut, as hard as the cut, panned to the hand; made in the page, not
   the game's own sounds). The view options (effects, sabers, dodge, style notes, review panel) are
   switches in the View dropdown at the top right. **Defaults:** every view option on, hit sounds on,
-  and the page opens on Hard (or the level nearest to it); change these only when the user asks
-  (`--difficulty`, or address settings such as `&sabers=0`). Every control shows its key beside it
-  (Space, ←/→, 1-9 and 0 for the first ten levels, N/B next/previous problem, −/+ speed, E, H, D, Y,
-  S, T, F); the bottom bar uses icons for speed, hit sounds and volume. The 3D view fills the
-  window: a song card (cover, artist, mapper, BPM) and the level picker float on top, the player
-  dock (scrubber with time on hover) at the bottom, and both fade while the song plays untouched.
+  and the page opens paused on Hard (or the level nearest to it) at the start of the song; change
+  these only when the user asks (`--difficulty`, or address settings such as `&sabers=0`). A page
+  that another song's server takes over starts afresh like that too. Every control shows its key
+  beside it (Space, ←/→, 1-9 and 0 for the first ten levels, N/B next/previous problem, −/+ speed,
+  E, H, D, Y, S, T, F); the bottom bar uses icons for speed, hit sounds and volume. The 3D view
+  fills the window: a song card (cover, artist, mapper, BPM) and the level picker float on top, the
+  player dock (scrubber with time on hover) at the bottom, and both fade while the song plays
+  untouched.
   Dodge: the view leans and ducks out of the walls' way, and the sabers ease aside around bombs:
   where a blade's own path would come nearer than 0.4 m to a bomb's centre as it passes (its spikes
   reach 0.3 m), the hand moves the blade aside in the cutting plane the smallest way that keeps all

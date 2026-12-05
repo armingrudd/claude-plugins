@@ -82,7 +82,8 @@ python preview.py "<CustomLevels>/<song>" --out song.html # one file with the au
 
 Or just ask Claude: *"show me the levels of &lt;song&gt;"*. It works for any song, generated or
 human-made, and Claude offers it on its own after making levels. The preview opens in
-Claude's browser pane in the desktop app, or in your default browser from a terminal.
+Claude's browser pane in the desktop app, or in your default browser from a terminal, on Hard at
+the start of the song, ready to play.
 
 ## How a level is built
 

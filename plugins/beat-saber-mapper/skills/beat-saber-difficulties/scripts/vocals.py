@@ -85,9 +85,41 @@ def model_dir() -> Path:
     return cache_dir().parent / "models"
 
 
+def _peak_chunk(f) -> tuple[int, int] | None:
+    """Where a WAV file's PEAK chunk is (from, to), or None (not a WAV, or none in it)."""
+    head = f.read(12)
+    if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return None
+    pos = 12
+    while True:
+        f.seek(pos)
+        h = f.read(8)
+        if len(h) < 8:
+            return None
+        n = int.from_bytes(h[4:8], "little")
+        if h[:4] == b"PEAK":
+            return pos, pos + 8 + n + (n & 1)
+        pos += 8 + n + (n & 1)
+
+
 def _crc(path: Path) -> str:
+    """The recording's checksum, the key of its cached voice. A WAV file's PEAK chunk is left out:
+    libsndfile writes the time of writing into it, so the same audio written again (create_song's
+    prepared audio, on every build) would never find the voice separated before. Any other file,
+    and a WAV without one, is read whole (the keys already in the cache are unchanged)."""
     c = 0
     with open(path, "rb") as f:
+        skip = _peak_chunk(f)
+        f.seek(0)
+        if skip is not None:
+            left = skip[0]
+            while left > 0:
+                chunk = f.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                c = zlib.crc32(chunk, c)
+                left -= len(chunk)
+            f.seek(skip[1])
         for chunk in iter(lambda: f.read(1 << 20), b""):
             c = zlib.crc32(chunk, c)
     return f"{c:08x}"

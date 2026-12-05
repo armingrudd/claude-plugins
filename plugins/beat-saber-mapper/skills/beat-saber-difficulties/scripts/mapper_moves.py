@@ -21,15 +21,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import DIFF_RANK, load_song  # noqa: E402
+from bsmap import DIFF_RANK, load_song, swing_parity  # noqa: E402
 
 HANDS = "LR"
 
 
+def flows(key) -> bool:
+    """Each hand swings back and forth through the phrase (forehand, backhand, ...), as
+    create_song.move_flow_notes asks of a move: a phrase where a hand swings the same way twice in a
+    row (the mapper's reset) is bent by the generator, so it is no move to learn."""
+    for c in (0, 1):
+        seq = [dict(st)[c][2] for st in key if c in dict(st)]
+        if any(swing_parity(c, a) == swing_parity(c, b) for a, b in zip(seq, seq[1:])):
+            return False
+    return True
+
+
 def mapper_moves(song, levels: list[str] | None = None, count: int = 6) -> dict:
     """move_defs from the human Standard levels (the hardest two unless `levels` says): the
-    4-hit phrases (both hands, evenly spaced, no dots) that come back most often, each one
-    different from the others."""
+    4-hit phrases (both hands, evenly spaced, no dots, each hand swinging back and forth: flows)
+    that come back most often, each one different from the others."""
     human = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated]
     if levels:
         human = [lv for lv in human if lv.difficulty in levels]
@@ -55,7 +66,7 @@ def mapper_moves(song, levels: list[str] | None = None, count: int = 6) -> dict:
     for key, n in seqs.most_common():
         if n < 2:
             break
-        if {h for st in key for h, _ in st} != {0, 1}:          # a move uses both hands
+        if {h for st in key for h, _ in st} != {0, 1} or not flows(key):   # both hands, flowing
             continue
         sig = frozenset(key)
         if any(len(sig & s) >= 3 for s in seen):                # too like one already picked

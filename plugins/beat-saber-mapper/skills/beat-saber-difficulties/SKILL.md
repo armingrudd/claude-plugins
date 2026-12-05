@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.4.5"
+  version: "1.4.6"
 ---
 
 # Beat Saber difficulties
@@ -154,7 +154,10 @@ the user to close it.
 **The audio is prepared first** (built in): official songs start their first cube about 2 s in
 and end soon after the music. So the silence at the song's start is cut down to 2 s, a song
 whose music starts at once gets a short silent lead-in (no cube in the player's face the moment
-the song starts), and the silence at its end is cut to 1.5 s. The game's `song.egg` is this
+the song starts), and the silence at its end is cut to 1.5 s. A recording that starts or stops
+mid-sound (cut from a longer one) fades in over 2 ms there (no click after the lead-in) or out over
+its last 1.5 s (0.5 s when it stops quietly), and one that stops at once gets 1.5 s of silence
+after it (`fade_in_s`, `fade_out_s`, `tail_added_s`). The game's `song.egg` is this
 prepared audio; the timed lyrics move with it (pass the `.lrc` timed to the recording as it is).
 The report's `audio_prep` says what was done (`shift_s`: how much later everything sounds than in
 the recording). With `--into` the song's audio stays as it is (its levels are timed to it). When
@@ -174,24 +177,26 @@ Expert+ and thins it; `--style standard` uses only patterns common to human maps
 
 **Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`) and which
 look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and lyrics used
-(`lyrics_gaps` and `lyrics_timing`: see below); what the audio prep did (`audio_prep`); which
-elements suit the song (`elements`: how much it is sung, whether a lead instrument holds its notes,
-and the factors for arcs, chains, walls and bombs, as official maps use them: arcs where there is
-singing or a held lead, chains and walls mostly in rock, hip-hop and dance songs, bombs mostly in
-electronic songs, hardly any of them in a ballad); each level's rating; `density_catch_up` and
-`ladder_evened` when present. When even the top level is short of cubes (Expert+ "feels like Expert"
-by density), the song has no more sounds for it and Expert+ differs by speed (NJS): say so rather
-than filling it with cubes on no sound.
+(`lyrics_gaps`, `lyrics_unwritten` and `lyrics_timing`: see below); what the audio prep did
+(`audio_prep`); which elements suit the song (`elements`: how much it is sung, whether a lead
+instrument holds its notes, and the factors for arcs, chains, walls and bombs, as official maps use
+them: arcs where there is singing or a held lead, chains and walls mostly in rock, hip-hop and dance
+songs, bombs mostly in electronic songs, hardly any of them in a ballad); each level's rating;
+`density_catch_up` and `ladder_evened` when present. When even the top level is short of cubes
+(Expert+ "feels like Expert" by density), the song has no more sounds for it and Expert+ differs by
+speed (NJS): say so rather than filling it with cubes on no sound.
 
 - **The song's timed lyrics** (do this with the moves for any song with singing): look the
   song up on lrclib.net, a free public lyrics database, by artist, title and length only:
-  `https://lrclib.net/api/search?artist_name=<artist>&track_name=<title>`; take a result with
-  `syncedLyrics` whose `duration` is within 2 s of the audio, save that text as an `.lrc` file and
-  pass `--lyrics <file>` (saved with the song as `.bsmapper/lyrics.lrc`). Save it as UTF-8
+  `https://lrclib.net/api/search?artist_name=<artist>&track_name=<title>`; save every result with
+  `syncedLyrics` whose `duration` is within 2 s of the audio as an `.lrc` file of its own (results
+  often share a length, and the first one can be the badly timed one); with several, compare them
+  (**Badly timed lyrics**, below) and pass the best with `--lyrics <file>` (saved with the song as
+  `.bsmapper/lyrics.lrc`). Save each as UTF-8
   straight from the response (`curl -o`, then read the JSON as UTF-8): passing it through a
   console can garble non-Latin lyrics (Persian, Russian, Korean...), and then no hook is found.
   What is not sung is taken out when the lyrics are read (built in): a section label ("Chorus
-  x2") becomes a pause, and when a quarter or more of the lines end in a bracketed phrase of
+  x2") is no line, and when a quarter or more of the lines end in a bracketed phrase of
   three different words or more after the line's own words, those are translations and go (a
   sung echo, "(oh, yeah)", is short and comes now and then; a line that is all in brackets is a
   backing vocal answering the lead, and one word echoed over and over is an echo: both stay, even
@@ -199,9 +204,13 @@ than filling it with cubes on no sound.
   the hook search.
   **Lyrics that leave singing out.** With the voice separated, the report's `lyrics_gaps` lists
   stretches of 4 s or more where the voice sings but no line is (also printed as a warning). Synced
-  lyrics often skip a repeated chorus or write it as one label line ("Chorus 2x"), or have wrong
-  times in a stretch; there the levels treat the singing as an instrument (no vocal entrances, no
-  hook, no arcs). For each gap: if the lyrics show a skipped repeat, copy that chorus's lines in
+  lyrics often skip a repeated chorus, or have wrong times in a stretch; there the levels treat the
+  singing as an instrument (no vocal entrances, no hook, no arcs). Where a label for a sung part
+  ("Chorus 2x", not "Intro" or "Instrumental") stands for lines the lyrics do not write out, the
+  voice's singing after it (before the next written line, up to 30 s for each time the label says
+  it is sung) is mapped as singing with no words instead (`lyrics_unwritten`): vocal entrances and
+  held notes, but no hook word or shout placed by its words. For each gap, and each stretch in
+  `lyrics_unwritten`: if the lyrics show a skipped repeat, copy that chorus's lines in
   with times moved to where it is sung (line the separated voice up with the first chorus,
   `vocals.py` lists its notes), then build again; if the part is unclear, leave it out and say so. A
   gap can also be an instrument the separator took for a voice (a sax or synth lead in the intro or
@@ -213,17 +222,19 @@ than filling it with cubes on no sound.
   second with the last one long before the song ends, or every line a few seconds early or late
   (timed to a version with a longer or shorter intro). The build prints `lyrics timing:` and the
   report's `lyrics_timing` says what it found (also a voice that sings on long after the last
-  line). Then, and whenever lrclib has several results near the song's length, compare them on the
-  separated voice (needs the word aligner):
+  line). Then, and whenever lrclib has several results near the song's length, compare them all
+  in one run on the separated voice:
   ```
-  python scripts/align.py "<song folder or audio file>" --lyrics <candidate.lrc> --summary
-  python scripts/align.py "<song folder or audio file>" --lyrics <candidate.lrc> --find-shift --summary --save <shifted.lrc>
+  python scripts/align.py "<song folder or audio file>" --lyrics <a.lrc> <b.lrc> [...] --find-shift --summary --save <best.lrc>
   ```
-  It prints how many of the candidate's words the aligner is sure of, and the same timing notes:
-  take the candidate with the most sure words. `--find-shift` looks for the one constant shift that
-  lines the candidate up with the voice; when the shifted candidate has clearly more sure words,
-  build with the file `--save` wrote. A candidate with crammed or squeezed stretches is wrong there
-  whatever the shift: take another, or leave those lines out and say so. Files given with
+  For each candidate it prints how many of its words the aligner is sure of and the same timing
+  notes, and it names the one with the most sure words; `--save` writes that one: build with it.
+  `--find-shift` first looks for the one constant shift that lines each candidate up with the voice
+  (by the voice's loudness) and keeps it only when the aligner is clearly surer of the words with
+  it: on rap, where the voice never stops, the loudness alone often points to a wrong shift. Without
+  the word aligner (torchaudio) it prints only each candidate's timing notes: take one with none. A
+  candidate with crammed or squeezed stretches is wrong there whatever the shift: take another, or
+  leave those lines out and say so. Files given with
   `--lyrics` are timed to the recording the song was made from, as lrclib times them; on a song
   folder the tools move them onto its audio (its lead-in), as they moved its own lyrics.
 - **The song's own moves** (for every new song, before building, once the user said yes to the
@@ -276,7 +287,8 @@ than filling it with cubes on no sound.
 - `--hook-offset S`: when the user hears the hook's doubles land early (or late) against the
   singing, move the hook and the words placed after it by S seconds (later for S > 0). The hook
   is found by the hit it is sung on; a singer who comes in just after a hard bass hit can leave
-  it a beat early. Ask the user, do not guess.
+  it a beat early. A hook shouted as a line of its own ("Go!") already goes where the voice
+  starts it, and S moves it from there. Ask the user, do not guess.
 - `--pace N`: every level N steps busier (about 10% more hits per step, with faster gaps and a
   little more speed) or calmer (N < 0), for a song that feels faster or slower than its density
   says ("it feels too slow" -> `--pace 1`). The ladder stays even. A level with no room for more
@@ -483,28 +495,43 @@ The rating model orders levels of the same song correctly 99.8% of the time
 
 ## F. Preview and review (in Claude, before playing)
 
-After making or adding levels, offer to show them; when the user wants to see a song, or
-before you call your own levels finished, look at them yourself.
+After making or adding levels, offer a preview of them. Before you call your own levels finished,
+look at them yourself ("Reviewing your own levels", below): that is your own work, not something to
+post.
+
+**When the user asks to see a song** ("show me ...", "open the preview"), put the page in front of
+them as fast as you can, and do nothing else:
+1. Stop the preview server you started earlier, if one still runs (one song at a time).
+2. Start `python scripts/preview.py "<song folder>" --serve` as a background command. It prints
+   `{"url": ...}` at once; the page itself comes a few seconds later, when it is built.
+3. Open that address exactly as printed, with nothing after it (no `#level=` or `t=`), in your
+   browser pane (the Claude desktop app's), even when the pane already shows it: a page left from
+   before can hold another level and place. With no browser pane, add `--open` to step 2.
+4. Say in one line which song is open. It opens paused on Hard (or the level nearest to it) at
+   the start of the song; the user presses play.
+
+Post nothing else: no screenshots, stills, files, tables or reviews, and no other level or place,
+unless the user asks for them.
 
 ```
-python scripts/preview.py "<song folder>" --serve [--difficulty Expert]   # run in the background; prints {"url": ...}
+python scripts/preview.py "<song folder>" --serve [--difficulty Expert]   # run in the background; prints {"url": ...} at once
 python scripts/preview.py "<song folder>" [--out <file.html>]            # one self-contained file (audio packed in) to keep or share
 ```
 - `--serve` runs a small server on this computer only (127.0.0.1, default port 8765, any free one if
-  taken). Start it as a background command and read the `url` it prints. It rebuilds the page from
-  the song's files on every load and the page **reloads itself when a level file changes** (once the
-  files have settled), keeping its level and place, so regenerated levels appear by themselves. Stop
-  the background command when done. It only reads the song folder.
-- **Show it inside Claude**: if you have a built-in browser / preview pane (e.g. the Claude
-  desktop app), open the URL there. Otherwise add `--open` (the user's default browser).
-  A local file opened in a preview pane may be shown as a still snapshot with no sound,
-  so use `--serve` for anything interactive.
+  taken). Start it as a background command and read the `url` it prints first; the levels' report
+  follows when the page is built. The page is built again when the song's files change, and it
+  **reloads itself when a level file changes** (once the files have settled), keeping its level and
+  place, so regenerated levels appear by themselves. A page that another song's server takes over
+  starts afresh instead. Stop the background command when done. It only reads the song folder.
+- A local file (`--out`) opened in a preview pane may be shown as a still snapshot with no
+  sound, so use `--serve` for anything interactive.
 - The page: the levels in 3D with the song, in the game's colours and lighting, with sabers,
   hit sounds, a level picker with each level's rating and problem count, side-by-side
   compare, and a review panel listing every problem (click one to jump there). Everything
   it shows, its keys and its view options: `references/preview.md`. **Defaults:** every view
-  option on, hit sounds on, and the page opens on Hard (or the level nearest to it); change
-  these only when the user asks (`--difficulty`, or address settings such as `&sabers=0`).
+  option on, hit sounds on, and the page opens on Hard (or the level nearest to it) at the start
+  of the song; change these only when the user asks (`--difficulty`, or address settings such as
+  `&sabers=0`).
 - Marked: flow breaks (a hand must cut the same way, < 90° apart, within 0.75 s), cubes in
   walls, two cubes on one spot, bombs on a cube, hands swinging into each other, crossed
   hands, a swing blocked by another cube, cubes hidden behind a wall, a wall on the side a
@@ -544,7 +571,9 @@ in one picture) and the **loop** (play a stretch again and again):
   and at a few ordinary stretches, compare neighbouring levels for the step in difficulty.
   Fix by regenerating (`create_song.py --into ... --replace`, another `--seed`, a better
   moves file, or `--difficulties` for one level); the open page picks up the new files by
-  itself. Then tell the user what you looked at and what changed.
+  itself. Then tell the user in words what you looked at and what changed. Your screenshots
+  stay with you: post one only when the user asks. When you are done, open the plain URL
+  again, so the pane is left on Hard at the start of the song.
 
 ## G. Put the user's own recording under a song
 
