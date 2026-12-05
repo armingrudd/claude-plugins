@@ -104,7 +104,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   or a syllable the voice attacks within 50 ms of a beat-grid place, and the cube goes exactly on
   that sound, not on the grid (a band's hits drift from a strict grid by tens of milliseconds,
   which players feel as "beats feel off"); a grid place with nothing sounding near gets no cube.
-  A sound more than 30 ms off the beat grid (its quarters and thirds) gets a cube only when it is
+  The sounds are heard in the song's own audio (song.egg, encoded before the levels are built),
+  the file check.py, the audit and the preview judge the cubes by: the encoding can drop a faint
+  hit the source file has. A sound more than 30 ms off the beat grid (its quarters and thirds) gets a cube only when it is
   clear (stronger than 85% of the sounds within 8 s) or a syllable the voice attacks: a faint
   sound off the beat is neither the beat nor anything heard clearly, and a cube there feels out
   of time. A last pass checks every cube as check.py does (`timing.py`): one that another rule
@@ -145,6 +147,11 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   an arced burst thin a level out; a level left lighter than the lighter human maps of its
   difficulty is built a step or two busier, unless that would make it as busy as the next
   level up (or an Easy rate above Easy). The report's `density_catch_up` says which.
+- **Pace** (`--pace N`): N steps on top of the level the song would get without it (after its
+  density catch-up). Where those steps land on the same hits (a level near what its rules allow
+  on that song), up to two more are tried, and the first level busier (calmer) than without the
+  pace is kept. Where none is, every sound the level may use is taken: it keeps the pace's own
+  steps, which differ by note speed only, and the report's `pace_no_room` lists it.
 
 - **An even ladder** (built in): a song with few sounds between the beats can leave one level
   much nearer the level below than the one above (cubes between beats need a sound under them,

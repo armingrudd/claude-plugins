@@ -510,6 +510,7 @@ def attach_words(a: A.Audio, info: dict | None = None) -> None:
 
 
 DENSITY_CATCH_UP = 2      # at most this many steps busier (each about 10% more hits)
+PACE_REACH = 2            # --pace: up to this many steps more where its own land on the same hits
 LADDER_EVEN = 0.65        # a level whose step up from the level below is under this share of its
 LADDER_EVEN_MAX = 3       # step to the level above is built up to this many steps busier
 EASY_RATING_MAX = 1.6     # an Easy never rates above this (as in ladder.py)
@@ -927,24 +928,55 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
             else:
                 # a level the song's strong moments thinned out (breaths before powerful doubles, a
                 # saber resting through an arced burst) is built a little busier again, up to what
-                # the lighter human maps of its difficulty have
+                # the lighter human maps of its difficulty have. Its steps are found as the level is
+                # without --pace, and the pace's steps come on top of them (a catch-up started from
+                # the paced level can stop on the same level as an unpaced one, and the pace would
+                # change nothing)
                 low = q(stats, d, "sps", "p25")
-                if low:
-                    low *= 1.1 ** pace                      # a song set to be busier keeps that floor busier too
                 sps = level_metrics(song, lv).get("sps", 0.0)
                 unpushed[d] = (lv, sps)
-                push = 0
+                if pace:
+                    base, _ = build(d, -pace)
+                    song.timeline(base)
+                    sps = level_metrics(song, base).get("sps", 0.0)
+                push = kept = 0
                 while low and sps < low and push < DENSITY_CATCH_UP:
                     push += 1
-                    lv2, _ = build(d, push)
+                    lv2, _ = build(d, push - pace)
                     song.timeline(lv2)
                     sps2 = level_metrics(song, lv2).get("sps", 0.0)
                     if sps2 <= sps:
                         break
-                    lv, sps = lv2, sps2
-                    pushes[d] = push
-                if info is not None and push:
-                    info.setdefault("density_catch_up", {})[d] = push
+                    sps, kept = sps2, push
+                    if not pace:
+                        lv = lv2
+                if kept:
+                    pushes[d] = kept
+                    if info is not None:
+                        info.setdefault("density_catch_up", {})[d] = kept
+                if pace:
+                    # the first level busier (calmer) than the unpaced level: the pace's own
+                    # steps, or up to PACE_REACH more where they land on the same hits. Where none
+                    # is, the song's sounds or the difficulty's rules leave no room: the pace's own
+                    # steps, which differ by note speed only (the report's pace_no_room)
+                    way = 1 if pace > 0 else -1
+                    found = None
+                    for extra in range(PACE_REACH + 1):
+                        k = kept + way * extra
+                        cand = unpushed[d][0] if k == 0 else build(d, k)[0]
+                        song.timeline(cand)
+                        found = found or (cand, k)
+                        if way * (level_metrics(song, cand).get("sps", 0.0) - sps) > 0:
+                            found = (cand, k)
+                            break
+                    else:
+                        if info is not None:
+                            info.setdefault("pace_no_room", []).append(d)
+                    lv, k = found
+                    if k:
+                        pushes[d] = k
+                    else:
+                        pushes.pop(d, None)
             levels[d] = lv
         # the catch-up never breaks the ladder: a level made busier that is now about as busy as
         # the next one up (a short or saturated track), or an Easy pushed past what Easy may rate,
@@ -1319,7 +1351,12 @@ def main(argv=None):
     work = Path(tempfile.mkdtemp(prefix="bsmapper-"))
     atexit.register(shutil.rmtree, work, True)
     play, prep = prepare_audio(src, work)
-    a, bpm, beats, song, levels = build_levels(play, wanted, bpm=args.bpm, seed=args.seed, title=title, artist=artist,
+    # ... and the levels are built on song.egg itself, encoded once here: check.py, audit.py and the
+    # preview judge every cube against that file, and the encoding can drop a faint hit the source
+    # has (a cube put there would sit on no sound). The voice is separated from `play` as before.
+    egg = work / "song.egg"
+    encoded = write_audio(play, egg)
+    a, bpm, beats, song, levels = build_levels(play, wanted, a=A.analyze(egg), bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
                                                style=args.style, choreo=song_moves(None, args.moves), info=binfo,
                                                lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
@@ -1357,7 +1394,8 @@ def main(argv=None):
                      + ". Use --force to replace a folder this tool made.")
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
-    report["audio"] = write_audio(play, folder / "song.egg")
+    shutil.copy2(egg, folder / "song.egg")
+    report["audio"] = encoded
     try:                                                    # (the check then hears the voice too)
         import vocals
         vocals.alias(folder / "song.egg", play)

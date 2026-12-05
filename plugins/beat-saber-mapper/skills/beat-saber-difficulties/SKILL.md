@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.4.2"
+  version: "1.4.3"
 ---
 
 # Beat Saber difficulties
@@ -249,7 +249,9 @@ say so rather than filling it with cubes on no sound.
   it a beat early. Ask the user, do not guess.
 - `--pace N`: every level N steps busier (about 10% more hits per step, with faster gaps and a
   little more speed) or calmer (N < 0), for a song that feels faster or slower than its density
-  says ("it feels too slow" -> `--pace 1`). The ladder stays even.
+  says ("it feels too slow" -> `--pace 1`). The ladder stays even. A level with no room for more
+  hits (every sound its difficulty may use is taken: often Expert+, or a short song) only gets the
+  faster notes: the report's `pace_no_room` lists those; tell the user.
 - `--seed N` gives a different but equally valid variation.
 - Writes v3 levels (needed for arcs/chains), walls, a light show, a cover (the art embedded in
   the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
