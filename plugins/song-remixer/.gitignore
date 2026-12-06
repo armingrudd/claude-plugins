@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+*.local.*
+# remix projects hold the user's songs: never inside the plugin
+remix-projects/

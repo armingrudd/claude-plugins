@@ -1,0 +1,177 @@
+# arrangement.json
+
+The remix, as a file: which part of the original plays where, the beat, the transitions, the levels.
+`plan.py` writes a first one; you edit it; `render.py` plays it. Every field is listed here. The
+examples are made up (a song at 104 BPM in A minor, 4 beats a bar).
+
+## Two kinds of beats
+
+- **original beats `k`**: the analysis' numbers (`work/analysis.json`, the report's table). Beat 0 is
+  a downbeat in the song's first bar; `k` can be fractional (beat 37.5 is the "and" after beat 37).
+- **remix beats `b`**: the remix's own. Beat 0 is the first beat of the first section; negative beats
+  are the lead-in (a cold open sings there). `q` remix beats pass for each original beat (1; 2 makes
+  a double-time remix).
+
+Sections, the beat and the events use remix beats; the original's parts say which original beats
+they play.
+
+## Top level
+
+```json
+{
+  "version": 1,
+  "title": "Example Song (Beat Saber Remix)",
+  "grid": { "bpm": 104.0, "t0": 0.5, "beats_per_bar": 4 },
+  "remix": { "bpm": 104.0, "q": 1.0, "lead_in": 4, "end": 256.0, "tail": 262.0, "key": "Am",
+             "beats_per_bar": 4, "seed": 11 },
+  "sections": [ ... ], "band": [ ... ], "drums": [ ... ], "bass": [ ... ], "voice": [ ... ],
+  "beat": { ... }, "events": [ ... ], "filters": [ ... ], "levels": { ... }, "master": { ... },
+  "kit": { "kick": "original" }
+}
+```
+
+| field | what it is |
+|---|---|
+| `title` | the remix's title (`export.py` names and tags the files by it) |
+| `grid` | the original's beat grid, from the analysis (leave it) |
+| `remix.bpm` | the remix's tempo; another than `grid.bpm × q` stretches every part (WSOLA; the voice keeps its pitch) |
+| `remix.q` | remix beats per original beat |
+| `remix.lead_in` | beats before remix beat 0 (the file starts 0.05 s before them): room for a cold open's pickup |
+| `remix.end` | the last section's end (remix beats) |
+| `remix.tail` | where the music has rung out (remix beats): the file ends 2.5 s after it, its last 2 s fading |
+| `remix.key` | the key the kick and toms are tuned to |
+| `remix.seed` | the random seed of the hits' small variations |
+| `kit.kick` | `"original"`: the kick built from the original's own (`hits.py`); anything else: a kick of its own |
+
+## sections
+
+```json
+{ "name": "drop 1", "role": "drop", "start": 48.0, "end": 80.0, "source": [48.0, 80.0] }
+```
+In order, end to end. `role` is one of intro, verse, build, drop, peak, breakdown, final, outro: the
+beat patterns, the reverb on the voice, the original drums' boost and the sidechain depths follow it.
+`name` is how `beat` and the levels' tables refer to the section. `source` (original beats) is a note
+of where it came from; what plays is in `band`, `drums`, `bass` and `voice`.
+
+## band, drums, bass: the original's parts
+
+```json
+"band":  [[0.0, 16.0, 0.0], [16.0, 48.0, 16.0], [48.0, 80.0, 48.0]],
+"drums": [[48.0, 80.0, 48.0], [88.0, 96.0, 112.0]],
+"bass":  [[16.0, 48.0, 16.0]]
+```
+Each block `[b0, b1, k0]`: remix beats b0 to b1 play the original's part from original beat k0 on.
+Blocks next to each other cross-fade just before their shared bar line (the downbeat's attack stays
+whole). A part with no block somewhere is silent there. To carry the drums of a chorus under a verse
+that has none, give a block with the chorus's k0 at a bar offset where the chords agree (`plan.py`
+does that, and says from where and how well the chords agree); the bass only where the chords agree
+(it plays the chord's root).
+
+## voice: passages of the original's voice
+
+```json
+{ "name": "verse 1, drop 1", "from": 15.0, "to": 79.0, "at": 15.0 }
+{ "name": "cold open", "from": 232.0, "to": 248.0, "at": -2.0, "fade_out": 0.5, "gain_db": -1.0 }
+```
+Original beats `from` to `to` sung at remix beat `at` (the original's beat `from` lands on `at`).
+The cut points snap to the quiet points between lines (within 2 beats; `"snap": false` cuts exactly
+on the beats), so a passage never starts or ends inside a word; `render.py` lists the lines each
+passage holds and warns when one is cut. `fade_in` (default 0.015 s), `fade_out` (0.08 s) and
+`gain_db` (0) are optional. Passages must not overlap (a warning). Keep a passage's lines whole: a
+passage from a beat before its first line to a beat after its last one.
+
+## beat: the new kit, per section
+
+```json
+"beat": {
+  "drop 1": [
+    { "inst": "kick", "level": 1.0 },
+    { "inst": "back", "level": 1.0, "on": [1, 3] },
+    { "inst": "hats", "level": 0.7, "step": 0.25 },
+    { "inst": "shaker", "level": 0.85, "step": 0.25 },
+    { "inst": "ohats", "level": 0.6, "on": [0.5, 1.5, 2.5, 3.5] }
+  ],
+  "build 1": [
+    { "inst": "kick", "level": 0.7, "to": -4 },
+    { "inst": "shaker", "level": [0.5, 1.0], "step": 0.25, "from": 4, "to": -2 }
+  ]
+}
+```
+A list per section name. Each entry plays one instrument:
+
+| key | meaning |
+|---|---|
+| `inst` | `kick`, `heartbeat` (a soft kick a 16th before the kick: "da-DUM"), `back` (snare and clap together: the back-beat), `snare`, `clap`, `hats` (closed), `ohats` (open), `shaker`, `ride` |
+| `level` | a gain (1.0 = full); `[a, b]`: a ramp from a to b over the entry's span |
+| `step` | every `step` beats (1: quarters, 0.5: eighths, 0.25: sixteenths) |
+| `on` | instead of `step`: positions in each bar (`[1, 3]`: beats 2 and 4; `[0.5, 1.5, ...]`: the offbeats) |
+| `from`, `to` | the span, in beats from the section's start; a negative `to` counts back from its end |
+| `accent` | sixteenths and eighths are accented on the beat (16ths 0.62, 0.3, 0.42, 0.3; 8ths 0.62, 0.42) unless `false`: a beat finder then hears the beat, not the offbeat |
+
+A kick on every beat with a back-beat is the drop; a 16th shaker belongs in every groove.
+
+## events: transitions and effects
+
+Each is `{ "type": ..., ... }`, in remix beats:
+
+| type | fields | what it does |
+|---|---|---|
+| `crash` | `at`, `level` | a crash cymbal |
+| `impact` | `at`, `level` | a deep sub drop with a low boom: the first beat of a drop |
+| `reverse_crash` | `at`, `level` | a reversed crash ending at `at` |
+| `riser` | `from`, `to`, `level` | a rising noise sweep |
+| `downlifter` | `at`, `beats`, `level` | a falling sweep from `at` |
+| `snare_roll` | `from`, `to`, `level` (start) | a roll speeding up (quarters, 8ths, 16ths, 32nds) and swelling to full |
+| `snare_fill` | `at`, `levels` | four 16ths from `at` |
+| `tom_fill` | `at`, `n16`, `level` | `n16` sixteenths on the toms (tuned to the key) ending at `at` |
+| `kick`, `heartbeat` | `at`, `level` | one hit |
+| `gap` | `from`, `to` | the music stops (the voice and the effects go on): half a beat before a drop |
+| `beat_repeat` | `from`, `to`, `slice` (beats), `buses` | the first `slice` of the span repeated over it (default: the drum buses) |
+| `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75), `fb` (0.48), `taps` (5), `level` | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed |
+| `reverse_swell` | `bus` (`band`, `voice`, or another bus), `src`, `beats`, `into`, `level`, `lp` | the reverb of `beats` beats of a bus from `src`, reversed, swelling into `into` |
+
+## filters: sweeps
+
+```json
+{ "buses": ["band", "odrums", "obass", "kick"], "type": "hp", "from": 63.5, "to": 72.0,
+  "points": [[63.0, 20], [64.0, 20], [71.5, 380], [72.5, 380]] }
+```
+A low-pass (`lp`) or high-pass (`hp`) filter over `from` to `to` whose cut-off (Hz) moves through
+`points` (`[remix beat, Hz]`, interpolated on a log scale); `order` 2 by default. Buses: `band`,
+`odrums`, `obass`, `kick`, `snare`, `hats`, `ohats`, `shaker`, `ride`, `crash`, `toms`, `impact`,
+`roll`, `riser`, `fx`, `vfx` (the voice's echoes), `voice`, and the groups `music` (the band, the
+original's drums and bass, and the beat), `drums`, `kit`, `all`.
+
+## levels
+
+The balance is set on a **reference** section (`levels.reference`, remix beats; default: the first
+sung drop) and holds everywhere else as the arrangement makes it. All optional; the defaults:
+
+| field | default | meaning |
+|---|---|---|
+| `reference` | the first sung drop | `[b0, b1]` where the balance and the loudness target are set |
+| `balance` | `"original"` | the kit and the bass against the voice as in the original (its loudest section with voice, drums and bass), heavier by the two below; any other value: `kit_vs_voice` and `bass_vs_voice` as given. An instrumental: against the band, its lead (`references/method.md`) |
+| `kit_over_original` | 3.5 | dB the kit (the original's drums and the new kit) is louder against the voice than in the original; the result is held between -3 and 0 dB against the voice |
+| `bass_over_original` | 3.0 | the same for the bass, held between -10 and -5 dB |
+| `kit_vs_voice`, `bass_vs_voice` | -1.5, -8.5 | used when `balance` is not `"original"` (K-weighted dB) |
+| `odrums_db` | drop, peak, final, intro, outro +2; verse, build +1 | the original's drums raised by role |
+| `sidechain_bass`, `sidechain_band` | by role (bass 0.5 in the loud roles; band 0.08 to 0.2) | how deep the kick ducks them (0 to 1) |
+| `kit` | kick +0.5, snare -3, hats -16, ohats -18, shaker -19, ride -16 | each new instrument against the original's drums on the reference (dB) |
+| `fx` | crash -12, impact -7, riser -13, fx -11 | the effects' peaks (dB, before the master; the crash then moves with the kit) |
+| `toms_vs_snare`, `roll_vs_snare`, `vfx_vs_voice` | 0.85, 0.6, 0.3 | peak ratios |
+| `voice_hp` | 90 | the voice's high-pass (Hz) |
+| `voice_compressor` | `"auto"` | on when the voice's loudest syllables jump out (over 13 dB above its sung level): 3:1 from 2 dB over that level, a limiter at +9 dB; its level on the reference is kept. `true` / `false` force it |
+| `reverb_voice` | intro -14, breakdown -12, outro -16, end -14, else -24 | the hall on the voice by role (dB) |
+| `band_rides`, `voice_rides` | `[]` (`plan.py` lifts the band 2 dB in a peak without voice) | `[[remix beat, dB, ramp seconds], ...]`: each point steps the level to that dB, held until the next |
+| `drum_bus_drive` | 0.9 | the drum bus (the original's drums, kick, snare, toms) saturates together at this share of its loud peak on the reference |
+
+Tables by role (`odrums_db`, `sidechain_*`, `reverb_voice`) also take a section's name, and `default`.
+
+## master
+
+| field | default | meaning |
+|---|---|---|
+| `bus_comp_ratio` | 2.0 | a slow bus compressor from 1 dB over the reference's level (1 or 0: off) |
+| `target` | -5.0 | the reference's loudness (K-weighted, ungated, LUFS): loud and dense like a club mix, as loud as most mastered pop |
+| `clip_ceiling`, `clip_knee` | -0.9, 1.5 | a soft clipper at 4x the sample rate, its knee starting 1.5 dB under -0.9 dBFS |
+| `ceiling` | -1.0 | the peak limiter's ceiling (dBFS) |

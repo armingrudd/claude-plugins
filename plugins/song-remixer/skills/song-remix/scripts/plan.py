@@ -1,0 +1,476 @@
+"""Draft the remix's arrangement (arrangement.json) from the analysis: a complete, playable remix that
+follows the method (references/method.md); the creative changes are then made in the file itself.
+
+    python plan.py "<project>" [--form "A-B:role[:name] ..."] [--cold-open A-B] [--heartbeat]
+                   [--peak A-B | --no-peak] [--bpm N] [--lead-in BEATS] [--title T] [--force]
+
+--form       the remix's sections in order, each a stretch of the original's beats (A-B, from the
+             analysis' table) and a role: intro, verse, build, drop, peak, breakdown, final, outro.
+             Without it, the analysis' sections and role guesses are used (choruses become drops, the
+             last one the final, the bridge the breakdown, a pre-chorus a build).
+--cold-open  original beats A-B of the voice (e.g. the outro's hook lines) open the song over the
+             intro's band, low-passed, before the beat comes in.
+--heartbeat  the kick's "da-DUM" motif: it opens the song, races through the build out of the
+             breakdown and slows to a stop at the end.
+--peak A-B   a new section after the second-to-last drop: the band, drums and bass of original beats
+             A-B with the heaviest beat and no voice (default: the last chorus's first 8 bars).
+--bpm        the remix's tempo (default: the original's; another tempo stretches everything with WSOLA,
+             the voice keeping its pitch).
+Section by section it writes: which original beats the band, drums and bass play (drums and bass
+carried in from the most alike section where the original has none: drums into intros, verses,
+builds, drops and the outro, bass only into drops, the peak, the final and the intro's second half,
+and only where the chords agree; a breakdown keeps the band and the voice only), the voice passages,
+the beat, the events (crashes, impacts, rolls, risers, gaps, fills, echo throws, swells), the
+filters and the levels (their reference: the first sung drop; a peak without voice gets the band
+2 dB up). Names in --form have no spaces ("drop_2", "last-chorus").
+Refuses to overwrite an arrangement.json that exists (it may hold edits) without --force.
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import common as C  # noqa: E402
+import numpy as np  # noqa: E402
+import tags as T  # noqa: E402
+
+ROLES = ("intro", "verse", "build", "drop", "peak", "breakdown", "final", "outro")
+GUESS = {"intro": "intro", "verse": "verse", "pre-chorus": "build", "chorus": "drop", "bridge": "breakdown",
+         "instrumental": "verse", "outro": "outro"}
+DRUMS_INTO = {"intro", "verse", "build", "drop", "peak", "final", "outro"}
+BASS_INTO = {"intro", "drop", "peak", "final", "outro"}
+LOUD = {"drop", "peak", "final"}
+
+
+class Orig:
+    """The original as the analysis saw it, by bars."""
+
+    def __init__(self, A: dict):
+        self.A = A
+        self.bpb = A["grid"]["beats_per_bar"]
+        self.bars = {b["k"]: b for b in A["bars"]}
+
+    def bar(self, k):
+        return self.bars.get(int(math.floor(k / self.bpb)) * self.bpb)
+
+    def has(self, part: str, a: float, b: float, share: float = 0.5) -> bool:
+        ks = range(int(a), int(b), self.bpb)
+        on = [bool(self.bar(k) and self.bar(k).get(part + "_on")) for k in ks]
+        return bool(on) and sum(on) >= share * len(on)
+
+    def chords(self, a: float, b: float) -> list[str]:
+        out = []
+        for k in range(int(a), int(b), self.bpb):
+            bb = self.bar(k)
+            cs = [c for c in (bb["chords"] if bb else []) if c != "N"]
+            out.append(max(set(cs), key=cs.count) if cs else "N")
+        return out
+
+
+def agree(x: list[str], y: list[str]) -> float:
+    pairs = [(a, b) for a, b in zip(x, y) if a != "N" and b != "N"]
+    if not pairs:
+        return 1.0
+    ok = 0.0
+    for a, b in pairs:
+        if a == b:
+            ok += 1
+        else:
+            try:
+                ta, tb = set(C.chord_tones(a)), set(C.chord_tones(b))
+                ok += 0.75 if C.parse_chord(a)[0] == C.parse_chord(b)[0] and len(ta & tb) >= 3 else 0
+            except ValueError:
+                pass
+    return ok / len(pairs)
+
+
+def donor(O: Orig, part: str, a: float, b: float, role: str, cands: list[dict]) -> tuple | None:
+    """The original stretch whose `part` (drums or bass) is carried under original beats a..b: from the
+    sections that have it, the one most alike (same label first, then a loud one for loud roles), at the
+    bar offset where its chords agree best with a..b. Returns (k0 of the donor at a's position, loop
+    length in beats or None, chord agreement, the donor section)."""
+    bpb = O.bpb
+    L = b - a
+    need = O.chords(a, b)
+    best = None
+    for s in cands:
+        if not O.has(part, s["k"][0], s["k"][1]):
+            continue
+        ka, kb = s["k"]
+        n = kb - ka
+        for off in range(0, int(n), bpb):
+            dk = []
+            for i in range(0, int(L), bpb):
+                k = ka + (off + i) % n
+                dk.append(O.chords(k, k + bpb)[0])
+            ag = agree(need, dk)
+            score = ag + (0.3 if role in LOUD and s["lufs"] >= max(x["lufs"] for x in cands) - 2 else 0.0)
+            if best is None or score > best[0] + 1e-9:
+                best = (score, ka + off, n, ag, s)
+    if best is None:
+        return None
+    _, k0, n, ag, s = best
+    return k0, n, ag, s
+
+
+def looped(b0: float, b1: float, k0: float, src_a: float, src_n: float, q: float, bpb: int) -> list[list[float]]:
+    """Blocks that play original beats from k0 under remix beats b0..b1, wrapping within the donor
+    section [src_a, src_a + src_n) on whole bars."""
+    out = []
+    b = b0
+    k = k0
+    while b < b1 - 1e-9:
+        room = (src_a + src_n - k) * q
+        take = min(b1 - b, room)
+        if take <= 0:
+            k = src_a
+            continue
+        out.append([round(b, 4), round(b + take, 4), round(k, 4)])
+        b += take
+        k = src_a
+    return out
+
+
+def parse_form(spec: str, A: dict) -> list[dict]:
+    out = []
+    for item in spec.split():
+        rng, _, rest = item.partition(":")
+        role, _, name = rest.partition(":")
+        a, _, b = rng.partition("-")
+        role = role.strip().lower()
+        if role not in ROLES:
+            sys.exit(f"--form: unknown role {role!r} in {item!r} (roles: {', '.join(ROLES)})")
+        out.append(dict(a=float(a), b=float(b), role=role, name=name or role))
+    return out
+
+
+def form_from_analysis(A: dict) -> list[dict]:
+    rows = [dict(a=float(s["k"][0]), b=float(s["k"][1]), role=GUESS.get(s["role_guess"], "verse"), name="", label=s["label"])
+            for s in A["sections"]]
+    drops = [i for i, r in enumerate(rows) if r["role"] == "drop"]
+    if drops:
+        rows[drops[-1]]["role"] = "final"
+        last = drops[-1]
+        if not any(r["role"] == "breakdown" for r in rows[:last]):
+            # the stretch before the last chorus: a quiet verse becomes the breakdown
+            for j in range(last - 1, 0, -1):
+                if rows[j]["role"] in ("verse", "build") and rows[j - 1]["role"] in LOUD | {"build", "verse"}:
+                    if rows[j]["role"] == "build" and j - 1 > 0 and rows[j - 1]["role"] == "verse":
+                        rows[j - 1]["role"] = "breakdown"
+                    else:
+                        rows[j]["role"] = "breakdown"
+                    break
+    return rows
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("project")
+    ap.add_argument("--form")
+    ap.add_argument("--cold-open")
+    ap.add_argument("--heartbeat", action="store_true")
+    ap.add_argument("--peak")
+    ap.add_argument("--no-peak", action="store_true")
+    ap.add_argument("--bpm", type=float)
+    ap.add_argument("--lead-in", type=float)
+    ap.add_argument("--title")
+    ap.add_argument("--out", help="write the draft here instead of arrangement.json")
+    ap.add_argument("--force", action="store_true")
+    a = ap.parse_args(argv)
+
+    P = C.Project(a.project)
+    A = C.read_json(P.need(P.analysis, "analyze.py"))
+    lines = C.read_json(P.lines)["lines"] if P.lines.exists() else []
+    tg = C.read_json(P.tags) if P.tags.exists() else {}
+    out_path = Path(a.out) if a.out else P.arrangement
+    if out_path.exists() and not a.force:
+        sys.exit(f"{out_path} exists (it may hold your edits): pass --force to draft it again, or --out another file")
+    O = Orig(A)
+    grid = C.Grid(A["grid"])
+    bpb = O.bpb
+    obpm = grid.bpm
+    bpm = a.bpm or obpm
+    ratio = bpm / obpm
+    q = float(round(ratio)) if round(ratio) >= 1 and abs(ratio / round(ratio) - 1) < 0.08 else 1.0
+    notes = []
+    if abs(bpm / (q * obpm) - 1) > 2e-4:
+        notes.append(f"the remix plays at {bpm:g} BPM, the original at {obpm:.3f}: everything is stretched by "
+                     f"x{q * obpm / bpm:.4f} with WSOLA (the voice keeps its pitch); the original's own tempo keeps its character best")
+
+    form = parse_form(a.form, A) if a.form else form_from_analysis(A)
+    for f in form:
+        if f["a"] % bpb or f["b"] % bpb:
+            notes.append(f"{f['a']:g}-{f['b']:g} does not start and end on bar lines ({bpb} beats): its bars will be shifted")
+    # the peak: after the second-to-last drop, from the last chorus's first 8 bars
+    if not a.no_peak and not any(f["role"] == "peak" for f in form):
+        drops = [i for i, f in enumerate(form) if f["role"] in ("drop", "final")]
+        if len(drops) >= 2:
+            if a.peak:
+                pa, pb = (float(x) for x in a.peak.split("-"))
+            else:
+                src = form[drops[-1]]
+                pa, pb = src["a"], min(src["b"], src["a"] + 8 * bpb)
+            form.insert(drops[-2] + 1, dict(a=pa, b=pb, role="peak", name="peak", novoice=True))
+        else:
+            notes.append("fewer than two drops: no peak added (the method wants one in the second half)")
+    # names
+    seen = {}
+    for f in form:
+        base = f["name"] or f["role"]
+        seen[base] = seen.get(base, 0) + 1
+    count = {}
+    for f in form:
+        base = f["name"] or f["role"]
+        count[base] = count.get(base, 0) + 1
+        f["name"] = base if seen[base] == 1 else f"{base} {count[base]}"
+
+    # ---- sections on the remix's beats
+    secs, b = [], 0.0
+    for f in form:
+        L = (f["b"] - f["a"]) * q
+        secs.append(dict(name=f["name"], role=f["role"], start=b, end=b + L, src=[f["a"], f["b"]]))
+        b += L
+    END = secs[-1]["end"]
+
+    # ---- the original's parts
+    band, drums, bass, carried = [], [], [], []
+    for s, f in zip(secs, form):
+        band.append([s["start"], s["end"], f["a"]])
+        for part, into, out in (("drums", DRUMS_INTO, drums), ("bass", BASS_INTO, bass)):
+            if s["role"] == "breakdown":                   # low and peaceful: the band and the voice only
+                continue
+            if O.has(part, f["a"], f["b"]):
+                out.append([s["start"], s["end"], f["a"]])
+                continue
+            if s["role"] not in into:
+                continue
+            start_b = s["start"]
+            a0 = f["a"]
+            if s["role"] == "intro":                       # the intro's first half stays without (cold open, motif)
+                half = math.floor((s["end"] - s["start"]) / 2 / bpb) * bpb
+                start_b, a0 = s["start"] + half, f["a"] + half / q
+            d = donor(O, part, a0, f["b"], s["role"], A["sections"])
+            if d is None:
+                continue
+            k0, n, ag, ds = d
+            if part == "bass" and ag < 0.75:
+                carried.append(f"{s['name']}: no bass carried (the chords of the sections with bass agree only {ag:.0%})")
+                continue
+            out += looped(start_b, s["end"], k0, ds["k"][0], n, q, bpb)
+            carried.append(f"{s['name']}: the original's {part} from beats {k0:g}.. (section {ds['label']} at "
+                           f"{ds['k'][0]}-{ds['k'][1]}; chords agree {ag:.0%})")
+
+    # ---- the voice: one passage per run of sections that follow each other in the original too
+    voice = []
+    run = None
+    for s, f in zip(secs, form):
+        if f.get("novoice"):
+            run = None
+            continue
+        if run and abs(run["to"] - f["a"]) < 1e-6:
+            run["to"] = f["b"]
+            run["name"] += f", {s['name']}"
+        else:
+            run = dict(name=s["name"], **{"from": f["a"], "to": f["b"], "at": s["start"]})
+            voice.append(run)
+    # each passage starts a beat before its first line and ends a beat after its last (the cut points then
+    # snap to the quiet points between lines); passages with no singing are dropped
+    sung = lines if lines else A.get("phrases", [])
+    kept = []
+    for v in voice:
+        inside = [ln for ln in sung if v["from"] - 1 <= ln["k_on"] < v["to"]]
+        if not inside:
+            continue
+        first_on, last_end = min(ln["k_on"] for ln in inside), max(ln["k_end"] for ln in inside)
+        new_from = max(v["from"], math.floor(first_on) - 1.0)
+        v["at"] += (new_from - v["from"]) * q
+        v["from"] = new_from
+        if last_end + 1 < v["to"]:
+            v["to"] = float(math.ceil(last_end) + 1.0)
+        kept.append(v)
+    voice = kept
+    lead = 2.0
+    if a.cold_open:
+        ca, cb = (float(x) for x in a.cold_open.split("-"))
+        voice.insert(0, {"name": "cold open", "from": ca, "to": cb, "at": secs[0]["start"], "fade_out": 0.5})
+        first = [ln for ln in lines if ca - bpb <= ln["k_on"] < cb]
+        pick = max(0.0, (ca - min(ln["k_on"] for ln in first)) * q) if first else 0.0
+        lead = max(lead, math.ceil(pick + 1.5))
+        if secs[0]["role"] != "intro":
+            notes.append("the cold open sits over the first section, which is not an intro")
+    if a.lead_in is not None:
+        lead = a.lead_in
+
+    # ---- the beat
+    off = [i + 0.5 for i in range(bpb)]
+    backs = [1, 3] if bpb == 4 else [1] if bpb in (2, 3) else [1, 3, 5]
+    beat, events, filters = {}, [], []
+    roles = [s["role"] for s in secs]
+    for i, s in enumerate(secs):
+        L = s["end"] - s["start"]
+        r = s["role"]
+        prev = roles[i - 1] if i else None
+        nxt = roles[i + 1] if i + 1 < len(secs) else None
+        E = []
+        if r == "intro":
+            h = max(bpb, math.floor(L / 2 / bpb) * bpb)
+            h4 = max(bpb, math.floor(h / 2 / bpb) * bpb)
+            if a.heartbeat:
+                E += [dict(inst="heartbeat", level=0.75, on=[0], to=h4), dict(inst="heartbeat", level=0.85, on=[0, 2] if bpb == 4 else [0], **{"from": h4, "to": h})]
+            else:
+                E += [dict(inst="kick", level=0.7, on=[0], to=h)]
+            E += [dict(inst="shaker", level=0.72, step=0.5, **{"from": h4, "to": h}),
+                  dict(inst="kick", level=0.85, **{"from": h}), dict(inst="shaker", level=0.9, step=0.25, **{"from": h})]
+            q3 = h + max(bpb, math.floor((L - h) / 2 / bpb) * bpb)
+            if q3 < L:
+                E += [dict(inst="back", level=0.7, on=backs, **{"from": q3, "to": L - 1}),
+                      dict(inst="ohats", level=0.45, on=off, **{"from": q3})]
+                events.append(dict(type="snare_fill", at=s["end"] - 1))
+            events += [dict(type="crash", at=s["start"] + h, level=0.6), dict(type="impact", at=s["start"] + h, level=0.45)]
+            if a.cold_open:
+                filters.append(dict(buses=["band"], type="lp", **{"from": s["start"] - lead, "to": s["start"] + h + 0.5},
+                                    points=[[s["start"] - lead - 1, 320], [s["start"], 320], [s["start"] + h - 0.25, 2600],
+                                            [s["start"] + h - 0.02, 2600], [s["start"] + h, 20000], [s["start"] + h + 1, 20000]]))
+                events.append(dict(type="reverse_swell", bus="band", src=s["start"], beats=2, into=s["start"], level=0.55, lp=1800))
+        elif r == "verse":
+            E += [dict(inst="kick", level=0.6), dict(inst="clap", level=0.55, on=backs), dict(inst="shaker", level=1.0, step=0.25),
+                  dict(inst="hats", level=0.3, **{"from": math.floor(L / 2 / bpb) * bpb})]
+        elif r == "build":
+            hb = a.heartbeat and prev == "breakdown"
+            if hb:
+                half = max(bpb, math.floor(L / 2 / bpb) * bpb)
+                E += [dict(inst="heartbeat", level=[0.6, 0.75], on=[0, 2] if bpb == 4 else [0], to=half),
+                      dict(inst="heartbeat", level=[0.8, 0.95], **{"from": half, "to": L - 2}),
+                      dict(inst="shaker", level=[0.5, 1.0], step=0.25, **{"from": max(0, L - 3 * bpb), "to": L - 2})]
+            else:
+                cut = bpb if L >= 3 * bpb else 2           # (counts in bars: the same in 3/4 as in 4/4)
+                E += [dict(inst="kick", level=0.7, to=L - cut), dict(inst="shaker", level=1.0, step=0.25, to=L - cut),
+                      dict(inst="hats", level=0.35, to=L - cut)]
+                if L >= 4 * bpb:
+                    E += [dict(inst="clap", level=0.6, on=backs, to=L - 2 * bpb)]
+                events.append(dict(type="kick", at=s["end"] - 1, level=0.9))
+            if L >= 3 * bpb:
+                e2 = s["end"] - 2 * bpb
+                events.append(dict(type="snare_roll", **{"from": e2, "to": s["end"] - bpb}, level=0.2 if hb else 0.25))
+                events.append(dict(type="riser", **{"from": s["end"] - 3 * bpb, "to": s["end"] - 0.25}, level=0.9 if hb else 1.0))
+                top = 300 if hb else 380
+                filters.append(dict(buses=["band", "odrums", "obass", "kick"], type="hp", **{"from": e2 - 0.5, "to": s["end"]},
+                                    points=[[e2 - 1, 20], [e2, 20], [s["end"] - 0.5, top], [s["end"] + 0.5, top]]))
+        elif r in LOUD:
+            heavy = r in ("peak", "final")
+            E += [dict(inst="kick", level=1.05 if heavy else 1.0), dict(inst="back", level=1.05 if heavy else 1.0, on=backs),
+                  dict(inst="hats", level=0.7, step=0.25), dict(inst="shaker", level=0.85, step=0.25),
+                  dict(inst="ohats", level=0.6, on=off)]
+            if r == "peak":
+                E += [dict(inst="ride", level=0.55, on=[0]), dict(inst="ride", level=0.42, on=[x for x in range(1, bpb)])]
+            elif r == "final":
+                fh = math.floor(L / 2 / bpb) * bpb
+                E += [dict(inst="ride", level=0.55, on=[0], **{"from": fh}),
+                      dict(inst="ride", level=0.42, on=[x for x in range(1, bpb)], **{"from": fh})]
+            every = (2 if r == "peak" else 4) * bpb       # a crash every 2 bars in the peak, else every 4
+            for j, bb in enumerate(np.arange(s["start"], s["end"] - 1e-9, every)):
+                events.append(dict(type="crash", at=float(bb), level=1.0 if j == 0 else (0.75 if r == "peak" and j % 2 else 0.85 if heavy else 0.8)))
+            events += [dict(type="impact", at=s["start"], level=1.0), dict(type="reverse_crash", at=s["start"], level=0.7)]
+            if prev in ("build", "verse", "breakdown", "intro"):
+                events.append(dict(type="gap", **{"from": s["start"] - 0.5, "to": s["start"]}))
+            if r == "peak" and nxt == "breakdown":
+                filters.append(dict(buses=["music"], type="lp", **{"from": s["end"] - bpb - 1, "to": s["end"] + 1},
+                                    points=[[s["end"] - bpb - 1, 20000], [s["end"] - bpb, 20000], [s["end"] - 0.05, 420],
+                                            [s["end"], 20000], [s["end"] + 1, 20000]]))
+        elif r == "breakdown":
+            if a.heartbeat:
+                h = math.floor(L / 2 / bpb) * bpb
+                E += [dict(inst="heartbeat", level=[0.4, 0.5], on=[0], **{"from": h})]
+        elif r == "outro":
+            l2, l1 = L - 2 * bpb, L - bpb                 # the last two bars: thinning out
+            E += [dict(inst="kick", level=0.9, to=l2), dict(inst="kick", level=0.75, **{"from": l2, "to": l1}),
+                  dict(inst="back", level=0.85, on=backs, to=l2), dict(inst="shaker", level=0.85, step=0.25, to=l2),
+                  dict(inst="shaker", level=0.6, step=0.25, **{"from": l2, "to": l1}), dict(inst="ohats", level=0.45, on=off, to=l2)]
+            if prev in LOUD:
+                events.append(dict(type="tom_fill", at=s["start"], n16=8))
+        beat[s["name"]] = E
+        # transitions out of a loud section into a quieter one
+        if prev in LOUD and r in ("verse", "breakdown", "intro"):
+            events.append(dict(type="downlifter", at=s["start"] - bpb, beats=bpb, level=0.7 if prev == "peak" else 0.5))
+            events += [dict(type="beat_repeat", **{"from": s["start"] - 2, "to": s["start"] - 1}, slice=0.5),
+                       dict(type="beat_repeat", **{"from": s["start"] - 1, "to": s["start"]}, slice=0.25)]
+        if r == "peak" and prev in LOUD:
+            events.append(dict(type="tom_fill", at=s["start"], n16=8))
+        if r == "verse" and prev == "intro":
+            events.append(dict(type="downlifter", at=s["start"], beats=bpb, level=0.35))
+    if a.heartbeat:
+        for bb, g in ((END - 1.0, 0.75), (END + 1.5, 0.6), (END + 4.5, 0.48), (END + 8.5, 0.36)):
+            events.append(dict(type="heartbeat", at=bb, level=g))
+
+    # ---- the voice's effects: echo throws on the last word before a breakdown and at the very end
+    def placed_beat(k):
+        for v in voice:
+            if v["from"] - 2 <= k < v["to"] + 2:
+                return v["at"] + (k - v["from"]) * q
+        return None
+    if lines:
+        for i, s in enumerate(secs):
+            if s["role"] == "breakdown" and i:
+                prev_s = secs[i - 1]
+                cand = [ln for ln in lines if placed_beat(ln["k_on"]) is not None
+                        and prev_s["start"] - 1 <= placed_beat(ln["k_on"]) < prev_s["end"] + 1]
+                if cand:
+                    events.append(dict(type="echo", line=cand[-1]["i"]))
+                first = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and s["start"] - 1 <= placed_beat(ln["k_on"]) < s["end"]]
+                if first:
+                    bk = placed_beat(first[0]["k_on"])
+                    events.append(dict(type="reverse_swell", bus="voice", src=round(bk, 3), beats=0.8, into=round(bk, 3), level=0.35))
+        last = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and placed_beat(ln["k_on"]) >= secs[-1]["start"] - 2 * bpb]
+        if last:
+            events.append(dict(type="echo", line=last[-1]["i"]))
+        if a.cold_open:
+            co = [ln for ln in lines if ca - bpb <= ln["k_on"] < cb]
+            if co:
+                events.append(dict(type="echo", line=co[-1]["i"], at=None))
+                bk = secs[0]["start"] + (co[0]["k_on"] - ca) * q
+                events.append(dict(type="reverse_swell", bus="voice", src=round(bk, 3), beats=0.8, into=round(bk, 3), level=0.3))
+
+    # ---- levels: the reference is the first sung drop
+    ref = next(([s["start"], s["end"]] for s in secs if s["role"] in LOUD and any(
+        v["at"] <= s["start"] < v["at"] + (v["to"] - v["from"]) * q for v in voice)), None) or \
+        next(([s["start"], s["end"]] for s in secs if s["role"] in LOUD), [secs[0]["start"], END])
+    # a peak with no voice: the band 2 dB up while it plays (it carries the section alone)
+    rides = []
+    for s, f in zip(secs, form):
+        if s["role"] == "peak" and f.get("novoice"):
+            rides += [[s["start"], 2.0, 0.01], [s["end"], 0.0, 0.03]]
+    levels = dict(reference=ref, band_rides=rides) if rides else dict(reference=ref)
+    title = a.title or T.remix_title(tg.get("title") or "Remix")
+    AR = dict(
+        version=1, title=title, grid=A["grid"],
+        remix=dict(bpm=round(bpm, 4), q=q, lead_in=lead, end=END, tail=END + (12 if a.heartbeat else 6),
+                   key=A["key"]["name"], beats_per_bar=bpb, seed=11),
+        sections=[dict(name=s["name"], role=s["role"], start=s["start"], end=s["end"], source=s["src"]) for s in secs],
+        band=band, drums=drums, bass=bass, voice=voice, beat=beat,
+        events=sorted(events, key=lambda e: e.get("at", e.get("from", e.get("into", 0))) or 0),
+        filters=filters, levels=levels, master={}, kit=dict(kick="original"))
+    C.write_json(out_path, AR)
+
+    print(f"arrangement: {out_path}")
+    print(f"  \"{title}\": {bpm:g} BPM, key {A['key']['name']}, {len(secs)} sections, {END:g} beats "
+          f"({C.mmss(END * 60 / bpm)}), lead-in {lead:g} beats")
+    print("  #  section           role       remix beats    original beats  time")
+    for i, s in enumerate(secs):
+        print(f"  {i + 1:<2} {s['name'][:17]:<17} {s['role']:<10} {s['start']:6g}-{s['end']:<7g} {s['src'][0]:6g}-{s['src'][1]:<8g} "
+              f"{C.mmss(s['start'] * 60 / bpm)}")
+    for c in carried:
+        print("  carried: " + c)
+    print(f"  voice: {len(voice)} passages; events: " + ", ".join(
+        f"{n} {t}" for t, n in sorted({e['type']: sum(1 for x in events if x['type'] == e['type']) for e in events}.items())))
+    print(f"  levels' reference (balance and loudness): remix beats {ref[0]:g}-{ref[1]:g}")
+    for n in notes:
+        print("  note: " + n)
+    if not any(s["role"] == "breakdown" for s in secs):
+        print("  note: no breakdown: the method wants a low, peaceful one rising into the final chorus")
+
+
+if __name__ == "__main__":
+    main()

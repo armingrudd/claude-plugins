@@ -1,0 +1,81 @@
+# What check.py measures, and what to do about it
+
+`python scripts/check.py "<project>"` prints seven parts, writes `work/check.json` and draws
+`work/overview.png`. It exits with 1 on a hard failure (marked below): fix those before the user
+listens. The rest are measurements to read against what is usual, and to tell the user about.
+
+## 1. Beat lock (hard)
+
+The remix's beats are found the way a Beat Saber map generator finds them: with the Beat Saber
+mapper plugin's own beat finder when that plugin is installed (the line says which), else with this
+plugin's grid fit. For each section the kick plays through: the share of the remix's beats with a
+found beat within 25 ms, and the median offset of the found beats.
+
+- **Usual**: the tempo found is the remix's (within 0.2 %); 95-100 % on the grid in the drops, the
+  peak and the final, offsets of a few ms (a beat finder lands on the attack: -10 to 0 ms).
+- **The tempo found is another** (half, double, 3:2): hard failure. The beat is too weak against the
+  band, or the hats push another feel: raise the kit (`levels.kit_over_original` +1.5), keep the
+  accents on (`"accent"` not false), lower the open hats.
+- **A drop found off the grid** (under 80 % on the grid, the found beats over 25 ms away): hard failure,
+  the offbeat is heard as the beat: lower the open hats and the offbeat hats in that section's
+  `beat`, raise the kick, keep the sixteenths accented.
+- **Low shares in a quiet section** (an intro's first half, a breakdown with the heartbeat): usual,
+  there is little beat to find there.
+
+## 2. The voice (hard)
+
+Each passage of the placed voice against the original's voice cut the same way (the same fades and
+gain): the residual should be far under -60 dB (it is usually under -150 dB: the same samples). The
+voice bus must be the placed voice high-passed and times its gain curve (the compressor and rides),
+nothing else. A stretched passage (another tempo) is stretched by WSOLA and is listed, not compared.
+A failure here is a fault of the plugin: report it to the user.
+
+## 3. Harmony
+
+Where the voice sings, the band under it should play the chord the voice was sung over (the same
+root, or two notes in common, a beat either side for chords pushed ahead of the bar line). Usual:
+95-100 %. Under 80 % it warns and lists the remix bars: the voice sits over other chords there.
+Move that passage by whole bars to where the band plays its chords, or take the band under it from
+the section the voice came from.
+
+## 4. Balance
+
+The voice, band, kit and bass on the reference section (K-weighted, against the voice), next to the
+original's own. The kit and the bass are meant to be heavier than the original's (by `kit_over_original`
+and `bass_over_original`, then held within -3..0 dB and -10..-5 dB of the voice); the band near its own.
+"Against the band (an instrumental)": no voice in the song, so the kit and the bass are set against the
+band (its lead) as in the original, heavier, and not held. "Where the original's balance puts the voice":
+no voice sings in the reference; set `levels.reference` on a sung drop unless that was meant.
+
+## 5. Loudness
+
+By section (LUFS, ungated), the loud parts (the 90th percentile of 3-second windows) and the peak.
+Usual: drops, the peak and the final near -5 to -6 LUFS, the loud parts within a dB or two of the
+original's, the peak at -1.0 dBFS; verses and builds 1-3 LU under the drops; the breakdown at least
+2 LU under the final; the peak section about as loud as the drops (a peak far under them has lost its
+weight: lift its band with `band_rides`, or its kick).
+
+## 6. Colour
+
+The drops' spectrum by octave (31 Hz up to 16 kHz), against the original's loudest sung section,
+each relative to its own loudest octave. Usual: the lowest octave (31-63 Hz) +2 to +4 dB (the heavier
+kick), the middle within a dB or two. Over +6 dB in the lows is boomy (lower `kit_over_original` or
+`bass_over_original`); +3 dB or more in the top octaves is bright or harsh (lower `levels.kit.hats`,
+`shaker`, `ride`).
+
+## 7. The rules
+
+| rule | what to do when it fails |
+|---|---|
+| sung lines end whole (hard) | a passage cuts through a line: move its `from` or `to` to a beat between lines (`work/lines.json`, `k_on` / `k_end`) |
+| no voice passages overlap (hard) | move one passage's `at`, or shorten it |
+| a peak in the second half | move the peak section after the middle of the remix (after the second-to-last drop) |
+| a low breakdown rising into the final | add a breakdown before the final, or take its drums and bass out |
+| a 16th shaker in the grooves | add `{"inst": "shaker", "step": 0.25}` to that section's `beat` |
+| no lone fragments of the voice | a passage holds no whole line: widen it to whole lines, or take it out |
+
+## The overview picture
+
+`work/overview.png`: the remix's sections coloured by role, the waveform (peak in grey, RMS in white)
+and the loudness over time (yellow). Show it to the user with the summary: it shows the shape at a
+glance (the builds rising, the drops level, the peak, the dip of the breakdown).

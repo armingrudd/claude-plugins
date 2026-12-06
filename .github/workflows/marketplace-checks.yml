@@ -1,0 +1,35 @@
+name: marketplace checks
+
+# The rules every plugin here follows (README, "Rules for every plugin"), checked on every push and
+# pull request that touches a plugin, the catalogue or the rules' tools: no credentials, no model calls.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/**"
+      - ".claude-plugin/marketplace.json"
+      - "tools/**"
+      - ".github/workflows/marketplace-checks.yml"
+  pull_request:
+    paths:
+      - "plugins/**"
+      - ".claude-plugin/marketplace.json"
+      - "tools/**"
+      - ".github/workflows/marketplace-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Every plugin follows the marketplace's rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: The checker compiles
+        run: python -m compileall -q tools
+      - name: Every task starts with the version check; one version per plugin
+        run: python tools/check_plugins.py

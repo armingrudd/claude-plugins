@@ -1,0 +1,142 @@
+# The method
+
+What a remix made with this plugin is, and why each rule and number is what it is. The scripts follow
+it; read it to explain a remix or to change an arrangement in its spirit.
+
+## What makes a remix good
+
+1. **It keeps the original's character.** The depth of the song, its weight, its own voice and band
+   carry the remix. A remix that replaces the band with bright synths, speeds the song up and adds a
+   party beat sounds like a toy and lowers the song's class, however busy it is. The creativity goes
+   into the arrangement: the form, the moments (a cold open, a peak, a breakdown), the transitions, and
+   the weight of the beat.
+2. **It has heavy beats.** For Beat Saber (a map is built on the beat and on what the player hears) and
+   for dancing: a steady kick on every beat in the drops, a back-beat, sixteenths that drive, and a beat
+   that a beat finder finds on the beat, not half a beat off.
+3. **The voice stays whole.** The original's own samples: lines end whole, no lone syllables or
+   fragments, no stutter chops, no re-pitching. A line's last word may echo.
+4. **It has a shape.** Builds into drops; a peak in the second half that the song itself never had; a
+   low, peaceful breakdown before the final; the final the longest and fullest stretch. No tape stops.
+
+## The original's parts
+
+- **The voice**: MelBand-RoFormer (audio-separator) when installed, else Demucs. The separator scales
+  each output it writes to its own peak, so the voice would come out at the wrong level against the
+  rest. The song goes in at a 0.5 peak and the true scales are solved from song = a·voice +
+  b·instrumental (least squares): the voice is restored to its level in the song, exactly.
+- **The drums and the bass**: Demucs (htdemucs).
+- **The band**: the song minus the voice, the drums and the bass: everything else (keys, guitars,
+  strings, pads, backing vocals), nothing lost. The parts add up to the original sample for sample.
+- **The kick**: the original's own, averaged over the hits where it plays alone (no snare with it, a
+  strong low rise): on a click the hits line up within a few ms, and what plays under them (the band's
+  bleed) averages out.
+
+## The grid, the key, the chords, the sections
+
+- **Beats**: onsets from a spectral flux in 24 log bands (lows weighted most), the tempo from their
+  autocorrelation under a prior around 120 BPM (other tempi are listed: half, double, 3:2), then a comb
+  fit of tempo and phase, refined by least squares on the onset peaks, and the beat moved onto where
+  the attacks start (the 30 % rise before each onset's peak). One numbering of the original's beats
+  (k) serves every later step; a recording that changes tempo gets one fit per stretch.
+- **Chords**: a chroma per beat from the band and the bass, decoded over 60 chords (12 roots × major,
+  minor, 7, m7, maj7) and "no chord" with Viterbi (a chord tends to last; changes at bar lines are
+  likelier; the bass's note favours the chord's root; the key's own chords are favoured a little).
+- **Meter and downbeat**: from where the chords change most often and where the kick is.
+- **Key**: Krumhansl–Kessler profiles; a relative major or minor tie is broken by which tonic chord
+  plays more.
+- **Sections**: self-similarity novelty per group of features (the band's chords, the voice's
+  melody, the parts' levels), so a change in one is not hidden by what the others hold steady, plus
+  the bars where the voice, drums or bass come in or stop. Alike sections share a letter by their
+  chords and melody first (a chorus without its drums is still the chorus); each gets a guessed role.
+- **The voice's lines**: the song's synced lyrics (lrclib.net), each line found in the separated voice
+  where it is really sung, with the quietest point after it: where a passage can be cut.
+
+## The form
+
+| role | the original's parts | the beat | the voice |
+|---|---|---|---|
+| intro | the band (low-passed under a cold open); drums and bass from its middle | the kick on each bar's one (a shaker joins), four on the floor and a 16th shaker from the middle, a back-beat and open hats in its last quarter | a cold open, if any |
+| verse | band, drums (carried in where it has none), its own bass | a light kick, claps on the back-beat, a 16th shaker, hats in its second half | the verse |
+| build | band, drums | kick, hats and 16th shaker stopping 4 beats before the end; a riser over its last 12 beats, a snare roll and a high-pass sweep on the music over its last 8 | the pre-chorus |
+| drop | band, drums, bass | four on the floor, back-beat, 16th hats and shaker, open hats on the offbeats; a crash every 16 beats | the chorus |
+| peak | band, drums, bass of a chorus; the band 2 dB up | the drop's beat, heavier, with a ride; a crash every 8 beats | none: the music is the peak |
+| breakdown | the band only | none (the heartbeat in its second half, if used) | a verse or the bridge, with a longer reverb |
+| final | band, drums, bass | the peak's weight; a ride from its middle | the last chorus |
+| outro | band, drums, bass | the drop's beat thinning out | a last line, echoed |
+
+- **Carrying drums and bass** into a section that has none: from the section most alike (the same
+  letter first; a loud one for loud roles), at the bar offset where its chords agree best; the bass
+  only where they agree on 75 % of the bars or more (the bass plays the chord's root: a wrong root is a
+  wrong chord).
+- **The peak** is the climax the song never had: a chorus's first 8 bars without the voice and with the
+  heaviest beat, placed after the second-to-last drop (in the second half), so the breakdown and the
+  final come after it.
+- **The breakdown** is low and peaceful, the band and the voice alone, at least 2 LU under the final,
+  so that the final lands.
+- **A cold open** sings a hook line over the low-passed intro before the beat comes in.
+- **The heartbeat**: a soft kick a sixteenth before the kick ("da-DUM"): it opens the song, races
+  through the build out of the breakdown and slows to a stop after the final. For a song where a
+  pulse means something; not a default.
+
+## The beat
+
+- **The kick** is the original's own made heavy: its low band continued as a sine (its phase and
+  pitch carried on with the Hilbert transform) and sunk to the key's root in the lowest octave
+  (41-62 Hz; else the fifth), saturated (tanh) and given a 3 ms beater click. One kit with the
+  original's drums, not a sample on top of them. With no kick in the song, one of its own, tuned the
+  same way.
+- **The kit**: a back-beat of snare and clap, closed and open hats, a shaker, a ride, toms tuned to the
+  key (fifth, third, root, fifth below), crashes. Sixteenths and eighths are accented on the beat
+  (sixteenths 0.62, 0.3, 0.42, 0.3; eighths 0.62, 0.42): with the offbeat strongest, a beat finder
+  locks half a beat off and a map built on it is off.
+- **The original's drums** stay under the new kit, raised by role (+2 dB in the drops, the peak, the
+  final, the intro and the outro; +1 dB in verses and builds), and the drum bus (the original's
+  drums, kick, snare, toms) saturates together, so the two sound as one kit.
+- **Sidechain**: the kick ducks the bass (half its level in the loud roles) and the band (8-20 %),
+  releasing over about half a beat: the kick comes through without being louder.
+
+## Balance and loudness
+
+- **The reference** is the first sung drop: the balance and the loudness are set there and the rest
+  follows the arrangement.
+- **The voice is the anchor.** The kit and the bass are set against the voice as in the original
+  (its loudest section where voice, drums and bass all play), heavier: the kit +3.5 dB, held between
+  -3 and 0 dB against the voice, the bass +3 dB, held between -10 and -5 dB (K-weighted, as heard).
+  The band keeps its own level against the voice. A dance mix leans on the beat, but the song's own
+  proportions stay recognisable. Where no voice sings in the reference (`levels.reference` set on one
+  without it), the voice's level there is the band's less the original's band against its voice. An
+  instrumental (no voice in the original) has the band as its lead: the kit and the bass against the
+  band as in the original, heavier by the same 3.5 and 3 dB, with no voice to hold them under.
+- **The voice**: a 90 Hz high-pass; a compressor (3:1 from 2 dB over its sung level, a limiter 9 dB
+  over it) only when its loudest syllables jump out (13 dB or more over its sung level), its level on
+  the reference kept; a hall reverb, more in the intro, breakdown and outro.
+- **The master**: a slow 2:1 bus compressor from 1 dB over the reference's level; the reference set to
+  -5 LUFS (K-weighted, ungated: loud and dense like a club mix); a soft clipper at 4x the sample rate
+  (its knee from 1.5 dB under -0.9 dBFS), then a peak limiter at -1 dBFS. The loud parts end near
+  -5 LUFS (the 90th percentile of 3-second windows), about as loud as mastered pop and dance music.
+- **The file delivered** is in the original's own format: an MP3 (320 kbps) for an MP3, the 24-bit
+  master as a WAV or FLAC for a WAV or FLAC, an Ogg Vorbis (quality 9) or Opus (about 256 kbps, 48 kHz)
+  for an Ogg. A lossy one is encoded a little under the master (0.5 dB, more when needed) so that its
+  decoded peak stays under -0.3 dBFS: decoding overshoots a mastered peak.
+
+## Transitions
+
+- **Into a drop**: the build's high-pass sweep on the music (20 Hz to about 380 Hz over its last 8
+  beats), a riser, a snare roll speeding up, the kick out for the last beats, half a beat of silence
+  (the voice and effects go on), then a crash, an impact and a reverse crash on the one.
+- **Out of a loud section into a quiet one**: a downlifter, and the drums' last two beats repeated
+  (eighths, then sixteenths).
+- **Into the peak from a drop**: a tom fill.
+- **Echo throws**: the last word of the line before the breakdown, of the song's last line, and of the
+  cold open.
+- **Reverse swells**: into the breakdown's first line and into the cold open.
+
+## Naming and tags
+
+A remix is named "<the original's main title> (Beat Saber Remix)": the title without the release's
+additions (" - Radio Edit", "(feat. ...)", "[Live]") and, for a title in another language, without an
+English subtitle. Its tags come from the original: artist, album artist, composer, lyricist; the album
+is the remix's own title (a single); the year is the remix's; genre Electronic; its BPM and key; the
+original's artist, album and year as "original" frames. Nothing private of the original's file is
+copied (comments, store and purchase identifiers, private frames, ratings). The cover is the
+original's with a "BEAT SABER REMIX" band and the tempo.

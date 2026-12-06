@@ -1,0 +1,440 @@
+"""Shared helpers of the song-remix scripts: the remix project's folders, audio in and out, beat grids,
+filters, K-weighted loudness, notes, keys and chords, chroma and a pitch tracker.
+
+Needs numpy, scipy and soundfile (Pillow only for pictures). Every script puts its own folder on the
+path and imports this module first, so it also runs under `python -I`.
+"""
+from __future__ import annotations
+
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
+import numpy as np  # noqa: E402
+import scipy.signal as ss  # noqa: E402
+import soundfile as sf  # noqa: E402
+
+SR = 44100
+F32 = np.float32
+PLUGIN = "song-remixer"
+
+
+# ================================================================ the remix project
+class Project:
+    """One remix's folder. `src/` holds the copied source (read-only data), `work/` everything derived
+    from it, `out/` the remix. The arrangement (`arrangement.json`) sits at the top: it is the file the
+    agent writes and edits."""
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.src = self.root / "src"
+        self.work = self.root / "work"
+        self.stems = self.work / "stems"
+        self.hits = self.work / "hits"
+        self.lyrics = self.work / "lyrics"
+        self.buses = self.work / "buses"
+        self.out = self.root / "out"
+
+    source_wav = property(lambda self: self.work / "source.wav")
+    tags = property(lambda self: self.work / "source_tags.json")
+    analysis = property(lambda self: self.work / "analysis.json")
+    lines = property(lambda self: self.work / "lines.json")
+    arrangement = property(lambda self: self.root / "arrangement.json")
+    meta = property(lambda self: self.work / "remix_meta.json")
+    remix = property(lambda self: self.out / "remix.wav")
+
+    def stem(self, name: str) -> Path | None:
+        p = self.stems / f"{name}.wav"
+        return p if p.exists() else None
+
+    def need(self, path: Path, step: str) -> Path:
+        if not Path(path).exists():
+            sys.exit(f"{path} is missing: run {step} first")
+        return Path(path)
+
+
+def read_json(path) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def write_json(path, data, indent=1) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(data, indent=indent, ensure_ascii=False), encoding="utf-8")
+
+
+# ================================================================ audio
+def load_audio(path, sr: int = SR) -> np.ndarray:
+    """A file as float32 (samples, 2) at sr: mono is doubled, other rates resampled."""
+    x, rate = sf.read(str(path), dtype="float32", always_2d=True)
+    if x.shape[1] == 1:
+        x = np.repeat(x, 2, axis=1)
+    elif x.shape[1] > 2:
+        x = x[:, :2]
+    if rate != sr:
+        g = math.gcd(int(rate), int(sr))
+        x = ss.resample_poly(x, sr // g, int(rate) // g, axis=0).astype(F32)
+    return np.ascontiguousarray(x, dtype=F32)
+
+
+def write_audio(path, x, sr: int = SR, subtype: str = "FLOAT") -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    sf.write(str(path), np.asarray(x, dtype=F32), sr, subtype=subtype)
+
+
+# the formats a remix is delivered in (export.py writes the original's): kind -> (name, file extensions,
+# the usual one first)
+FORMATS = {"mp3": ("MP3", (".mp3",)), "wav": ("WAV", (".wav", ".wave")), "flac": ("FLAC", (".flac",)),
+           "vorbis": ("Ogg Vorbis", (".ogg", ".oga")), "opus": ("Ogg Opus", (".opus", ".ogg", ".oga"))}
+
+
+def audio_kind(path) -> tuple:
+    """(kind, description) of a song file, by its content: kind is a FORMATS key, or None for a format
+    not delivered here. E.g. ("mp3", "MP3, about 256 kbps, 44.1 kHz"), (None, "AIFF (Signed 16 bit PCM)")."""
+    try:
+        i = sf.info(str(path))
+    except Exception as e:  # noqa: BLE001
+        return None, f"unreadable ({type(e).__name__})"
+    kind = {"MP3": "mp3", "WAV": "wav", "WAVEX": "wav", "RF64": "wav", "FLAC": "flac"}.get(i.format)
+    if i.format == "OGG":
+        kind = {"VORBIS": "vorbis", "OPUS": "opus"}.get(i.subtype)
+    if not kind:
+        return None, f"{i.format_info} ({i.subtype_info})"
+    bits = {"PCM_U8": "8-bit", "PCM_S8": "8-bit", "PCM_16": "16-bit", "PCM_24": "24-bit", "PCM_32": "32-bit",
+            "FLOAT": "32-bit float", "DOUBLE": "64-bit float"}.get(i.subtype)
+    if kind in ("wav", "flac"):
+        size = bits or i.subtype_info
+    else:                                             # (an MP3's ID3 tag left out; an Ogg's cover counted in)
+        n = Path(path).stat().st_size
+        with open(path, "rb") as f:
+            h = f.read(10)
+        if kind == "mp3" and h[:3] == b"ID3" and len(h) == 10:
+            n -= 10 + ((h[6] & 0x7F) << 21 | (h[7] & 0x7F) << 14 | (h[8] & 0x7F) << 7 | h[9] & 0x7F)
+        size = f"about {max(n, 0) * 8 / max(i.duration, 1e-3) / 1000:.0f} kbps"
+    return kind, f"{FORMATS[kind][0]}, {size}, {i.samplerate / 1000:g} kHz"
+
+
+def mono(x) -> np.ndarray:
+    x = np.asarray(x)
+    return x.mean(axis=1) if x.ndim == 2 else x
+
+
+def st(y) -> np.ndarray:
+    """Mono to (n, 2)."""
+    return np.stack([y, y], 1)
+
+
+def db(v, floor=1e-12):
+    return 20 * np.log10(np.maximum(np.abs(v), floor))
+
+
+def rms_db(x) -> float:
+    x = np.asarray(x, dtype=np.float64)
+    return float(20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-12)) if x.size else -240.0
+
+
+def mmss(t: float) -> str:
+    t = max(0.0, float(t))
+    return "%d:%02d" % (int(t) // 60, int(t) % 60)
+
+
+# ================================================================ filters
+def sos(kind: str, f, order: int = 2, sr: int = SR):
+    return ss.butter(order, f, kind, fs=sr, output="sos")
+
+
+def filt(x, kind: str, f, order: int = 2, sr: int = SR, zero_phase: bool = False):
+    s = sos(kind, f, order, sr)
+    return ss.sosfiltfilt(s, x, axis=0) if zero_phase else ss.sosfilt(s, x, axis=0)
+
+
+def tvf(x, cut, kind: str, order: int = 2, sr: int = SR) -> np.ndarray:
+    """A time-varying low-pass ("lp") or high-pass ("hp") filter: cut(t) gives the corner in Hz at
+    times t (seconds from the start of x). Butterworth-shaped magnitude on an STFT."""
+    x = np.asarray(x, dtype=np.float64)
+    two = x.ndim == 2
+    xs = x if two else x[:, None]
+    nfft, hop = 2048, 512
+    out = np.empty_like(xs)
+    for c in range(xs.shape[1]):
+        f, t, S = ss.stft(xs[:, c].astype(np.float32), fs=sr, nperseg=nfft, noverlap=nfft - hop, boundary="even",
+                          padded=True)
+        fc = np.maximum(np.asarray(cut(t), dtype=np.float64), 1.0)[None, :]
+        ff = np.maximum(f, 1.0)[:, None]
+        m = 1 / np.sqrt(1 + ((fc / ff) if kind == "hp" else (ff / fc)) ** (2 * order))
+        _, y = ss.istft(S * m, fs=sr, nperseg=nfft, noverlap=nfft - hop, boundary=True)
+        n = min(len(y), len(xs))
+        out[:n, c] = y[:n]
+        out[n:, c] = 0
+    return out if two else out[:, 0]
+
+
+def envelope(x, win_s: float, sr: int = SR) -> np.ndarray:
+    """RMS envelope of the mono sum, one value per sample."""
+    from scipy.ndimage import uniform_filter1d
+    m = mono(x).astype(np.float64)
+    return np.sqrt(np.maximum(uniform_filter1d(m * m, max(1, int(win_s * sr))), 0))
+
+
+# ================================================================ loudness (BS.1770 K-weighting, ungated)
+def _kw(sr: int):
+    Gs, Q, fc = 3.999843853973347, 0.7071752369554196, 1681.974450955533
+    A, w0 = 10 ** (Gs / 40), 2 * np.pi * fc / sr
+    al, c = np.sin(w0) / (2 * Q), np.cos(w0)
+    b1 = [A * ((A + 1) + (A - 1) * c + 2 * np.sqrt(A) * al), -2 * A * ((A - 1) + (A + 1) * c),
+          A * ((A + 1) + (A - 1) * c - 2 * np.sqrt(A) * al)]
+    a1 = [(A + 1) - (A - 1) * c + 2 * np.sqrt(A) * al, 2 * ((A - 1) - (A + 1) * c),
+          (A + 1) - (A - 1) * c - 2 * np.sqrt(A) * al]
+    Q2, fc2 = 0.5003270373238773, 38.13547087602444
+    w0 = 2 * np.pi * fc2 / sr
+    al, c = np.sin(w0) / (2 * Q2), np.cos(w0)
+    b2, a2 = [(1 + c) / 2, -(1 + c), (1 + c) / 2], [1 + al, -2 * c, 1 - al]
+    return (np.array(b1) / a1[0], np.array(a1) / a1[0]), (np.array(b2) / a2[0], np.array(a2) / a2[0])
+
+
+_KW = {}
+
+
+def kweight(x, sr: int = SR) -> np.ndarray:
+    if sr not in _KW:
+        _KW[sr] = _kw(sr)
+    (b1, a1), (b2, a2) = _KW[sr]
+    return ss.lfilter(b2, a2, ss.lfilter(b1, a1, np.asarray(x, dtype=np.float64), axis=0), axis=0)
+
+
+def lufs(x, sr: int = SR, pre=None) -> float:
+    """K-weighted level, ungated, as LUFS: -0.691 + 10 log10 of the channels' summed mean square.
+    `pre` (samples before x, same channels) settles the filters first."""
+    x = np.asarray(x, dtype=np.float64)
+    if x.size == 0:
+        return -240.0
+    if pre is not None and len(pre):
+        k = kweight(np.concatenate([np.asarray(pre, dtype=np.float64), x]), sr)[len(pre):]
+    else:
+        k = kweight(x, sr)
+    k2 = k if k.ndim == 2 else k[:, None]
+    return float(-0.691 + 10 * np.log10(np.sum(np.mean(k2 ** 2, 0)) + 1e-12))
+
+
+def short_term(x, sr: int = SR, win_s: float = 3.0, hop_s: float = 1.0) -> np.ndarray:
+    """K-weighted loudness of win_s windows every hop_s (ungated), as LUFS."""
+    k = kweight(x, sr)
+    p = np.sum(k ** 2, 1) if k.ndim == 2 else k ** 2
+    c = np.concatenate([[0.0], np.cumsum(p)])
+    w, h = int(win_s * sr), int(hop_s * sr)
+    if len(p) <= w:
+        return np.array([10 * np.log10(c[-1] / max(1, len(p)) + 1e-20) - 0.691])
+    return np.array([10 * np.log10((c[i + w] - c[i]) / w + 1e-20) - 0.691 for i in range(0, len(p) - w, h)])
+
+
+# ================================================================ beat grids
+class Grid:
+    """The original's beat grid, one beat numbering for the whole song. Most recordings have one part
+    (one steady tempo): beat k is at t0 + k * 60 / bpm. A recording whose tempo changes has one part per
+    stretch of steady tempo, each with its own tempo and its own t0 (the time its line gives beat 0),
+    the numbering going on across them: part p holds the beats from its k_start on."""
+
+    def __init__(self, g: dict):
+        parts = g.get("parts") or [dict(bpm=g["bpm"], t0=g["t0"])]
+        self.parts = []
+        for i, p in enumerate(parts):
+            self.parts.append(dict(bpm=float(p["bpm"]), t0=float(p["t0"]),
+                                   k_start=-1e12 if i == 0 or p.get("k_start") is None else float(p["k_start"])))
+        for i, p in enumerate(self.parts):          # where each part starts in time: at its first beat
+            p["start"] = -1e12 if i == 0 else p["t0"] + p["k_start"] * 60.0 / p["bpm"]
+        self.bpm, self.t0 = self.parts[0]["bpm"], self.parts[0]["t0"]
+        self.beats_per_bar = int(g.get("beats_per_bar", 4))
+        self._ks = np.array([p["k_start"] for p in self.parts])
+        self._ts = np.array([p["start"] for p in self.parts])
+        self._t0 = np.array([p["t0"] for p in self.parts])
+        self._per = np.array([60.0 / p["bpm"] for p in self.parts])
+
+    def to_json(self) -> dict:
+        out = dict(bpm=round(self.bpm, 4), t0=round(self.t0, 4), beats_per_bar=self.beats_per_bar)
+        if len(self.parts) > 1:
+            out["parts"] = [dict(bpm=round(p["bpm"], 4), t0=round(p["t0"], 4),
+                                 k_start=None if i == 0 else int(round(p["k_start"]))) for i, p in enumerate(self.parts)]
+        return out
+
+    def part_of_beat(self, k):
+        return np.clip(np.searchsorted(self._ks, np.asarray(k, dtype=np.float64), side="right") - 1, 0, len(self.parts) - 1)
+
+    def part_of_time(self, t):
+        return np.clip(np.searchsorted(self._ts, np.asarray(t, dtype=np.float64), side="right") - 1, 0, len(self.parts) - 1)
+
+    def time(self, k):
+        k = np.asarray(k, dtype=np.float64)
+        p = self.part_of_beat(k)
+        return self._t0[p] + k * self._per[p]
+
+    def beat(self, t):
+        t = np.asarray(t, dtype=np.float64)
+        p = self.part_of_time(t)
+        return (t - self._t0[p]) / self._per[p]
+
+    def period(self, k=0.0):
+        return self._per[self.part_of_beat(k)]
+
+
+# ================================================================ notes, keys and chords
+SHARPS = "C C# D D# E F F# G G# A A# B".split()
+FLATS = "C Db D Eb E F Gb G Ab A Bb B".split()
+PC = {n: i for i, n in enumerate(SHARPS)} | {n: i for i, n in enumerate(FLATS)} | {"Cb": 11, "Fb": 4, "E#": 5, "B#": 0}
+QUALITIES = {"": (0, 4, 7), "m": (0, 3, 7), "7": (0, 4, 7, 10), "m7": (0, 3, 7, 10), "maj7": (0, 4, 7, 11)}
+# keys written with flats: F and the flat majors, and their relative minors
+FLAT_MAJORS = {5, 10, 3, 8, 1, 6}
+
+
+def hz(midi_note):
+    return 440.0 * 2 ** ((np.asarray(midi_note, dtype=np.float64) - 69) / 12)
+
+
+def midi_of(f):
+    return 69 + 12 * np.log2(np.maximum(np.asarray(f, dtype=np.float64), 1e-6) / 440.0)
+
+
+def uses_flats(pc: int, minor: bool) -> bool:
+    return ((pc + 3) % 12 if minor else pc) in FLAT_MAJORS
+
+
+def note_name(pc: int, flats: bool = False) -> str:
+    return (FLATS if flats else SHARPS)[pc % 12]
+
+
+def key_name(pc: int, minor: bool) -> str:
+    return note_name(pc, uses_flats(pc, minor)) + ("m" if minor else "")
+
+
+def parse_key(name: str) -> tuple[int, bool]:
+    """"Am" -> (9, True), "F#" -> (6, False), "A minor" -> (9, True), "Cmaj" -> (0, False)."""
+    name = name.strip()
+    root = name[:2] if len(name) > 1 and name[1] in "#b" else name[:1]
+    rest = name[len(root):].strip().lower()
+    if root.capitalize() not in PC:
+        raise ValueError(f"not a key: {name!r} (e.g. \"Am\", \"F#\", \"Bb minor\")")
+    return PC[root.capitalize()], rest.startswith("m") and not rest.startswith("maj")
+
+
+def parse_chord(name: str) -> tuple[int, str]:
+    root = name[:2] if len(name) > 1 and name[1] in "#b" else name[:1]
+    q = name[len(root):]
+    if root not in PC or q not in QUALITIES:
+        raise ValueError(f"not a chord this knows: {name!r}")
+    return PC[root], q
+
+
+def chord_tones(name: str) -> list[int]:
+    r, q = parse_chord(name)
+    return [(r + i) % 12 for i in QUALITIES[q]]
+
+
+def chord_name(root: int, quality: str, flats: bool) -> str:
+    return note_name(root, flats) + quality
+
+
+# Krumhansl-Kessler key profiles
+KK_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+KK_MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+
+
+def estimate_key(chroma_sum) -> list[tuple[str, float, int, bool]]:
+    """Keys by fit to the chroma: [(name, correlation, pc, minor)], best first."""
+    c = np.asarray(chroma_sum, dtype=np.float64)
+    out = []
+    for minor, prof in ((False, KK_MAJOR), (True, KK_MINOR)):
+        for pc in range(12):
+            r = float(np.corrcoef(c, np.roll(prof, pc))[0, 1])
+            out.append((key_name(pc, minor), r, pc, minor))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def chroma(x_mono, sr: int = SR, hop_s: float = 0.0232, fmin: float = 80.0, fmax: float = 2000.0,
+           down: int = 4, nfft: int = 2048) -> tuple[np.ndarray, np.ndarray]:
+    """Pitch-class energy (12, frames) and the frames' centre times: an STFT of the signal at sr/down,
+    each bin shared between its two nearest semitones, magnitudes log-compressed. For bass notes use
+    down=8 (2.7 Hz bins at 44.1 kHz with nfft 2048)."""
+    y = np.asarray(x_mono, dtype=np.float32)
+    if down > 1:
+        y = ss.resample_poly(y, 1, down).astype(np.float32)
+    r = sr / down
+    hop = max(1, int(round(hop_s * r)))
+    f, t, S = ss.stft(y, fs=r, nperseg=nfft, noverlap=nfft - hop, boundary=None, padded=False)
+    sel = (f >= fmin) & (f <= fmax)
+    mag = np.log1p(100 * np.abs(S[sel])).astype(np.float32)
+    m = midi_of(f[sel])
+    lo = np.floor(m).astype(int)
+    w_hi = m - lo
+    W = np.zeros((12, sel.sum()), dtype=np.float32)
+    W[lo % 12, np.arange(sel.sum())] += 1 - w_hi
+    W[(lo + 1) % 12, np.arange(sel.sum())] += w_hi
+    return W @ mag, t
+
+
+def beat_means(frames, times, edges) -> np.ndarray:
+    """Means of frame columns (d, n) over the intervals [edges[i], edges[i+1]) of time: (d, len(edges)-1).
+    An interval with no frame centre in it takes the nearest frame."""
+    frames = np.asarray(frames)
+    idx = np.searchsorted(times, edges)
+    out = np.zeros((frames.shape[0], len(edges) - 1), dtype=np.float64)
+    c = np.concatenate([np.zeros((frames.shape[0], 1)), np.cumsum(frames, axis=1)], axis=1)
+    for i in range(len(edges) - 1):
+        a, b = idx[i], idx[i + 1]
+        if b > a:
+            out[:, i] = (c[:, b] - c[:, a]) / (b - a)
+        else:
+            j = min(max(0, a), frames.shape[1] - 1)
+            out[:, i] = frames[:, j]
+    return out
+
+
+# ================================================================ pitch (YIN)
+def yin(y, sr: int, hop: int, fmin: float = 70.0, fmax: float = 1000.0, n: int = 2048):
+    """Per frame (frame i centred at i * hop): pitch in Hz and YIN's aperiodicity (0 = a clean tone)."""
+    y = np.pad(np.asarray(y, dtype=np.float32), (n // 2, n // 2 + n))
+    frames = max(0, 1 + (len(y) - 2 * n) // hop)
+    lo, hi = int(sr / fmax), int(sr / fmin)
+    f0 = np.zeros(frames, dtype=np.float32)
+    ap = np.ones(frames, dtype=np.float32)
+    for s in range(0, frames, 512):
+        idx = np.arange(n * 2)[None, :] + hop * np.arange(s, min(frames, s + 512))[:, None]
+        x = y[idx]
+        X = np.fft.rfft(x, axis=1)
+        ac = np.fft.irfft(X * np.conj(np.fft.rfft(x[:, :n], n * 2, axis=1)), axis=1)[:, :n]
+        e = np.cumsum(x ** 2, axis=1)
+        e0 = e[:, n - 1:n]
+        en = e[:, n - 1:2 * n - 1] - np.concatenate([np.zeros((len(x), 1), np.float32), e[:, :n - 1]], axis=1)
+        d = e0 + en - 2 * ac
+        d[:, 0] = 0
+        cm = d[:, 1:] * np.arange(1, n)[None, :] / np.maximum(np.cumsum(d[:, 1:], axis=1), 1e-9)
+        cm = np.concatenate([np.ones((len(x), 1), np.float32), cm], axis=1)
+        seg = cm[:, lo:hi]
+        k = np.argmin(seg, axis=1)
+        val = seg[np.arange(len(seg)), k]
+        f0[s:s + len(x)] = sr / (k + lo).astype(np.float32)
+        ap[s:s + len(x)] = val
+    return f0, ap
+
+
+def voice_pitch(v_mono, sr: int = SR, hop_s: float = 0.01):
+    """The voice's pitch track at 16 kHz: times, f0 (Hz, NaN where it does not sing a clear note),
+    level (frame RMS)."""
+    y = ss.resample_poly(np.asarray(v_mono, dtype=np.float64), 160, sr // 100) if sr % 100 == 0 else \
+        ss.resample(np.asarray(v_mono, dtype=np.float64), int(len(v_mono) * 16000 / sr))
+    r = 16000
+    hop = int(hop_s * r)
+    f0, ap = yin(y.astype(np.float32), r, hop, 70.0, 1000.0, 1024)
+    n = len(f0)
+    lvl = np.array([np.sqrt(np.mean(y[i * hop:i * hop + 1024] ** 2)) if i * hop < len(y) else 0.0 for i in range(n)])
+    loud = np.percentile(lvl[lvl > 0], 95) if np.any(lvl > 0) else 1.0
+    f = np.where((ap < 0.3) & (lvl > 0.12 * loud), f0, np.nan)
+    return np.arange(n) * hop / r, f, lvl
+
+
+def section_at(sections, b: float):
+    """The section (dict with start, end, name, role) a remix beat falls in, or None."""
+    for s in sections:
+        if s["start"] <= b < s["end"]:
+            return s
+    return None
