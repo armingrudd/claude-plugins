@@ -43,7 +43,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   a long part with few figures mixes in the song's others); the rhythm takes the counts a pose is
   on first, and every cube still sits on a sound. A two-hand pose (both arms moving) is a two-hand
   hit, kept as two hands Easy 30%, Normal 60%, Hard 85%, on Expert and Expert+ always (else one
-  hand plays it: the one set up for its cut, or the one that did not hit last), so a song danced
+  hand plays it: the one that did not hit last, as the hands take turns in human maps; after a
+  two-hand hit, the one set up for its cut), so a song danced
   with both arms has the two-hand hits its dance has: a human map that dances its song's video
   has half its Expert hits two-handed (58% on its easier level), other human maps 20-23%. A
   danced bar plays a pose on each of its counts, before anything but the song's most important
@@ -61,7 +62,13 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   empty a stretch anew). Two hits
   in a row between the counts are one hand's swing there and back, so the next pose still comes
   as written; a single one turns that hand's next cubes over (the same spots, the other way) until
-  a later swing between the counts (given to it first) or a pose it sits out sets it back. Easy
+  a later swing between the counts (given to it first) or a pose it sits out sets it back. The
+  hands never cut a pose opposite ways where its arms move together (both cutting on the same
+  swing: thrown up, dropped): a hand that comes into such a pose on the other swing (after such a
+  hit, a rest or the figure before) sits it out, the hand set up plays it alone, and the rest
+  brings the other back in step for the next pose. (Human maps cut opposite ways in the top row in
+  under 1% of their two-hand hits.) A stretch, one arm up while the other comes down, is played
+  turned over as any other pose. Easy
   to Hard leave a single one out, unless that would leave 2 s with nothing to cut (before a pose
   of both hands cutting the same way, the hand set up for it then plays that pose alone). A pose
   of both hands cutting the same sideways way is stacked in the outer lane the swing goes to, that
@@ -303,10 +310,15 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   those belong to another repeat, its first cube in the part left out), so the part comes back
   exactly as it was; it may come in on the same swing again only after the rest it needs for that
   anywhere in the level (Easy 0.8 s, Normal 0.9 s, Hard 1.2 s, Expert 1.6 s, Expert+ 2 s; a hook
-  or the final hit after 0.9 s). A bar whose copy, with the cubes it leaves out, would leave two
-  seconds without cubes where the bar has them (the earlier bar rested where this one plays) stays
-  as it was. A part with the song's figures dances its earlier figures again and replays their
-  cubes the same way.
+  or the final hit after 0.9 s). The cubes after the part turn to swing on from it until the hand
+  rests. No turning there has one hand cut a two-hand pose the other way while the other hand's
+  cube stays (both arms coming down would become one up and one down): that hand's last cube before
+  the part goes instead of its cubes being turned, its first cube that would turn after the part
+  goes (it comes in on the swing it has; a hook's or the final hit's stays, and then it sits the
+  pose out), and a part that would turn one hand's poses stays as it was. A bar whose copy, with
+  the cubes it leaves out, would leave two seconds without cubes where the bar has them (the
+  earlier bar rested where this one plays) stays as it was. A part with the song's figures dances
+  its earlier figures again and replays their cubes the same way.
 
 - **Chains and arcs follow the voice and the melody** (built in): chains go where the voice or a
   melody runs on quickly from a hit, arcs where it holds a note started on the arc's first cube.

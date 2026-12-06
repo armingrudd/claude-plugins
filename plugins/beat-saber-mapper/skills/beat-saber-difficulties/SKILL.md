@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.5.2"
+  version: "1.5.3"
 ---
 
 # Beat Saber difficulties
@@ -237,9 +237,11 @@ speed (NJS): say so rather than filling it with cubes on no sound.
   ```
   For each candidate it prints how many of its words the aligner is sure of and the same timing
   notes, and it names the one with the most sure words; `--save` writes that one: build with it.
-  `--find-shift` first looks for the one constant shift that lines each candidate up with the voice
-  (by the voice's loudness) and keeps it only when the aligner is clearly surer of the words with
-  it: on rap, where the voice never stops, the loudness alone often points to a wrong shift. Without
+  `--find-shift` first looks for the one constant shift that lines each candidate up with the voice:
+  the voice's loudness picks the few shifts that fit it best (where the voice never stops, rap or a
+  singer who sings on through the bars, they repeat every bar or two and the best of them can be a
+  bar off), the aligner tries each, moves the surest a little while it gets surer, and the shift is
+  kept only when the aligner is clearly surer of the words with it (it prints what it tried). Without
   the word aligner (torchaudio) it prints only each candidate's timing notes: take one with none. A
   candidate with crammed or squeezed stretches is wrong there whatever the shift: take another, or
   leave those lines out and say so. Files given with

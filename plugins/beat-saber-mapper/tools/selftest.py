@@ -1047,6 +1047,49 @@ def lyrics_compare_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def lyrics_shift_peaks_checks(tmp: Path) -> list[str]:
+    """align.compare with --find-shift on a voice that never pauses: the loudness scores a shift a bar
+    off best (an extra phrase before the first line, the last line's onset missing), and the right
+    one (the lyrics are 1.4 s late) only a little lower, a few tenths off where the words are sung
+    (the loudness finds the bar, not the words); the aligner (stood in for: sure of a line's words
+    the closer the line is to where it is sung, none a second off, as the real one searches a
+    second either way) tries both, keeps the right one and moves it in small steps to where the
+    words are surest. The loudness's best alone would have kept nothing."""
+    import align
+    fails = []
+    tags = [6.0 + 3.0 * i for i in range(12)]
+    true = [t - 1.4 for t in tags]                            # (the lyrics are 1.4 s late)
+    rng = np.random.default_rng(5)
+    y = (rng.standard_normal(46 * SR) * 0.05).astype(np.float32)      # (a voice that sings on all the time)
+    for s in [true[0] - 3.0 + 0.3] + [t + 0.3 for t in true[:-1]]:   # (each line's loud syllable 0.3 s in)
+        y[int(s * SR):int((s + 1.0) * SR)] *= 8.0
+    vp = tmp / "shift-peaks-voice.wav"
+    sf.write(str(vp), y, SR)
+    ends = "ba da fa ga ka la ma na pa ra sa ta".split()
+    lines = [(t, f"Mira tolu sen {ends[i]}", t + 2.5) for i, t in enumerate(tags)]
+
+    def aligner(_vp, lines_):
+        out = []
+        for t0, text, _ in lines_:
+            i = ends.index(text.split()[-1])
+            sure = max(0, 4 - round(abs(t0 - true[i]) * 4))       # (all 4 words where it is sung, none 0.9 s off)
+            out += [{"t": t0, "word": w, "line": i, "k": k, "score": 0.9 if k < sure else 0.1}
+                    for k, w in enumerate(text.split())]
+        return out
+    rows = align.compare(vp, [("late", lines)], find=True, align=aligner)
+    r = rows[0] if rows else {}
+    if abs(r.get("found", 0.0) + 4.1) > 0.3:
+        fails.append(f"lyrics shift peaks: the voice's loudness did not score the shift a bar off best ({r.get('found')})")
+    elif len(r.get("peaks", [])) < 2 or not any(abs(s + 1.1) < 0.3 for s, _ in r["peaks"]):
+        fails.append(f"lyrics shift peaks: the right shift was not among the ones the aligner tries ({r.get('peaks')})")
+    elif abs(r.get("shift", 0.0) + 1.4) > 0.15 or r.get("sure") != 48:
+        fails.append(f"lyrics shift peaks: kept {r.get('shift', 0.0):+.2f} s with {r.get('sure')} words sure "
+                     f"(the words are surest at -1.40 s, all 48; tried {r.get('tried')})")
+    print("lyrics shift peaks: the aligner judges the loudness's few best shifts and moves the surest onto the words"
+          if not fails else "lyrics shift peaks: FAILED")
+    return fails
+
+
 def lyrics_checks(tmp: Path) -> list[str]:
     """Badly timed lyrics are flagged (lines crammed faster than anyone sings; a squeezed file that
     ends early) and well timed ones are not; lyrics given with --lyrics move by the song's audio prep
@@ -2041,6 +2084,99 @@ def moves_one_saber_checks(wav: Path, song, tmp: Path) -> list[str]:
         fails.append(f"moves: {eye:.0%} of the Expert cubes at eye height in the middle lanes (poses there kept as written)")
     print(f"moves and one saber: {st.get('figure_cubes', 0)} of {len(lv_['Expert'].notes)} Expert cubes from the figures, "
           f"One Saber {', '.join(f'{d} {len(lv.notes)}' for d, lv in sorted(one.items()))}" if not fails else "moves and one saber: FAILED")
+    return fails
+
+
+def figure_in_step_checks(wav: Path) -> list[str]:
+    """A figure whose two-hand poses have both arms move together (thrown up, dropped, out to the
+    sides and down) never has the hands cut it opposite ways: a hand that arrives on the other swing
+    (after a hit between the counts, or a rest) lets the hand set up play the pose alone and comes
+    back in step for the next one, instead of playing the rest of the figure turned over (both arms
+    down becoming one up and one down), on Normal too (where most poses are one hand's). The poses
+    stay two-handed otherwise. torn_hand and in_step_pose tell such a pose from a stretch (one arm up
+    while the other comes down)."""
+    import contextlib
+    import io
+    import audio
+    import placement as P
+    fails = []
+    moves = {"version": 2, "song": "Self Test - Drum Loop", "source": "made up for the self-test",
+             "figures": {"throw_up": {"about": "both arms thrown up and dropped, then out to the sides and down",
+                                      "poses": [".uU.|....|....", "....|....|.dD.", "q..E|....|....", "....|....|z..C"]}},
+             "sections": [{"from": "0:00", "to": "1:10", "figures": ["throw_up"], "about": "all of it"}]}
+    with contextlib.redirect_stdout(io.StringIO()):
+        lv_ = create_song.build_levels(wav, ["Normal", "Hard", "Expert", "ExpertPlus"], bpm=BPM, seed=1, title="Self Test",
+                                       artist="Self Test", a=audio.analyze(wav), choreo=moves, info={})[4]
+    up, down = {0, 4, 5}, {1, 6, 7}
+    for d, lv in sorted(lv_.items()):
+        by: dict = {}
+        for n in lv.notes:
+            by.setdefault(round(n.b, 3), []).append(n)
+        torn, high = [], [0, 0]
+        for g in by.values():
+            r = [n for n in g if n.c == 0 and n.d != 8]
+            b = [n for n in g if n.c == 1 and n.d != 8]
+            if len(r) == 1 and len(b) == 1 and r[0].y == b[0].y \
+                    and ((r[0].d in up and b[0].d in down) or (r[0].d in down and b[0].d in up)):
+                torn.append(f"{r[0].t:.2f} s")
+            if any(n.y == 2 for n in g):
+                high[len(g) >= 2] += 1
+        if torn:
+            fails.append(f"figure in step: {d} has the hands cut a pose of theirs opposite ways at {', '.join(torn[:4])}")
+        if high[1] < 0.85 * sum(high):
+            fails.append(f"figure in step: {d} plays {high[0]} of its {sum(high)} thrown-up poses with one hand")
+    # (the rule itself: both arms down with the left one turned over is torn; a stretch, one arm up
+    # while the other comes down, turned over is still a stretch; a pose turned over whole is whole)
+    w = [(0, 1, 0, 6), (1, 2, 0, 7)]
+    if (P.torn_hand(w, [[0, 4, (1, 0)], [1, 7, (2, 0)]]) != 0 or P.torn_hand(w, [[0, 4, (1, 0)], [1, 5, (2, 0)]]) is not None
+            or P.torn_hand([(0, 0, 0, 6), (1, 3, 2, 5)], [[0, 4, (0, 0)], [1, 5, (3, 2)]]) is not None
+            or not P.in_step_pose({0: (1, 0, 2), 1: (2, 0, 2)}) or P.in_step_pose({0: (0, 0, 6), 1: (3, 2, 5)})):
+        fails.append("figure in step: torn_hand / in_step_pose do not tell a torn pose from a whole one or a stretch")
+    print("figure in step: no pose cut opposite ways by its hands, the poses two-handed" if not fails
+          else "figure in step: FAILED")
+    return fails
+
+
+def replay_pose_checks() -> list[str]:
+    """The passes that mend the flow after the figures never have the hands cut a pose opposite ways
+    either: where a hand's cube on the same swing as its cube before is half of a two-hand pose the
+    hands cut together, mend_flow does not turn it (and the hand's cubes after it) over, the cube
+    goes and the hand comes in on the swing it has; a bar played again that leaves a hand on the
+    other swing for the pose right after it does the same; a stack turns over whole."""
+    import random
+    import choreo
+    from bsmap import Note
+    fails = []
+    let = "udlrqezco"
+
+    def cube(t, c, d, y=0):
+        return Note(t * 2.0, 1 if c == 0 else 2, y, c, d, 0, t)
+
+    def shown(ns):
+        return " ".join(f"{n.t:.1f}{'rb'[n.c]}{let[n.d]}" for n in sorted(ns, key=lambda n: (n.t, n.c, n.y)))
+    # red cuts down at 0.0 and down again at 0.5, with blue in a pose both hands cut down (top row)
+    ns = [cube(0.0, 0, 1), cube(0.5, 0, 1, 2), cube(1.0, 0, 0), cube(1.5, 0, 1),
+          cube(0.0, 1, 0), cube(0.5, 1, 1, 2), cube(1.0, 1, 0)]
+    choreo.mend_flow(ns, 0.9)
+    if shown(ns) != "0.0rd 0.0bu 0.5bd 1.0ru 1.0bu 1.5rd":
+        fails.append(f"replay poses: mend_flow cut a pose the hands move together opposite ways: {shown(ns)}")
+    ns = [cube(0.0, 0, 1), cube(0.5, 0, 1, 0), cube(0.5, 0, 1, 1), cube(1.0, 0, 0)]
+    choreo.mend_flow(ns, 0.9)
+    if shown(ns) != "0.0rd 0.5ru 0.5ru 1.0rd":
+        fails.append(f"replay poses: mend_flow split a stack: {shown(ns)}")
+    # 120 BPM, bars of 2 s: bar 3 plays bar 1 again (red down, up, down), where bar 3 had red end on
+    # an up; bar 4 opens with a pose both hands cut down
+    spec = [(2.0, 0, 1), (2.5, 0, 0), (3.0, 0, 1), (2.0, 1, 1), (2.5, 1, 0),
+            (6.0, 0, 1), (6.5, 0, 0), (6.0, 1, 1), (6.5, 1, 0), (7.0, 1, 1),
+            (8.0, 0, 1), (8.0, 1, 1), (8.5, 0, 0), (8.5, 1, 0), (9.0, 0, 1)]
+    ns = [cube(t, c, d, 2 if t == 8.0 else 0) for t, c, d in spec]
+    done = choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.2,
+                              random.Random(1), 120.0, {3: {2.0: 7.0}}, rest_s=1.2)
+    after = shown([n for n in ns if n.t > 7.9])
+    if done != 1 or after != "8.0bd 8.5ru 8.5bu 9.0rd":
+        fails.append(f"replay poses: the cubes after a bar played again cut a pose opposite ways ({done} bars): {after}")
+    print("replay poses: the flow mended after a bar played again without cutting a pose opposite ways"
+          if not fails else "replay poses: FAILED")
     return fails
 
 
@@ -3143,6 +3279,7 @@ def main() -> int:
         fails += voice_cache_checks(Path(tmp))
         fails += lyrics_checks(Path(tmp))
         fails += lyrics_compare_checks(Path(tmp))
+        fails += lyrics_shift_peaks_checks(Path(tmp))
         fails += audio_edge_checks(Path(tmp))
         fails += fix_timing_more_checks(song, Path(tmp))
         fails += lead_in_checks(song, Path(tmp))
@@ -3154,6 +3291,8 @@ def main() -> int:
         fails += music_wall_checks()
         fails += sung_line_checks(Path(tmp))
         fails += moves_one_saber_checks(wav, song, Path(tmp))
+        fails += figure_in_step_checks(wav)
+        fails += replay_pose_checks()
         fails += one_saber_dance_checks()
         fails += one_saber_blocked_rule_checks()
         fails += level_rule_checks(wav)

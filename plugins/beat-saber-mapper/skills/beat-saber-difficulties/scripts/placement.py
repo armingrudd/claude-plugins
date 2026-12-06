@@ -190,8 +190,9 @@ DANCE_FILL = {"Easy": 0.0, "Normal": 0.0, "Hard": 0.0, "Expert": 0.4, "ExpertPlu
 DANCE_HOLE_S = 1.9        # ... and a stretch this long with no hit while the music plays on gets one (fill_holes)
 # The hardest levels keep their pace between the figure's counts: where both hands are wanted by the
 # next pose, a hand whose next cube is not one of a same-way pair still swings in between, and its
-# next cubes come turned over (the same spots and lines, cut the other way). Easier levels leave the
-# hit out and play the pose as written.
+# next cubes come turned over (the same spots and lines, cut the other way); a pose whose arms move
+# together it sits out (torn_hand), the other hand playing it alone. Easier levels leave the hit out
+# and play the pose as written.
 BETWEEN_TURNS = {"Easy": False, "Normal": False, "Hard": False, "Expert": True, "ExpertPlus": True}
 ROT180 = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5, 8: 8}     # a cut turned half round
 POSE_TOL = 0.3           # a hit this close to a pose's count (beats) plays that pose
@@ -277,6 +278,35 @@ def lone_spot(pose: dict, c: int, x: int, y: int) -> tuple[int, int]:
     if da == db and da in (2, 3) and xa == xb and (x >= 2 if c == 0 else x <= 1):
         return (1 if c == 0 else 2), min(y, 1)
     return x, y
+
+
+def in_step_pose(pose: dict) -> bool:
+    """A two-hand pose (hand -> (x, y, cut)) whose hands move together: both cut on the same swing
+    (both arms coming down, or both going up) or the same way (a sideways pair). With one hand
+    turned over it would have the hands cut opposite ways."""
+    if len(pose) != 2:
+        return False
+    (c0, (_, _, d0)), (c1, (_, _, d1)) = sorted(pose.items())
+    return 8 not in (d0, d1) and (d0 == d1 or swing_parity(c0, d0) == swing_parity(c1, d1))
+
+
+def torn_hand(written: list, played: list) -> int | None:
+    """The hand that would cut a figure's two-hand pose turned over (it arrives on the other swing:
+    its cut flipped, down for up) while the other hand cuts it as written, in a pose whose hands
+    move together (in_step_pose); None when the pose is played whole (as written, both hands
+    turned over, or a same-way pair laid out as one blade). written: [(c, x, y, cut)] as the figure
+    has them, played: [(c, cut, xy)] in the same order. A torn pose would have the hands cut
+    opposite ways (both arms thrown up becoming one up and one down), which the dance never does:
+    the hand set up plays it alone, and the other one's rest brings it back to the figure's own
+    cuts for its next pose. (A stretch, one arm up while the other comes down, is the hands on
+    different swings: turned over it is still a pose the arms can make.)"""
+    if len(written) != 2 or len(played) != 2 or not in_step_pose({w[0]: (w[1], w[2], w[3]) for w in written}):
+        return None
+    ws, ps = [w[3] for w in written], [p[1] for p in played]
+    if 8 in ps or (ws[0] == ws[1] and ps[0] == ps[1]):
+        return None
+    over = [p[0] for p, w in zip(played, ws) if swing_parity(p[0], p[1]) != swing_parity(p[0], w)]
+    return over[0] if len(over) == 1 else None
 
 
 def turn_angle(d0: int, d1: int) -> float:
@@ -3828,15 +3858,14 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                         flips0 = dict(st["flip"])
                         cand = fig_pair(cubes, t, st, j)
                     if alone is None:
-                        split = cubes[0][3] == cubes[1][3] and cand[0][1] != cand[1][1]   # (a same-way pair torn apart)
-                        if split and not big:
+                        torn = torn_hand(cubes, cand)
+                        if torn is not None and not big:
                             # (one hand arrives on the other swing: the hand set up plays it alone,
-                            # as on any other count)
-                            alone = [p for p, u in zip(cand, cubes) if p[1] == u[3]] or cand[:1]
-                            for c in (0, 1):
-                                if all(p[0] != c for p in alone):
-                                    st["flip"][c] = flips0[c]
-                        elif split:
+                            # as on any other count; the other one's rest sets it back to the
+                            # figure's own cuts)
+                            alone = [p for p in cand if p[0] != torn]
+                            st["flip"][torn] = False
+                        elif torn is not None:
                             st["flip"].update(flips0)
                         elif not big or (cand[0][2][0] <= cand[1][2][0] and cand[0][2] != cand[1][2]):
                             pair = tidy_pair(*cand)
@@ -3892,12 +3921,17 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 hands = [[c, *pose[c]] for c in sorted(pose)]
                 # (an old moves file's two-hand step is for the song's accents, as it always was)
                 if len(hands) == 2 and (st["f"].by_hit or not keep_double(plan, j)):
-                    # one hand: the one that did not hit last (the hands take turns), unless a
-                    # danced figure plays one hand turned over: that one rests, which sets it back
-                    # to the figure's own cuts (an old moves file's steps keep the hands in turn)
+                    # one hand: the one that did not hit last (the hands take turns; a hand that
+                    # arrives on the other swing cuts its lone cube turned over). After a two-hand
+                    # hit, or at the start, the one set up for its cut (it plays it as written),
+                    # else the one that rested longer. Giving every pose to the hand set up for it
+                    # would have one hand play pose after pose on the easier levels: human Easy
+                    # and Normal maps give one hand two single hits in a row about a third of the
+                    # time. (An old moves file's steps keep the hands in turn.)
                     ls = single["last"]
-                    set_ = [h for h in hands if not st["flip"][h[0]]] if not st["f"].by_hit else []
-                    hands = set_ if len(set_) == 1 else [h for h in hands if h[0] != ls] if ls is not None else \
+                    set_ = [h for h in hands if h[3] == 8 or swing_parity(h[0], h[3]) == parity_for(h[0], t)] \
+                        if not st["f"].by_hit and ls is None else []
+                    hands = [h for h in hands if h[0] != ls] if ls is not None else set_ if len(set_) == 1 else \
                         [min(hands, key=lambda h: last_t[h[0]])]
                 usable = [h for h in hands if ok[h[0]]]
                 if not usable and len(hands) == 1 and ok[1 - hands[0][0]]:
@@ -3907,21 +3941,16 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                     c, x, y, d = usable[0]
                     usable = [[c, *lone_spot(pose, c, x, y), d]]
                 if usable:
-                    flips0 = dict(st["flip"])
                     placed = fig_pair(usable, t, st, j) if len(usable) == 2 else \
                         [[c, *fig_cube(c, x, y, d, t, st)] for c, x, y, d in usable]
-                    if len(placed) == 2 and usable[0][3] == usable[1][3] and placed[0][1] != placed[1][1]:
-                        # one hand of a same-way pair arrives on the other swing (the pair would
+                    torn = torn_hand(usable, placed)
+                    if torn is not None:
+                        # one hand arrives on the other swing (the pair would cut opposite ways, or
                         # swing into itself): the hand set up plays it alone, on its own side; the
-                        # other keeps the figure as written (a swing in between sets it up for its
-                        # next cube)
-                        placed = [p for p, u in zip(placed, usable) if p[1] == u[3]] or placed[:1]
-                        if len(placed) == 1:
-                            c, d, (x, y) = placed[0]
-                            placed = [[c, d, lone_spot(pose, c, x, y)]]
-                        for c in (0, 1):
-                            if all(p[0] != c for p in placed):
-                                st["flip"][c] = flips0[c]
+                        # other one's rest brings it back to the figure's own cuts for its next pose
+                        c, d, (x, y) = next(p for p in placed if p[0] != torn)
+                        placed = [[c, d, lone_spot(pose, c, x, y)]]
+                        st["flip"][torn] = False
                     if len(placed) == 2:
                         placed = list(tidy_pair(*placed))
                         if placed[0][2] == placed[1][2]:

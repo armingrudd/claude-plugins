@@ -9,9 +9,11 @@ places the hook by its sound alone.
         # other timed lyrics files (search results to compare): for each, how many of its words the
         # aligner is sure of and notes on badly timed lines (crammed or squeezed times), and with
         # several, which one has the most sure words; --find-shift first looks for the constant
-        # shift that lines its lines up with the voice (a version a few seconds longer) and keeps it
-        # only when the aligner is clearly surer of the words with it (on rap, where the voice never
-        # stops, the voice's loudness alone often points to a wrong shift); --save writes the file
+        # shift that lines its lines up with the voice (a version a few seconds longer): the aligner
+        # tries the few shifts the voice's loudness scores best (where the voice never stops, rap or
+        # a singer who sings on through the bars, the loudness alone often points a bar or two off),
+        # moves the surest a little while it gets surer, and keeps it only when it is clearly surer
+        # of the words with it; --save writes the file
         # (the best of several) with the shift kept applied. Lyrics given with --lyrics are timed to
         # the recording the song was made from (as lrclib times them): on a song folder they are
         # moved by its audio prep (create_song's lead-in, swap_audio.py --lead-in) as its own
@@ -38,7 +40,12 @@ import soundfile as sf
 PAD_S = 1.0          # a line is searched this far before its time tag and past the next one
 SURE = 0.45          # a word aligned this surely counts as sure (as the build report counts them)
 SHIFT_SPAN_S = 8.0   # find_shift looks this far either way
-SHIFT_GAIN = 1.1     # ... and its shift is kept when the aligner is sure of this many times the words with it ...
+SHIFT_PEAKS = 3      # the aligner tries this many of the shifts the voice's loudness scores best ...
+SHIFT_TIE = 0.1      # ... that score this close to the best (of 0..2) ...
+SHIFT_SEP_S = 1.0    # ... and lie this far apart (a bar or two: where the voice never pauses, they repeat with the bars)
+SHIFT_STEP_S = 0.3   # the surest of them is moved this far either way ...
+SHIFT_STEPS = 3      # ... up to this many times, while the aligner gets surer of the words
+SHIFT_GAIN = 1.1     # ... and that shift is kept when the aligner is sure of this many times the words with it ...
 SHIFT_MORE = 5       # ... and this many more
 MIN_LINE_SCORE = 0.25  # a line the aligner fits worse than this (not sung as written there) is left out
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
@@ -155,23 +162,19 @@ def word_times(voice_path: Path, lyrics: list) -> list[dict] | None:
     return out
 
 
-def find_shift(voice_path: Path, lyrics: list, span: float = SHIFT_SPAN_S, step: float = 0.02) -> tuple[float, float]:
-    """The constant shift (s, -span..+span) that lines the lyrics up best with the separated voice,
-    and its score (0..2): the share of line starts where the voice comes in (louder within a quarter
-    second after the start than just before it) plus the share of lines the voice sings over. Cheap
-    (no aligner), for a lyrics file timed to another edit of the song (a longer intro): check the
-    shift it finds with word_times."""
+def _shift_scores(voice_path: Path, lyrics: list, span: float, step: float) -> list[tuple[float, float]]:
+    """Each constant shift (s, -span..+span, in steps) and its loudness score (find_shift)."""
     y, sr = sf.read(str(voice_path), dtype="float32", always_2d=True)
     v = y.mean(axis=1)
     hop = max(1, int(sr * 0.01))
     n = len(v) // hop
     if n < 100 or not lyrics:
-        return 0.0, 0.0
+        return []
     db = 20 * np.log10(np.sqrt((v[:n * hop].reshape(n, hop) ** 2).mean(axis=1)) + 1e-6)
     sings = db > (np.median(db[db > -80]) - 6) if (db > -80).any() else np.zeros(n, dtype=bool)
     starts = [t0 for t0, _, _ in lyrics]
     ends = [lyrics[i + 1][0] if i + 1 < len(lyrics) else t1 for i, (_, _, t1) in enumerate(lyrics)]
-    best = (0.0, -1.0)
+    out = []
     for off in np.arange(-span, span + 1e-9, step):
         hits = over = 0
         for t, e in zip(starts, ends):
@@ -181,10 +184,40 @@ def find_shift(voice_path: Path, lyrics: list, span: float = SHIFT_SPAN_S, step:
             if db[k:k + 25].max() - db[k - 30:k - 5].mean() > 6 or (sings[k:k + 25].any() and not sings[k - 30:k - 5].any()):
                 hits += 1
             over += sings[k:max(k + 1, min(int(round((e + off) / 0.01)), n))].mean() > 0.4
-        score = (hits + over) / len(starts)
-        if score > best[1] + 1e-9 or (abs(score - best[1]) <= 1e-9 and abs(off) < abs(best[0])):
-            best = (round(float(off), 2), score)
-    return best
+        out.append((round(float(off), 2), (hits + over) / len(starts)))
+    return out
+
+
+def shift_peaks(voice_path: Path, lyrics: list, span: float = SHIFT_SPAN_S, step: float = 0.02,
+                count: int = SHIFT_PEAKS, tie: float = SHIFT_TIE) -> list[tuple[float, float]]:
+    """The constant shifts the voice's loudness scores best (find_shift's score), best first: the
+    scan's peaks, at least SHIFT_SEP_S apart, scoring within tie of the best, at most count. Where
+    the voice never pauses (rap, a singer who sings on through the bars) the score comes back every
+    bar or two, and the best of it can be a bar off: compare lets the aligner judge them."""
+    rows = _shift_scores(voice_path, lyrics, span, step)
+    if not rows:
+        return []
+    sc = [s for _, s in rows]
+    tops = [r for i, r in enumerate(rows)
+            if (i == 0 or sc[i] >= sc[i - 1] - 1e-9) and (i + 1 == len(rows) or sc[i] >= sc[i + 1] - 1e-9)]
+    tops.sort(key=lambda r: (-r[1], abs(r[0])))
+    peaks: list[tuple[float, float]] = []
+    for off, score in tops:
+        if len(peaks) >= count or score < tops[0][1] - tie - 1e-9:
+            break
+        if all(abs(off - p) >= SHIFT_SEP_S for p, _ in peaks):
+            peaks.append((off, score))
+    return peaks
+
+
+def find_shift(voice_path: Path, lyrics: list, span: float = SHIFT_SPAN_S, step: float = 0.02) -> tuple[float, float]:
+    """The constant shift (s, -span..+span) that lines the lyrics up best with the separated voice,
+    and its score (0..2): the share of line starts where the voice comes in (louder within a quarter
+    second after the start than just before it) plus the share of lines the voice sings over. Cheap
+    (no aligner), for a lyrics file timed to another edit of the song (a longer intro): check the
+    shift it finds with word_times (compare tries the few best: shift_peaks)."""
+    peaks = shift_peaks(voice_path, lyrics, span, step, count=1, tie=0.0)
+    return peaks[0] if peaks else (0.0, 0.0)
 
 
 def shifted(lyrics: list, s: float) -> list:
@@ -199,12 +232,16 @@ def sure_count(words: list | None) -> int:
 def compare(voice_path: Path, cands: list, find: bool = False, align=None) -> list[dict] | None:
     """Timed lyrics candidates (search results) against the separated voice: cands [(name, lines)].
     For each {"name", "lines" (as aligned), "shift" (the constant shift kept), "words" (word_times),
-    "sure", "total" (words the aligner can read)}; with find, also "found" (find_shift's shift, by
-    the voice's loudness), "score"/"score0" (its loudness score with and without it), "sure0" and
-    "sure_found" (the sure words without and with it). A found shift is kept only when the aligner
-    is sure of SHIFT_GAIN times the words with it, and SHIFT_MORE more: where the voice never stops
-    (rap) its loudness can point anywhere. Returns them best first (most sure words), None without
-    the aligner. align(voice_path, lines): the aligner (word_times; a stand-in in the self-test)."""
+    "sure", "total" (words the aligner can read)}; with find, also "found"/"score" (find_shift's
+    shift, by the voice's loudness, and its score), "score0" (the score unshifted), "peaks" (the
+    shifts the loudness scores about as well: shift_peaks), "tried" [(shift, sure words)] (each
+    peak, then the surest of them moved by SHIFT_STEP_S while the aligner gets surer: the loudness
+    finds the bar, the aligner the words in it), "sure0" (the sure words unshifted) and
+    "found_best"/"sure_found" (the surest shift tried and its sure words). That shift is kept only
+    when the aligner is sure of SHIFT_GAIN times the words with it, and SHIFT_MORE more: where the
+    voice never stops (rap) its loudness can point anywhere. Returns them best first (most sure
+    words), None without the aligner. align(voice_path, lines): the aligner (word_times; a
+    stand-in in the self-test)."""
     align = align or word_times
     out = []
     for name, lines in cands:
@@ -214,14 +251,40 @@ def compare(voice_path: Path, cands: list, find: bool = False, align=None) -> li
         row = {"name": name, "lines": lines, "shift": 0.0, "words": ws, "sure": sure_count(ws),
                "total": sum(1 for _, text, _ in lines for w in WORD.findall(text) if romanize(w))}
         if find:
-            f, score = find_shift(voice_path, lines)
-            row.update(found=f, score=score, score0=find_shift(voice_path, lines, span=0.0)[1], sure0=row["sure"])
-            if abs(f) >= 0.05:
-                moved = shifted(lines, f)
+            peaks = shift_peaks(voice_path, lines)
+            f, score = peaks[0] if peaks else (0.0, 0.0)
+            row.update(found=f, score=score, score0=find_shift(voice_path, lines, span=0.0)[1], sure0=row["sure"],
+                       peaks=peaks, tried=[])
+
+            def attempt(off):
+                moved = shifted(lines, off)
                 ws2 = align(voice_path, moved)
-                row["sure_found"] = sure_count(ws2)
-                if row["sure_found"] >= SHIFT_GAIN * row["sure"] + SHIFT_MORE:
-                    row.update(lines=moved, shift=f, words=ws2, sure=row["sure_found"])
+                n = sure_count(ws2)
+                row["tried"].append((off, n))
+                return n, off, ws2, moved
+            best = None
+            for off, _ in peaks:
+                if abs(off) >= 0.05:
+                    got = attempt(off)
+                    if best is None or got[0] > best[0]:
+                        best = got
+            if best is not None and best[0] > row["sure"]:
+                for step in (SHIFT_STEP_S, -SHIFT_STEP_S):
+                    moved_on = False
+                    for _ in range(SHIFT_STEPS):
+                        off = round(best[1] + step, 2)
+                        if abs(off) < 0.05 or any(abs(off - o) < 0.01 for o, _ in row["tried"]):
+                            break
+                        got = attempt(off)
+                        if got[0] <= best[0]:
+                            break
+                        best, moved_on = got, True
+                    if moved_on:
+                        break
+            if best is not None:
+                row.update(found_best=best[1], sure_found=best[0])
+                if best[0] >= SHIFT_GAIN * row["sure"] + SHIFT_MORE:
+                    row.update(lines=best[3], shift=best[1], words=best[2], sure=best[0])
         out.append(row)
     return sorted(out, key=lambda r: -r["sure"])
 
@@ -238,8 +301,8 @@ if __name__ == "__main__":
                     "they are moved as its own lyrics were (its lead-in)")
     ap.add_argument("--shift", type=float, default=0.0, help="move the lyrics this many seconds later (< 0: earlier) first")
     ap.add_argument("--find-shift", action="store_true", help="first look for the constant shift that lines the lyrics up "
-                    "with the voice (find_shift, by the voice's loudness), and keep it when the aligner is clearly surer of "
-                    "the words with it")
+                    "with the voice: the aligner tries the few the voice's loudness scores best (shift_peaks) and the "
+                    "surest moved a little, and the surest is kept when the aligner is clearly surer of the words with it")
     ap.add_argument("--summary", action="store_true", help="print only the counts and the notes, not every word")
     ap.add_argument("--save", help="with --lyrics: write them (the one with the most sure words, of several) to this file "
                     "with the shift (--shift, and the one --find-shift kept) applied, timed to the recording the song was "
@@ -284,12 +347,15 @@ if __name__ == "__main__":
             for w in r["words"]:
                 print(f"{int(w['t'] // 60)}:{w['t'] % 60:05.2f}  line {w['line']:2d}  {w['word']}  ({w['score']:.2f})")
         if "found" in r:
-            line = (f"{label}best constant shift by the voice's loudness {r['found']:+.2f} s (score {r['score']:.2f} of 2; "
-                    f"unshifted {r['score0']:.2f})")
-            if "sure_found" in r:
-                line += (f": {r['sure_found']} words sure with it, {r['sure0']} without, "
-                         + ("kept" if r["shift"] else "not kept (the aligner is not clearly surer with it)"))
-            print(line)
+            print(f"{label}constant shifts the voice's loudness lines them up with: "
+                  + (", ".join(f"{s:+.2f} s (score {sc:.2f} of 2)" for s, sc in r["peaks"]) or "none")
+                  + f"; unshifted {r['score0']:.2f}")
+            if r["tried"]:
+                print(f"{label}words the aligner is sure of: {r['sure0']} unshifted, "
+                      + ", ".join(f"{n} at {s:+.2f} s" for s, n in r["tried"]) + ": "
+                      + (f"{r['shift']:+.2f} s kept" if r["shift"] else "none kept (the aligner is not clearly surer with any)"))
+            else:
+                print(f"{label}no other shift to try: they line up with the voice as they are")
         print(f"{label}{r['sure']} words sure, {len(r['words'])} aligned, of {r['total']} words in {len(r['lines'])} lines "
               f"(shift {base[r['name']] + r['shift']:+.2f} s)")
         for note in create_song.lyrics_timing_notes(r["lines"], duration):

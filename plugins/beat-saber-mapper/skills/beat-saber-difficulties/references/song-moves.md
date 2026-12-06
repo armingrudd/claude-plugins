@@ -157,7 +157,8 @@ A figure is a few poses, one per count:
   across (a stretch corner to corner) is the other shape dances are full of.
 - **Both hands in step.** Where the arms move together, keep them on the same swing (both
   forehand, then both backhand), so each two-hand pose arrives with both hands set up for it: a
-  pose whose hands arrive on different swings is played with one hand.
+  pose whose hands arrive on different swings is played with one hand (the hand set up for it;
+  the other one's rest brings it back in step), never with the hands cutting it opposite ways.
 - **Sideways cuts.** Both arms swung to the same side (a lean, a sway, a kick to the side) are a
   pair of side cuts stacked in the outer lane the swing goes to, the hand of that side on top, as
   human maps stack them (write them anywhere on that side: the generator stacks them). The two
@@ -212,7 +213,9 @@ A figure is a few poses, one per count:
   word, a word sung twice) and, on Expert, a few hits on the music's strongest sounds there;
   Expert+ takes as many as its pace needs. Two hits between two counts are one hand's swing
   there and back, so the next pose comes as written; after a single one that hand cuts its next
-  cubes turned over (the same spots, the other way) until a later swing sets it back.
+  cubes turned over (the same spots, the other way) until a later swing sets it back, and it sits
+  out a two-hand pose whose arms move together (the other hand plays it alone), which sets it
+  back too.
 - One Saber levels (`--one-saber`) dance the same figures with one saber: on a pose's count it
   heads for one arm's side, then the other's, mostly cutting that arm's way; it keeps to the
   sideways and diagonal cuts one saber flows with, whatever cuts the figures have.
