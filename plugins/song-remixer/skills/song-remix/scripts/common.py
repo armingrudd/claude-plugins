@@ -60,6 +60,25 @@ def read_json(path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def commonest(xs: list):
+    """The most common item, a tie going to the one that comes first (never to a set's order, which
+    changes from run to run with Python's string hashing)."""
+    return max(xs, key=lambda x: (xs.count(x), -xs.index(x))) if xs else None
+
+
+def frac(v) -> float:
+    """A length in beats: a number, or a fraction such as "1/3" (a third has no exact decimal); a number
+    within 0.002 of a third, a sixth or a twelfth is taken as one (0.333 is a third)."""
+    if isinstance(v, str):
+        n, _, d = v.partition("/")
+        return float(n) / float(d) if d else float(n)
+    v = float(v)
+    for d in (3, 6, 12):
+        if round(v * d) > 0 and abs(v * d - round(v * d)) < 2e-3:
+            return round(v * d) / d
+    return v
+
+
 def write_json(path, data, indent=1) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(data, indent=indent, ensure_ascii=False), encoding="utf-8")
@@ -246,13 +265,15 @@ class Grid:
             p["start"] = -1e12 if i == 0 else p["t0"] + p["k_start"] * 60.0 / p["bpm"]
         self.bpm, self.t0 = self.parts[0]["bpm"], self.parts[0]["t0"]
         self.beats_per_bar = int(g.get("beats_per_bar", 4))
+        # how a beat divides: 4 (straight 8ths and 16ths) or 3 (a triplet feel: 6/8, 12/8, a shuffle)
+        self.subdivision = 3 if int(g.get("subdivision", 4)) == 3 else 4
         self._ks = np.array([p["k_start"] for p in self.parts])
         self._ts = np.array([p["start"] for p in self.parts])
         self._t0 = np.array([p["t0"] for p in self.parts])
         self._per = np.array([60.0 / p["bpm"] for p in self.parts])
 
     def to_json(self) -> dict:
-        out = dict(bpm=round(self.bpm, 4), t0=round(self.t0, 4), beats_per_bar=self.beats_per_bar)
+        out = dict(bpm=round(self.bpm, 4), t0=round(self.t0, 4), beats_per_bar=self.beats_per_bar, subdivision=self.subdivision)
         if len(self.parts) > 1:
             out["parts"] = [dict(bpm=round(p["bpm"], 4), t0=round(p["t0"], 4),
                                  k_start=None if i == 0 else int(round(p["k_start"]))) for i, p in enumerate(self.parts)]

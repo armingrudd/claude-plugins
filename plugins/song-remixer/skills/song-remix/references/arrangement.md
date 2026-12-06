@@ -7,7 +7,9 @@ examples are made up (a song at 104 BPM in A minor, 4 beats a bar).
 ## Two kinds of beats
 
 - **original beats `k`**: the analysis' numbers (`work/analysis.json`, the report's table). Beat 0 is
-  a downbeat in the song's first bar; `k` can be fractional (beat 37.5 is the "and" after beat 37).
+  a downbeat in the song's first bar; a bar before it (a pickup, a voice that comes in at once) has
+  negative beats. `k` can be fractional (beat 37.5 is the "and" after beat 37; in a triplet feel
+  37.333 and 37.667 are its thirds).
 - **remix beats `b`**: the remix's own. Beat 0 is the first beat of the first section; negative beats
   are the lead-in (a cold open sings there). `q` remix beats pass for each original beat (1; 2 makes
   a double-time remix).
@@ -21,9 +23,9 @@ they play.
 {
   "version": 1,
   "title": "Example Song (Beat Saber Remix)",
-  "grid": { "bpm": 104.0, "t0": 0.5, "beats_per_bar": 4 },
+  "grid": { "bpm": 104.0, "t0": 0.5, "beats_per_bar": 4, "subdivision": 4 },
   "remix": { "bpm": 104.0, "q": 1.0, "lead_in": 4, "end": 256.0, "tail": 262.0, "key": "Am",
-             "beats_per_bar": 4, "seed": 11 },
+             "beats_per_bar": 4, "subdivision": 4, "seed": 11 },
   "sections": [ ... ], "band": [ ... ], "drums": [ ... ], "bass": [ ... ], "voice": [ ... ],
   "beat": { ... }, "events": [ ... ], "filters": [ ... ], "levels": { ... }, "master": { ... },
   "kit": { "kick": "original" }
@@ -40,6 +42,7 @@ they play.
 | `remix.end` | the last section's end (remix beats) |
 | `remix.tail` | where the music has rung out (remix beats): the file ends 2.5 s after it, its last 2 s fading |
 | `remix.key` | the key the kick and toms are tuned to |
+| `remix.subdivision` | how the beats divide (from the analysis' feel): 4, straight (8ths and 16ths), or 3, a triplet feel (a song in 6/8 or 12/8). The fills, the rolls, the repeats, the gap before a drop and the echo's delay follow it |
 | `remix.seed` | the random seed of the hits' small variations |
 | `kit.kick` | `"original"`: the kick built from the original's own (`hits.py`); anything else: a kick of its own |
 
@@ -101,14 +104,16 @@ A list per section name. Each entry plays one instrument:
 
 | key | meaning |
 |---|---|
-| `inst` | `kick`, `heartbeat` (a soft kick a 16th before the kick: "da-DUM"), `back` (snare and clap together: the back-beat), `snare`, `clap`, `hats` (closed), `ohats` (open), `shaker`, `ride` |
+| `inst` | `kick`, `heartbeat` (a soft kick a 16th before the kick, a third in a triplet feel: "da-DUM"), `back` (snare and clap together: the back-beat), `snare`, `clap`, `hats` (closed), `ohats` (open), `shaker`, `ride` |
 | `level` | a gain (1.0 = full); `[a, b]`: a ramp from a to b over the entry's span |
-| `step` | every `step` beats (1: quarters, 0.5: eighths, 0.25: sixteenths) |
-| `on` | instead of `step`: positions in each bar (`[1, 3]`: beats 2 and 4; `[0.5, 1.5, ...]`: the offbeats) |
+| `step` | every `step` beats (1: quarters, 0.5: eighths, 0.25: sixteenths; `"1/3"`: triplets, `"1/6"`: sixths, as a fraction, which adds up exactly) |
+| `on` | instead of `step`: positions in each bar (`[1, 3]`: beats 2 and 4; `[0.5, 1.5, ...]`: the offbeats; fractions as `"2/3"`) |
 | `from`, `to` | the span, in beats from the section's start; a negative `to` counts back from its end |
-| `accent` | sixteenths and eighths are accented on the beat (16ths 0.62, 0.3, 0.42, 0.3; 8ths 0.62, 0.42) unless `false`: a beat finder then hears the beat, not the offbeat |
+| `accent` | sixteenths, eighths, triplets and sixths are accented on the beat (16ths 0.62, 0.3, 0.42, 0.3; 8ths 0.62, 0.42; triplets 0.62, 0.3, 0.42; sixths 0.62, 0.26, 0.36, 0.26, 0.42, 0.26) unless `false`: a beat finder then hears the beat, not the offbeat |
 
-A kick on every beat with a back-beat is the drop; a 16th shaker belongs in every groove.
+A kick on every beat with a back-beat is the drop; a shaker on the beat's division (16ths, `"1/3"` in
+a triplet feel) belongs in every groove. In a triplet feel, no `ohats`: on the beat's last third they
+pull a beat finder a third early (`references/method.md`, The beat).
 
 ## events: transitions and effects
 
@@ -121,13 +126,13 @@ Each is `{ "type": ..., ... }`, in remix beats:
 | `reverse_crash` | `at`, `level` | a reversed crash ending at `at` |
 | `riser` | `from`, `to`, `level` | a rising noise sweep |
 | `downlifter` | `at`, `beats`, `level` | a falling sweep from `at` |
-| `snare_roll` | `from`, `to`, `level` (start) | a roll speeding up (quarters, 8ths, 16ths, 32nds) and swelling to full |
-| `snare_fill` | `at`, `levels` | four 16ths from `at` |
-| `tom_fill` | `at`, `n16`, `level` | `n16` sixteenths on the toms (tuned to the key) ending at `at` |
+| `snare_roll` | `from`, `to`, `level` (start) | a roll speeding up (quarters, 8ths, 16ths, 32nds; in a triplet feel beats, 3rds, 6ths, 12ths) and swelling to full |
+| `snare_fill` | `at`, `levels`, `step` | a hit per level, `step` apart, from `at`: four 16ths (three triplets in a triplet feel) |
+| `tom_fill` | `at`, `n`, `step`, `level` | `n` hits `step` apart on the toms (tuned to the key) ending at `at`: eight 16ths (six triplets in a triplet feel); `n16` is `n`'s older name |
 | `kick`, `heartbeat` | `at`, `level` | one hit |
-| `gap` | `from`, `to` | the music stops (the voice and the effects go on): half a beat before a drop |
-| `beat_repeat` | `from`, `to`, `slice` (beats), `buses` | the first `slice` of the span repeated over it (default: the drum buses) |
-| `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75), `fb` (0.48), `taps` (5), `level` | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed |
+| `gap` | `from`, `to` | the music stops (the voice and the effects go on): half a beat before a drop (a third in a triplet feel) |
+| `beat_repeat` | `from`, `to`, `slice` (beats: 0.5, `"1/3"` in a triplet feel), `buses` | the first `slice` of the span repeated over it (default: the drum buses) |
+| `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75; `"2/3"` in a triplet feel), `fb` (0.48), `taps` (5), `level` | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed. The line must be one a passage holds whole |
 | `reverse_swell` | `bus` (`band`, `voice`, or another bus), `src`, `beats`, `into`, `level`, `lp` | the reverb of `beats` beats of a bus from `src`, reversed, swelling into `into` |
 
 ## filters: sweeps
@@ -150,7 +155,7 @@ sung drop) and holds everywhere else as the arrangement makes it. All optional; 
 | field | default | meaning |
 |---|---|---|
 | `reference` | the first sung drop | `[b0, b1]` where the balance and the loudness target are set |
-| `balance` | `"original"` | the kit and the bass against the voice as in the original (its loudest section with voice, drums and bass), heavier by the two below; any other value: `kit_vs_voice` and `bass_vs_voice` as given. An instrumental: against the band, its lead (`references/method.md`) |
+| `balance` | `"original"` | the kit and the bass against the voice as in the original (its loudest section with voice, drums and bass), heavier by the two below, both measured where the voice sings; any other value: `kit_vs_voice` and `bass_vs_voice` as given. An instrumental: against the band, its lead (`references/method.md`) |
 | `kit_over_original` | 3.5 | dB the kit (the original's drums and the new kit) is louder against the voice than in the original; the result is held between -3 and 0 dB against the voice |
 | `bass_over_original` | 3.0 | the same for the bass, held between -10 and -5 dB |
 | `kit_vs_voice`, `bass_vs_voice` | -1.5, -8.5 | used when `balance` is not `"original"` (K-weighted dB) |
@@ -164,6 +169,7 @@ sung drop) and holds everywhere else as the arrangement makes it. All optional; 
 | `reverb_voice` | intro -14, breakdown -12, outro -16, end -14, else -24 | the hall on the voice by role (dB) |
 | `band_rides`, `voice_rides` | `[]` (`plan.py` lifts the band 2 dB in a peak without voice) | `[[remix beat, dB, ramp seconds], ...]`: each point steps the level to that dB, held until the next |
 | `drum_bus_drive` | 0.9 | the drum bus (the original's drums, kick, snare, toms) saturates together at this share of its loud peak on the reference |
+| `breakdown_under_final` | 4.0 | where a breakdown before the final is not this many LU under it (the voice carries its loudness), the whole mix rides down there by the difference and back up through the build after it; 0: off |
 
 Tables by role (`odrums_db`, `sidechain_*`, `reverb_voice`) also take a section's name, and `default`.
 

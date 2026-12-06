@@ -113,13 +113,31 @@ class Voice:
             sc.append(np.clip(self.db[b:c].max() - self.db[a:b].mean(), 0, 30) / 30)
         return float(np.mean(sc)) if sc else 0.0
 
-    def onset(self, t: float) -> tuple[int, bool]:
+    def onset(self, t: float, lo: int = 0) -> tuple[int, bool]:
+        """Where the line timed at t comes in: the voice rising within 0.8 s of t (lo: the frame it cannot
+        be before, just after the line before it starts)."""
         a0, a1 = self.fr(t - 0.8), self.fr(t + 0.8)
         for j in range(max(a0, 12), a1):
             if self.db[j] > self.on_th and self.db[j - 12:j].max() < self.on_th:
                 return j, True
         above = np.where(self.db[a0:a1] > self.on_th)[0]
+        if len(above) and above[0] == 0:
+            # the voice already sings where the window opens: the line came in earlier than its time says.
+            # Its start is where the voice rose out of a pause (0.3 s quiet), up to 2 s before
+            for j in range(a0 - 1, max(60, lo, a0 - int(2.0 / HOP)), -1):
+                if self.db[j] > self.on_th and self.db[j - 60:j].max() < self.off_th:
+                    return j, True
         return (a0 + int(above[0]), True) if len(above) else (self.fr(t), False)
+
+    def end(self, on: int, lim: int) -> int:
+        """Where the line that starts at frame `on` ends, before frame `lim` (the next line's start): its
+        singing from the onset on, up to the first pause of a second or more. What comes after such a pause
+        is not this line: the band's breath in the separated voice, or the next line coming in early."""
+        act = np.flatnonzero(self.sm[on:lim] > self.off_th)
+        if not len(act) or act[0] > int(1.0 / HOP):
+            return on
+        br = np.flatnonzero(np.diff(act) > int(1.0 / HOP))
+        return on + int(act[br[0]] if len(br) else act[-1])
 
 
 def timing_notes(lines, dur: float) -> list[str]:
@@ -204,15 +222,15 @@ def main(argv=None):
         lines = [(t + shift, w) for t, w in lines]
         (P.lyrics / "chosen.lrc").write_text("\n".join("[%02d:%05.2f]%s" % (int(t // 60), t % 60, w) for t, w in lines
                                                        if t >= 0), encoding="utf-8")
-        ons = [V.onset(t) for t, _ in lines]
+        ons = []
+        for t, _ in lines:
+            ons.append(V.onset(t, ons[-1][0] + int(0.5 / HOP) if ons else 0))
         counts = {}
         for _, w in lines:
             counts[norm_text(w)] = counts.get(norm_text(w), 0) + 1
         for i, ((t, w), (on, ok)) in enumerate(zip(lines, ons)):
             nxt = ons[i + 1][0] if i + 1 < len(ons) else len(V.db) - 1
-            lim = max(on + 1, nxt - int(0.15 / HOP))
-            act = np.where(V.db[on:lim] > V.off_th)[0]
-            end = on + (int(act[-1]) if len(act) else 0)
+            end = V.end(on, max(on + 1, nxt - int(0.15 / HOP)))
             seg = V.sm[end:max(end + 1, nxt)]
             q = end + int(np.argmin(seg)) if len(seg) else end
             ton, tend, tq = on * HOP, end * HOP, q * HOP

@@ -38,6 +38,11 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   fit of tempo and phase, refined by least squares on the onset peaks, and the beat moved onto where
   the attacks start (the 30 % rise before each onset's peak). One numbering of the original's beats
   (k) serves every later step; a recording that changes tempo gets one fit per stretch.
+- **The feel**: whether the beats divide in two and four (8ths, 16ths) or in three (a song in 6/8 or
+  12/8, its beat the dotted quarter; a shuffle counts as three). The onsets of the drums, the band and
+  the bass are folded onto the beat and the profile's 3rd harmonic is set against its 2nd and 4th:
+  onsets a third of a beat apart make the 3rd, a half or a quarter apart the 2nd and the 4th. Over
+  1.5 times is a triplet feel; between 0.8 and 1.5 the report calls it unclear (`--feel` decides).
 - **Chords**: a chroma per beat from the band and the bass, decoded over 60 chords (12 roots × major,
   minor, 7, m7, maj7) and "no chord" with Viterbi (a chord tends to last; changes at bar lines are
   likelier; the bass's note favours the chord's root; the key's own chords are favoured a little).
@@ -49,7 +54,12 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   the bars where the voice, drums or bass come in or stop. Alike sections share a letter by their
   chords and melody first (a chorus without its drums is still the chorus); each gets a guessed role.
 - **The voice's lines**: the song's synced lyrics (lrclib.net), each line found in the separated voice
-  where it is really sung, with the quietest point after it: where a passage can be cut.
+  where it is really sung, with the quietest point after it: where a passage can be cut. A line starts
+  where the voice rises near its time (where the voice already sings there, the lyrics time it late:
+  where it rose out of a pause, up to 2 s before) and ends where its singing pauses for a second or
+  more. What comes after such a pause is not the line's: a breath of the band left in the separated
+  voice, or the next line coming in early. A line run on to it would stretch the passage that holds it
+  whole over that stray sound (into a peak that has no voice) and throw its echo from the wrong word.
 
 ## The form
 
@@ -64,6 +74,8 @@ it; read it to explain a remix or to change an arrangement in its spirit.
 | final | band, drums, bass | the peak's weight; a ride from its middle | the last chorus |
 | outro | band, drums, bass | the drop's beat thinning out | a last line, echoed |
 
+In a triplet feel the table's sixteenths are triplets, and there are no open hats (The beat, below).
+
 - **Carrying drums and bass** into a section that has none: from the section most alike (the same
   letter first; a loud one for loud roles), at the bar offset where its chords agree best; the bass
   only where they agree on 75 % of the bars or more (the bass plays the chord's root: a wrong root is a
@@ -72,9 +84,11 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   heaviest beat, placed after the second-to-last drop (in the second half), so the breakdown and the
   final come after it.
 - **The breakdown** is low and peaceful, the band and the voice alone, at least 2 LU under the final,
-  so that the final lands.
+  so that the final lands. In a song whose voice carries its loudness, dropping the beat hardly lowers
+  it: where the breakdown is not 4 LU under the final (`levels.breakdown_under_final`), the whole mix
+  rides down there by the difference and rises back through the build after it.
 - **A cold open** sings a hook line over the low-passed intro before the beat comes in.
-- **The heartbeat**: a soft kick a sixteenth before the kick ("da-DUM"): it opens the song, races
+- **The heartbeat**: a soft kick a sixteenth (a third, in a triplet feel) before the kick ("da-DUM"): it opens the song, races
   through the build out of the breakdown and slows to a stop after the final. For a song where a
   pulse means something; not a default.
 
@@ -89,6 +103,15 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   key (fifth, third, root, fifth below), crashes. Sixteenths and eighths are accented on the beat
   (sixteenths 0.62, 0.3, 0.42, 0.3; eighths 0.62, 0.42): with the offbeat strongest, a beat finder
   locks half a beat off and a map built on it is off.
+- **In a triplet feel** (6/8, 12/8) the kit plays on the beat's own division, as the song does:
+  straight sixteenths would run four against its three. The shaker and the hats play triplets
+  (accented 0.62, 0.3, 0.42: the beat, then the third leading into the next), sixths where a fill
+  doubles them; the tom fill is six thirds, the snare fill a beat of triplets, the roll speeds up in
+  beats, thirds, sixths and twelfths, the drums' repeats out of a loud section are thirds and then
+  sixths, the gap before a drop is a third of a beat.
+  **No open hats**: in a straight feel they sit on the "and" between two beats, in triplets that is the
+  beat's last third, and an open hat there, just before the next beat, pulls a beat finder a third of a
+  beat early in every loud section (the triplet hats and the shaker carry the lift instead).
 - **The original's drums** stay under the new kit, raised by role (+2 dB in the drops, the peak, the
   final, the intro and the outro; +1 dB in verses and builds), and the drum bus (the original's
   drums, kick, snare, toms) saturates together, so the two sound as one kit.
@@ -103,7 +126,9 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   (its loudest section where voice, drums and bass all play), heavier: the kit +3.5 dB, held between
   -3 and 0 dB against the voice, the bass +3 dB, held between -10 and -5 dB (K-weighted, as heard).
   The band keeps its own level against the voice. A dance mix leans on the beat, but the song's own
-  proportions stay recognisable. Where no voice sings in the reference (`levels.reference` set on one
+  proportions stay recognisable. Both balances are measured where the voice sings (the 400 ms blocks
+  within 15 dB of its loud singing): a section with long stretches between its lines would otherwise
+  read the band several dB louder against the voice than it is while the voice sings. Where no voice sings in the reference (`levels.reference` set on one
   without it), the voice's level there is the band's less the original's band against its voice. An
   instrumental (no voice in the original) has the band as its lead: the kit and the bass against the
   band as in the original, heavier by the same 3.5 and 3 dB, with no voice to hold them under.
@@ -125,10 +150,11 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   beats), a riser, a snare roll speeding up, the kick out for the last beats, half a beat of silence
   (the voice and effects go on), then a crash, an impact and a reverse crash on the one.
 - **Out of a loud section into a quiet one**: a downlifter, and the drums' last two beats repeated
-  (eighths, then sixteenths).
+  (eighths, then sixteenths; thirds, then sixths in a triplet feel).
 - **Into the peak from a drop**: a tom fill.
-- **Echo throws**: the last word of the line before the breakdown, of the song's last line, and of the
-  cold open.
+- **Echo throws**: the last word of the last line before the peak (where the voice leaves) and before
+  the breakdown (where the beat leaves), of the remix's last sung line, and of the cold open's last
+  line. Only a line that a passage holds whole: its last word must be there to echo.
 - **Reverse swells**: into the breakdown's first line and into the cold open.
 
 ## Naming and tags

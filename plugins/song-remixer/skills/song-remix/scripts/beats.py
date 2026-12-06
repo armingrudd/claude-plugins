@@ -185,6 +185,32 @@ def local_tempi(o, bpm: float, win_s: float = 24.0, hop_s: float = 8.0, tol: flo
     return out
 
 
+def beat_feel(envs, times, bins: int = 48, thr: float = 1.5) -> dict:
+    """How the beats divide: in three (a triplet feel: a song in 6/8 or 12/8, its beat the dotted
+    quarter) or in two and four (straight 8ths and 16ths). Each onset envelope is folded on the beats
+    (`times`, one beat from each to the next), `bins` points a beat, and the profiles are added; its
+    3rd harmonic against the mean of its 2nd and 4th says which: onsets a third of a beat apart make
+    the 3rd, a half or a quarter apart the 2nd and the 4th (the beat itself makes all three alike, and
+    the grid's phase changes none). A shuffle (swung 8ths) counts as three. Returns the subdivision
+    (3 or 4), that ratio and the harmonics."""
+    times = np.asarray(times, dtype=np.float64)
+    prof = np.zeros(bins)
+    for o in envs:
+        p, n = np.zeros(bins), 0
+        for t0, t1 in zip(times[:-1], times[1:]):
+            fi = np.round(time_frame(t0 + (t1 - t0) * np.arange(bins) / bins)).astype(int)
+            if fi[0] < 1 or fi[-1] >= len(o) - 1:
+                continue
+            p += np.maximum(np.maximum(o[fi - 1], o[fi]), o[fi + 1])     # (a frame's jitter either way)
+            n += 1
+        if n and p.max() > 0:
+            prof += p / p.max()
+    F = np.abs(np.fft.rfft(prof - prof.mean()))
+    h2, h3, h4 = (float(F[i]) for i in (2, 3, 4))
+    ratio = h3 / ((h2 + h4) / 2 + 1e-9)
+    return dict(subdivision=3 if ratio > thr else 4, ratio=round(ratio, 2), harmonics=[round(h, 3) for h in (h2, h3, h4)])
+
+
 def attack_offset(x, times, sr: int = C.SR, search_s: float = 0.03) -> tuple[float, int]:
     """How far (s) the drums' attacks sit from the given beat times, as the median over the beats where
     a clear attack is found: the envelope's last crossing of 30% between its floor and its peak before

@@ -1,16 +1,20 @@
 """Analyse the original: its beat grid, key, chords, sections, the balance of its parts and where the
 voice sings.
 
-    python analyze.py "<project>" [--bpm N] [--beats-per-bar 3|4] [--parts "t1,t2"] [--downbeat SECONDS]
+    python analyze.py "<project>" [--bpm N] [--beats-per-bar 3|4] [--feel straight|triplet]
+                      [--parts "t1,t2"] [--downbeat SECONDS]
 
 Writes work/analysis.json and prints a report: the grid (tempo, where beat 0 is, how well a steady
-grid fits), the key and the chord loop, a table of sections (original beat numbers, times, which parts
-play, loudness, chords) with labels for sections that sound alike (A, B, ...) and a guess of each one's
-role, and the voice's phrases. Everything later refers to the original's beats by these numbers (k):
-beat 0 is a downbeat in the song's first bar.
+grid fits), the feel (whether the beats divide in two and four, or in three), the key and the chord
+loop, a table of sections (original beat numbers, times, which parts play, loudness, chords) with
+labels for sections that sound alike (A, B, ...) and a guess of each one's role, and the voice's
+phrases. Everything later refers to the original's beats by these numbers (k): beat 0 is a downbeat
+in the song's first bar.
 
 --bpm      search near this tempo (the report lists other tempi the song could be at: half, double)
---beats-per-bar  3 for a song in 3/4 (or 6/8) whose bars come out in 4, 4 for the other way round
+--beats-per-bar  3 for a song in 3/4 whose bars come out in 4, 4 for the other way round
+--feel     how the beats divide, when the report has it wrong: straight (8ths and 16ths) or triplet
+           (a song in 6/8 or 12/8, its beat the dotted quarter: three 8ths a beat)
 --parts    the recording changes tempo at these times (s): fit each stretch on its own
 --downbeat the time (s) of any downbeat (the first beat of a bar), when the report's bars are off
 Uses the parts from separate.py when they are there (much better: drums for the grid, the band for
@@ -333,6 +337,7 @@ def main(argv=None):
     ap.add_argument("project")
     ap.add_argument("--bpm", type=float, help="look for the tempo near this")
     ap.add_argument("--beats-per-bar", type=int, choices=(3, 4), help="beats in a bar, when the report has it wrong")
+    ap.add_argument("--feel", choices=("straight", "triplet"), help="how the beats divide, when the report has it wrong")
     ap.add_argument("--parts", help="times (s) where the tempo changes, comma-separated")
     ap.add_argument("--downbeat", type=float, help="the time (s) of a downbeat, when the report's bars are off")
     a = ap.parse_args(argv)
@@ -379,6 +384,14 @@ def main(argv=None):
         part_of = [0] * len(pre) + part_of
     n_beats = len(bt)
     edges = np.concatenate([bt, [bt[-1] + fits[-1]["period_s"]]])
+    # ---- the feel: do the beats divide in two and four, or in three (6/8, 12/8)? From the rhythm
+    # section's onsets, every band alike (the hats and the percussion carry the division)
+    rhythm = [st[n] for n in ("drums", "band", "bass") if n in st and C.lufs(st[n]) > full_lufs - 30] or [mix]
+    feel = BT.beat_feel([BT.onset_env(x, weights=(1.0, 1.0, 1.0)) for x in rhythm], edges)
+    feel["found"] = feel["subdivision"]
+    if a.feel:
+        feel["subdivision"] = 3 if a.feel == "triplet" else 4
+    feel["given"] = bool(a.feel)
 
     # ---- chroma per beat
     harm = (st["band"] + st["bass"]) if have_stems else mix
@@ -423,7 +436,7 @@ def main(argv=None):
         k_first = int(k_of[idx[0]])
         parts.append(dict(bpm=60 / g["period_s"], t0=float(bt[idx[0]] - k_first * g["period_s"]),
                           k_start=None if pi == 0 else k_first))
-    grid = C.Grid(dict(bpm=parts[0]["bpm"], t0=parts[0]["t0"], beats_per_bar=bpb,
+    grid = C.Grid(dict(bpm=parts[0]["bpm"], t0=parts[0]["t0"], beats_per_bar=bpb, subdivision=feel["subdivision"],
                        parts=parts if len(parts) > 1 else None))
 
     # ---- per bar
@@ -511,13 +524,13 @@ def main(argv=None):
         bar_ch = []
         for b in bars[s0:s1]:
             cs = [c for c in b["chords"] if c != "N"]
-            bar_ch.append(max(set(cs), key=cs.count) if cs else "N")
+            bar_ch.append(C.commonest(cs) if cs else "N")
         r["bar_chords"] = bar_ch
         rows.append(r)
     guess_roles(rows)
 
     # the chord loop: the most common run of 4, 2 or 8 bar chords, counted from the sections' starts
-    seq = [max(set(b["chords"]), key=b["chords"].count) if b["chords"] else "N" for b in bars]
+    seq = [C.commonest(b["chords"]) if b["chords"] else "N" for b in bars]
     loop = None
     for L in (4, 2, 8):
         cnt = {}
@@ -548,7 +561,7 @@ def main(argv=None):
                   drift_ms=[round(d, 1) for d in BT.drift(g["residuals"])], attack_shift_ms=g["attack_shift_ms"],
                   candidates=g["candidates"]) for g in fits],
         tempo_changes=[dict(t=round(t, 1), bpm=round(b, 2)) for t, b in odd],
-        meter=dict(beats_per_bar=bpb, concentration=round(conc, 2), uncertain=unsure),
+        meter=dict(beats_per_bar=bpb, concentration=round(conc, 2), uncertain=unsure), feel=feel,
         key=dict(name=C.key_name(key_pc, key_minor), pc=key_pc, minor=key_minor, r=round(best[1], 3),
                  alternatives=[(k[0], round(k[1], 3)) for k in keys[:4]]),
         chords=dict(per_beat=[[int(k_of[i]), chord_str(names[i])] for i in range(n_beats)],
@@ -574,6 +587,21 @@ def report(A: dict) -> None:
     if A["tempo_changes"]:
         print("          the tempo seems to change near " + ", ".join(f"{c['t']:.0f} s ({c['bpm']:.1f})" for c in A["tempo_changes"][:6])
               + ": a live drummer, or parts at other tempi (--parts)")
+    fe = A.get("feel")
+    if fe:
+        if fe["subdivision"] == 3:
+            what = ("triplet: each beat divides in three (a song in 6/8 or 12/8, its beat the dotted quarter); "
+                    "the kit plays triplets, the fills and rolls too")
+        else:
+            what = "straight: the beats divide in two and four (8ths, 16ths)"
+        if fe.get("given"):
+            how = "as given" + (f" (the onsets said {'triplet' if fe['found'] == 3 else 'straight'})"
+                                if fe["found"] != fe["subdivision"] else "")
+        else:
+            how = f"the onsets' thirds {fe['ratio']:.2f}x their halves and quarters"
+            if 0.8 <= fe["ratio"] <= 1.5:
+                how += "; unclear: if the song sways in threes, --feel triplet"
+        print(f"feel      {what} ({how})")
     k = A["key"]
     print(f"key       {k['name']} (fit {k['r']:.2f}; next " + ", ".join(f"{n} {r:.2f}" for n, r in k["alternatives"][1:3]) + ")")
     if A["chords"]["loop"]:

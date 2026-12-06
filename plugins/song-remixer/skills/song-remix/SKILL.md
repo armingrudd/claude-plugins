@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Song remix
@@ -110,9 +110,12 @@ missing Demucs stops here with what to ask the user.
 
 Read the report's grid first: one tempo with a residual of a few ms is a song on a click. If the tempo
 is half or double what the song feels like, run again with `--bpm`; if the bars are off (the chords
-change in the middle of bars), give `--downbeat <seconds of a downbeat>`; a song in 3/4 (or 6/8) whose
-bars come out in 4 needs `--beats-per-bar 3`; a recording that changes tempo (a live take, a slow
-intro) needs `--parts`. Then the key, the chord loop and the sections
+change in the middle of bars), give `--downbeat <seconds of a downbeat>`; a song in 3/4 whose bars
+come out in 4 needs `--beats-per-bar 3`; a recording that changes tempo (a live take, a slow intro)
+needs `--parts`. The feel line says how the beats divide: in two and four (straight), or in three
+(triplet: a song in 6/8 or 12/8, its beat the dotted quarter, or a shuffle). In a triplet feel the
+kit, the fills and the rolls play triplets; when the line says unclear, or is wrong for what the hats
+and the strumming do, give `--feel straight` or `--feel triplet`. Then the key, the chord loop and the sections
 table: original beat numbers (k), which parts play, loudness, chords, a letter per kind of section
 (alike sections share it) and a guess of each one's role. Everything later uses these beat numbers.
 
@@ -121,7 +124,9 @@ table: original beat numbers (k), which parts play, loudness, chords, a letter p
 `--fetch` saves every lrclib result whose length fits and picks the one whose lines sit best on the
 voice (also with one constant shift). `--lrc <files>` uses lyrics the user has; `--none` uses the
 voice's own phrases (an instrumental, or no lyrics found: say so). The lines are where the voice can
-be cut: a passage starts and ends between lines, never inside a word. The report lists the lines
+be cut: a passage starts and ends between lines, never inside a word. A line ends where its singing
+pauses for a second or more (what follows such a pause, a breath of the band left in the separated
+voice, is not the line's). The report lists the lines
 with their beats and sections; don't quote lyrics back to the user beyond a few words to name a line.
 
 ### 5. hits
@@ -143,6 +148,7 @@ levels. Read its table, then make it this song's remix: the draft is a start, no
   second verse, build, drop, **peak** (no voice, the heaviest beat, in the second half), **breakdown**
   (low and peaceful: the band and the voice only), a build out of it, **final** (the last chorus,
   the longest drop), outro. A section can be used twice; sections can be shortened (any whole bars).
+  A is negative for a bar before the song's first beat (`-4-16:intro`, when the voice comes in at once).
 - **A cold open** (`--cold-open A-B`): a hook line of the song (the chorus's or the outro's) sung over
   the low-passed intro before the beat comes in. Strong when the song has a line people know.
 - **The heartbeat** (`--heartbeat`): the kick's "da-DUM" motif opens the song, races through the build
@@ -160,9 +166,10 @@ an echo on a line's last word, a filter sweep, a crash. Keep to the method's rul
   and drive, it does not turn the song into another one. No new chords, no new melody, no synth
   leads replacing the band; few added sounds (impacts, risers, crashes) and only at transitions.
 - **Heavy beats**: a steady four-on-the-floor kick with a back-beat in the drops, the peak and the
-  final; a 16th shaker (accented on the beat) in every groove; the original's drums kept under the
-  new kit, as one kit. The beat must be found on the beat by a beat finder (Beat Saber maps are
-  built on it): `check.py` measures that.
+  final; a shaker on the beat's division (16ths, triplets in a triplet feel), accented on the beat,
+  in every groove; the original's drums kept under the new kit, as one kit. The beat must be found on
+  the beat by a beat finder (Beat Saber maps are built on it): `check.py` measures that. In a triplet
+  feel, no open hats: one on each beat's last third pulls a beat finder a third early.
 - **The voice whole**: sung lines end whole; no lone syllables or fragments, no stutter chops, no
   re-pitching; a line may be echoed on its last word.
 - **The shape**: a peak in the second half, a low breakdown before the final, the final the
@@ -174,9 +181,11 @@ again, `--out <file>` writes a draft elsewhere to compare.
 ### 7. render
 
 Writes `out/remix.wav` (24-bit) and prints each voice passage with the lines it holds, the balance it
-set (voice, band, kit and bass on the reference section against the original's own balance), the
-master's work and the loudness per section. A passage that cuts through a line, or two that overlap,
-is a warning: fix the arrangement. About 10-30 s for a song.
+set (voice, band, kit and bass on the reference section against the original's own balance, both
+measured where the voice sings), the master's work and the loudness per section. A breakdown that
+sits within 4 dB of the final (the voice carries the loudness, not the beat) is ridden down and
+rises again through the build out of it; the master's line says by how much. A passage that cuts
+through a line, or two that overlap, is a warning: fix the arrangement. About 10-30 s for a song.
 
 ### 8. check
 
@@ -186,9 +195,10 @@ is a warning: fix the arrangement. About 10-30 s for a song.
 2. **the voice**: every passage the original's own samples (a residual far under -60 dB);
 3. **harmony**: the band under the voice playing the chords the voice was sung over;
 4. **balance** against the original's own; 5. **loudness** by section and of the loud parts;
-6. **colour**: the drops' spectrum by octave against the original's loudest sung section;
+6. **colour**: the drops' spectrum by octave against the original's loudest sung section, and the
+   drops' own balance (judge an older recording, thin in the lows, by this one);
 7. **the rules**: whole lines, no overlaps, a peak in the second half, a low breakdown before the
-   final, a 16th shaker in the grooves, no lone fragments.
+   final, a shaker on the beat's division in the grooves, no lone fragments.
 
 It draws `work/overview.png` (sections, waveform, loudness): show it to the user. Exit code 1 on a
 hard failure (the beat off its grid, the voice not the original's, cut lines, overlaps): fix those

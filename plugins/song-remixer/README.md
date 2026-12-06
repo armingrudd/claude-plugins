@@ -14,7 +14,8 @@ voice, band, drums and bass.
 - **A heavy beat** from the original's own kick (averaged from its hits, its low end sunk to the
   key's root, saturated), four on the floor with a back-beat, sixteenths accented on the beat (so a
   beat finder, and a Beat Saber map, find the beat and not the offbeat), saturated together with the
-  original's drums as one kit; sidechain on the bass and the band.
+  original's drums as one kit; sidechain on the bass and the band. A song in 6/8 or 12/8 is found to
+  divide its beats in three, and its kit, fills and rolls play triplets.
 - **The original's balance and depth kept**: the kit and the bass set against the voice as in the
   original, a little heavier; mastered loud (about -5 LUFS in the drops) with a soft clipper and a
   limiter.
@@ -22,7 +23,8 @@ voice, band, drums and bass.
   [Beat Saber mapper](../beat-saber-mapper)'s own beat finder when it is installed), the voice the
   original's own samples, the band under the voice playing the chords it was sung over, the balance,
   the loudness by section, the colour against the original, and the method's rules (whole lines, no
-  overlaps, a peak in the second half, a low breakdown, a 16th shaker), with an overview picture.
+  overlaps, a peak in the second half, a low breakdown, a shaker on the beat's division), with an
+  overview picture.
 - **Delivered**: "<title> (Beat Saber Remix)" as one file in the original's own format (an MP3 at
   320 kbps for an MP3, a 24-bit WAV or FLAC for a WAV or FLAC, an Ogg Vorbis or Opus for an Ogg), tagged
   from the original (nothing private of the original's file copied) with a cover made from the
@@ -103,8 +105,9 @@ runs every script on it, checking what each promises: the tempo, beat, key, chor
 the sung lines, the kick, the beat lock, the voice's samples, the rules, the file delivered for an
 original in each format (WAV, MP3, FLAC, Ogg Vorbis, Opus, and one export does not write) with its tags
 and cover, nothing private copied, the tags read from originals in each format, the title helpers, an
-instrumental that starts before its first bar, the footprint check and the version check. About a
-minute; it runs on every push in GitHub Actions (Python 3.10 and 3.13), with
+instrumental that starts before its first bar, the same song in 12/8 (the triplet feel, the kit in
+triplets, a line's end not run on to a stray sound after it), the footprint check and the version
+check. About a minute and a half; it runs on every push in GitHub Actions (Python 3.10 and 3.13), with
 `claude plugin validate --strict` on the plugin and the marketplace.
 
 `python tools/footprint_check.py "<folder>" [...] [--term "<text>"]` checks, before a push, that no

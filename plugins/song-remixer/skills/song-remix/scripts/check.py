@@ -12,7 +12,8 @@
 5. loudness: by section, and the loud parts (p90 of 3 s) against the original;
 6. colour: the drops' spectrum by octave against the original's loudest sung section;
 7. the rules: whole lines, no overlapping passages, a peak in the second half, a breakdown before
-   the final, a 16th shaker in the grooves, no lone fragments of the voice;
+   the final, a shaker in the grooves on the beat's division (16ths; triplets when the beats divide
+   in three, a 6/8 feel), no lone fragments of the voice;
 and draws work/overview.png (the remix's sections, waveform and loudness). Writes work/check.json.
 Exit code 1 when a hard rule fails (beat lock, the voice, lines, overlaps).
 """
@@ -236,6 +237,14 @@ def main(argv=None):
             res["colour"] = dict(octaves=[f"{a}-{b}" for a, b in OCT], diff_db=[round(float(x), 1) for x in d])
             print("6. colour (drops against the original's loudest sung section, dB by octave from 31 Hz): "
                   + " ".join(f"{x:+.1f}" for x in d))
+            # the drops' own balance: an older recording thin in the lows (or dark on top) makes any kick (or hats)
+            # read far over it, so the lows and the top are judged on the remix's own spectrum too
+            lows, top, thin = float(re_s[0] - (re_s[1] + re_s[2]) / 2), float(re_s[-1] - re_s.max()), float(so_s[0] - so_s.max())
+            res["colour"].update(own_lows_db=round(lows, 1), own_top_db=round(top, 1), original_lows_db=round(thin, 1))
+            print(f"   the drops' own balance: the lowest octave {lows:+.1f} dB against the two above it, the top octave "
+                  f"{top:+.1f} dB under the loudest"
+                  + (f"; the original is thin in the lows (31-63 Hz {thin:.0f} dB under its loudest octave): judge the lows "
+                     "by the drops' own balance" if thin < -12 else ""))
 
     # ---- 7. the rules
     rules = []
@@ -249,9 +258,13 @@ def main(argv=None):
     fin = next((s for s in secs if s["role"] == "final"), None)
     bd = [s for s in secs if s["role"] == "breakdown" and fin and s["end"] <= fin["start"] + 1e-6]
     rules.append(("a low breakdown rising into the final", bool(bd) and (lu.get(bd[-1]["name"], 0) < lu.get(fin["name"], 0) - 2), ""))
+    # the shaker on the beat's own division: 16ths, or triplets (or sixths) in a song whose beats divide in three
+    sub = 3 if int(AR.get("remix", {}).get("subdivision", (AR.get("grid") or A["grid"]).get("subdivision", 4))) == 3 else 4
+    steps = (0.25,) if sub == 4 else (1 / 3, 1 / 6)
     no_shk = [s["name"] for s in secs if s["role"] in ("verse", "build", "drop", "peak", "final")
-              and not any(e.get("inst") == "shaker" and float(e.get("step", 1)) == 0.25 for e in AR.get("beat", {}).get(s["name"], []))]
-    rules.append(("a 16th shaker in the grooves", not no_shk, f"none in {no_shk}" if no_shk else ""))
+              and not any(e.get("inst") == "shaker" and "on" not in e and any(abs(C.frac(e.get("step", 1)) - x) < 1e-6 for x in steps)
+                          for e in AR.get("beat", {}).get(s["name"], []))]
+    rules.append((f"a shaker in {'16ths' if sub == 4 else 'triplets'} in the grooves", not no_shk, f"none in {no_shk}" if no_shk else ""))
     short = [p["name"] for p in M["passages"] if not p["lines"] and lines]
     rules.append(("no lone fragments of the voice", not short, f"passages with no whole line: {short}" if short else ""))
     res["rules"] = [dict(rule=r, ok=ok, note=nt) for r, ok, nt in rules]

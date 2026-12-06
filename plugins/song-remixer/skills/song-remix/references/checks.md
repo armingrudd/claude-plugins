@@ -19,6 +19,9 @@ found beat within 25 ms, and the median offset of the found beats.
 - **A drop found off the grid** (under 80 % on the grid, the found beats over 25 ms away): hard failure,
   the offbeat is heard as the beat: lower the open hats and the offbeat hats in that section's
   `beat`, raise the kick, keep the sixteenths accented.
+- **Every loud section found a third of a beat early** (a triplet feel, the median offset about a third
+  of a beat, negative): open hats on the beats' last thirds, just before each beat. Take the `ohats`
+  out of the `beat` (`plan.py` writes none in a triplet feel); the triplet hats and the shaker carry it.
 - **Low shares in a quiet section** (an intro's first half, a breakdown with the heartbeat): usual,
   there is little beat to find there.
 
@@ -41,7 +44,8 @@ the section the voice came from.
 ## 4. Balance
 
 The voice, band, kit and bass on the reference section (K-weighted, against the voice), next to the
-original's own. The kit and the bass are meant to be heavier than the original's (by `kit_over_original`
+original's own, both measured where the voice sings (its 400 ms blocks within 15 dB of its loud
+singing; a section with long gaps between its lines would read the band louder than it is). The kit and the bass are meant to be heavier than the original's (by `kit_over_original`
 and `bass_over_original`, then held within -3..0 dB and -10..-5 dB of the voice); the band near its own.
 "Against the band (an instrumental)": no voice in the song, so the kit and the bass are set against the
 band (its lead) as in the original, heavier, and not held. "Where the original's balance puts the voice":
@@ -52,7 +56,8 @@ no voice sings in the reference; set `levels.reference` on a sung drop unless th
 By section (LUFS, ungated), the loud parts (the 90th percentile of 3-second windows) and the peak.
 Usual: drops, the peak and the final near -5 to -6 LUFS, the loud parts within a dB or two of the
 original's, the peak at -1.0 dBFS; verses and builds 1-3 LU under the drops; the breakdown at least
-2 LU under the final; the peak section about as loud as the drops (a peak far under them has lost its
+2 LU under the final (`render.py` rides it down to 4 LU under when the voice alone keeps it loud, and
+says so in its master line); the peak section about as loud as the drops (a peak far under them has lost its
 weight: lift its band with `band_rides`, or its kick).
 
 ## 6. Colour
@@ -63,6 +68,12 @@ kick), the middle within a dB or two. Over +6 dB in the lows is boomy (lower `ki
 `bass_over_original`); +3 dB or more in the top octaves is bright or harsh (lower `levels.kit.hats`,
 `shaker`, `ride`).
 
+The second line is the drops' own balance. An older recording is often thin in the lows (its lowest
+octave 12 dB or more under its loudest; the line says so) and dark on top: any kick then reads far over it
+(+10 dB and more) though the remix is not boomy. Judge the lows there by the drops' own balance: the
+lowest octave within about 3 dB of the two above it (over +4 dB is boomy), and the top octave 8 to 14 dB
+under the loudest (within 6 dB is harsh).
+
 ## 7. The rules
 
 | rule | what to do when it fails |
@@ -71,7 +82,7 @@ kick), the middle within a dB or two. Over +6 dB in the lows is boomy (lower `ki
 | no voice passages overlap (hard) | move one passage's `at`, or shorten it |
 | a peak in the second half | move the peak section after the middle of the remix (after the second-to-last drop) |
 | a low breakdown rising into the final | add a breakdown before the final, or take its drums and bass out |
-| a 16th shaker in the grooves | add `{"inst": "shaker", "step": 0.25}` to that section's `beat` |
+| a shaker in 16ths (triplets) in the grooves | add `{"inst": "shaker", "step": 0.25}` (`"1/3"` in a triplet feel) to that section's `beat` |
 | no lone fragments of the voice | a passage holds no whole line: widen it to whole lines, or take it out |
 
 ## The overview picture

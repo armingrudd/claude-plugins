@@ -31,6 +31,10 @@ SR = C.SR
 F32 = np.float32
 ACC16 = (0.62, 0.3, 0.42, 0.3)   # 16ths: the beat strongest, then its "and": a beat finder must hear the beat
 ACC8 = (0.62, 0.42)
+ACC3 = (0.62, 0.3, 0.42)          # triplets (a 6/8 feel): the beat, then the third leading into the next
+ACC6 = (0.62, 0.26, 0.36, 0.26, 0.42, 0.26)
+ACCENTS = {4: ACC16, 2: ACC8, 3: ACC3, 6: ACC6}
+frac = C.frac                     # a length in beats: 0.25, or "1/3"
 MUSIC = ["band", "odrums", "obass", "kick", "snare", "hats", "ohats", "shaker", "ride", "toms", "roll"]
 DRUMS = ["odrums", "kick", "snare", "hats", "ohats", "shaker", "ride", "toms", "roll"]
 KIT = ["odrums", "kick", "snare", "hats", "ohats", "shaker", "ride", "crash", "toms", "roll"]
@@ -48,7 +52,7 @@ DEFAULT_LEVELS = dict(
     toms_vs_snare=0.85, roll_vs_snare=0.6, vfx_vs_voice=0.3,
     voice_hp=90.0, voice_compressor="auto",
     reverb_voice={"intro": -14.0, "breakdown": -12.0, "outro": -16.0, "end": -14.0, "default": -24.0},
-    band_rides=[], voice_rides=[], drum_bus_drive=0.9)
+    band_rides=[], voice_rides=[], drum_bus_drive=0.9, breakdown_under_final=4.0)
 DEFAULT_MASTER = dict(bus_comp_ratio=2.0, target=-5.0, clip_ceiling=-0.9, clip_knee=1.5, ceiling=-1.0)
 # what the balance was set against (remix_meta's balance.anchor; check.py prints it too)
 AGAINST = {"voice": "the voice",
@@ -69,6 +73,9 @@ class Remix:
         self.end = float(R["end"])
         self.tail = float(R.get("tail", self.end + 8))
         self.bpb = int(R.get("beats_per_bar", self.grid.beats_per_bar))
+        # how a beat divides (4: 16ths; 3: triplets, a 6/8 feel): the heartbeat's pickup, the fills, rolls,
+        # echoes and repeats follow it
+        self.sub = 3 if int(R.get("subdivision", self.grid.subdivision)) == 3 else 4
         self.key_pc, self.key_minor = C.parse_key(R.get("key") or A["key"]["name"])
         self.N = int((self.G(self.tail) + 4.0) * SR)
         self.rng = np.random.default_rng(int(R.get("seed", 11)))
@@ -83,6 +90,7 @@ class Remix:
         self.kicks = []
         self.warn = []
         self.passages = []
+        self.ob_cut = {}
 
     # ---------------------------------------------------------------- time
     def G(self, b):
@@ -297,8 +305,8 @@ class Remix:
         if inst == "kick":
             self.add(self.B["kick"], K_.kick, self.G(p) - KT.KPRE, g)
             self.kicks.append(float(self.G(p)))
-        elif inst == "heartbeat":
-            self.add(self.B["kick"], K_.ghost, self.G(p - 0.25) - KT.KPRE, g * 0.42)
+        elif inst == "heartbeat":                        # (its "da" a 16th before, a triplet in a 6/8 feel)
+            self.add(self.B["kick"], K_.ghost, self.G(p - 1.0 / self.sub) - KT.KPRE, g * 0.42)
             self.hit("kick", p, g)
         elif inst == "back":
             self.add(self.B["snare"], K_.back, self.G(p), g)
@@ -328,16 +336,16 @@ class Remix:
             bar = np.floor(a / self.bpb) * self.bpb
             while bar < b:
                 for o in e["on"]:
-                    p = bar + float(o)
+                    p = bar + frac(o)
                     if a - 1e-9 <= p < b - 1e-9:
                         out.append(p)
                 bar += self.bpb
         else:
-            step = float(e.get("step", 1.0))
-            p = np.ceil((a - 1e-9) / step) * step
-            while p < b - 1e-9:
-                out.append(float(p))
-                p += step
+            step = frac(e.get("step", 1.0))
+            i = int(np.ceil((a - 1e-9) / step))
+            while i * step < b - 1e-9:                   # (multiples, not a sum: thirds would drift)
+                out.append(float(i * step))
+                i += 1
         return sorted(out), a, b
 
     def render_beat(self):
@@ -345,13 +353,13 @@ class Remix:
             for e in self.AR.get("beat", {}).get(sec["name"], []):
                 pos, a, b = self.positions(e, sec["start"], sec["end"])
                 lvl = e.get("level", 1.0)
-                step = float(e.get("step", 1.0)) if "on" not in e else None
+                step = frac(e.get("step", 1.0)) if "on" not in e else None
+                n = round(1 / step) if step else 0
+                acc = ACCENTS.get(n) if step and abs(n * step - 1) < 1e-9 and e.get("accent", True) else None
                 for p in pos:
                     g = lvl if not isinstance(lvl, (list, tuple)) else lvl[0] + (lvl[1] - lvl[0]) * (p - a) / max(1e-9, b - a)
-                    if step == 0.25 and e.get("accent", True):
-                        g *= ACC16[int(round(p * 4)) % 4]
-                    elif step == 0.5 and e.get("accent", True):
-                        g *= ACC8[int(round(p * 2)) % 2]
+                    if acc:
+                        g *= acc[int(round(p / step)) % len(acc)]
                     self.hit(e["inst"], p, g)
 
     # ---------------------------------------------------------------- events
@@ -366,21 +374,25 @@ class Remix:
                 self.add(self.B["impact"], K_.impact, self.G(ev["at"]), g)
             elif ty == "reverse_crash":
                 self.add(self.B["fx"], K_.rcrash, self.G(ev["at"]) - 2 * self.beat, ev.get("level", 0.7))
-            elif ty == "tom_fill":
-                n16 = int(ev.get("n16", 8))
-                for i in range(n16):
-                    self.add(self.B["toms"], K_.toms[min(3, i * 4 // n16)], self.G(ev["at"] - (n16 - i) * 0.25),
-                             ev.get("level", 0.9) * (0.75 + 0.25 * i / max(1, n16 - 1)))
-            elif ty == "snare_roll":
+            elif ty == "tom_fill":                       # n hits a step apart (16ths; triplets in a 6/8 feel)
+                n = int(ev.get("n", ev.get("n16", 2 * self.sub)))
+                stp = frac(ev.get("step", 1.0 / self.sub))
+                for i in range(n):
+                    self.add(self.B["toms"], K_.toms[min(3, i * 4 // n)], self.G(ev["at"] - (n - i) * stp),
+                             ev.get("level", 0.9) * (0.75 + 0.25 * i / max(1, n - 1)))
+            elif ty == "snare_roll":                     # quarters, 8ths, 16ths, 32nds (beats, 3rds, 6ths, 12ths)
                 b0, end, g0 = ev["from"], ev["to"], ev.get("level", 0.25)
+                stg = (1.0, 0.5, 0.25, 0.125) if self.sub == 4 else (1.0, 1 / 3, 1 / 6, 1 / 12)
                 x = b0
                 while x < end - 1e-6:
                     u = (x - b0) / (end - b0)
                     self.add(self.B["roll"], K_.snare, self.G(x), g0 + (1 - g0) * u ** 1.4)
-                    x += 1.0 if u < 0.25 else 0.5 if u < 0.5 else 0.25 if u < 0.85 else 0.125
-            elif ty == "snare_fill":
-                for i, gg in enumerate(ev.get("levels", (0.35, 0.45, 0.6, 0.8))):
-                    self.add(self.B["snare"], K_.snare, self.G(ev["at"] + i / 4), gg)
+                    x += stg[0] if u < 0.25 else stg[1] if u < 0.5 else stg[2] if u < 0.85 else stg[3]
+            elif ty == "snare_fill":                     # a beat of 16ths (of triplets in a 6/8 feel)
+                lv = ev.get("levels", (0.35, 0.45, 0.6, 0.8) if self.sub == 4 else (0.4, 0.6, 0.8))
+                stp = frac(ev.get("step", 1.0 / self.sub))
+                for i, gg in enumerate(lv):
+                    self.add(self.B["snare"], K_.snare, self.G(ev["at"] + i * stp), gg)
             elif ty == "riser":
                 t0, t1 = float(self.G(ev["from"])), float(self.G(ev["to"]))
                 self.add(self.B["riser"], K_.noise_riser(t1 - t0), t0, g)
@@ -419,7 +431,8 @@ class Remix:
                 self.warn.append(f"echo on {ev}: that word is in no voice passage (give \"at\")")
                 continue
             x = self.cut(s - 0.01, e, 0.005, 0.12).mean(1)
-            beats, fb, taps = ev.get("beats", 0.75), ev.get("fb", 0.48), int(ev.get("taps", 5))
+            beats = frac(ev.get("beats", 0.75 if self.sub == 4 else 2 / 3))   # (a dotted 8th; two triplets)
+            fb, taps = ev.get("fb", 0.48), int(ev.get("taps", 5))
             for n in range(1, taps + 1):
                 y = C.filt(C.filt(x, "high", 450, 2), "low", 5200 / (1 + 0.35 * n), 2) * ev.get("level", 1.0) * fb ** (n - 1)
                 self.add(self.B["vfx"], y, self.G(b) - 0.01 + n * beats * self.beat, 1.0, pan=0.6 if n % 2 else -0.6)
@@ -498,7 +511,7 @@ class Remix:
                 n = int((self.G(ev["to"]) - self.G(ev["from"])) * SR)
                 if i0 < 0:
                     i0, n = 0, n + i0
-                sl = int(float(ev.get("slice", 0.5)) * self.beat * SR)
+                sl = int(frac(ev.get("slice", 0.5 if self.sub == 4 else 1 / 3)) * self.beat * SR)
                 if sl < 64 or i0 + sl > len(x):
                     continue
                 src = x[i0:i0 + sl].copy()
@@ -529,19 +542,57 @@ class Remix:
             return float(drops[0]["start"]), float(drops[0]["end"])
         return float(self.sections[0]["start"]), float(self.sections[-1]["end"])
 
-    def original_balance(self, lead="vocals"):
-        """The original's own balance where the lead (the voice; the band in an instrumental), drums and bass
-        all play: K-weighted levels of the drums, the bass and the band against the lead (dB), from the
-        loudest such section of the analysis."""
+    def balance_section(self, lead="vocals"):
+        """The loudest section of the analysis where the lead (the voice; the band in an instrumental), the
+        drums and the bass all play."""
         best = None
         for s in self.A["sections"]:
             if s.get(lead + "_bars", 0) and s.get("drums_bars", 0) and s.get("bass_bars", 0):
                 if best is None or s["lufs"] > best["lufs"]:
                     best = s
+        return best
+
+    def original_balance(self, lead="vocals"):
+        """The original's own balance in balance_section(): K-weighted levels of the drums, the bass and the
+        band against the lead (dB). Against the voice, measured where it sings (its 400 ms blocks within 15 dB
+        of its loudest), as the remix's balance is."""
+        best = self.balance_section(lead)
         if best is None:
             return None
+        cut = self.ob_cut
+        if lead == "vocals" and cut.get("k") == best["k"] and all(n in cut for n in ("vocals", "drums", "bass", "band")):
+            sel = self.sung_blocks(cut["vocals"])
+            if sel is not None and sel.mean() >= 0.2:
+                L = {n: self.lufs_on(cut[n], sel) for n in ("vocals", "drums", "bass", "band")}
+                return dict(section=best["k"], drums=round(L["drums"] - L["vocals"], 2),
+                            bass=round(L["bass"] - L["vocals"], 2), band=round(L["band"] - L["vocals"], 2), sung=True)
         return dict(section=best["k"], drums=best["drums"] - best[lead], bass=best["bass"] - best[lead],
                     band=best["band"] - best[lead])
+
+    @staticmethod
+    def blocks_ms(x, blk=0.4):
+        """K-weighted mean square of each 400 ms block of x."""
+        n = int(blk * SR)
+        m = len(x) // n
+        if m < 1:
+            return np.zeros(0)
+        k = C.kweight(np.asarray(x[:m * n], dtype=np.float64))
+        p = (k ** 2).sum(1) if k.ndim == 2 else k ** 2
+        return p.reshape(m, n).mean(1)
+
+    def sung_blocks(self, v):
+        """Which 400 ms blocks of v the voice sings in: within 15 dB of its loudest (its 90th percentile)."""
+        e = 10 * np.log10(self.blocks_ms(v) + 1e-20)
+        if not len(e):
+            return None
+        return e > max(float(np.percentile(e, 90)) - 15.0, -70.0)
+
+    def lufs_on(self, x, sel) -> float:
+        """K-weighted level of x over the blocks sel marks (LUFS)."""
+        e = self.blocks_ms(x)
+        n = min(len(e), len(sel))
+        s = sel[:n]
+        return float(-0.691 + 10 * np.log10(e[:n][s].mean() + 1e-12)) if s.any() else -240.0
 
     def levels(self):
         B, lv = self.B, self.lv
@@ -601,10 +652,17 @@ class Remix:
             B[k] *= 10 ** (lv["fx"][k] / 20) / (np.abs(B[k]).max() + 1e-9)
         B["vfx"] *= lv["vfx_vs_voice"] * np.abs(vox_bus).max() / (np.abs(B["vfx"]).max() + 1e-9)
 
-        # the balance of the reference, K-weighted: the original's own, the kit a little heavier
+        # the balance of the reference, K-weighted: the original's own, the kit a little heavier. Measured where
+        # the voice sings: a drop with a stretch of no voice (an interlude, a held breath) would otherwise read the
+        # voice too low, and the beat set against it would come out lighter than meant
         ob = self.original_balance()
-        VK = self.lufs(vox_bus, r0, r1)
-        BK = self.lufs(B["band"], r0, r1)
+        a, b = self.rng_idx(r0, r1)
+        VK, BK = self.lufs(vox_bus, r0, r1), self.lufs(B["band"], r0, r1)
+        sel = self.sung_blocks(vox_bus[a:b]) if VK > BK - 20 else None
+        sung = sel is not None and sel.mean() >= 0.2
+        L = (lambda x: self.lufs_on(x[a:b], sel)) if sung else (lambda x: self.lufs(x, r0, r1))
+        if sung:
+            VK, BK = L(vox_bus), L(B["band"])
         anchor = "voice"
         if VK < -70 and BK < -70:
             self.warn.append(f"neither the voice nor the band plays in the reference (beats {r0:g}-{r1:g}): the balance "
@@ -626,7 +684,7 @@ class Remix:
                 kit_vs, bass_vs = float(np.clip(kit_vs, -3.0, 0.0)), float(np.clip(bass_vs, -10.0, -5.0))
         else:
             kit_vs, bass_vs = float(lv["kit_vs_voice"]), float(lv["bass_vs_voice"])
-        kit_k = self.lufs(sum(B[k] for k in KIT), r0, r1)
+        kit_k = L(sum(B[k] for k in KIT))
         if kit_k > -100:
             gk = 10 ** ((VK + kit_vs - kit_k) / 20)
             for k in KIT:
@@ -634,12 +692,13 @@ class Remix:
         else:
             self.warn.append(f"no beat plays in the reference (beats {r0:g}-{r1:g}): the kit is left as set; give "
                              "levels.reference a section with the beat")
-        bk = self.lufs(B["obass"], r0, r1)
+        bk = L(B["obass"])
         gb = 10 ** ((VK + bass_vs - bk) / 20) if bk > -100 else 1.0
         B["obass"] *= gb
         self.balance = dict(reference=[r0, r1], original=ob, anchor=anchor, voice_lufs=round(VK, 1),
                             kit_vs_voice=round(kit_vs, 1), bass_vs_voice=round(bass_vs, 1),
-                            band_vs_voice=round(self.lufs(B["band"], r0, r1) - VK, 1))
+                            band_vs_voice=round(L(B["band"]) - VK, 1),
+                            sung_share=round(float(sel.mean()), 2) if sung else None)
         # the drum bus: the original's drums and the new hits saturated together (one kit, not layers)
         dsum = B["odrums"] + B["kick"] + B["snare"] + B["toms"]
         a, b = self.rng_idx(r0, r1)
@@ -662,6 +721,33 @@ class Remix:
         B["vox"] = vox_bus
 
     # ---------------------------------------------------------------- master
+    def breakdown_ride(self, mix):
+        """The breakdown low before the final: where the band and the voice alone are not
+        levels.breakdown_under_final LU under the final (a song whose voice carries its loudness: dropping the
+        beat hardly lowers it), the whole mix rides down there by the difference, rising back through the build
+        that follows. Returns (the gain curve, the dB per breakdown) or None."""
+        want = float(self.lv.get("breakdown_under_final") or 0.0)
+        secs = self.sections
+        fin = next((s for s in secs if s["role"] == "final"), None)
+        if want <= 0 or fin is None:
+            return None
+        F = self.lufs(mix, fin["start"], fin["end"])
+        pts, rides = [], []
+        for i, s in enumerate(secs):
+            if s["role"] != "breakdown" or s["end"] > fin["start"] + 1e-6:
+                continue
+            d = self.lufs(mix, s["start"], s["end"]) - (F - want)
+            if d <= 0.25:
+                continue
+            nxt = secs[i + 1] if i + 1 < len(secs) else None
+            pts.append([s["start"], -d, 0.6])
+            if nxt is not None and nxt["role"] == "build":     # rising back through the build
+                pts.append([(nxt["start"] + nxt["end"]) / 2, 0.0, (nxt["end"] - nxt["start"]) / 2 * self.beat])
+            elif nxt is not None:
+                pts.append([nxt["start"], 0.0, 0.05])
+            rides.append(round(-d, 1))
+        return (self.gains(pts)[:, 0], rides) if pts else None
+
     def master(self):
         r0, r1 = self.ref
         mix = np.zeros((self.N, 2))
@@ -676,6 +762,10 @@ class Remix:
         a, b = self.rng_idx(r0, r1)
         st = {}
         ms = self.ms
+        ride = self.breakdown_ride(mix)
+        if ride is not None:
+            mix *= ride[0][:len(mix), None]
+            st["breakdown_ride_db"] = ride[1]
         if ms["bus_comp_ratio"] and ms["bus_comp_ratio"] > 1:
             lv_d = 10 * np.log10(np.mean((mix[a:b] ** 2).mean(1)) + 1e-20)
             gc = DY.comp_gain(mix, lv_d + 1.0, float(ms["bus_comp_ratio"]))
@@ -700,9 +790,15 @@ class Remix:
               f"({(self.N / SR):.0f} s)", flush=True)
         self.V = C.load_audio(P.need(P.stem("vocals") or P.stems / "vocals.wav", "separate.py"))
         self.venv = np.sqrt(np.maximum(uniform_filter1d(self.V.mean(1).astype(np.float64) ** 2, int(0.03 * SR)), 0))
+        bs = self.balance_section()                  # (the original's own balance is measured on its parts there)
+        if bs:
+            ia, ib = max(0, int(self.K(bs["k"][0]) * SR)), int(self.K(bs["k"][1]) * SR)
+            self.ob_cut = dict(k=bs["k"], vocals=self.V[ia:ib])
         for name, stem, xf in (("band", "band", 0.03), ("drums", "drums", 0.012), ("bass", "bass", 0.02)):
             src = C.load_audio(P.need(P.stem(stem) or P.stems / f"{stem}.wav", "separate.py"))
             self.blocks(name, src, xf)
+            if bs:
+                self.ob_cut[name] = src[ia:ib].copy()
             del src
         self.place_voice()
         ki = C.read_json(P.hits / "kick.json") if (P.hits / "kick.json").exists() else {}
@@ -758,7 +854,9 @@ class Remix:
               + (f"; the original's own: drums {ob['drums']:+.1f}, bass {ob['bass']:+.1f}, band {ob['band']:+.1f}" if ob else ""))
         m = self.master_stats
         print(f"master: bus compressor {m.get('bus_comp_db', 0):.1f} dB, {m['clipped_pct']:.1f}% of the reference over the "
-              f"clipper's knee, limiter {m['limiter_db_median']:.1f} dB median / {m['limiter_db_max']:.1f} max")
+              f"clipper's knee, limiter {m['limiter_db_median']:.1f} dB median / {m['limiter_db_max']:.1f} max"
+              + (f"; the breakdown ridden {', '.join(f'{d:+.1f}' for d in m['breakdown_ride_db'])} dB (the band and the voice "
+                 "alone sat too close to the final)" if m.get("breakdown_ride_db") else ""))
         rows = []
         for s in self.sections:
             rows.append(f"{s['name']} {self.lufs(mix, s['start'], s['end']):.1f}")
