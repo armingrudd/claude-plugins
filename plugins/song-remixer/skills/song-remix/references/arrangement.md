@@ -45,6 +45,7 @@ they play.
 | `remix.subdivision` | how the beats divide (from the analysis' feel): 4, straight (8ths and 16ths), or 3, a triplet feel (a song in 6/8 or 12/8). The fills, the rolls, the repeats, the gap before a drop and the echo's delay follow it |
 | `remix.seed` | the random seed of the hits' small variations |
 | `kit.kick` | `"original"`: the kick built from the original's own (`hits.py`); anything else: a kick of its own |
+| `kit.beater` | the kick's 3 ms beater click against the kick's peak (default 0.126, -18 dB): its top, the beat in the high bands for a beat finder. Where the original's drums play under the kit, their hits give the beat its top already, and a louder click changes the margin little (`check.py`) |
 
 ## sections
 
@@ -79,7 +80,10 @@ does that, and says from where and how well the chords agree); the bass only whe
 Original beats `from` to `to` sung at remix beat `at` (the original's beat `from` lands on `at`).
 The cut points snap to the quiet points between lines (within 2 beats; `"snap": false` cuts exactly
 on the beats), so a passage never starts or ends inside a word; `render.py` lists the lines each
-passage holds and warns when one is cut. `fade_in` (default 0.015 s), `fade_out` (0.08 s) and
+passage holds and warns when one is cut. Then a short sound at either edge is cut off (`"trim"`,
+default true): a breath or a click after the last word (a quiet sound under 0.25 s after a gap), the
+end of the line before ahead of the first word; heard alone, each is a fragment of voice. A short sung
+word at the end stays (the line ends whole). `fade_in` (default 0.015 s), `fade_out` (0.08 s) and
 `gain_db` (0) are optional. Passages must not overlap (a warning). Keep a passage's lines whole: a
 passage from a beat before its first line to a beat after its last one.
 
@@ -161,7 +165,7 @@ sung drop) and holds everywhere else as the arrangement makes it. All optional; 
 | `kit_vs_voice`, `bass_vs_voice` | -1.5, -8.5 | used when `balance` is not `"original"` (K-weighted dB) |
 | `odrums_db` | drop, peak, final, intro, outro +2; verse, build +1 | the original's drums raised by role |
 | `sidechain_bass`, `sidechain_band` | by role (bass 0.5 in the loud roles; band 0.08 to 0.2) | how deep the kick ducks them (0 to 1) |
-| `kit` | kick +0.5, snare -3, hats -16, ohats -18, shaker -19, ride -16 | each new instrument against the original's drums on the reference (dB) |
+| `kit` | kick +0.5, snare -3, hats -16, ohats -21, shaker -19, ride -16 | each new instrument against the original's drums on the reference (dB). The open hats sit on every "and": louder, they leave the beat finder's beat thin against its off-beat (`check.py`'s margin) |
 | `fx` | crash -12, impact -7, riser -13, fx -11 | the effects' peaks (dB, before the master; the crash then moves with the kit) |
 | `toms_vs_snare`, `roll_vs_snare`, `vfx_vs_voice` | 0.85, 0.6, 0.3 | peak ratios |
 | `voice_hp` | 90 | the voice's high-pass (Hz) |

@@ -4,7 +4,8 @@
 
 1. tempo and beat lock: the remix's beats found the way the Beat Saber mapper plugin finds them (its
    own find_beats, when that plugin is installed; else this plugin's grid fit), against the grid
-   the remix was built on;
+   the remix was built on; and the margin it holds by: the onset strength on the beat against the
+   strongest other position of the beat's division (the "and", a 16th, a third);
 2. the voice: every passage is the original's own samples (a same-sample residual), or, where the
    remix's tempo stretched it, the same pitch (cents);
 3. harmony: where the voice sings, the band under it plays the chord the voice was sung over;
@@ -13,7 +14,8 @@
 6. colour: the drops' spectrum by octave against the original's loudest sung section;
 7. the rules: whole lines, no overlapping passages, a peak in the second half, a breakdown before
    the final, a shaker in the grooves on the beat's division (16ths; triplets when the beats divide
-   in three, a 6/8 feel), no lone fragments of the voice;
+   in three, a 6/8 feel), no lone fragments of the voice, no short sound at a passage's edges (a breath
+   after the last word, a bit of the line before ahead of the first);
 and draws work/overview.png (the remix's sections, waveform and loudness). Writes work/check.json.
 Exit code 1 when a hard rule fails (beat lock, the voice, lines, overlaps).
 """
@@ -32,6 +34,7 @@ import common as C  # noqa: E402
 import numpy as np  # noqa: E402
 
 SR = C.SR
+MARGIN = 1.15        # the beat's onset strength against its strongest off-beat position: under it the lock is thin
 OCT = [(31, 63), (63, 125), (125, 250), (250, 500), (500, 1000), (1000, 2000), (2000, 4000), (4000, 8000), (8000, 16000)]
 
 
@@ -55,7 +58,8 @@ def mapper_beats(folder: Path, mix_mono: np.ndarray):
         import audio as MA  # the mapper's own module
         a = MA.analyze_array(mix_mono, SR)
         bpm, beats = MA.find_beats(a)
-        return float(bpm), np.asarray(beats, dtype=np.float64)
+        flux = np.asarray(a.flux, dtype=np.float64)
+        return float(bpm), np.asarray(beats, dtype=np.float64), flux, np.arange(len(flux)) * float(a.hop_s)
     finally:
         sys.path.remove(str(folder))
 
@@ -92,12 +96,13 @@ def main(argv=None):
     try:
         if mp is None:
             raise ImportError
-        bpm_f, bts = mapper_beats(mp, mono)
+        bpm_f, bts, env, env_t = mapper_beats(mp, mono)
         how = f"the Beat Saber mapper's find_beats ({mp.parts[-4] if len(mp.parts) > 4 else mp})"
     except Exception as e:  # noqa: BLE001
         if mp is not None:
             how = f"this plugin's grid fit (the mapper's find_beats failed: {type(e).__name__})"
         o = BT.onset_env(mix)
+        env, env_t = np.asarray(o, dtype=np.float64), BT.frame_time(np.arange(len(o)))
         g = BT.fit_grid(o)
         bpm_f = g["bpm"]
         ph = BT.frame_time(g["phase"])
@@ -113,12 +118,35 @@ def main(argv=None):
         on = float(np.mean(near[sel] < 0.025)) if sel.any() else 0.0
         off = float(np.median([bts[np.argmin(np.abs(bts - t))] - t for t in bt])) if len(bts) else 0.0
         rows.append(dict(section=s["name"], on_grid=round(on, 3), median_offset_ms=round(1000 * off, 1)))
+    # the margin: how much stronger the onsets are on the beat than on the strongest other position of its
+    # division, as the beat finder sees them (its onset envelope sums the rise of every frequency band: a
+    # broadband sound on the off-beat, an open hat, can match a kick heard only in the lows). A thin
+    # margin holds today and moves with a small change (the open hats, a louder band): to the off-beat, or
+    # to 2/3 or half the tempo.
+    sub = 3 if int(AR.get("remix", {}).get("subdivision", (AR.get("grid") or A["grid"]).get("subdivision", 4))) == 3 else 4
+    w_ = max(1, int(round(0.012 / max(float(env_t[1] - env_t[0]), 1e-6)))) if len(env_t) > 1 else 1
+
+    def strength(ts):
+        j = np.searchsorted(env_t, ts)
+        return np.array([env[max(0, i - w_):i + w_ + 1].max() if i < len(env) else 0.0 for i in j])
+    for r, s in zip(rows, grooves):
+        bt = np.arange(s["start"], s["end"], dtype=np.float64)
+        on_ = float(strength(G(bt)).mean())
+        offs = [float(strength(G(bt + k / sub)).mean()) for k in range(1, sub)]
+        r["margin"] = round(on_ / (max(offs) + 1e-12), 2)
     bpm_ok = abs(bpm_f / M["bpm"] - 1) < 0.002
     worst = min((r["on_grid"] for r in rows), default=1.0)
     res["beat_lock"] = dict(how=how, bpm_found=round(bpm_f, 3), bpm=M["bpm"], sections=rows)
     print(f"1. beat lock ({how}): {bpm_f:.3f} BPM found, built at {M['bpm']:g}")
     for r in rows:
-        print(f"     {r['section'][:22]:<22} {100 * r['on_grid']:5.0f}% of beats within 25 ms, median offset {r['median_offset_ms']:+.0f} ms")
+        print(f"     {r['section'][:22]:<22} {100 * r['on_grid']:5.0f}% of beats within 25 ms, median offset "
+              f"{r['median_offset_ms']:+.0f} ms, the beat {r['margin']:.2f}x its strongest off-beat")
+    thin = [r["section"] for r in rows if r["margin"] < MARGIN]
+    res["beat_lock"]["thin"] = thin
+    if thin:
+        print(f"     a thin margin (under {MARGIN:g}x) in {', '.join(thin)}: a small change can move the lock (to the off-beat, "
+              "or to 2/3 or half the tempo); lower the open hats there, raise the kick's beater click (kit.beater): "
+              "references/checks.md")
     if not bpm_ok:
         half = abs(2 * bpm_f / M["bpm"] - 1) < 0.01
         hard.append(f"the tempo found ({bpm_f:.3f}) is not the remix's ({M['bpm']:g}): a half/double or a lost beat"
@@ -163,6 +191,26 @@ def main(argv=None):
     chain_db = C.rms_db((vox[:n] - exp[:n] * vgain[:n, None])[act]) - C.rms_db(vox[:n][act]) if act.any() else -300.0
     res["voice"] = dict(passages=[dict(name=nm, how=h, residual_db=None if d != d else round(d, 1)) for nm, h, d in vrows],
                         chain_residual_db=round(chain_db, 1))
+    # short sounds at the passages' edges, in the voice as it is heard (after its compressor): heard alone, a
+    # breath after the last word or a bit of the line before ahead of the first word is a fragment of voice
+    lv_ = 20 * np.log10(C.envelope(vox, 0.03)[::220] + 1e-9)
+    vref_ = 10 ** (float(np.percentile(lv_[lv_ > -70], 95)) / 20) if np.any(lv_ > -70) else 0.1
+    ons_ = {ln["i"]: ln["on"] for ln in lines}
+    edges = []
+    for p in M["passages"]:
+        i0 = max(0, p.get("i_t0", int(round(p["t0"] * SR))))
+        isl = C.sound_islands(vox[i0:i0 + int(p["len"])], vref_, -38.0)
+        if len(isl) < 2:
+            continue
+        first_on = min((ons_[i] for i in p["lines"] if i in ons_), default=None)
+        t_first = None if first_on is None else (first_on - p["s"]) * p["r"]
+        a0, b0, pk0 = isl[0]
+        if b0 - a0 < 0.25 and (pk0 < -20 if t_first is None else b0 <= t_first - 0.02):
+            edges.append(f"\"{p['name']}\" starts with a {1000 * (b0 - a0):.0f} ms sound")
+        a1, b1, pk1 = isl[-1]
+        if b1 - a1 < 0.25 and pk1 < -20:
+            edges.append(f"\"{p['name']}\" ends with a {1000 * (b1 - a1):.0f} ms sound")
+    res["voice"]["short_edges"] = edges
     print(f"2. voice: {len(vrows)} passages; worst residual against the original's samples {worst_db:.0f} dB; "
           f"bus = high-pass x gain within {chain_db:.0f} dB")
     if worst_db > -60 or chain_db > -40:
@@ -273,6 +321,7 @@ def main(argv=None):
                   "cut where it still sings: " + ", ".join(f"{n} ({x:+.0f} dB)" for n, x in shallow) if shallow else ""))
     short = [p["name"] for p in M["passages"] if not p["lines"] and lines]
     rules.append(("no lone fragments of the voice", not short, f"passages with no whole line: {short}" if short else ""))
+    rules.append(("no short sound at the voice's edges", not edges, "; ".join(edges)))
     res["rules"] = [dict(rule=r, ok=ok, note=nt) for r, ok, nt in rules]
     print("7. rules: " + "; ".join(f"{r} {'ok' if ok else 'NO'}" + (f" ({nt})" if nt and not ok else "") for r, ok, nt in rules))
     if partial or ov:

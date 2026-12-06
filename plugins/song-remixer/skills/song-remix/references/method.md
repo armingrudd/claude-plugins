@@ -90,6 +90,13 @@ it; read it to explain a remix or to change an arrangement in its spirit.
     or more before the next line comes in (its first consonant whole); in legato singing, the breath
     within 0.35 s before the next line. Its depth under the singing is in `work/lines.json`
     (`quiet_db`): a cut 12 dB or less under the singing clips a word, and `render.py` warns.
+  - **No short sound at a passage's edges**: between a cut and the singing there can be a breath, a
+    click, the last syllable of the line before. Heard alone, before the first word or after the last,
+    it is a fragment of voice, the fault a listener notices first. A passage is cut past it: a sound
+    under 0.25 s with a gap of 0.12 s or more between it and the singing (over -44 dB against the
+    singing, a 20 ms level: lower than a listener's -38 dB, because the remix's voice compressor brings
+    quiet sounds up). At the start, any such sound before the first line's onset; at the end only a quiet
+    one (its peak 20 dB or more under the singing): a short sung word ends its line and stays.
 
 ## The form
 
@@ -133,6 +140,10 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
   key (fifth, third, root, fifth below), crashes. Sixteenths and eighths are accented on the beat
   (sixteenths 0.62, 0.3, 0.42, 0.3; eighths 0.62, 0.42): with the offbeat strongest, a beat finder
   locks half a beat off and a map built on it is off.
+  The open hats, on every "and", sit 21 dB under the original's drums: a beat finder sums the rise of
+  every frequency band, and an open hat's broadband attack can match a kick heard in a few low bands;
+  louder, the beat is only about 1.1x the "and" in its onset strength, a lock that moves with a small
+  change (`check.py`'s margin).
 - **In a triplet feel** (6/8, 12/8) the kit plays on the beat's own division, as the song does:
   straight sixteenths would run four against its three. The shaker and the hats play triplets
   (accented 0.62, 0.3, 0.42: the beat, then the third leading into the next), sixths where a fill

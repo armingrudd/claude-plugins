@@ -11,7 +11,9 @@ prepare, separate --stems-from, analyze, lyrics --lrc, hits, plan (the draft, th
 render, check and export. It checks what each one promises: the tempo, beat, feel, key and chords found;
 the parts adding up to the song; the sung lines found in the voice, each ending where its singing stops;
 the original's kick taken out; the
-remix's beat found on its grid (check.py's beat lock); the voice the original's own samples; the
+remix's beat found on its grid (check.py's beat lock), clear of its off-beat in the drops (the margin);
+a passage's edges (a breath after the last word and the previous line's tail cut off, a short sung
+word kept); the voice the original's own samples; the
 method's rules; the file delivered, one in the original's format for an original in WAV, MP3, FLAC,
 Ogg Vorbis and Ogg Opus (and the format asked for, for one in another format), with its title, tags and
 cover, nothing private copied, the lossless ones the master's own samples, the lossy ones under
@@ -258,6 +260,7 @@ def steps(tmp: Path):
             "Dbmaj7": (1, False)}
     got = {k: C.parse_key(k) for k in keys}
     ok(got == keys, f"key names read: {got}")
+    voice_edges()
     damaged = tmp / "damaged.mp3"
     frames = T._frame("TIT2", b"\x03Test Song") + T._frame("APIC", b"\x00image/jpeg")   # (no terminator: damaged)
     damaged.write_bytes(b"ID3\x03\x00\x00" + T._ss(len(frames)) + frames + b"\x00" * 64)
@@ -382,6 +385,9 @@ def steps(tmp: Path):
     loud = [r for r in R["beat_lock"]["sections"] if role.get(r["section"]) in ("drop", "peak", "final")]
     ok(loud and min(r["on_grid"] for r in loud) >= 0.85,
        "beat lock in the drops, peak and final: " + ", ".join(f"{r['section']} {r['on_grid']:.0%}" for r in loud))
+    ok(loud and min(r["margin"] for r in loud) >= 1.15,
+       "the beat clear of its off-beat (the open hats under it) in the drops, peak and final: "
+       + ", ".join(f"{r['section']} {r['margin']:.2f}x" for r in loud))
     vres = [p["residual_db"] for p in R["voice"]["passages"] if p["residual_db"] is not None]
     ok(vres and max(vres) < -90 and R["voice"]["chain_residual_db"] < -90,
        f"the voice is the original's own samples ({max(vres or [0]):.0f} dB; bus {R['voice']['chain_residual_db']} dB)")
@@ -604,6 +610,42 @@ def triplets(tmp: Path) -> None:
        "12/8 beat lock in the drops, peak and final: " + ", ".join(f"{r['section']} {r['on_grid']:.0%}" for r in loud))
     for r in R["rules"]:
         ok(r["ok"], f"12/8 rule: {r['rule']} {r['note']}")
+
+
+def voice_edges() -> None:
+    """common.trim_edges, a passage's cut points: a breath after the last word and the previous line's tail
+    ahead of the first word are cut off (heard alone, each is a fragment of voice); a short sung word closing
+    the passage stays (the line ends whole); with no first line's onset only a quiet opening sound goes."""
+    print("a passage's edges: no breath after the last word, no bit of the line before")
+
+    def tone(sec, db):
+        t = np.arange(int(sec * SR)) / SR
+        return 10 ** (db / 20) * np.sin(2 * np.pi * 330 * t) * np.minimum(1, t / 0.01) * np.minimum(1, (sec - t) / 0.01)
+
+    def voice(*pieces):                    # (silence before it, seconds, dB); returns the signal and where each starts
+        out, at_, t = [np.zeros(int(0.3 * SR))], [], 0.3
+        for gap, sec, db in pieces:
+            out += [np.zeros(int(gap * SR)), tone(sec, db)]
+            at_.append(t + gap)
+            t += gap + sec
+        return C.st(np.concatenate(out + [np.zeros(int(0.3 * SR))])), at_
+
+    ref = np.sqrt(0.5)                     # the loud level: the singing's 20 ms level
+    v, at_ = voice((0, 1.5, 0), (0.2, 0.12, -30))
+    s, e = C.trim_edges(v, 0.25, len(v) / SR, ref)
+    ok(1.8 < e < 1.87 and s == 0.25, f"a breath 0.2 s after the last word: the end moved to {e:.3f} s (the word ends at 1.8)")
+    v, at_ = voice((0, 1.5, 0), (0.15, 0.18, -3))
+    s, e = C.trim_edges(v, 0.25, len(v) / SR, ref)
+    ok(e == len(v) / SR, f"a short sung word after a gap stays: the end {e:.3f} s of {len(v) / SR:.3f}")
+    v, at_ = voice((0, 0.1, -8), (0.2, 1.5, 0))
+    s, e = C.trim_edges(v, 0.25, len(v) / SR, ref, first_on=at_[1])
+    ok(at_[1] - 0.06 < s < at_[1] and e == len(v) / SR,
+       f"the previous line's tail, 0.2 s ahead of the first word: the start moved to {s:.3f} s (the line at {at_[1]:.2f})")
+    s, e = C.trim_edges(v, 0.25, len(v) / SR, ref)
+    ok(s == 0.25, f"with no line's onset known, a loud short sound at the start stays (start {s:.3f})")
+    v, at_ = voice((0, 0.1, -30), (0.2, 1.5, 0))
+    s, e = C.trim_edges(v, 0.25, len(v) / SR, ref)
+    ok(at_[1] - 0.06 < s < at_[1], f"with no line's onset known, a quiet breath ahead of it goes (start {s:.3f})")
 
 
 def legato_voice(blocks: int = 12, per_block: int = 4, line_s: float = 3.0, gap_s: float = 7.0, lead_s: float = 5.0):

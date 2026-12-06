@@ -197,6 +197,51 @@ def envelope(x, win_s: float, sr: int = SR) -> np.ndarray:
     return np.sqrt(np.maximum(uniform_filter1d(m * m, max(1, int(win_s * sr))), 0))
 
 
+def _islands(on, sr: int, gap_s: float) -> list[tuple[int, int]]:
+    ed = np.flatnonzero(np.diff(np.concatenate([[0], np.asarray(on, dtype=np.int8), [0]])))
+    out: list[tuple[int, int]] = []
+    for i in range(0, len(ed), 2):
+        if out and ed[i] - out[-1][1] < int(gap_s * sr):
+            out[-1] = (out[-1][0], int(ed[i + 1]))
+        else:
+            out.append((int(ed[i]), int(ed[i + 1])))
+    return out
+
+
+def sound_islands(x, ref: float, thr_db: float = -38.0, win_s: float = 0.02, gap_s: float = 0.12,
+                  sr: int = SR) -> list[tuple[float, float, float]]:
+    """The separate sounds of x: (start, end, peak dB against ref), seconds from x's start, where x is over
+    thr_db against ref (its loud level, linear) on a win_s-second level, gaps shorter than gap_s closed (what
+    a listener hears as separate sounds)."""
+    env = envelope(x, win_s, sr)
+    return [(a / sr, b / sr, float(20 * np.log10(env[a:b].max() / ref + 1e-12)))
+            for a, b in _islands(env > ref * 10 ** (thr_db / 20), sr, gap_s)]
+
+
+def trim_edges(v, s: float, e: float, ref: float, first_on: float | None = None, min_len: float = 0.25,
+               thr_db: float = -44.0, quiet_db: float = -20.0, pad: float = 0.05, sr: int = SR) -> tuple[float, float]:
+    """A voice passage's cut points (seconds in v) moved past a short sound at either edge, which heard alone
+    is a fragment of voice: a breath or a click after the last word, the previous line's tail (or a
+    breath) ahead of the first word. A short sound is shorter than min_len, with a gap before it (a closing
+    sound) or after it (an opening one). Closing, only a quiet one goes (its peak under quiet_db against
+    ref: a sung word, even a short one, peaks near the singing, and the line ends whole); opening, any that
+    ends before the first line's onset first_on (it is not that line's), or with no first_on a quiet one.
+    The cut moves into the gap, pad seconds from the sound kept (at most halfway). thr_db is under a
+    listener's -38 dB: the remix's voice compressor brings quiet sounds up against the loud ones."""
+    a, b = max(0, int(round(s * sr))), min(len(v), int(round(e * sr)))
+    if b - a < int(0.05 * sr):
+        return s, e
+    isl = [(a / sr + x, a / sr + y, pk) for x, y, pk in sound_islands(v[a:b], ref, thr_db, sr=sr)]
+    while len(isl) >= 2 and isl[-1][1] - isl[-1][0] < min_len and isl[-1][2] < quiet_db:
+        e = isl[-2][1] + min(pad, (isl[-1][0] - isl[-2][1]) / 2)
+        isl.pop()
+    while len(isl) >= 2 and isl[0][1] - isl[0][0] < min_len and (
+            isl[0][2] < quiet_db if first_on is None else isl[0][1] <= first_on - 0.02):
+        s = isl[1][0] - min(pad, (isl[1][0] - isl[0][1]) / 2)
+        isl.pop(0)
+    return s, e
+
+
 # ================================================================ loudness (BS.1770 K-weighting, ungated)
 def _kw(sr: int):
     Gs, Q, fc = 3.999843853973347, 0.7071752369554196, 1681.974450955533

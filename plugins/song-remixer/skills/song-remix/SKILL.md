@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # Song remix
@@ -209,7 +209,8 @@ sings (12 dB or less under its singing): a word is clipped there. About 10-30 s 
 `check.py` measures the remix (`references/checks.md` says what each number means and what to do):
 1. **beat lock**: the remix's beats found by the Beat Saber mapper plugin's own beat finder (when that
    plugin is installed; else this plugin's), against the grid it was built on, section by section
-   (a remix over 155 BPM is heard at half its tempo);
+   (a remix over 155 BPM is heard at half its tempo), and the margin it holds by (a thin one moves with
+   a small change: lower the open hats);
 2. **the voice**: every passage the original's own samples (a residual far under -60 dB);
 3. **harmony**: the band under the voice playing the chords the voice was sung over;
 4. **balance** against the original's own; 5. **loudness** by section and of the loud parts;
@@ -217,7 +218,7 @@ sings (12 dB or less under its singing): a word is clipped there. About 10-30 s 
    drops' own balance (judge an older recording, thin in the lows, by this one);
 7. **the rules**: whole lines, no overlaps, the voice cut where it is quiet, a peak in the second
    half, a low breakdown before the final, a shaker on the beat's division in the grooves, no lone
-   fragments.
+   fragments, no short sound at the voice's edges (a breath after the last word).
 
 It draws `work/overview.png` (sections, waveform, loudness): show it to the user. Exit code 1 on a
 hard failure (the beat off its grid, the voice not the original's, cut lines, overlaps): fix those

@@ -9,7 +9,9 @@ listens. The rest are measurements to read against what is usual, and to tell th
 The remix's beats are found the way a Beat Saber map generator finds them: with the Beat Saber
 mapper plugin's own beat finder when that plugin is installed (the line says which), else with this
 plugin's grid fit. For each section the kick plays through: the share of the remix's beats with a
-found beat within 25 ms, and the median offset of the found beats.
+found beat within 25 ms, the median offset of the found beats, and **the margin**: the onset strength
+on the beat against the strongest other position of the beat's division (the "and", a 16th; a third
+in a triplet feel), as the beat finder sees it.
 
 - **Usual**: the tempo found is the remix's (within 0.2 %); 95-100 % on the grid in the drops, the
   peak and the final, offsets of a few ms (a beat finder lands on the attack: -10 to 0 ms).
@@ -26,6 +28,16 @@ found beat within 25 ms, and the median offset of the found beats.
   out of the `beat` (`plan.py` writes none in a triplet feel); the triplet hats and the shaker carry it.
 - **Low shares in a quiet section** (an intro's first half, a breakdown with the heartbeat): usual,
   there is little beat to find there.
+- **A thin margin** (under 1.15x; a note, not a failure): the lock holds, but a small change can move
+  it. The beat finder's onset envelope sums the rise of every frequency band, so a broadband sound on
+  the off-beat (an open hat: hundreds of high bands) can match a kick heard in a few low ones; with the
+  "and" as strong as the beat, it picks a phase or a tempo almost at random, and a remix that passed
+  locks on the off-beat after a small change, or is found at 2/3 or half its tempo (3 dB on the open
+  hats was enough). Lower the open hats (`levels.kit.ohats`, the section's `ohats` level), keep the
+  sixteenths accented on the beat; where the original's own drums or band carry the "and" (their hats
+  on the eighths), lower `levels.odrums_db` in that role or raise the kit. A louder beater click on the
+  kick (`kit.beater`) changes little where the original's drums play under the kit: their hits already
+  give the beat its top.
 
 ## 2. The voice (hard)
 
@@ -87,6 +99,7 @@ under the loudest (within 6 dB is harsh).
 | a low breakdown rising into the final | add a breakdown before the final, or take its drums and bass out |
 | a shaker in 16ths (triplets) in the grooves | add `{"inst": "shaker", "step": 0.25}` (`"1/3"` in a triplet feel) to that section's `beat` |
 | no lone fragments of the voice | a passage holds no whole line: widen it to whole lines, or take it out |
+| no short sound at the voice's edges | heard in the voice as it is heard (after its compressor): a sound under 0.25 s at a passage's start, before its first line, or a quiet one at its end, with a gap after (before) it: a breath after the last word, the end of the line before. `render.py` cuts these off (`trim`, on by default, `trimmed` in `work/remix_meta.json`); one left means a sound the trim could not tell from singing: move that end to another line's end |
 
 ## The overview picture
 

@@ -16,7 +16,7 @@ SR = C.SR
 
 
 def smooth_db(gdb, att, rel, D=32):
-    """Attack/release smoothing of a gain curve in dB (negative = reduction), on every D-th sample."""
+    """Smoothing of a gain curve in dB (negative = reduction) with an attack and a release, on every D-th sample."""
     q = gdb[::D]
     out = np.empty_like(q)
     ca, cr = np.exp(-D / (att * SR)), np.exp(-D / (rel * SR))

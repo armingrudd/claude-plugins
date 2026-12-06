@@ -47,7 +47,9 @@ DEFAULT_LEVELS = dict(
     odrums_db={"drop": 2.0, "peak": 2.0, "final": 2.0, "intro": 2.0, "outro": 2.0, "verse": 1.0, "build": 1.0},
     sidechain_bass={"intro": 0.5, "drop": 0.5, "peak": 0.5, "final": 0.5, "outro": 0.5},
     sidechain_band={"drop": 0.16, "peak": 0.2, "final": 0.18, "intro": 0.1, "outro": 0.12, "verse": 0.08, "build": 0.08},
-    kit={"kick": 0.5, "snare": -3.0, "hats": -16.0, "ohats": -18.0, "shaker": -19.0, "ride": -16.0},
+    # (the open hats 21 dB under the original's drums: louder, their broadband attack on every "and" leaves a beat
+    # finder's beat only about 1.1x its off-beat, a lock one small change from moving; see check.py's margin)
+    kit={"kick": 0.5, "snare": -3.0, "hats": -16.0, "ohats": -21.0, "shaker": -19.0, "ride": -16.0},
     fx={"crash": -12.0, "impact": -7.0, "riser": -13.0, "fx": -11.0},
     toms_vs_snare=0.85, roll_vs_snare=0.6, vfx_vs_voice=0.3,
     voice_hp=90.0, voice_compressor="auto",
@@ -255,6 +257,15 @@ class Remix:
                 s, e = self.snap(ka, "start"), self.snap(kb, "end")
             else:
                 s, e = float(self.K(ka)), float(self.K(kb))
+            # the lines it holds, by its snapped cut points (a breath trimmed off below does not cut a line)
+            inside = [ln["i"] for ln in self.lines if ln["on"] >= s - 0.02 and ln["end"] <= e + 0.02]
+            partial = [ln["i"] for ln in self.lines if ln["i"] not in inside and ln["on"] < e and ln["end"] > s]
+            trimmed = [0.0, 0.0]
+            if p.get("trim", True):                # no breath after the last word, no bit of the line before
+                ons = [ln["on"] for ln in self.lines if ln["i"] in inside]
+                s1, e1 = C.trim_edges(self.V, s, e, 10 ** (self.vref / 20), first_on=min(ons) if ons else None)
+                trimmed = [round(s1 - s, 3), round(e - e1, 3)]
+                s, e = s1, e1
             r = self.ratio(ka)
             t0 = float(self.G(ab)) + (s - float(self.K(ka))) * r
             x = self.cut(s, e, p.get("fade_in", 0.015), p.get("fade_out", 0.08)) * 10 ** (p.get("gain_db", 0.0) / 20)
@@ -263,8 +274,6 @@ class Remix:
             self.add(self.vox, x, t0)
             b0 = (t0 - self.g0) / self.beat
             b1 = b0 + len(x) / SR / self.beat
-            inside = [ln["i"] for ln in self.lines if ln["on"] >= s - 0.02 and ln["end"] <= e + 0.02]
-            partial = [ln["i"] for ln in self.lines if ln["i"] not in inside and ln["on"] < e and ln["end"] > s]
             # the voice's level where it is cut (80 ms), against its singing: a cut 12 dB or less under it clips a word
             cut_db = [self.voice_level_at(s), self.voice_level_at(e)]
             for side, lvl_c, tt in (("starts", cut_db[0], s), ("ends", cut_db[1], e)):
@@ -274,7 +283,7 @@ class Remix:
                                      "end the passage a line earlier or later")
             self.passages.append(dict(name=p.get("name", f"passage {i + 1}"), s=round(s, 4), e=round(e, 4), k_from=ka, k_to=kb,
                                       at=ab, t0=round(t0, 5), b0=round(b0, 3), b1=round(b1, 3), r=r, lines=inside,
-                                      partial=partial, cut_db=[round(x, 1) for x in cut_db],
+                                      partial=partial, cut_db=[round(x, 1) for x in cut_db], trimmed=trimmed,
                                       gain_db=p.get("gain_db", 0.0), fade_in=p.get("fade_in", 0.015),
                                       fade_out=p.get("fade_out", 0.08), len=len(x),
                                       # exact samples (check.py's same-sample check): source cut and placement
@@ -854,7 +863,8 @@ class Remix:
         if ki.get("found") and kit_cfg.get("kick", "original") == "original":
             orig = C.load_audio(P.hits / "kick.wav").mean(1)
         self.kit = KT.Kit(self.key_pc, self.key_minor, self.beat, orig, seed=int(self.AR["remix"].get("seed", 11)),
-                          cents=float(self.A.get("tuning", {}).get("cents", 0.0)))
+                          cents=float(self.A.get("tuning", {}).get("cents", 0.0)),
+                          beater=float(kit_cfg.get("beater", KT.BEATER)))
         print(f"kick: {self.kit.kick_how}", flush=True)
         self.hall = KT.ir(2.6)
         self.room = KT.ir(0.9, pre=0.008, lp=9000, seed=6)
@@ -890,8 +900,12 @@ class Remix:
         for p in self.passages:
             k0, k1 = float(self.grid.beat(p["s"])), float(self.grid.beat(p["e"]))
             ln = f"lines {p['lines'][0]}-{p['lines'][-1]}" if p["lines"] else "no whole line"
+            tr = p.get("trimmed") or [0.0, 0.0]
+            cutoff = [f"{1000 * tr[0]:.0f} ms before the first word" if tr[0] > 0 else "",
+                      f"{1000 * tr[1]:.0f} ms after the last word" if tr[1] > 0 else ""]
             print(f"  {p['name'][:44]:<44} {k0:7.2f}-{k1:<7.2f} -> {p['b0']:7.2f}-{p['b1']:<7.2f} {ln}"
-                  + (f" (stretched x{p['r']:.4f})" if p["r"] != 1.0 else ""))
+                  + (f" (stretched x{p['r']:.4f})" if p["r"] != 1.0 else "")
+                  + (f"; a short sound cut off: {', '.join(x for x in cutoff if x)}" if any(cutoff) else ""))
         vc = self.voice_comp
         print(f"voice compressor: {'on' if vc['used'] else 'off'} (loudest syllable {vc['crest_db']:.1f} dB over the sung level"
               + (f", {vc['crest_after_db']:.1f} after)" if vc.get("crest_after_db") is not None else ")"))

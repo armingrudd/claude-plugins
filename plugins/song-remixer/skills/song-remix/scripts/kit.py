@@ -48,14 +48,19 @@ def kick_tail_note(key_pc: int, cents: float = 0.0) -> float:
     return float(C.hz(m, cents))
 
 
-def heavy_kick(orig: np.ndarray | None, f_end: float, tail=0.30, hold=0.065, drive=1.5, click=1.25, beater=0.126,
+BEATER = 0.126            # the kick's beater click against the kick's peak (-18 dB): arrangement kit.beater
+
+
+def heavy_kick(orig: np.ndarray | None, f_end: float, tail=0.30, hold=0.065, drive=1.5, click=1.25, beater=BEATER,
                seed=3) -> tuple[np.ndarray, str]:
     """The original kick (mono, starting KPRE before its attack) with its body held longer: from `hold`
     after the attack its low band is continued by a sine in the same phase (so the two sum, not cancel),
     gliding down to f_end and decaying with `tail`; then a soft saturation for weight on small speakers.
-    Its click (the band over 160 Hz) is the original's, with a 3 ms beater click 18 dB under the kick:
-    broadband, so the beat stands out to a beat finder as it does to the ear. With no original kick, a
-    built one: a sine falling from 150 Hz to f_end with a click."""
+    Its click (the band over 160 Hz) is the original's, with a 3 ms beater click 18 dB under the kick
+    (`beater`): broadband, so the beat stands out to a beat finder as it does to the ear. A beat finder sums
+    the rise of every frequency band, so a kick heard only in the lows loses to a broadband sound on the
+    off-beat (an open hat); a louder beater click puts the beat in the high bands too. With no original
+    kick, a built one: a sine falling from 150 Hz to f_end with a click."""
     n = int(0.75 * SR)
     t_ = np.arange(n) / SR - KPRE
     if orig is None:
@@ -106,10 +111,13 @@ def ghost_kick(kick: np.ndarray) -> np.ndarray:
 
 
 class Kit:
-    def __init__(self, key_pc: int, key_minor: bool, beat_s: float, orig_kick=None, seed: int = 11, cents: float = 0.0):
+    def __init__(self, key_pc: int, key_minor: bool, beat_s: float, orig_kick=None, seed: int = 11, cents: float = 0.0,
+                 beater: float = BEATER):
         self.rng = np.random.default_rng(seed)
         self.f_end = kick_tail_note(key_pc, cents)
-        self.kick, self.kick_how = heavy_kick(orig_kick, self.f_end)
+        self.kick, self.kick_how = heavy_kick(orig_kick, self.f_end, beater=beater)
+        if abs(beater - BEATER) > 1e-9:
+            self.kick_how += f", its beater click {20 * np.log10(max(beater, 1e-6)):+.0f} dB against it"
         self.ghost = ghost_kick(self.kick)
         self.snare = self.snare_big()
         self.clap = self.clap_big()
