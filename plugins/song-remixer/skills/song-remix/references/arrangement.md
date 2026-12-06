@@ -139,6 +139,9 @@ Each is `{ "type": ..., ... }`, in remix beats:
 | `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75; `"2/3"` in a triplet feel), `fb` (0.48), `taps` (5), `level`, `gate` (true) | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed. The line must be one a passage holds whole, and its last word one that follows a breath: render warns about a word sung on out of the one before (every repeat would start with a cut-off bit of the line) and records each echo's dip ahead of its word (`echo_cuts`). Each repeat is turned down where its word clashes with the chord it lands on (`echo_gates`: each repeat's gain); `"gate": false` keeps them all |
 | `reverse_swell` | `bus` (`band`, `voice`, or another bus), `src`, `beats`, `into`, `level`, `lp` | the reverb of `beats` beats of a bus from `src`, reversed, swelling into `into` |
 
+An impact, a reverse crash and a riser go at two transitions at most in a remix, a downlifter and a beat
+repeat at one (`common.SEAM_FX`): `plan.py` keeps to it and `check.py` checks it.
+
 ## filters: sweeps
 
 ```json

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # Song remix
@@ -167,8 +167,10 @@ levels. Read its table, then make it this song's remix: the draft is a start, no
 - **The heartbeat** (`--heartbeat`): the kick's "da-DUM" motif opens the song, races through the build
   out of the breakdown and slows to a stop at the end. For a song about the heart, a pulse, love, or a
   ballad's intimacy; not for every song.
-- **The peak** (`--peak A-B`, default the last chorus's first 8 bars): the band and drums of a chorus
-  with no voice and the heaviest beat, after the second-to-last drop.
+- **The peak** (`--peak A-B`): 8 bars with no voice and the heaviest beat, after the second-to-last
+  drop. By default the band of the original's longest passage without voice that no other section
+  plays (a solo, an interlude: its own melody; plan's note says which), else the last chorus's first 8
+  bars.
 - **The tempo** (`--bpm`): the original's unless the user chose faster (Limits: a slow song, and the
   155 BPM ceiling). `plan.py` notes a tempo over 155 or under 110.
 
@@ -180,7 +182,9 @@ an echo on a line's last word, a filter sweep, a crash. Keep to the method's rul
 - **The song's own character**: its own tempo, its band, its voice, its depth. The remix adds weight
   and drive, it does not turn the song into another one. No new chords, no new melody, no synth
   leads replacing the band; few added sounds (impacts, risers, crashes) and only at transitions,
-  those with a pitch (the impact, the toms) on the chords under them.
+  those with a pitch (the impact, the toms) on the chords under them. Each kind at two transitions at
+  most (the final's and the first drop's), not at every seam: the same whoosh between all the parts
+  becomes a repeated noise. The parts without voice from different passages of the original.
 - **Heavy beats**: a steady four-on-the-floor kick with a back-beat in the drops, the peak and the
   final; a shaker on the beat's division (16ths, triplets in a triplet feel), accented on the beat,
   in every groove; the original's drums kept under the new kit, as one kit. The beat must be found on
@@ -241,7 +245,8 @@ means:
 | "too far from the original", "it lowers the song's class", "sounds like a toy" | the original's tempo; the original's band in every section; the voice in whole verses and choruses; fewer added sounds (`levels.fx` down, fewer events); `kit.kick` "original" |
 | "the beat is too light", "not heavy enough" | `levels.kit_over_original` +1.5 (up to +6), `bass_over_original` +1.5, `odrums_db` up in the drops |
 | "the voice is buried" | `kit_over_original` down 1.5, or `voice_rides` +1.5 dB where it is buried |
-| "the drop doesn't hit" | a gap of half a beat before it, an impact and a reverse crash on it, the build's high-pass sweep and riser (`events`, `filters`) |
+| "the drop doesn't hit" | a gap of half a beat before it, an impact and a reverse crash on it, the build's high-pass sweep and riser (`events`, `filters`); two of each in a remix: move them from a drop that needs them less |
+| "repetitive", "boring", "the same sounds between the parts" | fewer added sounds at the transitions (`check.py`'s rule names those over the limit); the parts without voice from other passages of the original (its solo, an interlude, the rest of its intro; the rule's note names an unused one); a peak from such a passage (`--peak`) |
 | "too loud", "harsh", "pumping" | `master.target` down 1 (e.g. -6), `sidechain_band` lower |
 | "too long", "too short" | the form: a second verse of 8 bars, one drop fewer or more, a shorter outro |
 | "the transitions sound off", "out of harmony" | `check.py`'s harmony: the bars it lists (a passage over other chords: move it by whole bars), an added note off its chords, many echo repeats turned down (echo another line); a cold open over other chords than its own (plan's note): another line, or the band of its own bars under it |

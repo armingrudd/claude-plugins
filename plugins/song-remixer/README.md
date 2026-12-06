@@ -8,9 +8,11 @@ voice, band, drums and bass.
   (Demucs) and the band (everything else), which add up to the original sample for sample. The voice
   in the remix is the original's own samples: never re-sung, re-pitched or chopped.
 - **A new form**: the original's sections re-arranged into intro, verses, builds, drops, a **peak**
-  without voice in the second half, a low **breakdown**, the **final** and an outro; optionally a cold
-  open (a hook line over the low-passed intro) and a heartbeat motif. Drums and bass are carried into
-  sections that lack them, only where the chords agree.
+  without voice in the second half (from the original's own solo or interlude when the remix plays it
+  nowhere else), a low **breakdown**, the **final** and an outro; optionally a cold open (a hook line
+  over the low-passed intro) and a heartbeat motif. Drums and bass are carried into sections that lack
+  them, only where the chords agree. Added transition sounds (impacts, risers, downlifters) at a few
+  transitions only, not at every seam.
 - **A heavy beat** from the original's own kick (averaged from its hits, its low end sunk to the
   key's root, saturated), four on the floor with a back-beat, sixteenths accented on the beat (so a
   beat finder, and a Beat Saber map, find the beat and not the offbeat), saturated together with the
@@ -24,7 +26,8 @@ voice, band, drums and bass.
   original's own samples, the band under the voice playing the chords it was sung over, the balance,
   the loudness by section, the colour against the original, and the method's rules (whole lines, no
   overlaps, the voice cut where it is quiet, a peak in the second half, a low breakdown, a shaker on
-  the beat's division), with an overview picture. The key and the chords are read on the recording's
+  the beat's division, each added transition sound at a few transitions, no passage of the band again
+  and again where no one sings), with an overview picture. The key and the chords are read on the recording's
   own tuning (an old recording can be up to half a semitone off A440), and each sung line is found where
   it starts, also in legato singing where the lines run into each other.
 - **Delivered**: "<title> (Beat Saber Remix)" as one file in the original's own format (an MP3 at

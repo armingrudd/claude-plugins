@@ -32,7 +32,10 @@ have no breath, and the plan's echoes all on words after a breath); the added so
 chords under them (an impact's sub on a note every chord its tail rings over has, sounding there; a tom
 fill down the chord's own tones; an echo's repeat turned down over a chord its word clashes with; the
 cold open moved to intro bars that play its line's chords; in the remix every impact and tom note on a
-tone of its chords and every echo's repeats measured); a voice singing legato for four
+tone of its chords and every echo's repeats measured); the added transition sounds at a few transitions
+(an impact, a reverse crash and a riser at two, a downlifter and a beat repeat at one, those into the
+final and the first drop kept; the crashes and the rolls all), the peak from the original's unused passage
+without voice, and a band passage played in three sections without voice found; a voice singing legato for four
 minutes, its lines running into each other with a breath between them (some after a long dying tail
 or a low plateau), its lyrics timed a quarter of a second early (the lyrics' shift not a line's length,
 every line found where it starts to the end of the song, every cut in its breath); plan's notes on a
@@ -274,6 +277,7 @@ def steps(tmp: Path):
     voice_edges()
     echo_words()
     tuned_added()
+    seams_and_passages()
     damaged = tmp / "damaged.mp3"
     frames = T._frame("TIT2", b"\x03Test Song") + T._frame("APIC", b"\x00image/jpeg")   # (no terminator: damaged)
     damaged.write_bytes(b"ID3\x03\x00\x00" + T._ss(len(frames)) + frames + b"\x00" * 64)
@@ -387,6 +391,11 @@ def steps(tmp: Path):
     ok(roles == ["intro", "verse", "drop", "verse", "drop", "peak", "breakdown", "final", "outro"],
        f"plan --form: the sections, a peak added ({' '.join(roles)})")
     ok(AR["title"] == "Test Song (Beat Saber Remix)", f"the remix's title {AR['title']!r}")
+    sc = C.seam_counts(AR["events"], [s["start"] for s in AR["sections"]])
+    first = {s["role"]: s["start"] for s in reversed(AR["sections"])}
+    imp = {e["at"] for e in AR["events"] if e["type"] == "impact"}
+    ok(all(n <= C.SEAM_FX.get(k, n) for k, n in sc.items()) and {first["drop"], first["final"]} <= imp,
+       f"plan: each added transition sound at a few transitions ({sc}), impacts on the first drop and the final")
     run("render.py", proj)
     M = C.read_json(proj / "work" / "remix_meta.json")
     ok((proj / "out" / "remix.wav").exists() and not M["warnings"], f"render: the remix, warnings {M['warnings']}")
@@ -812,6 +821,42 @@ def tuned_added() -> None:
     per = {j: c for j, c in enumerate(["Am"] * 4 + ["F"] * 4 + ["C"] * 4 + ["G"] * 4)} |         {48 + j: c for j, c in enumerate(["F"] * 4 + ["G"] * 4)}
     fit = [PL.cold_open_fit(per, 48, 56, 0, 8, 4), PL.cold_open_fit(per, 48, 56, 0, 0, 4)]
     ok(fit == [(0.5, 4), (0.0, 0)], f"a cold open sung over F-G, over an intro of Am F C G: a bar in ({fit})")
+
+
+def seams_and_passages() -> None:
+    """common.py: the added transition sounds at a few transitions only; the original's unused passage without voice;
+    a band passage played again and again where no voice sings."""
+    print("transitions and the parts without voice")
+    starts = [0, 16, 48, 80, 112, 144, 176, 208, 240]       # intro verse drop verse drop peak breakdown final outro
+    ev = ([dict(type="impact", at=x) for x in (8, 48, 112, 144, 208)] + [dict(type="reverse_crash", at=x) for x in (48, 112, 144, 208)]
+          + [dict(type="riser", **{"from": x - 12, "to": x - 0.25}) for x in (48, 112, 208)]
+          + [dict(type="downlifter", at=x - 4, beats=4) for x in (80, 176)] + [dict(type="downlifter", at=16, beats=4)]
+          + [dict(type="beat_repeat", **{"from": x - h, "to": x - h + 1}) for x in (80, 176) for h in (2, 1)]
+          + [dict(type="crash", at=x) for x in (48, 112, 208)] + [dict(type="snare_roll", **{"from": x - 8, "to": x - 4}) for x in (48, 112, 208)])
+    before = C.seam_counts(ev, starts)
+    kept, left = C.seam_budget(ev, starts, [208, 48, 144, 176])
+    after = C.seam_counts(kept, starts)
+    imp = sorted(e["at"] for e in kept if e["type"] == "impact")
+    ok(before == {"impact": 5, "reverse_crash": 4, "riser": 3, "downlifter": 3, "beat_repeat": 2}
+       and all(after[k] <= n for k, n in C.SEAM_FX.items()) and imp == [48, 208]
+       and [e["at"] for e in kept if e["type"] == "downlifter"] == [172]
+       and sum(e["type"] in ("crash", "snare_roll") for e in kept) == 6,
+       f"added transition sounds: {before} -> {after}, impacts at {imp} (the first drop, the final), the downlifter into "
+       f"the breakdown, crashes and rolls all kept; left out {left}")
+    secs = [dict(k=[-4, 16], voice=False), dict(k=[16, 48], voice=True), dict(k=[48, 80], voice=True),
+            dict(k=[80, 120], voice=False), dict(k=[120, 152], voice=True), dict(k=[152, 168], voice=False)]
+    form = [dict(a=-4, b=16), dict(a=16, b=48), dict(a=48, b=80), dict(a=120, b=152)]
+    got = [C.unused_instrumental(secs, form, 4), C.unused_instrumental(secs, form + [dict(a=80, b=112)], 4),
+           C.unused_instrumental(secs[:4], form, 4)]
+    ok(got == [(80.0, 112.0), None, None],
+       f"the unused passage without voice: an interlude's first 8 bars; none once the form plays it; never the last "
+       f"section: {got}")
+    rs = [dict(name=n, start=a, end=b) for n, a, b in (("intro", 0, 16), ("drop", 16, 48), ("peak", 48, 80),
+                                                       ("break", 80, 96), ("outro", 96, 112))]
+    band = [[0, 16, 48], [16, 48, 48], [48, 80, 48], [80, 96, 56], [96, 112, 0]]
+    rep = C.free_repeats(rs, band, [(16, 48)], 1.0)
+    ok(rep == [([48.0, 80.0], ["intro", "peak", "break"])] and not C.free_repeats(rs, band, [(16, 48), (80, 96)], 1.0),
+       f"a band passage in three sections without voice found ({rep}); with a voice in one of them, none")
 
 
 def echo_words() -> None:

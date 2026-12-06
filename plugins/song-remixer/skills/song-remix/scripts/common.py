@@ -582,3 +582,103 @@ def section_at(sections, b: float):
         if s["start"] <= b < s["end"]:
             return s
     return None
+
+
+# ---- the added sounds between the parts
+# each kind of added transition sound at this many transitions at most: the same whoosh, boom or fall at every seam
+# becomes a sound of its own, heard again and again between the parts (a beat repeat's two halves count once). The
+# other transitions are made of the song's own parts and the kit: the original's fills, a gap, a filter, a snare
+# roll, a tom fill, a crash.
+SEAM_FX = {"impact": 2, "reverse_crash": 2, "riser": 2, "downlifter": 1, "beat_repeat": 1}
+SEAM_NAMES = {"impact": "impacts", "reverse_crash": "reverse crashes", "riser": "risers", "downlifter": "downlifters",
+              "beat_repeat": "beat repeats"}
+
+
+def seam_of(ev: dict, starts: list) -> float | None:
+    """The transition (a section's first beat) an added sound belongs to: the one it lands on or leads into (an impact
+    or a reverse crash at it, a riser or a beat repeat ending at it, a downlifter falling into it, or out of it when it
+    starts there); its own beat when no section starts within a beat of it. None for other events."""
+    t = ev.get("type")
+    if t in ("impact", "reverse_crash"):
+        x = float(ev["at"])
+    elif t in ("riser", "beat_repeat"):
+        x = float(ev["to"])
+    elif t == "downlifter":
+        x = float(ev["at"]) if any(abs(float(ev["at"]) - s) < 1e-6 for s in starts) else float(ev["at"]) + float(ev.get("beats", 4))
+    else:
+        return None
+    near = min(starts, key=lambda s: abs(s - x)) if starts else x
+    return round(float(near if abs(near - x) <= 1.0 else x), 3)
+
+
+def seam_counts(events: list, starts: list) -> dict:
+    """At how many transitions each kind of added sound comes."""
+    seen = {}
+    for ev in events:
+        sm = seam_of(ev, starts)
+        if sm is not None:
+            seen.setdefault(ev["type"], set()).add(sm)
+    return {k: len(v) for k, v in seen.items()}
+
+
+def seam_budget(events: list, starts: list, first: list) -> tuple[list, dict]:
+    """The events with each kind of added transition sound kept at SEAM_FX transitions at most: those at the seams in
+    `first` (in their order: the final's first beat, the first drop's, ...), then the earliest. Returns the events
+    kept and {kind: [the seams left out]}."""
+    seams = {}
+    for ev in events:
+        sm = seam_of(ev, starts)
+        if sm is not None:
+            seams.setdefault(ev["type"], set()).add(sm)
+    rank = {round(float(f), 3): i for i, f in reversed(list(enumerate(first)))}
+    keep = {t: set(sorted(v, key=lambda s: (rank.get(s, len(first)), s))[:SEAM_FX.get(t, len(v))]) for t, v in seams.items()}
+    out, left = [], {}
+    for ev in events:
+        sm = seam_of(ev, starts)
+        if sm is None or sm in keep[ev["type"]]:
+            out.append(ev)
+        else:
+            left.setdefault(ev["type"], set()).add(sm)
+    return out, {k: sorted(v) for k, v in left.items()}
+
+
+def unused_instrumental(sections: list, form: list, bpb: int) -> tuple[float, float] | None:
+    """The original's longest passage without voice (an analysis section with "voice" false, at least 4 bars, not its
+    last) that no section of the form plays half of: its first 8 bars at most. Its own melody (a solo, an interlude,
+    the rest of a long intro) is what the remix otherwise leaves out. form: dicts with the original beats a, b."""
+    best = None
+    for i, s in enumerate(sections):
+        if s.get("voice", True) or i == len(sections) - 1:
+            continue
+        a, b = float(s["k"][0]), float(s["k"][1])
+        if b - a < 4 * bpb or any(min(b, f["b"]) - max(a, f["a"]) > 0.5 * (b - a) for f in form):
+            continue
+        if best is None or b - a > best[1] - best[0]:
+            best = (a, b)
+    return (best[0], min(best[1], best[0] + 8 * bpb)) if best else None
+
+
+def free_repeats(sections: list, band: list, voiced: list, q: float, most: int = 2) -> list:
+    """The band passages the remix plays in more than `most` sections where no voice sings (under a beat of it):
+    [([k0, k1], [section names])]. sections: dicts with name, start, end (remix beats); band: [[b0, b1, k0]] (the
+    original's beat k0 at remix beat b0); voiced: [(b0, b1)] remix beats; q: remix beats an original beat."""
+    free = []
+    for s in sections:
+        if sum(max(0.0, min(s["end"], v1) - max(s["start"], v0)) for v0, v1 in voiced) > 1.0:
+            continue
+        for b0, b1, k0 in band:
+            x0, x1 = max(b0, s["start"]), min(b1, s["end"])
+            if x1 - x0 >= 1.0:
+                free.append((s["name"], k0 + (x0 - b0) / q, k0 + (x1 - b0) / q))
+    groups = []
+    for name, k0, k1 in free:
+        for g in groups:
+            a, b = g[0]
+            if min(b, k1) - max(a, k0) >= 0.5 * min(b - a, k1 - k0):
+                g[0] = [min(a, k0), max(b, k1)]
+                if name not in g[1]:
+                    g[1].append(name)
+                break
+        else:
+            groups.append([[k0, k1], [name]])
+    return [(g[0], g[1]) for g in groups if len(g[1]) > most]

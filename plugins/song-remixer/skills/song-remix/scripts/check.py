@@ -19,7 +19,9 @@
    the final, a shaker in the grooves on the beat's division (16ths; triplets when the beats divide
    in three, a 6/8 feel), no lone fragments of the voice, no short sound at a passage's edges (a breath
    after the last word, a bit of the line before ahead of the first), echoes on words that follow a
-   breath, the added sounds on the chords under them;
+   breath, the added sounds on the chords under them, each added transition sound (impact, reverse crash,
+   riser, downlifter, beat repeat) at a few transitions only (common.SEAM_FX), no passage of the band in
+   more than two of the sections without voice;
 and draws work/overview.png (the remix's sections, waveform and loudness). Writes work/check.json.
 Exit code 1 when a hard rule fails (beat lock, the voice, lines, overlaps).
 """
@@ -364,6 +366,21 @@ def main(argv=None):
     rules.append(("echoes on words that follow a breath", not legato_echo,
                   "sung on out of the word before: " + ", ".join(legato_echo) if legato_echo else ""))
     rules.append(("added sounds on the chords under them", not off_notes, "; ".join(off_notes[:6])))
+    # the same added sound at every transition is heard as a noise of its own between the parts
+    sc = C.seam_counts(AR.get("events", []), [s["start"] for s in secs])
+    over = {k: n for k, n in sc.items() if n > C.SEAM_FX.get(k, n)}
+    rules.append(("each added transition sound at a few transitions only", not over,
+                  ", ".join(f"{C.SEAM_NAMES[k]} at {n} transitions ({C.SEAM_FX[k]} at most)" for k, n in over.items())))
+    # the parts without voice from different passages of the original: one played again and again is what makes a
+    # remix repetitive; the original's own passages without voice that the remix leaves out are named
+    q_ = float(AR.get("remix", {}).get("q", 1.0))
+    rep = C.free_repeats(secs, AR.get("band", []), [(p["b0"], p["b1"]) for p in M["passages"]], q_)
+    left_out = C.unused_instrumental(A.get("sections", []), [dict(a=s["source"][0], b=s["source"][1]) for s in secs
+                                                             if s.get("source")], int(AR.get("remix", {}).get("beats_per_bar", 4)))
+    rules.append(("the parts without voice from different passages", not rep,
+                  "; ".join(f"the band of original beats {a_:g}-{b_:g} in {len(ns)} sections without voice ({', '.join(ns)})"
+                            for (a_, b_), ns in rep)
+                  + (f"; the original's passage without voice at beats {left_out[0]:g}-{left_out[1]:g} is not used" if rep and left_out else "")))
     res["rules"] = [dict(rule=r, ok=ok, note=nt) for r, ok, nt in rules]
     print("7. rules: " + "; ".join(f"{r} {'ok' if ok else 'NO'}" + (f" ({nt})" if nt and not ok else "") for r, ok, nt in rules))
     if partial or ov:

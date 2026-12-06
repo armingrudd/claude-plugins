@@ -22,6 +22,10 @@ it; read it to explain a remix or to change an arrangement in its spirit.
    voice is often what the song's listeners love and respect it for.
 4. **It has a shape.** Builds into drops; a peak in the second half that the song itself never had; a
    low, peaceful breakdown before the final; the final the longest and fullest stretch. No tape stops.
+   And variety from the song itself: the parts without voice from the original's own passages without
+   voice (a solo, an interlude, the rest of a long intro), each a different one, and few added sounds
+   between the parts. One passage of the band played again and again where no one sings, or the same
+   whoosh at every transition, makes a remix repetitive, however heavy its beat.
 5. **It plays well in Beat Saber.** Remixes play best at 110-155 BPM. A slow song remixed at its own
    tempo plays slow in the game, and can sound like the original with a beat added; but a song turned
    into a fast synth party loses its class (1). Which one the user wants differs from song to song, so
@@ -114,7 +118,7 @@ it; read it to explain a remix or to change an arrangement in its spirit.
 | verse | band, drums (carried in where it has none), its own bass | a light kick, claps on the back-beat, a 16th shaker, hats in its second half | the verse |
 | build | band, drums | kick, hats and 16th shaker stopping 4 beats before the end; a riser over its last 12 beats, a snare roll and a high-pass sweep on the music over its last 8 | the pre-chorus |
 | drop | band, drums, bass | four on the floor, back-beat, 16th hats and shaker, open hats on the offbeats; a crash every 16 beats | the chorus |
-| peak | band, drums, bass of a chorus; the band 2 dB up | the drop's beat, heavier, with a ride; a crash every 8 beats | none: the music is the peak |
+| peak | band, drums, bass of the original's unused passage without voice (a solo, an interlude), else of a chorus; the band 2 dB up | the drop's beat, heavier, with a ride; a crash every 8 beats | none: the music is the peak |
 | breakdown | the band only | none (the heartbeat in its second half, if used) | a verse or the bridge, with a longer reverb |
 | final | band, drums, bass | the peak's weight; a ride from its middle | the last chorus |
 | outro | band, drums, bass | the drop's beat thinning out | a last line, echoed |
@@ -125,9 +129,11 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
   letter first; a loud one for loud roles), at the bar offset where its chords agree best; the bass
   only where they agree on 75 % of the bars or more (the bass plays the chord's root: a wrong root is a
   wrong chord).
-- **The peak** is the climax the song never had: a chorus's first 8 bars without the voice and with the
-  heaviest beat, placed after the second-to-last drop (in the second half), so the breakdown and the
-  final come after it.
+- **The peak** is the climax the song never had: 8 bars without the voice and with the heaviest beat,
+  placed after the second-to-last drop (in the second half), so the breakdown and the final come after
+  it. Its band is the original's longest passage without voice that no other section plays (a solo, an
+  interlude: a melody of the song the remix would otherwise leave out), else a chorus's first 8 bars
+  (the band the drops play once more).
 - **The breakdown** is low and peaceful, the band and the voice alone, at least 2 LU under the final,
   so that the final lands. In a song whose voice carries its loudness, dropping the beat hardly lowers
   it: where the breakdown is not 4 LU under the final (`levels.breakdown_under_final`), the whole mix
@@ -204,6 +210,12 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
   (the voice and effects go on), then a crash, an impact and a reverse crash on the one.
 - **Out of a loud section into a quiet one**: a downlifter, and the drums' last two beats repeated
   (eighths, then sixteenths; thirds, then sixths in a triplet feel).
+- **A few of each added sound** (`common.SEAM_FX`): an impact, a reverse crash and a riser at two
+  transitions in a remix, a downlifter and a beat repeat at one: those into the final and the first drop
+  first, then into the peak and the breakdown. The same whoosh, boom or fall at every seam becomes a
+  sound of its own that the listener hears between the parts again and again, and the remix sounds
+  made of one trick. The other transitions are the song's own and the kit's: the gap, the crash, the
+  build's snare roll and high-pass sweep, a tom fill, the original's own fills in its drums and band.
 - **Into the peak from a drop**: a tom fill.
 - **Echo throws**: the last word of the last line before the peak (where the voice leaves) and before
   the breakdown (where the beat leaves), of the remix's last sung line, and of the cold open's last

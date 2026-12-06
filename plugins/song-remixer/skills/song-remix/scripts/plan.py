@@ -16,7 +16,9 @@ follows the method (references/method.md); the creative changes are then made in
 --heartbeat  the kick's "da-DUM" motif: it opens the song, races through the build out of the
              breakdown and slows to a stop at the end.
 --peak A-B   a new section after the second-to-last drop: the band, drums and bass of original beats
-             A-B with the heaviest beat and no voice (default: the last chorus's first 8 bars).
+             A-B with the heaviest beat and no voice (default: the first 8 bars of the original's longest
+             passage without voice that no other section plays, a solo or an interlude: its own melody;
+             else the last chorus's first 8 bars).
 --bpm        the remix's tempo (default: the original's; another tempo stretches everything with WSOLA,
              the voice keeping its pitch; twice the original's plays it in double time, unstretched).
              Beat Saber remixes play best at 110-155 BPM: the Beat Saber mapper hears a tempo over 155 at
@@ -28,8 +30,9 @@ and only where the chords agree; a breakdown keeps the band and the voice only),
 the beat on the beat's own division (16ths, or triplets when the beats divide in three: a song in
 6/8 or 12/8, with no open hats), the events (crashes, impacts, rolls, risers, gaps, fills, swells;
 echo throws on the last whole line before a peak or a breakdown, on the cold open's last line and
-on the remix's last line), the filters and the levels (their reference: the first sung drop; a peak
-without voice gets the band 2 dB up). Names in --form have no spaces ("drop_2", "last-chorus").
+on the remix's last line; each added transition sound at a few transitions only, those into the final
+and the first drop first: common.SEAM_FX), the filters and the levels (their reference: the first sung
+drop; a peak without voice gets the band 2 dB up). Names in --form have no spaces ("drop_2", "last-chorus").
 Refuses to overwrite an arrangement.json that exists (it may hold edits) without --force.
 """
 from __future__ import annotations
@@ -248,12 +251,18 @@ def main(argv=None):
     for f in form:
         if f["a"] % bpb or f["b"] % bpb:
             notes.append(f"{f['a']:g}-{f['b']:g} does not start and end on bar lines ({bpb} beats): its bars will be shifted")
-    # the peak: after the second-to-last drop, from the last chorus's first 8 bars
+    # the peak: after the second-to-last drop, from the original's own passage without voice that no section plays
+    # (a solo, an interlude: a melody the remix would otherwise leave out), else the last chorus's first 8 bars
     if not a.no_peak and not any(f["role"] == "peak" for f in form):
         drops = [i for i, f in enumerate(form) if f["role"] in ("drop", "final")]
         if len(drops) >= 2:
+            ins = None if a.peak else C.unused_instrumental(A.get("sections", []), form, bpb)
             if a.peak:
                 pa, pb = beat_range(a.peak, "--peak")
+            elif ins:
+                pa, pb = ins
+                notes.append(f"the peak plays the original's passage without voice at beats {pa:g}-{pb:g}, which no other "
+                             "section plays (its own melody, not a chorus's band once more); --peak A-B for another")
             else:
                 src = form[drops[-1]]
                 pa, pb = src["a"], min(src["b"], src["a"] + 8 * bpb)
@@ -541,6 +550,16 @@ def main(argv=None):
         if s["role"] == "peak" and f.get("novoice"):
             rides += [[s["start"], 2.0, 0.01], [s["end"], 0.0, 0.03]]
     levels = dict(reference=ref, band_rides=rides) if rides else dict(reference=ref)
+    # ---- the added sounds between the parts at a few transitions only (common.SEAM_FX): the same sound at every
+    # seam is heard as a noise of its own between the parts; the final's and the first drop's keep theirs
+    starts = [s["start"] for s in secs]
+    first = [s["start"] for s in secs if s["role"] == "final"][:1] + [s["start"] for s in secs if s["role"] in LOUD][:1]         + [s["start"] for s in secs if s["role"] == "peak"][:1] + [s["start"] for s in secs if s["role"] == "breakdown"][:1]
+    events, left = C.seam_budget(events, starts, first)
+    if left:
+        notes.append("added sounds at a few transitions only (the same one at every seam is heard as a noise between the "
+                     "parts): none at " + "; ".join(f"{C.SEAM_NAMES[k]} {', '.join(f'{x:g}' for x in v)}"
+                                                    for k, v in sorted(left.items()))
+                     + " (there the gap, the crash, the rolls and the original's own fills carry the change)")
     title = a.title or T.remix_title(tg.get("title") or "Remix")
     AR = dict(
         version=1, title=title, grid=A["grid"],
