@@ -363,15 +363,9 @@ def main(argv=None):
     o_main = BT.onset_env(st["drums"]) if drums_on else o_mix
     cuts = [float(t) for t in a.parts.split(",")] if a.parts else []
     fits = fit_parts(o_main, o_mix, dur, cuts, a.bpm)
-    # the attack: where the drums (or the song) start each beat, against where the onsets put it
-    att_src = st["drums"] if drums_on else mix
-    for g in fits:
-        ks = np.arange(np.ceil((g["start"] - g["phase_s"]) / g["period_s"]), np.floor((g["end"] - g["phase_s"]) / g["period_s"]))
-        tt = g["phase_s"] + ks * g["period_s"]
-        off, used = BT.attack_offset(att_src, tt)
-        g["attack_shift_ms"] = round(1000 * off, 1)
-        g["attack_beats"] = used
-        g["phase_s"] += off
+    # (the beat stays where the onsets put it: where the hits start to rise, where a beat finder hears it. A
+    # point up the rise (30 % of the way to its peak) was 10-25 ms late on hits that rise slowly, an old
+    # recording's: the remix's kick came after the original's hits, and the kick taken from them lost its start)
 
     # beats of the whole song, numbered across parts (numbering fixed below by the downbeat)
     beat_times, part_of = [], []
@@ -564,8 +558,7 @@ def main(argv=None):
         grid=grid.to_json(),
         fit=[dict(start=round(g["start"], 2), end=round(min(g["end"], dur), 2), bpm=round(60 / g["period_s"], 4),
                   residual_ms=round(g["residual_ms"], 1), beats_used=g["used"],
-                  drift_ms=[round(d, 1) for d in BT.drift(g["residuals"])], attack_shift_ms=g["attack_shift_ms"],
-                  candidates=g["candidates"]) for g in fits],
+                  drift_ms=[round(d, 1) for d in BT.drift(g["residuals"])], candidates=g["candidates"]) for g in fits],
         tempo_changes=[dict(t=round(t, 1), bpm=round(b, 2)) for t, b in odd],
         meter=dict(beats_per_bar=bpb, concentration=round(conc, 2), uncertain=unsure), feel=feel,
         tuning=dict(cents=cents, a4_hz=round(440.0 * 2 ** (cents / 1200), 2), sure=sure),
@@ -586,7 +579,7 @@ def report(A: dict) -> None:
     for f in A["fit"]:
         dr = " ".join(f"{d:+.0f}" for d in f["drift_ms"])
         print(f"          {f['start']:.0f}-{f['end']:.0f} s: {f['bpm']:.3f} BPM fitted to {f['beats_used']} onsets, "
-              f"residual {f['residual_ms']:.0f} ms, by quarter {dr} ms; attacks moved it {f['attack_shift_ms']:+.0f} ms")
+              f"residual {f['residual_ms']:.0f} ms, by quarter {dr} ms")
         top = max(sc for _, sc in f["candidates"])
         alt = [c for c, sc in f["candidates"] if abs(c / f["bpm"] - 1) > 0.05 and sc >= 0.5 * top]
         if alt:

@@ -10,9 +10,9 @@ private frame and a store comment, which must not reach the remix), and runs eve
 prepare, separate --stems-from, analyze, lyrics --lrc, hits, plan (the draft, then a form of its own),
 render, check and export. It checks what each one promises: the tempo, beat, feel, key and chords found;
 the parts adding up to the song; the sung lines found in the voice, each ending where its singing stops;
-the original's kick taken out; the
-remix's beat found on its grid (check.py's beat lock), clear of its off-beat in the drops (the margin);
-a passage's edges (a breath after the last word and the previous line's tail cut off, a short sung
+the original's kick taken out; render's warning when the arrangement's grid is not the analysis'; the
+remix's beat found on its grid (check.py's beat lock), clear of its off-beat in the drops (the margin),
+every section measured (the breakdown, without the kick, as information); a passage's edges (a breath after the last word and the previous line's tail cut off, a short sung
 word kept); the voice the original's own samples; the
 method's rules; the file delivered, one in the original's format for an original in WAV, MP3, FLAC,
 Ogg Vorbis and Ogg Opus (and the format asked for, for one in another format), with its title, tags and
@@ -21,7 +21,8 @@ cover, nothing private copied, the lossless ones the master's own samples, the l
 damaged one); the title helpers and key names; the voice's phrases as lines when there are no lyrics;
 an instrumental of the same song with two notes before its first bar (no voice found, the roles from
 its loudness, the pickup bar played, the kit and the bass set against the band, negative beats in --form
-and --peak); the same song in 12/8 at 96 BPM, each beat divided in three, tuned 45 cents flat, with a
+and --peak); drum hits that rise slowly, as on an old recording (beat 0 where they start to rise, the
+kick taken from them whole); the same song in 12/8 at 96 BPM, each beat divided in three, tuned 45 cents flat, with a
 breath of the band in its voice after its last line (the tuning found and the key and the chords read on
 it; the triplet feel found; that line ending where its singing stops, not at the breath; the kit, the
 repeats and the fills in triplets and no open hats; the last line echoed; the beat found on its grid;
@@ -29,7 +30,11 @@ the rules, the shaker in triplets and the low breakdown among them); a voice sin
 minutes, its lines running into each other with a breath between them (some after a long dying tail
 or a low plateau), its lyrics timed a quarter of a second early (the lyrics' shift not a line's length,
 every line found where it starts to the end of the song, every cut in its breath); plan's notes on a
-tempo over 155 or under 110 BPM; the footprint check;
+tempo over 155 or under 110 BPM; the footprint check (a remix titled "(Beat Saber Remix)" names no one, a
+remixer, a film and featured artists a title names are names; a piece of a lyric line found in test data,
+in a quote inside a docstring or a comment and in a page's quote, also with one rare word in it, not in a
+docstring's own prose nor when its words are everyday ones or the repository's own; a title that ends in
+"!" found in a sentence);
 and the version check at the start of each task (plugin_version.py, with
 no network: versions compared as numbers, a copy behind, up to date or updated after it was loaded,
 the marketplace read on GitHub or its copy on this computer, a copy not installed from a marketplace,
@@ -377,6 +382,10 @@ def steps(tmp: Path):
     run("render.py", proj)
     M = C.read_json(proj / "work" / "remix_meta.json")
     ok((proj / "out" / "remix.wav").exists() and not M["warnings"], f"render: the remix, warnings {M['warnings']}")
+    import render as RD
+    gA = C.read_json(proj / "work" / "analysis.json")["grid"]
+    ok(RD.grid_note(AR["grid"], gA) is None and RD.grid_note({**AR["grid"], "t0": AR["grid"]["t0"] + 0.019}, gA),
+       "render: a warning when the arrangement's grid is not the analysis' (analyze.py run again after plan.py)")
     out = run("check.py", proj)
     R = C.read_json(proj / "work" / "check.json")
     print("    " + next((x for x in out.splitlines() if x.startswith("1.")), ""))
@@ -388,6 +397,10 @@ def steps(tmp: Path):
     ok(loud and min(r["margin"] for r in loud) >= 1.15,
        "the beat clear of its off-beat (the open hats under it) in the drops, peak and final: "
        + ", ".join(f"{r['section']} {r['margin']:.2f}x" for r in loud))
+    free = [r["section"] for r in R["beat_lock"]["sections"] if not r["kick"]]
+    ok(len(R["beat_lock"]["sections"]) == len(AR["sections"]) and "breakdown" in [role.get(s) for s in free]
+       and not [s for s in free if role.get(s) in ("drop", "peak", "final")],
+       f"beat lock: every section measured, those without the kick as information ({', '.join(free)})")
     vres = [p["residual_db"] for p in R["voice"]["passages"] if p["residual_db"] is not None]
     ok(vres and max(vres) < -90 and R["voice"]["chain_residual_db"] < -90,
        f"the voice is the original's own samples ({max(vres or [0]):.0f} dB; bus {R['voice']['chain_residual_db']} dB)")
@@ -456,6 +469,8 @@ def steps(tmp: Path):
 
     print("an instrumental with a pickup (two notes before its first bar), and no lyrics")
     instrumental(tmp, parts)
+    print("drum hits that rise slowly, as on an old recording")
+    slow_hits(tmp)
     print("the song in 12/8 (each beat divided in three), tuned 45 cents flat, a breath of the band after its last line")
     triplets(tmp)
     print("a voice singing legato for four minutes, its lyrics timed early")
@@ -464,19 +479,59 @@ def steps(tmp: Path):
     print("footprint check, version check")
     lib = tmp / "library"
     lib.mkdir()
-    # (made-up names, split here so that this file does not hold them whole)
-    write_tagged_wav(lib / "x.wav", song[:SR], T.id3v23({"TIT2": "Zorblax " + "Quintessa", "TPE1": "Quorble " + "Vexington"},
-                                                        padding=0))
+    # (made-up names, split here so that this file does not hold them whole; a remix of this plugin's, whose
+    # title names the game, not a remixer)
+    write_tagged_wav(lib / "x.wav", song[:SR], T.id3v23({"TIT2": "Zorblax " + "Quintessa (Beat Saber Remix)",
+                                                         "TPE1": "Quorble " + "Vexington"}, padding=0))
     run("footprint_check.py", lib, where=ROOT / "tools")
     run("footprint_check.py", lib, "--term", "Beat Saber Remix", where=ROOT / "tools", expect=1)
     (tmp / "empty").mkdir()
     run("footprint_check.py", tmp / "empty", where=ROOT / "tools", expect=2)
-    ok(True, "footprint check: clean, a term found, an empty folder refused")
+    ok(True, "footprint check: clean (the game's name in a remix's title no one's), a term found, an empty folder refused")
+    footprint_cases()
     if ".claude" not in ROOT.parts:                                         # (an installed copy would ask GitHub)
         out = run("plugin_version.py")
         ok(out.startswith("unknown"), "version check: a copy not installed from a marketplace is 'unknown'")
         ok(json.loads(out.splitlines()[1]).get("plugin") == "song-remixer", "version check: the plugin's own name")
     version_checks(tmp)
+
+
+def footprint_cases() -> None:
+    """tools/footprint_check.py: a piece of a lyric line is found in a Python string (test data), in a quote
+    inside a docstring or a comment and in a page's quote, also with one rare word in it; not in a docstring's
+    own prose, nor when its words are all everyday ones or the repository's own (its prose's, in two files).
+    A remixer, a film and featured artists a title names are names; the game's name and the kind of a remix
+    are not. A title that ends in "!" is found in a sentence. Made-up words only."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import footprint_check as F
+    frags = {"morrow vexil quinth", "tell me what", "feel the thrum", "me a zorvex"}
+    own = F.own_words([(Path("a.py"), 'def f():\n    """We feel the thrum."""\n'),
+                       (Path("b.md"), 'We feel the thrum, and "me a zorvex" quoted.\n')])
+    ok({"feel", "thrum"} <= own and "zorvex" not in own,
+       "footprint check: the repository's own words are its prose's (in two files), not a quote's")
+    for name, text, want, what in [
+            ("a.py", 'def f():\n    """Hums morrow vexil quinth all day."""\n', 0, "a docstring's own prose"),
+            ("b.py", 'def f():\n    """A line such as "morrow vexil quinth" quoted."""\n', 1, "a quote in a docstring"),
+            ("c.py", 'LRC = "[00:01.00] morrow vexil quinth again"\n', 1, "test data in a string"),
+            ("d.py", 'x = 1  # a hook like "morrow vexil quinth"\n', 1, "a quote in a comment"),
+            ("e.md", 'A hook such as "morrow\n  vexil quinth", quoted.\n', 1, "a page's quote over a line break"),
+            ("f.py", 'MSG = "tell me what you see"\n', 0, "everyday speech"),
+            ("g.py", 'MSG = "we feel the thrum of it"\n', 0, "the repository's own words"),
+            ("h.py", 'HOOK = "you made me a zorvex"\n', 1, "one rare word")]:
+        got = len(F.find_in(text, Path(name), [], frags, own))
+        ok(got == want, f"footprint check, {what}: {got} found ({want} expected)")
+    ok(F.title_names("Zorvex Thrum (Ondra Pell Remix)") == [("Ondra Pell", "remixer")]
+       and F.title_names("Zorvex Thrum - Ondra Pell Remix") == [("Ondra Pell", "remixer")]
+       and F.title_names('Zorvex Thrum (From "Morrow Hill")') == [("Morrow Hill", "film")]
+       and F.title_names("Zorvex Thrum (feat. Ondra Pell & Vexil Quarn)") == [("Ondra Pell", "artist"),
+                                                                              ("Vexil Quarn", "artist")],
+       "footprint check: a remixer, a film and featured artists a title names are names")
+    ok(F.title_names("Zorvex Thrum (Beat Saber Remix)") == [] and F.title_names("Zorvex Thrum (Extended Remix)") == [],
+       "footprint check: the game's name and the kind of a remix in a title name no one")
+    title = [("Vexil Quarn!", "title", True)]           # (no word boundary after a "!")
+    ok(len(F.find_in("We hum Vexil Quarn! all day.\n", Path("g.md"), title, set())) == 1
+       and not F.find_in("We hum Vexil Quarn!s all day.\n", Path("g.md"), title, set()),
+       "footprint check: a title that ends in \"!\" is found in a sentence, not inside a word")
 
 
 def instrumental(tmp: Path, parts: dict) -> None:
@@ -534,6 +589,62 @@ def instrumental(tmp: Path, parts: dict) -> None:
     srcs = {s["role"]: s["source"] for s in F["sections"]}
     ok(srcs["intro"][0] == k0 and srcs.get("peak", [None])[0] == k0,
        f"plan: negative beats in --form and --peak (the intro from {srcs['intro'][0]}, the peak from {srcs.get('peak')})")
+
+
+def slow_hits(tmp: Path) -> None:
+    """A made-up song whose drum hits rise slowly (over 30 ms, as on an old recording): beat 0 is found where
+    the hits start to rise, not up the rise (a point 30 % of the way up was 10-25 ms late, and the remix's
+    kick came after the original's hits); the kick taken from them keeps its start (the file's first
+    milliseconds quiet, the hit rising after them, not cut into its rise)."""
+    bpm, t0, n_beats = 100.0, 0.6, 64
+    beat = 60.0 / bpm
+    n = int((t0 + n_beats * beat + 1.5) * SR)
+    rng = np.random.default_rng(11)
+    tt = np.arange(int(0.5 * SR)) / SR
+    rise = 0.5 - 0.5 * np.cos(np.pi * np.clip(tt / 0.03, 0, 1))
+    fade = np.clip((tt[-1] - tt) / 0.05, 0, 1)            # (a hit cut off short clicks: an onset of its own)
+    kick = 0.8 * np.sin(2 * np.pi * np.cumsum(45 + 40 * np.exp(-tt / 0.03)) / SR) * np.exp(-tt / 0.12) * rise * fade
+    snare = 0.3 * (np.diff(rng.standard_normal(len(tt)), prepend=0) * 0.5 * np.exp(-tt * 25)
+                   + np.sin(2 * np.pi * 190 * tt) * np.exp(-tt * 30)) * np.clip(tt / 0.018, 0, 1)
+    band, bass, drums, voice = (np.zeros(n) for _ in range(4))
+    for k in range(n_beats):
+        t = t0 + k * beat
+        at(drums, t, kick)
+        if k % 2:
+            at(drums, t, snare)
+        ln = int(0.9 * beat * SR)
+        at(bass, t, 0.22 * partials(hz(ROOTS[chord_of(k)]), ln, (1, 0.45, 0.2)) * env(ln, 0.02, 0.03, 2.0))
+        if k % 4 == 0:
+            for m in TONES[chord_of(k)]:
+                ln = int(4 * beat * SR)
+                at(band, t, 0.045 * partials(hz(m), ln, (1, 0.35, 0.15)) * env(ln, 0.03, 0.05))
+    parts = dict(band=band, bass=bass, drums=drums, vocals=voice)
+    g = 0.89 / np.abs(sum(parts.values())).max()
+    parts = {k: C.st(v * g).astype(np.float32) for k, v in parts.items()}
+    stems = tmp / "parts-slow"
+    stems.mkdir()
+    for k in ("vocals", "drums", "bass"):
+        sf.write(stems / f"{k}.wav", parts[k], SR, subtype="FLOAT")
+    src = tmp / "downloads" / "Test Slow Hits.wav"
+    src.parent.mkdir(exist_ok=True)
+    sf.write(src, sum(parts.values()), SR, subtype="FLOAT")
+    proj = tmp / "slow-hits"
+    run("prepare.py", src, proj, "--title", "Test Slow Hits", "--artist", "Test Artist")
+    run("separate.py", proj, "--stems-from", stems)
+    run("analyze.py", proj)
+    gr = C.read_json(proj / "work" / "analysis.json")["grid"]
+    d = gr["t0"] - round((gr["t0"] - t0) / beat) * beat - t0
+    ok(abs(gr["bpm"] / bpm - 1) < 0.002 and abs(d) < 0.006,
+       f"hits that rise slowly: beat 0 {1000 * d:+.1f} ms from where they start to rise ({gr['bpm']:.3f} BPM)")
+    run("hits.py", proj)
+    info = C.read_json(proj / "work" / "hits" / "kick.json")
+    from scipy.signal import hilbert
+    kk, _ = sf.read(proj / "work" / "hits" / "kick.wav", dtype="float64", always_2d=True)
+    e = np.convolve(np.abs(hilbert(kk.mean(1))), np.ones(int(0.001 * SR)) / int(0.001 * SR), "same")
+    up = int(np.argmax(e > 0.1 * e.max())) / SR                    # (where it rises over -20 dB of its peak)
+    ok(info.get("found") and up > 0.002,
+       f"hits that rise slowly: the kick taken from them keeps its start (it rises {1000 * up:.1f} ms into its file, "
+       "not cut into its rise)")
 
 
 def triplets(tmp: Path) -> None:

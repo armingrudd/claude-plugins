@@ -35,7 +35,7 @@ they play.
 | field | what it is |
 |---|---|
 | `title` | the remix's title (`export.py` names and tags the files by it) |
-| `grid` | the original's beat grid, from the analysis (leave it) |
+| `grid` | the original's beat grid, from the analysis (leave it; render.py warns when it is not the analysis' grid: analyze.py ran again after plan.py) |
 | `remix.bpm` | the remix's tempo; another than `grid.bpm × q` stretches every part (WSOLA; the voice keeps its pitch) |
 | `remix.q` | remix beats per original beat |
 | `remix.lead_in` | beats before remix beat 0 (the file starts 0.05 s before them): room for a cold open's pickup |

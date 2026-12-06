@@ -42,9 +42,12 @@ it; read it to explain a remix or to change an arrangement in its spirit.
 
 - **Beats**: onsets from a spectral flux in 24 log bands (lows weighted most), the tempo from their
   autocorrelation under a prior around 120 BPM (other tempi are listed: half, double, 3:2), then a comb
-  fit of tempo and phase, refined by least squares on the onset peaks, and the beat moved onto where
-  the attacks start (the 30 % rise before each onset's peak). One numbering of the original's beats
-  (k) serves every later step; a recording that changes tempo gets one fit per stretch.
+  fit of tempo and phase, refined by least squares on the onset peaks. The beat sits where the hits
+  start to rise, where a beat finder (and the Beat Saber mapper's) hears it: a point up the rise (30 %
+  of the way to its peak) is 10-25 ms late on hits that rise slowly, an old recording's, and then the
+  remix's kick comes after the original's hits and the kick taken from them loses its start. One
+  numbering of the original's beats (k) serves every later step; a recording that changes tempo gets
+  one fit per stretch.
 - **The feel**: whether the beats divide in two and four (8ths, 16ths) or in three (a song in 6/8 or
   12/8, its beat the dotted quarter; a shuffle counts as three). The onsets of the drums, the band and
   the bass are folded onto the beat and the profile's 3rd harmonic is set against its 2nd and 4th:

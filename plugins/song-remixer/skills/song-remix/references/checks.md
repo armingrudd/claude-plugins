@@ -11,7 +11,9 @@ mapper plugin's own beat finder when that plugin is installed (the line says whi
 plugin's grid fit. For each section the kick plays through: the share of the remix's beats with a
 found beat within 25 ms, the median offset of the found beats, and **the margin**: the onset strength
 on the beat against the strongest other position of the beat's division (the "and", a 16th; a third
-in a triplet feel), as the beat finder sees it.
+in a triplet feel), as the beat finder sees it. The sections without the kit's kick (an intro before
+the beat comes in, a breakdown of the band and the voice) are listed after them as information: a map
+has cubes there too, on what the beat finder hears there, the original's band and drums.
 
 - **Usual**: the tempo found is the remix's (within 0.2 %); 95-100 % on the grid in the drops, the
   peak and the final, offsets of a few ms (a beat finder lands on the attack: -10 to 0 ms).
@@ -28,6 +30,12 @@ in a triplet feel), as the beat finder sees it.
   out of the `beat` (`plan.py` writes none in a triplet feel); the triplet hats and the shaker carry it.
 - **Low shares in a quiet section** (an intro's first half, a breakdown with the heartbeat): usual,
   there is little beat to find there.
+- **A section without the kick found off the grid** (under 50 %, the found beats over 25 ms away; a
+  note, not a failure): the beat finder follows the original's band there, and the band is off the
+  remix's grid: the original played freely (a rubato opening) or drifts away from its mean tempo (a
+  live take). A map's cubes there follow the band, not the grid. Usual in a rubato intro or a
+  breakdown of the band alone; a soft beat under it (a shaker from its second bar) pulls the beat
+  finder only partly onto the grid. Tell the user where it is when the remix is to be mapped.
 - **A thin margin** (under 1.15x; a note, not a failure): the lock holds, but a small change can move
   it. The beat finder's onset envelope sums the rise of every frequency band, so a broadband sound on
   the off-beat (an open hat: hundreds of high bands) can match a kick heard in a few low ones; with the

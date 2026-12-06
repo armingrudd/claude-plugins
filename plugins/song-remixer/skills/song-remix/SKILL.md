@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # Song remix
@@ -210,7 +210,8 @@ sings (12 dB or less under its singing): a word is clipped there. About 10-30 s 
 1. **beat lock**: the remix's beats found by the Beat Saber mapper plugin's own beat finder (when that
    plugin is installed; else this plugin's), against the grid it was built on, section by section
    (a remix over 155 BPM is heard at half its tempo), and the margin it holds by (a thin one moves with
-   a small change: lower the open hats);
+   a small change: lower the open hats); the sections without the kick as information (where the beat
+   finder follows a band that plays off the grid, a map's cubes do too);
 2. **the voice**: every passage the original's own samples (a residual far under -60 dB);
 3. **harmony**: the band under the voice playing the chords the voice was sung over;
 4. **balance** against the original's own; 5. **loudness** by section and of the loud parts;

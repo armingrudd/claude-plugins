@@ -62,6 +62,23 @@ AGAINST = {"voice": "the voice",
            "band": "the band, as the lead: an instrumental"}
 
 
+def grid_note(ar_grid: dict | None, an_grid: dict) -> str | None:
+    """A warning when the arrangement's grid (plan.py copies the analysis' into it) is not the analysis' grid:
+    analyze.py ran again since (a newer plugin's grid, other options). The parts are placed on the
+    arrangement's grid, and the original's kick that hits.py takes on the analysis' then lands off the
+    original's own hits."""
+    if not ar_grid:
+        return None
+    a, b = C.Grid(ar_grid), C.Grid(an_grid)
+    if len(a.parts) == len(b.parts) and all(abs(p["t0"] - q["t0"]) < 0.001 and abs(p["bpm"] - q["bpm"]) < 0.001
+                                            for p, q in zip(a.parts, b.parts)):
+        return None
+    return (f"the arrangement's grid is not the analysis' (its beat 0 {1000 * (b.t0 - a.t0):+.0f} ms from the "
+            "arrangement's): analyze.py ran again after plan.py. The parts are placed on the arrangement's grid, the "
+            "original's kick (hits.py) was taken on the analysis': copy the analysis' \"grid\" into arrangement.json "
+            "(when beat 0 moved less than half a beat the beat numbers stay) or plan again")
+
+
 class Remix:
     def __init__(self, P: C.Project, AR: dict, A: dict, lines: list):
         self.P, self.AR, self.A, self.lines = P, AR, A, lines
@@ -90,7 +107,7 @@ class Remix:
         self.B = {k: np.zeros((self.N, 2), F32) for k in BUSES}
         self.vox = np.zeros((self.N, 2), F32)
         self.kicks = []
-        self.warn = []
+        self.warn = [w for w in [grid_note(AR.get("grid"), A["grid"])] if w]
         self.passages = []
         self.ob_cut = {}
 

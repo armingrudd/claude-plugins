@@ -1,5 +1,6 @@
-"""Beat grids from audio: onset strength, tempo candidates, one steady grid fitted to the onsets, the
-drums' attack times and a local-tempo scan. Used by analyze.py (the original) and check.py (the remix).
+"""Beat grids from audio: onset strength, tempo candidates, one steady grid fitted to the onsets (its beat
+where the hits start to rise, where a beat finder hears them), the feel and a local-tempo scan. Used by
+analyze.py (the original) and check.py (the remix).
 
 The grid is fitted, not tracked beat by beat: pop and dance recordings are made on a click, so one tempo
 and one phase fit the whole song (or each part of it, when it changes tempo) to a few milliseconds.
@@ -210,30 +211,3 @@ def beat_feel(envs, times, bins: int = 48, thr: float = 1.5) -> dict:
     ratio = h3 / ((h2 + h4) / 2 + 1e-9)
     return dict(subdivision=3 if ratio > thr else 4, ratio=round(ratio, 2), harmonics=[round(h, 3) for h in (h2, h3, h4)])
 
-
-def attack_offset(x, times, sr: int = C.SR, search_s: float = 0.03) -> tuple[float, int]:
-    """How far (s) the drums' attacks sit from the given beat times, as the median over the beats where
-    a clear attack is found: the envelope's last crossing of 30% between its floor and its peak before
-    the peak. Returns (offset, beats used)."""
-    m = C.filt(C.mono(x).astype(np.float64), "high", 30, 2, sr)
-    e = np.sqrt(np.maximum(uniform_filter1d(m * m, max(1, int(0.0015 * sr))), 0))   # (no NaN in silence)
-    offs = []
-    for t in times:
-        a, b = int((t - search_s) * sr), int((t + search_s) * sr)
-        if a < int(0.06 * sr) or b >= len(e):
-            continue
-        seg = e[a:b]
-        p = int(np.argmax(seg))
-        peak = seg[p]
-        floor = float(e[a + p - int(0.05 * sr):a + p + 1].min())
-        if peak < 4 * floor + 1e-9:                     # no clear attack (12 dB over what precedes it)
-            continue
-        thr = floor + 0.3 * (peak - floor)
-        before = np.where(e[a + p - int(0.05 * sr):a + p + 1] < thr)[0]
-        if not len(before):
-            continue
-        j = a + p - int(0.05 * sr) + int(before[-1]) + 1
-        offs.append(j / sr - t)
-    if len(offs) < 4:
-        return 0.0, len(offs)
-    return float(np.median(offs)), len(offs)

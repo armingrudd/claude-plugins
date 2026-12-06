@@ -4,8 +4,9 @@
 
 1. tempo and beat lock: the remix's beats found the way the Beat Saber mapper plugin finds them (its
    own find_beats, when that plugin is installed; else this plugin's grid fit), against the grid
-   the remix was built on; and the margin it holds by: the onset strength on the beat against the
-   strongest other position of the beat's division (the "and", a 16th, a third);
+   the remix was built on, in every section (those without the kit's kick as information); and the
+   margin it holds by: the onset strength on the beat against the strongest other position of the
+   beat's division (the "and", a 16th, a third);
 2. the voice: every passage is the original's own samples (a same-sample residual), or, where the
    remix's tempo stretched it, the same pitch (cents);
 3. harmony: where the voice sings, the band under it plays the chord the voice was sung over;
@@ -108,16 +109,22 @@ def main(argv=None):
         ph = BT.frame_time(g["phase"])
         per = 60 / bpm_f
         bts = ph + per * np.arange(int((len(mix) / SR - ph) / per) + 1)
-    # the sections the kick plays through (where a beat finder has a beat to find)
-    grooves = [s for s in secs if any(e.get("inst") in ("kick", "heartbeat") for e in AR.get("beat", {}).get(s["name"], []))]
+    # every section: those the kick plays through (where a beat finder has the remix's beat to find) are the
+    # lock; the others are information (a map has cubes there too, on what the beat finder hears: the
+    # original's band and drums, as their players placed them)
+    kicked = {s["name"] for s in secs
+              if any(e.get("inst") in ("kick", "heartbeat") for e in AR.get("beat", {}).get(s["name"], []))}
     rows = []
-    for s in grooves:
+    for s in secs:
         bt = G(np.arange(s["start"], s["end"]))
+        if not len(bt):
+            continue
         near = np.array([np.min(np.abs(bts - t)) if len(bts) else 9 for t in bt])
         sel = near < 0.5 * beat
         on = float(np.mean(near[sel] < 0.025)) if sel.any() else 0.0
         off = float(np.median([bts[np.argmin(np.abs(bts - t))] - t for t in bt])) if len(bts) else 0.0
-        rows.append(dict(section=s["name"], on_grid=round(on, 3), median_offset_ms=round(1000 * off, 1)))
+        rows.append(dict(section=s["name"], kick=s["name"] in kicked, on_grid=round(on, 3),
+                         median_offset_ms=round(1000 * off, 1), start=s["start"], end=s["end"]))
     # the margin: how much stronger the onsets are on the beat than on the strongest other position of its
     # division, as the beat finder sees them (its onset envelope sums the rise of every frequency band: a
     # broadband sound on the off-beat, an open hat, can match a kick heard only in the lows). A thin
@@ -129,19 +136,31 @@ def main(argv=None):
     def strength(ts):
         j = np.searchsorted(env_t, ts)
         return np.array([env[max(0, i - w_):i + w_ + 1].max() if i < len(env) else 0.0 for i in j])
-    for r, s in zip(rows, grooves):
-        bt = np.arange(s["start"], s["end"], dtype=np.float64)
+    for r in rows:
+        bt = np.arange(r.pop("start"), r.pop("end"), dtype=np.float64)
         on_ = float(strength(G(bt)).mean())
         offs = [float(strength(G(bt + k / sub)).mean()) for k in range(1, sub)]
         r["margin"] = round(on_ / (max(offs) + 1e-12), 2)
     bpm_ok = abs(bpm_f / M["bpm"] - 1) < 0.002
-    worst = min((r["on_grid"] for r in rows), default=1.0)
     res["beat_lock"] = dict(how=how, bpm_found=round(bpm_f, 3), bpm=M["bpm"], sections=rows)
     print(f"1. beat lock ({how}): {bpm_f:.3f} BPM found, built at {M['bpm']:g}")
-    for r in rows:
+    for r in [r for r in rows if r["kick"]]:
         print(f"     {r['section'][:22]:<22} {100 * r['on_grid']:5.0f}% of beats within 25 ms, median offset "
               f"{r['median_offset_ms']:+.0f} ms, the beat {r['margin']:.2f}x its strongest off-beat")
-    thin = [r["section"] for r in rows if r["margin"] < MARGIN]
+    free = [r for r in rows if not r["kick"]]
+    if free:
+        print("     without the kit's kick (information: a map follows what the beat finder hears there, the original's "
+              "band and drums):")
+        for r in free:
+            print(f"     {r['section'][:22]:<22} {100 * r['on_grid']:5.0f}% of beats within 25 ms, median offset "
+                  f"{r['median_offset_ms']:+.0f} ms")
+    off_ = [r["section"] for r in free if r["on_grid"] < 0.5 and abs(r["median_offset_ms"]) > 25]
+    res["beat_lock"]["off_grid_without_kick"] = off_
+    if off_:
+        print(f"     {', '.join(off_)}: the beat is heard off the remix's grid there (the original played freely, or "
+              "a long way from the grid): a map's cubes there follow it; usual in a rubato or a breakdown of the "
+              "band alone (references/checks.md)")
+    thin = [r["section"] for r in rows if r["kick"] and r["margin"] < MARGIN]
     res["beat_lock"]["thin"] = thin
     if thin:
         print(f"     a thin margin (under {MARGIN:g}x) in {', '.join(thin)}: a small change can move the lock (to the off-beat, "

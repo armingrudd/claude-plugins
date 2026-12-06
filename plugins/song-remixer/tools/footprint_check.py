@@ -1,7 +1,12 @@
 """Check that the repository holds no footprint of the user's own songs before it is pushed: no title,
-artist, album, composer or lyricist from the tags of the songs in the folders given, no line of their
-lyrics (the .lrc files there), no piece of a lyric line (three words in a row) quoted as an example or
-used as test data, and none of the extra terms given.
+artist, album, composer or lyricist from the tags of the songs in the folders given (a featured artist,
+a remixer and a soundtrack's film a title names included), no line of their lyrics (the .lrc files
+there), no piece of a lyric line (three words in a row) quoted as an example or used as test data, and
+none of the extra terms given. A quote is what stands in quote marks; in Python, every string but a
+docstring (the code's own prose: a quote inside one still counts). A piece of a line made only of
+everyday words and words the repository uses in its own prose ("the end of", "it feels like") is the
+plugins' own speech, not a quote. The game's name is no one's: a remix titled "(Beat Saber Remix)" names
+no remixer.
 
     python tools/footprint_check.py "<folder>" ["<folder>" ...] [--term "<text>" ...]
 
@@ -15,9 +20,13 @@ the folders hold no tagged song and no lyrics (a wrong path must not pass).
 from __future__ import annotations
 
 import argparse
+import ast
+import io
 import json
 import re
 import sys
+import tokenize
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,18 +41,27 @@ AUDIO = {".mp3", ".flac", ".ogg", ".opus", ".wav"}
 LRC = re.compile(r"^\[\d+:\d+(?:\.\d+)?\]\s*(.*)$")
 QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”')
 FRAGMENT_WORDS = 3       # this many words of a lyric line in a row, inside quotes: a quote from the song
-CODE_CHARS = set("=[]{}#<>|\\")
-# a fragment of only these words is everyday speech ("in front of", "tell me what"), not a quote
+CODE_CHARS = set("=[]{}#<>|\\")   # (a "quote" with these in it is two strings of code paired up wrongly)
+# a piece of a lyric line of only these words and the repository's own (own_words) is everyday speech ("in front
+# of", "tell me what"), not a quote; a letter alone is no word (a pattern's \s, an initial)
 EVERYDAY = set("""the a an and or but if of in on at to for from with by as is are was were be been being am i
 you he she it we they me him her us them my your his its our their this that these those there here what who when
 where why how not no yes so do does did done have has had will would can could should just all one more most some
 any up down out over back now then than too very only own same also again ever never front way time tell say said
-get got go going come make know see look want like let oh ooh yeah la na hey whoa uh ah
-bar bars beat beats note notes song songs line lines""".split())       # (and the plugins' own music words)
-# words that name no song: the tags of remixes this plugin made, and store and release words
-OWN = {"beat saber remix", "beat saber", "remix", "electronic", "single", "singles", "various artists", "unknown",
-       "unknown artist", "track", "pop", "rock", "dance"}
+get got go going come make know see look want like let oh ooh yeah la na hey whoa uh ah into onto upon through
+i'm i've i'll i'd you're you've you'll you'd he's she's it's we're we've we'll they're they've they'll that's
+there's what's let's don't doesn't didn't can't won't isn't aren't wasn't ain't
+bar bars beat beats note notes song songs line lines""".split()) | set("bcdefghjklmnopqrstuvwxyz")
+OWN_FILES = 2            # a word the repository's own prose uses in this many files is one of its own words
+# words that name no song: the game and its maker (the tags of the remixes this plugin makes), store and release
+# words, and the kinds of remix a title names ("(Extended Remix)")
+NAMELESS = {"beat saber remix", "beat saber", "beat games", "remix", "electronic", "single", "singles",
+            "various artists", "unknown", "unknown artist", "track", "pop", "rock", "dance", "original", "extended",
+            "radio", "club", "dub", "instrumental", "acoustic", "live", "official"}
+# names in a title: "(feat. A and B)", "ft. A, B" anywhere; "(A Remix)", '(From "Film")' in what the release added
 FEAT = re.compile(r"\b(?:feat\.?|ft\.?|featuring|with)\s+([^()\[\]]+)", re.I)
+SOURCE = re.compile(r"\bfrom\s+[\"“']?([^\"”'()\[\]]+)", re.I)
+REMIX = re.compile(r"([^()\[\],]+?)\s+remix\b", re.I)
 NAME_SPLIT = re.compile(r",|&|;|/| and | x | feat\.? | ft\.? ", re.I)
 
 
@@ -56,6 +74,19 @@ def names(s: str) -> list[str]:
     for m in FEAT.finditer(s or ""):
         out += [x.strip(" .-\"'“”") for x in NAME_SPLIT.split(m.group(1))]
     return out
+
+
+def title_names(title: str) -> list[tuple[str, str]]:
+    """The people and films a title names, as (name, what it is): featured artists anywhere in it, a remixer
+    and a soundtrack's film in what the release added to the main title ("Song - A Remix", "Song (A Remix)",
+    'Song (From "Film")')."""
+    t = title or ""
+    main = T.main_title(t)
+    added = t[len(main):] if t.startswith(main) else " ".join(re.findall(r"[\(\[]([^\)\]]*)[\)\]]", t))
+    out = [(n, "artist") for n in names(" ".join(m.group(1) for m in FEAT.finditer(t)))]
+    for rx, what in ((SOURCE, "film"), (REMIX, "remixer")):
+        out += [(m.group(1).strip(" .-\"'“”"), what) for m in rx.finditer(added)]
+    return [(x, what) for x, what in out if len(x) >= 4 and x.lower() not in NAMELESS]
 
 
 def lyric_terms(text: str, terms: set) -> None:
@@ -93,15 +124,14 @@ def folder_terms(folders: list[Path]) -> tuple[list[tuple[str, str, bool]], int,
                     v = T.main_title(t.get(key) or "")
                     v = re.sub(r"\s*[\(\[].*?[\)\]]", "", v).strip()
                     # (an album of one word is mostly an everyday word: "Play", "Loud")
-                    if len(v) >= 4 and v.lower() not in OWN and (key == "title" or len(v.split()) > 1):
+                    if len(v) >= 4 and v.lower() not in NAMELESS and (key == "title" or len(v.split()) > 1):
                         terms.add((v, key, True))
                         got = True
-                    for n in names(" ".join(m.group(1) for m in FEAT.finditer(t.get(key) or ""))):
-                        if len(n) >= 4:
-                            terms.add((n, "artist", True))
+                    for n, what in title_names(t.get(key) or ""):
+                        terms.add((n, what, True))
                 for key in ("artist", "album_artist", "composer", "lyricist"):
                     for n in names(t.get(key) or ""):
-                        if len(n) >= 4 and n.lower() not in OWN:
+                        if len(n) >= 4 and n.lower() not in NAMELESS:
                             terms.add((n, "artist" if "artist" in key else key, True))
                             got = True
                 songs += got
@@ -118,6 +148,95 @@ def game_environments() -> set[str]:
         except (OSError, ValueError, AttributeError):
             continue
     return out - {""}
+
+
+def quotes(text: str, python: bool) -> list[str]:
+    """The quoted text of a file: its examples and test data. In Python, the strings the parser reads, but
+    not a docstring, which is the code's own prose (a quote inside one counts, as one in a comment does): a
+    pattern pairing up quote marks would take a docstring's three marks, or the end of one string and the
+    start of the next, for one long "quote" of prose or code. Elsewhere, what stands in quote marks (a quote
+    may run over a line break inside a paragraph); a "quote" with code in it is two strings paired up wrongly."""
+    if python:
+        try:
+            tree = ast.parse(text)
+            comments = [t.string for t in tokenize.generate_tokens(io.StringIO(text).readline)
+                        if t.type == tokenize.COMMENT]
+        except (SyntaxError, ValueError, tokenize.TokenError):
+            tree = None
+        if tree is not None:
+            docs = {id(d) for d in docstrings(tree)}
+            out = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    if id(node) in docs:
+                        out += quotes(" ".join(node.value.split()), False)
+                    else:
+                        out.append(node.value)
+            for c in comments:
+                out += quotes(c, False)
+            return out
+        text = text.replace('"' * 3, " ")       # (a file the parser cannot read: no docstring's marks)
+    out = []
+    for q in QUOTED.finditer(text.replace("\n  ", " ").replace("\n", " \n")):
+        raw = q.group(1) or q.group(2)
+        if not CODE_CHARS & set(raw):
+            out.append(raw)
+    return out
+
+
+def docstrings(tree: ast.AST) -> list[ast.Constant]:
+    """A parsed Python file's docstrings: the first statement of the module, a class or a function, when it
+    is a string."""
+    out = []
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body \
+                and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            out.append(body[0].value)
+    return out
+
+
+def own_words(files: list[tuple[Path, str]]) -> set[str]:
+    """The words the repository uses in its own prose, in OWN_FILES files or more: a Python file's docstrings
+    and comments, another file's text outside quote marks. A piece of a lyric line made of these and everyday
+    words is the plugins' own speech ("the end of", "it feels like"), not a quote; a word only a quote uses
+    (a song's) is not one of them."""
+    count = Counter()
+    for f, text in files:
+        parts = [text]
+        if Path(f).suffix.lower() == ".py":
+            try:
+                tree = ast.parse(text)
+                parts = [t.string for t in tokenize.generate_tokens(io.StringIO(text).readline)
+                         if t.type == tokenize.COMMENT] + [" ".join(d.value.split()) for d in docstrings(tree)]
+            except (SyntaxError, ValueError, tokenize.TokenError):
+                pass
+        count.update({w for p in parts for w in norm(QUOTED.sub(" ", p)).split()})
+    return {w for w, n in count.items() if n >= OWN_FILES}
+
+
+def find_in(text: str, where: Path, whole: list[tuple[str, str, bool]], frags: set[str],
+            own: set[str] = frozenset()) -> list[str]:
+    """What of the songs a file holds: a title, name, lyric line or term on any of its lines; a piece of a
+    lyric line in a quote (quotes()), unless its words are all everyday ones or the repository's own
+    (own_words)."""
+    found = []
+    for i, line in enumerate(text.splitlines(), 1):
+        low = " " + norm(line) + " "
+        for term, what, case in whole:
+            # (no letter or digit next to it: a word boundary misses a title that ends in "!" or ".")
+            hit = re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", line) if case \
+                else (" " + norm(term) + " ") in low
+            if hit:
+                found.append(f"{where}:{i}: {what} from the songs: {term!r}")
+    for raw in quotes(text, Path(where).suffix.lower() == ".py"):
+        words = norm(raw).split()
+        for k in range(len(words) - FRAGMENT_WORDS + 1):
+            g = " ".join(words[k:k + FRAGMENT_WORDS])
+            if g in frags and any(w not in EVERYDAY and w not in own for w in g.split()):
+                found.append(f"{where}: quoted lyrics from the songs: {g!r} (in \"{' '.join(words)[:60]}\")")
+    return found
 
 
 def text_files():
@@ -153,25 +272,11 @@ def main(argv=None):
         return 2
     whole = [t for t in terms if t[1] != "quoted lyrics"]
     frags = {t[0] for t in terms if t[1] == "quoted lyrics"}
+    files = list(text_files())
+    own = own_words(files)
     found = []
-    for f, text in text_files():
-        where = f.relative_to(MARKET)
-        for i, line in enumerate(text.splitlines(), 1):
-            low = " " + norm(line) + " "
-            for term, what, case in whole:
-                hit = (re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", line) if case
-                       else (" " + norm(term) + " ") in low)
-                if hit:
-                    found.append(f"{where}:{i}: {what} from the songs: {term!r}")
-        for q in QUOTED.finditer(text.replace("\n  ", " ").replace("\n", " \n")):
-            raw = q.group(1) or q.group(2)
-            if CODE_CHARS & set(raw):
-                continue
-            words = norm(raw).split()
-            for k in range(len(words) - FRAGMENT_WORDS + 1):
-                g = " ".join(words[k:k + FRAGMENT_WORDS])
-                if g in frags and not set(g.split()) <= EVERYDAY:
-                    found.append(f"{where}: quoted lyrics from the songs: {g!r} (in \"{' '.join(words)[:60]}\")")
+    for f, text in files:
+        found += find_in(text, f.relative_to(MARKET), whole, frags, own)
     print(f"{len(whole)} titles, names, lyric lines and terms, {len(frags)} lyric fragments from {songs} tagged songs "
           f"and {lyrics} lyrics files")
     for x in dict.fromkeys(found):

@@ -115,8 +115,10 @@ and the version check. About two minutes; it runs on every push in GitHub Action
 `claude plugin validate --strict` on the plugin and the marketplace.
 
 `python tools/footprint_check.py "<folder>" [...] [--term "<text>"]` checks, before a push, that no
-title, artist, album or composer from the tags of the songs in those folders (and no line of their
-.lrc lyrics) appears anywhere in the repository.
+title, artist, album or composer from the tags of the songs in those folders (nor a remixer or a film
+their titles name), no line of their .lrc lyrics and no piece of a line quoted as an example or used as
+test data appears anywhere in the repository. Quotes are what stands in quote marks, and in Python every
+string but a docstring; a piece made of everyday words and the repository's own words passes.
 
 ## Plugin layout
 
