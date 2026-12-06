@@ -113,6 +113,13 @@ factors: density, note speed, crossovers. How far the sabers travel between cube
 left out: in human maps harder levels do not move further per cut, they cut more often (already
 counted).
 
+One Saber levels are rated by the same model without the crossover share (taken as the model's
+mean, so it adds nothing): it counts a blue cube in the left two lanes as crossed arms, and with
+one saber every cube is blue, so a third to almost half of a One Saber level would count (human One
+Saber levels have 33-45% of their cubes there at every difficulty), while one saber cannot cross.
+With it, a generated One Saber Easy rated like the song's Normal. A song's One Saber levels form a
+ladder of their own (`ladder.py`, check.py's ladder notes).
+
 ## Reading note for anyone re-measuring
 
 Official level files leave out every field whose value is 0. A cube without a direction

@@ -44,12 +44,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, arc_ends, blocked_entry, default_njs,  # noqa: E402
-                   half_jump_beats, load_song, mode_entry_window, wall_covers)
+from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, arc_end_spots, blocked_entry, default_njs,  # noqa: E402
+                   half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
 from elements import arc_path_clear  # noqa: E402
 from difficulty import score  # noqa: E402
-from metrics import level_metrics, swing_dir, swings  # noqa: E402
+from metrics import level_metrics, swing_dir, swing_exit_dir, swings  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent / "preview_page.html"
 GL_CODE = Path(__file__).resolve().parent / "preview_gl.js"      # the 3D view (three.js)
@@ -136,11 +136,12 @@ def timing_problems(lvl, tf: dict | None) -> list[tuple]:
     return out
 
 
-def find_problems(lvl, timing: dict | None = None, blades=None) -> list[dict]:
+def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | None = None) -> list[dict]:
     """What a reviewer should look at, each tied to its moment and cubes (indices into
     lvl.notes): the checks of check.py, pinned to the cube so the page can mark it. `timing`:
     the level's timing findings (check.timing_findings), when the song's audio was measured;
-    `blades`: the level's sabers (sabers.level_blades), for bombs on a saber's path.
+    `blades`: the level's sabers (sabers.level_blades), for bombs on a saber's path; `bpm`: the
+    song's tempo, for One Saber cubes hidden on screen behind a nearer one (view.py).
 
     Severity, as check.py rates them: "error" for what is wrong in any level (a cube in a
     wall, two cubes on one spot, a bomb on a cube, cubes out of time with the music) and for
@@ -175,7 +176,7 @@ def find_problems(lvl, timing: dict | None = None, blades=None) -> list[dict]:
                 if x0 * x1 + y0 * y1 > 0.01:       # less than 90 degrees apart
                     add("flow", sw[0], f"{'Left' if c == 0 else 'Right'} hand cuts {DIR_NAMES[prev[0]]} then {DIR_NAMES[d]} "
                                        f"{sw[0].t - prev[1]:.2f} s later (no time to reset)")
-            prev = (d, sw[-1].t)
+            prev = (swing_exit_dir(sw), sw[-1].t)     # (a flick leaves the way its last cube is cut)
     # cubes inside a wall
     for n in notes:
         w = next((w for w in lvl.walls if w.t - 0.02 <= n.t <= w.t_end and w.d > 0 and wall_covers(w, n.x, n.y)), None)
@@ -189,7 +190,9 @@ def find_problems(lvl, timing: dict | None = None, blades=None) -> list[dict]:
         seen = {}
         for n in grp:
             if (n.x, n.y) in seen:
-                add("spot", n, "Two cubes on the same spot", [seen[(n.x, n.y)]])
+                o = seen[(n.x, n.y)]
+                add("spot", n, "The same cube twice (fix_cubes.py takes the copy out)" if (o.c, o.d) == (n.c, n.d)
+                    and abs(o.b - n.b) < 0.001 else "Two cubes on the same spot", [o])
             seen[(n.x, n.y)] = n
         for r in (n for n in grp if n.c == 0):
             for b in (n for n in grp if n.c == 1):
@@ -208,27 +211,30 @@ def find_problems(lvl, timing: dict | None = None, blades=None) -> list[dict]:
             add("bomb", n, "Bomb on the same spot as a cube")
     # cubes coming right after a floor wall in its lanes: hidden behind it until too late
     for n in notes:
-        if any(w.t_end < n.t <= w.t_end + 1.0 and w.y == 0 and w.x <= n.x < w.x + w.w and w.w < 4 for w in lvl.walls):
+        if any(wall_hides(w, n) for w in lvl.walls):
             add("hidden", n, "Cube hidden behind a wall until just before it arrives")
     # cubes a wall keeps the player from reaching: past a middle-lane wall, above a duck wall
     for n in notes:
-        for w in lvl.walls:
-            if not (w.t - 0.2 <= n.t <= w.t_end + 0.2):
-                continue
-            if (w.y >= 2 and w.w >= 3 and n.y >= 1) or (w.y == 0 and w.w == 1 and ((w.x == 1 and n.x <= 1) or (w.x == 2 and n.x >= 2))):
-                add("reach", n, "A wall keeps the player from reaching this cube")
-                break
-    # a cube right behind a cube of the other colour on the same spot: hidden until late
+        if any(wall_keeps_out(w, n) for w in lvl.walls):
+            add("reach", n, "A wall keeps the player from reaching this cube")
+    # a cube right behind a cube on the same spot, of the other colour or of its own colour straight
+    # in front of the eyes: hidden until late
     import placement as PL
     for front, hidden in PL.vision_blocks(notes, PL.VISION_S.get(lvl.difficulty, 0.3)):
-        add("vision", hidden, "Cube hidden right behind a cube of the other colour (its arrow shows too late)")
+        add("vision", hidden, "Cube hidden right behind a cube of the other colour (its arrow shows too late)"
+            if front.c != hidden.c else "Cube hidden right in front of the eyes behind a cube of its own colour "
+            "(its arrow shows too late)")
+    # One Saber: a cube behind a nearer one for half its time on screen or more (view.py)
+    if bpm and lvl.characteristic == "OneSaber" and notes:
+        import view as VW
+        for m, share, front in VW.level_hidden(lvl, bpm):
+            add("view", m, f"Cube hidden behind a nearer cube for {share:.0%} of its time on screen", [front])
     # a quick crossover: the arms must cross
     for first, second in PL.crossovers(notes, PL.CROSS_S.get(lvl.difficulty, 0.2)):
         add("cross", second, "Quick crossover: this cube is on the other hand's side right after its cube")
     # a cube in an arc's way: on its curve while it runs, or crowding where it lands
-    by_beat = {(round(n.b, 3), n.c): n for n in notes}
-    for hb, c, tb in (arc_ends(lvl.raw) if lvl.raw else []):
-        head, tail = by_beat.get((round(hb, 3), c)), by_beat.get((round(tb, 3), c))
+    for hb, c, tb, hs, ts in (arc_end_spots(lvl.raw) if lvl.raw else []):
+        head, tail = E.cube_at(notes, hb, c, spot=hs), E.cube_at(notes, tb, c, spot=ts)
         if head is not None and tail is not None and not arc_path_clear(head, tail, notes):
             add("arc", tail, "A cube in an arc's way (on its curve, or crowding where it lands)")
     # a bomb on an arc's path (the saber follows the arc right through it)
@@ -465,7 +471,7 @@ def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
         "walls": [[round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h] for w in lvl.walls if w.d > 0 and w.w and w.h],
         "arcs": arcs,
         "chains": chains,
-        "problems": find_problems(lvl, timing, blades),
+        "problems": find_problems(lvl, timing, blades, song.bpm),
         "rated": rated,
         "move": move,
         "colors": level_colors(song, lvl),

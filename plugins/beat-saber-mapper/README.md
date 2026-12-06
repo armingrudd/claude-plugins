@@ -36,15 +36,18 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   you have checked the result.
 - **Even out a ladder**: when a song's levels are too alike (an Easy that plays like a Hard,
   Hard and Expert the same), human levels are moved to the label they play like or set aside,
-  and the gaps are made from the audio, evenly between the levels that stay.
+  and the gaps are made from the audio, evenly between the levels that stay. One Saber levels
+  have a ladder of their own: the plugin's own One Saber level that is too close to another is
+  made again between them.
 - **Walls for idle stretches**: a long spoken intro or quiet break gets walls on the beat.
 - **Check / rate** any level, its timing against the music included: cubes with no sound under
   them or off the beat, and a level or a stretch of it that drifts early or late.
 - **Fix** a level that drifts out of sync (re-timed, patterns untouched) and cubes off the music,
-  walls in human-made levels that cover cubes (e.g. mod-only wall art that the unmodded game
-  draws across the lanes), crossovers and hidden cubes in older generated levels, arcs that end
-  in the air, and the arcs over the singing a newer build gives older generated levels. Every fix
-  can be undone.
+  walls in human-made levels that cover cubes or keep you from reaching them (e.g. mod-only wall
+  art that the unmodded game draws across the lanes, a duck wall over a cube), cubes drawn twice
+  (a copy in the file, in any level), crossovers, hidden cubes, clashing hands and bombs on an
+  arc in older generated levels, arcs that end in the air, and the arcs over the singing a newer
+  build gives older generated levels. Every fix can be undone.
 - **Preview and review** any song's levels in 3D with the music, right inside Claude (or
   any browser), before you play: see below.
 
@@ -59,8 +62,9 @@ with the music, in the map's own colours, environment and lights, with sabers cu
 is made for judging a level before you play it:
 
 - **Problems marked:** flow breaks, cubes in or hidden behind walls, walls on a swing's side, cubes
-  on one spot, bombs on a cube or on a saber's path, crossed or colliding hands, blocked swings and
-  arcs through a cube are marked on the cube and the timeline and listed in the review panel, and so
+  on one spot or drawn twice, bombs on a cube or on a saber's path, crossed or colliding hands,
+  blocked swings, arcs through a cube and, in One Saber levels, cubes hidden on screen behind a
+  nearer cube are marked on the cube and the timeline and listed in the review panel, and so
   is the timing against the song: cubes with no sound under them or off the beat, and a level or a
   stretch of it out of sync. In human-made levels, rules mappers break on purpose show as quiet
   style notes instead (being out of sync is never style).
@@ -126,7 +130,8 @@ the start of the song, ready to play.
    second; on Easy and Normal a hand that has rested 0.8-0.9 s may join a two-hand hit on a
    strong beat any way, as in the official maps), never crossed hands or hands swinging into
    each other, never a cube on the side another cube's swing enters from, nothing hidden
-   behind a wall.
+   behind a wall or, in front of the eyes, behind a cube of either colour; in One Saber levels
+   no cube hidden on screen behind a nearer one (the preview's own camera).
 7. **Note speed.** It climbs a step a level: 10 on Easy, 11 on Normal, 12 on Hard, 14 on Expert,
    17 on Expert+ (the official maps keep 10 up to Hard and step up at Expert). A level made busier
    may go up to the next level's speed but never past it, and a level added to a song never flies
@@ -396,9 +401,10 @@ checkout of this repository:
   v2 has no arcs or chains because the format has none. Levels added to an existing song
   follow that song's format.
 - Making levels: Standard, and One Saber when asked for (`--one-saber`: a new song, or added
-  to one you have). Fixing levels: Standard (`fix_cubes.py` generated One Saber levels too; the
-  preview also plays One Saber, No Arrows and Lawless levels). Not supported: official/DLC
-  songs, Quest standalone installs.
+  to one you have). Checking, rating and fixing levels: Standard and One Saber (walls, arcs, the
+  generated One Saber levels' cubes and their ladder); re-timing, idle walls and new beats after
+  an audio swap: Standard. The preview also plays No Arrows and Lawless levels. Not supported:
+  official/DLC songs, Quest standalone installs.
 
 ## Plugin layout
 

@@ -18,8 +18,14 @@ made-up moves file: poses, sections, the bars' plan, the cubes placed as its pos
 levels (every kind of cut on a dance of down and up cuts), the sung lines' rules (chorus, verse, line ends and starts, made-up syllables), the triplet
 feel, saved lyrics and moves moved by the audio's lead-in, the busiest 4 s eased, check.py's sharp
 turns after a rest, the beat grid --into builds on and judges by, levels thinned from a harder one
-tidied, and a song's missing levels filled in order of rating and density. Not covered: merging itself
-(it needs two recordings of one song). Uses no real music. Exit code 1 on any failure.
+tidied, and a song's missing levels filled in order of rating and density; the rules check.py, the
+preview and the fixers share, on made-up cubes and walls (a cube drawn twice, stacks, the same colour in
+front of the eyes, flicks, two hands cutting inwards, arc ends, walls one row high, duck walls, a wall
+just gone, One Saber cubes hidden on screen), the type of music set by hand, lyrics in presentation
+forms, the levels' labels, cover_art.py under python -I, bombs on an arc's path, copies in a mapper's
+level, and One Saber levels' own ladder (built calmer under a level too close, check.py's note,
+ladder.py making one again and --undo). Not covered: merging itself (it needs two recordings of one
+song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
 
@@ -2009,10 +2015,10 @@ def moves_one_saber_checks(wav: Path, song, tmp: Path) -> list[str]:
     import fix_cubes as FC
     import preview as PV
     for d_, lv in sorted(one.items()):
-        kinds = sorted({p["kind"] for p in PV.find_problems(lv)})
+        kinds = sorted({p["kind"] for p in PV.find_problems(lv, bpm=s2.bpm)})
         if kinds:
             fails.append(f"one saber: the preview marks {d_} ({', '.join(kinds)})")
-        if FC.fix_level(lv)[0] is not None:
+        if FC.fix_level(lv, s2.bpm)[0] is not None:
             fails.append(f"one saber: fix_cubes would change {d_}")
     shift = float((rep.get("audio_prep") or {}).get("shift_s", 0.0) or 0.0)
     saved = json.loads((folder / ".bsmapper" / "moves.json").read_text(encoding="utf-8"))
@@ -2067,7 +2073,8 @@ def one_saber_dance_checks() -> list[str]:
 def one_saber_blocked_rule_checks() -> list[str]:
     """One Saber levels have their own rule for blocked swings, the same in check.py, the preview and
     fix_cubes: the saber's next cube right above it, 1/8 beat later, is where its swing flows on to
-    (as human One Saber levels play it), while a cube arriving with it still blocks it. A Standard
+    (as human One Saber levels play it), while a cube arriving with it, cut another way, still blocks
+    it (a stack, cut the same way, is one swing: cube_rule_checks). A Standard
     level keeps the two-hand rule. The saber resets (cuts the same way twice) only after the rest the
     preview's flow rule allows."""
     import fix_cubes as FC
@@ -2078,8 +2085,8 @@ def one_saber_blocked_rule_checks() -> list[str]:
     def cubes(stack: bool):
         out = [Note(0, 2, 1, 1, 0, t=9.6), Note(0, 3, 0, 1, 1, t=10.0),       # up, then down in the right lane
                Note(0, 3, 1, 1, 0, t=10.139), Note(0, 2, 0, 1, 1, t=10.5)]    # up right above it 1/8 beat later
-        if stack:
-            out += [Note(0, 1, 0, 1, 1, t=12.0), Note(0, 1, 1, 1, 1, t=12.0)]   # two downs arriving together, one above
+        if stack:   # (a down and, right above it, a left cut arriving with it: no stack, one swing cannot cut both)
+            out += [Note(0, 1, 0, 1, 1, t=12.0), Note(0, 1, 1, 1, 2, t=12.0)]
         return out
 
     fails = []
@@ -2207,6 +2214,325 @@ def level_rule_checks(wav: Path) -> list[str]:
         fails.append(f"tempo map: a v2 level's cubes not where they were built ({plain} s; by the map {by_map2})")
     print("level rules: busiest 4 s eased, sharp turns after a rest, the beat grid, thinned levels tidied, the tempo map"
           if not fails else "level rules: FAILED")
+    return fails
+
+
+def _cube(t: float, x: int, y: int, c: int, d: int, bpm: float = 120.0):
+    """A cube at t seconds (its beat at `bpm`), for the rule checks below."""
+    from bsmap import Note
+    n = Note(t * bpm / 60.0, x, y, c, d)
+    n.t = t
+    return n
+
+
+def _wall(t0: float, t1: float, x: int, y: int, w: int, h: int, bpm: float = 120.0):
+    from bsmap import Wall
+    b0, b1 = t0 * bpm / 60.0, t1 * bpm / 60.0
+    wl = Wall(b0, x, y, b1 - b0, w, h, src={"b": b0, "x": x, "y": y, "d": b1 - b0, "w": w, "h": h})
+    wl.t, wl.t_end = t0, t1
+    return wl
+
+
+def cube_rule_checks() -> list[str]:
+    """The rules fix_cubes, check.py and the preview share, on made-up cubes: a cube drawn twice is a
+    copy (taken out of any level, a mapper's too); a stack (one hand, one moment, one swing) is not in
+    its own swing's way and moves whole when hands cross; a cube right behind one of its own colour on
+    the spot in front of the eyes is a vision block (not one swing cutting both, nor lower down); a
+    flick is followed on from the way it leaves; two hands cutting inwards are parted on Easy (a cube
+    turned: two rows only) and on the middle row (one up, one down); an arc's end is the cube on its
+    spot; ratings of One Saber levels leave out the crossover share."""
+    import difficulty
+    import elements as EL
+    import fix_cubes as FC
+    import placement as PL
+    from bsmap import arc_end_spots, blocked_entry
+    fails = []
+    # a cube drawn twice: the copy goes, in v3 and v2 files (bombs are not cubes)
+    raw3 = {"version": "3.3.0", "colorNotes": [{"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1}] * 2 + [{"b": 5.0, "x": 2, "y": 0, "c": 1, "d": 1}]}
+    raw2 = {"_version": "2.6.0", "_notes": [{"_time": 4.0, "_lineIndex": 1, "_lineLayer": 0, "_type": 0, "_cutDirection": 1}] * 2
+            + [{"_time": 6.0, "_lineIndex": 0, "_lineLayer": 2, "_type": 3, "_cutDirection": 0}] * 2}
+    (o3, n3), (o2, n2) = FC.drop_copies(raw3), FC.drop_copies(raw2)
+    if n3 != 1 or len(o3["colorNotes"]) != 2 or n2 != 1 or len(o2["_notes"]) != 3 or FC.drop_copies(o3) != (None, 0):
+        fails.append(f"copies: drop_copies took out {n3} (v3) and {n2} (v2), not one copy each")
+    # a stack is not in its own swing's way; a cube of the other hand there is
+    stack = [_cube(10.0, 1, 0, 0, 1), _cube(10.0, 1, 1, 0, 1)]
+    if blocked_entry(stack) or not blocked_entry([_cube(10.0, 1, 0, 0, 1), _cube(10.0, 1, 1, 1, 1)]):
+        fails.append("stacks: a stack counted as blocking its own swing, or a cube of the other hand above a down cut not")
+    # a stack crossed with the other hand moves whole: no two cubes on one spot afterwards (moving
+    # each crossed pair on its own put the red (1, 0) on the red (0, 0): a copy)
+    crossed = [_cube(12.0, 0, 0, 0, 1), _cube(12.0, 1, 0, 0, 1), _cube(12.0, 0, 1, 1, 1)]
+    FC._fix_doubles(crossed)
+    spots = [(n.x, n.y) for n in crossed]
+    if len(set(spots)) != 3 or FC._bad_doubles(crossed):
+        fails.append(f"stacks: a crossed stack fixed into {spots} (two cubes on one spot, or still crossed)")
+    # vision: the same colour on the spot in front of the eyes (not one swing, not lower down)
+    win = PL.VISION_S["Expert"]
+    if len(PL.vision_blocks([_cube(10.0, 1, 1, 0, 1), _cube(10.25, 1, 1, 0, 0)], win)) != 1 \
+            or PL.vision_blocks([_cube(10.0, 1, 0, 0, 1), _cube(10.25, 1, 0, 0, 0)], win) \
+            or PL.vision_blocks([_cube(10.0, 1, 1, 0, 1), _cube(10.05, 1, 1, 0, 1)], win):
+        fails.append("vision: a cube behind one of its own colour in front of the eyes not caught (or caught lower down, "
+                     "or within one swing)")
+    # a flick (up, then down-left 1/8 beat later: one swing) is followed on from the way it leaves
+    flick = [_cube(10.0, 1, 0, 0, 0), _cube(10.0625, 0, 1, 0, 6), _cube(10.5, 1, 0, 0, 5)]
+    if FC._flow_breaks(flick, 0.0, 99.0):
+        fails.append("flicks: an up-right cut after a flick that leaves down-left counted as a flow break")
+    # two hands cutting inwards: parted on Easy (one turned) and on the middle row (one up, one down)
+    for diff, red, blue in (("Easy", (0, 0), (3, 0)), ("Normal", (1, 0), (2, 0)), ("Expert", (1, 1), (2, 1))):
+        pair = [_cube(20.0, *red, 0, 3), _cube(20.0, *blue, 1, 2)]
+        FC.part_clashes(pair, diff, 14.0)
+        if FC._clashes(pair):
+            fails.append(f"clashes: two inward cubes at {red} and {blue} on {diff} still swing into each other")
+        if diff == "Expert" and [n.d for n in pair] != [3, 2]:
+            fails.append("clashes: on the middle row the cubes were turned instead of moved apart")
+    # an arc's end is the cube on its spot when the moment has two of its colour
+    two = [_cube(5.0, 1, 0, 0, 1), _cube(5.0, 1, 1, 0, 1)]
+    if EL.cube_at(two, 10.0, 0, spot=(1, 1)) is not two[1] or \
+            arc_end_spots({"version": "3.3.0", "sliders": [{"b": 10, "c": 0, "x": 1, "y": 1, "tb": 12, "tx": 2, "ty": 0}]}) \
+            != [(10.0, 0, 12.0, (1, 1), (2, 0))]:
+        fails.append("arcs: an arc's end not matched to the cube on its spot")
+    # One Saber ratings leave out the crossover share (every cube blue: the left lanes are no crossing)
+    m = {"sps": 2.0, "peak_sps_4s": 3.0, "hand_gap_p5_s": 0.3, "reaction_ms": 700, "njs": 14.0, "lane_cross_frac": 0.0}
+    one = [difficulty.score({**m, "lane_cross_frac": f, "characteristic": "OneSaber"}) for f in (0.0, 0.45)]
+    std = [difficulty.score({**m, "lane_cross_frac": f}) for f in (0.0, 0.45)]
+    if abs(one[0] - one[1]) > 1e-9 or abs(std[0] - std[1]) < 1e-3:
+        fails.append(f"ratings: the crossover share moves a One Saber rating ({one}) or no longer a Standard one ({std})")
+    print("cube rules: copies, stacks, own-colour vision, flicks, inward hands, arc ends, One Saber ratings"
+          if not fails else "cube rules: FAILED")
+    return fails
+
+
+def wall_rule_checks() -> list[str]:
+    """Walls, the same rule in check.py, the preview and fix_walls: a wall one row high hides only the
+    cubes in its row; a duck wall keeps the player from a middle-row cube under it (fix_walls cuts it
+    there); a wall gone just before a cube on its swing's side still counts as beside it (fix_walls'
+    window)."""
+    import elements as EL
+    import fix_walls
+    from bsmap import Level, Song, parse_beatmap, wall_hides, wall_keeps_out
+    fails = []
+    low = _wall(4.0, 5.0, 1, 0, 1, 1)
+    if not wall_hides(low, _cube(5.5, 1, 0, 0, 1)) or wall_hides(low, _cube(5.5, 1, 2, 0, 1)):
+        fails.append("walls: a wall one row high hides a top-row cube after it, or not a bottom-row one")
+    duck, mid = _wall(4.0, 5.0, 0, 2, 4, 3), _wall(4.0, 5.0, 1, 0, 1, 5)
+    if not wall_keeps_out(duck, _cube(4.5, 1, 1, 0, 1)) or wall_keeps_out(duck, _cube(4.5, 1, 0, 0, 1)) \
+            or not wall_keeps_out(mid, _cube(4.5, 0, 0, 0, 1)) or wall_keeps_out(mid, _cube(4.5, 3, 0, 1, 1)):
+        fails.append("walls: wall_keeps_out misjudges a duck wall or a one-lane middle wall")
+    if not EL.wall_entry_blocks([_cube(6.0, 2, 0, 1, 3)], [_wall(5.0, 5.85, 1, 0, 1, 1)]) \
+            or abs(EL.WALL_ENTRY_PAD_S - (fix_walls.SIDE_S - fix_walls.EDGE_S)) > 1e-9:
+        fails.append("walls: a wall gone 0.15 s before a cube on its swing's side is not marked (fix_walls cuts it)")
+    # fix_walls cuts a duck wall around the middle-row cube under it, and leaves none in the way
+    song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", 120.0, "song.egg", 0.0)
+    raw = {"version": "3.3.0", "colorNotes": [{"b": 9.0, "x": 1, "y": 1, "c": 0, "d": 1}],
+           "obstacles": [{"b": 8.0, "x": 0, "y": 2, "d": 2.0, "w": 4, "h": 3}]}
+    ver, notes, bombs, walls, _, _, _ = parse_beatmap(raw)
+    lvl = Level("Expert", "Standard", "ExpertStandard.dat", ver, 16.0, 0.0, notes, bombs, walls, raw=raw)
+    out, st = fix_walls.fix_level(song, lvl, False)
+    after = Level("Expert", "Standard", "ExpertStandard.dat", ver, 16.0, 0.0, notes, [],
+                  parse_beatmap({**raw, "obstacles": out or []})[3], raw=raw)
+    song.timeline(after)
+    if not st.get("walls_cut_for_reach") or any(wall_keeps_out(w, n) for w in after.walls for n in after.notes):
+        fails.append(f"walls: fix_walls left a duck wall over a middle-row cube ({st})")
+    print("wall rules: height, out of reach, just gone" if not fails else "wall rules: FAILED")
+    return fails
+
+
+def one_saber_view_checks() -> list[str]:
+    """One Saber levels as the preview's camera sees them: a bottom-row cube coming 0.4 s after a
+    middle-row cube in its lane is hidden behind it, view.clear_view moves one of them to a lane where
+    both show, and one_saber.mend moves a cube cut back on the spot in front of the eyes a lane over
+    (towards the next cube), not a row (where the first one would still hide it)."""
+    import one_saber as OS
+    import view as VW
+    fails = []
+    hj, far = VW.jump(120.0, 16.0, 0.0)
+    ns = [_cube(10.0, 1, 1, 1, 1), _cube(10.4, 1, 0, 1, 0)]
+    if len(VW.hidden_cubes(ns, 16.0, hj, far)) != 1:
+        fails.append(f"view: a bottom-row cube 0.4 s behind a middle-row one in its lane not found hidden "
+                     f"({[round(VW.Sight(ns, 16.0, hj, far).share(n), 2) for n in ns]})")
+    elif VW.clear_view(ns, "Expert", 16.0, hj, far) != 1 or VW.hidden_cubes(ns, 16.0, hj, far):
+        fails.append("view: clear_view did not move the hidden cube (or the one in front) where both show")
+    eye = [_cube(10.0, 1, 1, 1, 1), _cube(10.2, 1, 1, 1, 0), _cube(10.6, 3, 0, 1, 1)]
+    OS.mend(eye, "Expert")
+    if (eye[1].x, eye[1].y) != (2, 1):
+        fails.append(f"one saber: a cube cut back on the spot in front of the eyes went to {(eye[1].x, eye[1].y)}, not a lane "
+                     f"towards the next cube")
+    print("one saber view: hidden cubes found and moved, cut-backs moved a lane" if not fails else "one saber view: FAILED")
+    return fails
+
+
+def file_rule_checks(song, tmp: Path) -> list[str]:
+    """What a song is told and keeps: the type of music the user sets (--music-type) is used over the
+    measured one and kept with the song; lyrics written in presentation forms (Persian letters stored
+    as their start/middle/end shapes, full-width Latin) are read as their letters; generated levels
+    are labelled as the game names the difficulty ("Expert+ (generated)"); cover_art.py runs with
+    python -I (the script's own folder off the path)."""
+    import subprocess
+    import unicodedata
+    from bsmap import DIFF_SHOWN, GENERATED_LABEL
+    fails = []
+    # --music-type: over the measured type, in the report and the elements, and kept with the song
+    import audio
+    info: dict = {}
+    create_song.build_levels(song.folder / song.song_file, ["Easy"], bpm=song.bpm, seed=1, title="Self Test",
+                             artist="Self Test", a=audio.analyze(song.folder / song.song_file), info=info,
+                             music_type="rock")
+    if info.get("music_type") != "rock" or info.get("music_type_measured") in (None, "rock") \
+            or (info.get("elements") or {}).get("family") != "rock":
+        fails.append(f"music type: --music-type rock not used ({info.get('music_type')}, measured "
+                     f"{info.get('music_type_measured')}, elements {(info.get('elements') or {}).get('family')})")
+    keep = tmp / "music-type"
+    keep.mkdir()
+    create_song.save_song_music_type(keep, "rock")
+    if create_song.song_music_type(keep) != "rock" or create_song.song_music_type(keep, "hiphop") != "hiphop" \
+            or create_song.song_music_type(tmp / "no-such-song") is not None:
+        fails.append("music type: the type set for a song is not found again (or not overridden by a new one)")
+    # presentation forms read as letters (only they: a superscript two stays)
+    shaped = "ﺑﺎﺮﻧ ｖｅｌａ ²"
+    plain = create_song.plain_letters(shaped)
+    if plain != unicodedata.normalize("NFKC", shaped[:-1]) + "²" or any("ﬀ" <= ch <= "﻾" for ch in plain):
+        fails.append(f"lyrics: presentation forms not read as letters ({plain!r})")
+    lrc = tmp / "shaped.lrc"
+    lrc.write_text(f"[00:01.00]{shaped}\n[00:03.00]vela suni\n", encoding="utf-8")
+    lyr = create_song.song_lyrics(None, str(lrc))
+    if not lyr or lyr[0][1] != plain:
+        fails.append(f"lyrics: an .lrc file in presentation forms read as {lyr and lyr[0]}")
+    # labels as the game names the difficulties
+    labels = {}
+    for st in json.loads(song.info_path.read_text(encoding="utf-8")).get("_difficultyBeatmapSets", []):
+        for e in st.get("_difficultyBeatmaps", []):
+            labels[e["_difficulty"]] = (e.get("_customData") or {}).get("_difficultyLabel")
+    want = {d: GENERATED_LABEL.format(DIFF_SHOWN[d]) for d in labels}
+    if labels != want or want.get("ExpertPlus") != "Expert+ (generated)":
+        fails.append(f"labels: {labels}, not {want}")
+    # cover_art.py with python -I
+    d_ = tmp / "cover-isolated"
+    d_.mkdir()
+    (d_ / "Info.dat").write_text(json.dumps({"_version": "2.1.0", "_coverImageFilename": "cover.png"}), encoding="utf-8")
+    jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 40
+    frame = b"\x00" + b"image/jpeg\x00" + b"\x03" + b"front\x00" + jpg
+    mp3 = tmp / "art-isolated.mp3"
+    mp3.write_bytes(b"ID3\x03\x00\x00" + bytes([0, 0, 0, len(frame) + 10]) + b"APIC" + len(frame).to_bytes(4, "big")
+                    + b"\x00\x00" + frame + b"\xff\xfb" + b"\x00" * 100)
+    r = subprocess.run([sys.executable, "-I", str(SCRIPTS / "cover_art.py"), str(mp3), str(d_)], capture_output=True, text=True)
+    if r.returncode != 0 or not (d_ / "cover.jpg").is_file():
+        fails.append(f"cover: cover_art.py under python -I failed ({(r.stderr or r.stdout).strip()[-200:]})")
+    print("songs' files: music type, presentation forms, labels, cover_art -I" if not fails else "songs' files: FAILED")
+    return fails
+
+
+def fix_cubes_more_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py on made-up levels: a bomb on an arc's path goes (the arc and its cubes stay); a
+    cube drawn twice loses its copy in a mapper's level too (--undo puts it back), and check.py
+    reports it."""
+    import contextlib
+    import io
+    import elements as EL
+    import fix_cubes as FC
+    from bsmap import Level, parse_beatmap
+    fails = []
+    # an arc from a down cut to an up cut, and a bomb on its curve
+    arc = {"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1.0, "tb": 24.0, "tx": 1, "ty": 0, "tc": 0, "tmu": 1.0, "m": 0}
+    path = [EL.arc_path(arc, 60.0)]
+    on = next(((x, y) for y in range(3) for x in range(4) if EL.on_arc_path(path, 22.0, x, y, near=0.9, pad_s=0.1)), None)
+    if on is None:
+        fails.append("arc bombs: no cell found on the made-up arc's path")
+    else:
+        raw = {"version": "3.3.0", "colorNotes": [{"b": 20.0, "x": 1, "y": 0, "c": 0, "d": 1}, {"b": 24.0, "x": 1, "y": 0, "c": 0, "d": 0},
+                                                  {"b": 20.0, "x": 2, "y": 0, "c": 1, "d": 1}, {"b": 24.0, "x": 2, "y": 0, "c": 1, "d": 0}],
+               "bombNotes": [{"b": 22.0, "x": on[0], "y": on[1]}], "obstacles": [], "sliders": [arc], "burstSliders": []}
+        ver, notes, bombs, walls, arcs, chains, _ = parse_beatmap(raw)
+        for n in notes + bombs:
+            n.t = n.b * 0.5
+        lvl = Level("Hard", "Standard", "HardStandard.generated.dat", ver, 12.0, 0.0, notes, bombs, walls, arcs, chains, raw)
+        data, st = FC.fix_level(lvl)
+        if data is None or data["bombNotes"] or len(data["sliders"]) != 1 or len(data["colorNotes"]) != 4:
+            fails.append(f"arc bombs: the bomb on the arc's path not taken out alone ({st})")
+    # a copy in a mapper's level: fix_cubes takes it out (and --undo puts it back); check.py reports it
+    f = tmp / "copies" / "Self Test - Copies"
+    f.mkdir(parents=True)
+    info = {"_version": "2.1.0", "_songName": "Copies", "_beatsPerMinute": 120.0, "_songFilename": "song.egg",
+            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+                {"_difficulty": "Normal", "_difficultyRank": 3, "_beatmapFilename": "NormalStandard.dat",
+                 "_noteJumpMovementSpeed": 10.0, "_noteJumpStartBeatOffset": 0.0}]}]}
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    lv_raw = {"version": "3.3.0", "colorNotes": [{"b": 2.0, "x": 1, "y": 0, "c": 0, "d": 1}] * 2 + [{"b": 3.0, "x": 2, "y": 0, "c": 1, "d": 1}],
+              "bombNotes": [], "obstacles": [], "sliders": [], "burstSliders": []}
+    (f / "NormalStandard.dat").write_text(json.dumps(lv_raw), encoding="utf-8")
+    before = (f / "NormalStandard.dat").read_bytes()
+    s0 = load_song(f)
+    probs = check.check_level(s0, s0.levels[0], json.loads(check.STATS_PATH.read_text(encoding="utf-8")), None)["problems"]
+    if not any("drawn twice" in p for p in probs):
+        fails.append(f"copies: check.py does not report a cube drawn twice ({probs})")
+    with contextlib.redirect_stdout(io.StringIO()):
+        FC.main([str(f)])
+    now = json.loads((f / "NormalStandard.dat").read_text(encoding="utf-8"))
+    if len(now["colorNotes"]) != 2:
+        fails.append(f"copies: fix_cubes left {len(now['colorNotes'])} cubes in a mapper's level with a copy (2 expected)")
+    with contextlib.redirect_stdout(io.StringIO()):
+        FC.main([str(f), "--undo"])
+    if (f / "NormalStandard.dat").read_bytes() != before:
+        fails.append("copies: fix_cubes --undo did not put the mapper's level back")
+    print("fix_cubes: bombs on arcs, copies in a mapper's level" if not fails else "fix_cubes: FAILED")
+    return fails
+
+
+def one_saber_ladder_checks(song, tmp: Path) -> list[str]:
+    """One Saber levels' own ladder: built calmer below a level of the song's own that is too close;
+    a calmer pace builds a calmer level (the density floor does not undo it); check.py notes two One
+    Saber levels at the same level, ladder.py makes the generated one again between the ones that
+    stay, and --undo puts it back."""
+    import contextlib
+    import io
+    import shutil
+    import audio
+    import difficulty
+    import ladder
+    from metrics import level_metrics
+    fails = []
+    a, bpm, beats, gsong, _ = create_song.build_levels(song.folder / song.song_file, ["Easy"], bpm=song.bpm, seed=1,
+                                                       title="Self Test", artist="Self Test",
+                                                       a=audio.analyze(song.folder / song.song_file), info={})
+    rate = lambda lv: difficulty.score(level_metrics(gsong, lv)) or 0.0  # noqa: E731
+    sps = lambda lv: level_metrics(gsong, lv).get("sps", 0.0)  # noqa: E731
+    base = create_song.build_one_saber_levels(a, beats, bpm, ["Easy"], seed=1)["Easy"]
+    calm = create_song.build_one_saber_levels(a, beats, bpm, ["Easy"], seed=1, pace=-1.0)["Easy"]
+    if sps(calm) >= sps(base):
+        fails.append(f"one saber: --pace -1 built an Easy as busy as without it ({sps(calm):.2f} vs {sps(base):.2f} swings/s)")
+    info: dict = {}
+    even = create_song.build_one_saber_levels(a, beats, bpm, ["Easy"], seed=1, info=info, fixed={"Normal": rate(base) + 0.1})["Easy"]
+    if "Easy" not in (info.get("one_saber") or {}).get("ladder_evened", {}) or rate(even) >= rate(base):
+        fails.append(f"one saber: an Easy 0.1 below the song's own One Saber Normal was not built calmer "
+                     f"({rate(base):.2f} -> {rate(even):.2f}, {(info.get('one_saber') or {}).get('ladder_evened')})")
+    # a song whose One Saber Expert is a copy of its One Saber Normal
+    f = tmp / "one-saber-ladder" / song.folder.name
+    shutil.copytree(song.folder, f, ignore=shutil.ignore_patterns(".bsmapper"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        create_song.main(["--into", str(f), "--one-saber", "--difficulties", "Normal,Expert"])
+    one = {lv.difficulty: lv for lv in load_song(f).levels if lv.characteristic == "OneSaber"}
+    shutil.copy2(f / one["Normal"].filename, f / one["Expert"].filename)
+    before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        check.main([str(f), "--no-audio", "--json"])
+    txt = out.getvalue()
+    notes_ = json.loads(txt[txt.index("{"):]).get("ladder_notes", [])
+    if not any(n.startswith("One Saber Normal") for n in notes_):
+        fails.append(f"one saber: check.py has no ladder note for two One Saber levels alike ({notes_})")
+    p = ladder.plan(load_song(f))
+    if (p.get("one_saber") or {}).get("remake") != ["Expert"]:
+        fails.append(f"one saber: ladder.py would make again {(p.get('one_saber') or {}).get('remake')}, not the Expert")
+    else:
+        # (the Standard levels left as they are: this case is about the One Saber ladder)
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = ladder.apply(f, {**p, "remake": [], "set_aside": [], "displaced": [], "relabel": {}})
+        now = r.get("one_saber_now", {})
+        if now.get("Expert", 0) - now.get("Normal", 9) < ladder.MIN_STEP or any(r.get("one_saber_problems", {}).values()):
+            fails.append(f"one saber: after ladder.py --apply {now} (problems {r.get('one_saber_problems')})")
+        ladder.undo(f)
+        if {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()} != before:
+            fails.append("one saber: ladder.py --undo did not put the song back")
+    print("one saber ladder: " + (f"calmer Easy {rate(even):.2f} under a Normal at {rate(base) + 0.1:.2f}, made again "
+                                  f"{p.get('one_saber', {}).get('remake')}" if not fails else "FAILED"))
     return fails
 
 
@@ -2831,6 +3157,12 @@ def main() -> int:
         fails += one_saber_dance_checks()
         fails += one_saber_blocked_rule_checks()
         fails += level_rule_checks(wav)
+        fails += cube_rule_checks()
+        fails += wall_rule_checks()
+        fails += one_saber_view_checks()
+        fails += file_rule_checks(song, Path(tmp))
+        fails += fix_cubes_more_checks(Path(tmp))
+        fails += one_saber_ladder_checks(song, Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()

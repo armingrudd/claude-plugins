@@ -1,7 +1,7 @@
 {
   "name": "beat-saber-mapper",
   "displayName": "Beat Saber Mapper",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Make Beat Saber custom songs and levels: a whole song (Easy to Expert+, One Saber on request) from an audio file, the missing levels of a song you already have (easier and harder ones), merging duplicate maps of a song, putting your own copy of the audio under a downloaded map, evening out levels that are too alike, checking levels (their timing against the music too) and fixing them, and previewing them in 3D with a review of every problem, right inside Claude. Built on what human mappers do, measured from 826 hand-made levels.",
   "author": {
     "name": "Armin Ghassemi Rudd",

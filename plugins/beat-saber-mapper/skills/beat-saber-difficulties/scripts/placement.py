@@ -1356,18 +1356,32 @@ ECHO_EXTRA_BEATS = 4      # ... its strong hits are powerful doubles up to this 
 # player cannot read its arrow (a vision block). Human maps almost never do it within this long
 # (per 100 cubes within 0.45 s: Hard 0.5, Expert+ 2; within 0.2 s none).
 VISION_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}
+# On the spot straight in front of the eyes (the middle row's two centre lanes) a cube hides the
+# next one there of its own colour too, until it is cut (unless one swing cuts both: a stack, a
+# burst, metrics.swings). Human One Saber levels have none in 7,690 cubes.
+EYE_SPOTS = {(1, 1), (2, 1)}
 
 
 def vision_blocks(notes, window: float) -> list:
-    """(front, hidden) pairs: a cube of the other colour on the same spot within `window` s after another."""
+    """(front, hidden) pairs: a cube on the same spot within `window` s after another, of the other
+    colour, or of the same colour on a spot straight in front of the eyes (EYE_SPOTS) and not cut
+    by the same swing."""
     ns = sorted(notes, key=lambda n: n.t)
+    swing_of = None
     out = []
     for i, n in enumerate(ns):
         for m in ns[i + 1:]:
             if m.t - n.t > window:
                 break
-            if m.t - n.t > 0.02 and m.c != n.c and (m.x, m.y) == (n.x, n.y):
+            if m.t - n.t <= 0.02 or (m.x, m.y) != (n.x, n.y):
+                continue
+            if m.c != n.c:
                 out.append((n, m))
+            elif (n.x, n.y) in EYE_SPOTS:
+                if swing_of is None:
+                    swing_of = {id(o): k for k, sw in enumerate(swings(ns)) for o in sw}
+                if swing_of[id(m)] != swing_of[id(n)]:
+                    out.append((n, m))
     return out
 
 

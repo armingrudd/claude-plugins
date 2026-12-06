@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.5.1"
+  version: "1.5.2"
 ---
 
 # Beat Saber difficulties
@@ -24,7 +24,7 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | A level to rate / check | `check.py`, `difficulty.py rate` (section E) |
 | A level that feels out of sync ("the cubes come late in the chorus"), or cubes check.py finds with no sound under them or off the beat | `fix_timing.py` (section E; undo: `--undo`) |
 | Cubes inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
-| An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks, bombs on a saber's path) | `fix_cubes.py` (section E; undo: `--undo`) |
+| An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks, bombs on a saber's path or an arc); cubes drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
 | Arcs that end in the air (no cube of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
 | To see / play a song's levels without the game, or to review what was generated | `preview.py` (section F) |
 | Their own copy of a song's audio (bought, ripped) to put under a custom song; a longer or different version | `swap_audio.py` (section G; undo: `--undo`) |
@@ -80,9 +80,10 @@ both as no: no update, no video.
   them back, not in the game: ask the user to try one before making many.
 - Not supported: official/DLC songs (packed game files), Quest standalone installs, and
   making levels in modes other than Standard and One Saber (the preview plays No Arrows and
-  Lawless levels too). The tools that change levels (`fix_*.py`, `ladder.py`, `idle_walls.py`,
-  `swap_audio.py`'s new beats) work on Standard levels (`fix_cubes.py` on generated One Saber
-  levels too); `check.py` checks One Saber levels too.
+  Lawless levels too). One Saber levels are checked and rated (`check.py`, `difficulty.py rate`),
+  their walls and arcs fixed (`fix_walls.py`, `fix_arcs.py`), the generated ones by `fix_cubes.py`
+  too, and `ladder.py` evens their ladder; `fix_timing.py`, `idle_walls.py` and `swap_audio.py`'s
+  new beats work on Standard levels only.
 - Only map audio the user has the right to use; don't help redistribute
   copyrighted songs.
 
@@ -169,7 +170,7 @@ says so: offer `swap_audio.py --lead-in` (section G), which gives the song the s
 moves every level with it and gives the generated levels their opening beats.
 
 ```
-python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
+python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--music-type pop|rock|hiphop|four_on_floor|ballad] [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
 ```
 Each level is built on its own from the audio, with that difficulty's own targets: rhythm
 from the music's strong beats, moves bar by bar, two-hand hits on the strongest ones, every
@@ -259,6 +260,13 @@ speed (NJS): say so rather than filling it with cubes on no sound.
   audio: pop, four-on-the-floor, hip-hop, rock, ballad) picks general moves from
   `references/moves/library.json` (part of the plugin: never edit it; moves for a song go in that
   song's own moves file). Tell the user which it was (the report's `moves` and `music_type`).
+  **When the measured type is clearly wrong** (a metal song typed a ballad, a ballad typed
+  four-on-the-floor), pass the right one with `--music-type`: it sets the general moves (with no
+  moves file), the look picked from the audio (with no look file), and how many chains, walls and
+  bombs the levels get. The report then has `music_type` (the one used) and
+  `music_type_measured`. It is kept with the song (`.bsmapper/music_type.txt`), so levels made
+  later (`--into`, `ladder.py`, `swap_audio.py`'s fills) are built as the same type;
+  `--into "<song folder>" --music-type <type>` sets it for a song already in the library.
 - **The song's own look** (with the moves, in the same look at the video): the environment and the
   colours should fit the song. From the official music video (its setting, light, costumes, colours,
   mood); with no video (none, or the user said no to it), from what the song is (genre and era, the
@@ -362,7 +370,11 @@ python scripts/create_song.py --into "<song folder>" [--difficulties Hard,Expert
 - **One Saber levels**, only when the user asks for them (`--into` alone adds Standard levels):
   `--into "<song folder>" --one-saber` adds the One Saber levels the song is missing
   (`<Difficulty>OneSaber.audio.generated.dat`; its two-hand levels stay as they are; `--replace`
-  builds this tool's One Saber levels again). Undo with `restore.py`.
+  builds this tool's One Saber levels again). They are rated as One Saber levels are (without
+  the crossover share: one saber cannot cross) and evened out against the song's own One Saber
+  levels: one closer than 0.35 to the level below it, or to one of the song's own above it, is
+  built a step or two busier or calmer (the report's `one_saber.ladder_evened`; each level's
+  `rated`). Undo with `restore.py`.
 - **`lyrics_moved`** in the report: the song's saved lyrics were in the recording's timing (a
   lead-in early); the build used them moved onto the audio. Tell the user, and offer to correct
   the song's `.bsmapper/lyrics.lrc` (move every time tag by the lead-in, with their OK).
@@ -423,6 +435,17 @@ python scripts/difficulty.py rate "<song folder>" # 1 = Easy ... 5 = Expert+, co
 python scripts/audit.py "<song folder>"           # second-by-second sync audit (--json: as data; --source: see below)
 python scripts/sabers.py "<song folder>"           # every bomb's distance to the blades, as the preview swings and dodges them
 ```
+Besides the numbers per difficulty (`references/difficulty-rules.md`), check.py reports: a cube
+drawn twice (the same moment, spot, colour and direction: a copy in the file, which the player sees
+as one cube) as a PROBLEM in any level, a mapper's too (`fix_cubes.py` takes the copies out); a cube
+right behind another on the same spot, of the other colour, or of its own colour straight in front
+of the eyes (the middle row's two centre lanes; not when one swing cuts both); in One Saber levels,
+a cube hidden on screen behind a nearer cube for half its time there or more (the preview's own
+camera: one saber keeps to a few lanes and the eye looks down them; human One Saber levels have 2
+such cubes in 7,690). In a human-made level these are notes (the mapper's choice), except the copy.
+Without `--levels` it also notes each ladder, Standard and One Saber, where two levels are out of
+order or about the same level (rated as `difficulty.py rate` rates them, One Saber levels without the
+crossover share); offer `ladder.py` (section H) for those.
 **Timing against the music** (check.py, from the song's audio and its separated voice when cached;
 `timing.py`): in a level made from the audio, a cube with no sound under it (no hit or syllable
 within 50 ms, outside a steady run of cubes) or off the beat on a faint sound (more than 30 ms off
@@ -466,27 +489,38 @@ design". Users notice arcs that start or end off the voice and cubes off the bea
 reviewing. Mention problems in the user's human-made levels; fix them only when the user asks. For
 "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall art
 (Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts walls a cube
-passes through. It never touches cubes, and it backs each file up first. Levels this plugin
-generated are left alone unless `--generated` (those too) or `--only-generated` (only those).
+passes through or is hidden behind, walls right beside a cube on the side its swing comes from, and
+walls that keep the player from a cube (a duck wall over a middle- or top-row cube, a one-lane wall in
+a middle lane with the cube in its lane or beyond it), each just around that cube, so check.py and
+the preview find none of these left (a wall one row high hides only the cubes in its row). It never
+touches cubes, and it backs each file up first. Levels this plugin generated are left alone unless
+`--generated` (those too) or `--only-generated` (only those).
 ```
 python scripts/fix_walls.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_walls.py "<song folder>" --undo      # put the original level files back
 ```
 For an older **generated** song that `check.py` or the preview flags for quick crossovers, cubes
-hidden behind the other colour (vision blocks), swings blocked by another cube, flow breaks, arcs
-whose two cubes swing the same way or bombs on a saber's path, use `fix_cubes.py` (dry run first)
-instead of building it again: an approved song stays the song the user liked. A bomb on a saber's
-path moves to the nearest free cell at the same moment, or goes (bombs are only decoration in a
-generated level). It runs the same passes a new build runs, but keeps two-hand hits whole: a single
+hidden behind another (vision blocks), swings blocked by another cube, flow breaks, arcs whose two
+cubes swing the same way, bombs on a saber's path or on an arc's, or One Saber cubes hidden on
+screen, use `fix_cubes.py` (dry run first) instead of building it again: an approved song stays the
+song the user liked. A bomb on a saber's path moves to the nearest free cell at the same moment, or
+goes; a bomb on an arc's path goes (bombs are only decoration in a generated level; the arc stays).
+A One Saber cube hidden behind a nearer one moves to another lane of its row where it shows, else
+the cube in front of it does (never into, behind or beside a wall). A cube drawn twice loses its
+copy in every level, a mapper's too: that is a file error, not style (the report's
+`copies_removed`). It runs the same passes a new build runs, but keeps two-hand hits whole: a single
 cube in the way of a double moves, and between two doubles the later one moves as one piece (shape,
 row and cut directions kept). Arcs and chains move with their cubes; an arc whose two cubes swing
 the same way and cannot be turned is taken out (its cubes stay; the report's `arcs_removed`). A cube
 the passes take out goes back on the nearest spot of its hand's grid that breaks no rule and leaves
 the flow no worse (taking the up out of down-up-down leaves down-down); only one with no such spot
-is taken out (it says how many). A two-hand hit left side by side with a hand cutting towards the
-other is parted. v2 and v3 files (v4: not yet). Moved cubes may land by a wall, so run
-`fix_walls.py --only-generated` after it (it leaves every human level as it is: hidden and
-swing-side walls there are the mapper's style) and check again. Changing an approved song needs the
+is taken out (it says how many). A two-hand hit whose hands swing into each other is parted: one
+cube moves, else both (two cubes cutting inwards on one row: one up, one down), else, on Easy and
+Normal, whose two rows leave no room for that, the smallest turn out of the inward cut that keeps
+the hand's flow (both cubes, side by side). A stack (two cubes of one hand at one moment) is one
+swing: it blocks nothing of its own and moves whole. v2 and v3 files (v4: not yet). Moved cubes may
+land by a wall, so run `fix_walls.py --only-generated` after it (it leaves every human level as it
+is: hidden and swing-side walls there are the mapper's style) and check again. Changing an approved song needs the
 user's OK.
 ```
 python scripts/fix_cubes.py "<song folder>" --dry-run   # then without --dry-run
@@ -689,6 +723,12 @@ python scripts/ladder.py "<song folder>" --undo
 - The free slots are made from the audio, tuned to fall evenly between the levels that stay
   (a new level between two others aims at the even point; next to one on one side only, it
   keeps about 0.6 per difficulty from it).
+- **One Saber levels** have a ladder of their own, rated the same way without the crossover share
+  (one saber cannot cross). Of two One Saber levels closer than 0.35 or out of order, the one this
+  plugin made (the higher one when both are) is made again from the audio, built between the One
+  Saber levels that stay, a step or two busier or calmer; a mapper's or an official One Saber level
+  is never changed (two of theirs too close: said, and left as they are). The plan's `one_saber`
+  lists the ratings and what is made again and why, the result's `one_saber_now` the new ratings.
 - Show the plan and ask before `--apply` when human levels would be set aside: they are the
   mapper's work (kept in `.bsmapper/ladder-<time>/`, `--undo` puts them back).
 - Check every swapped or new song's ladder; mention flat spots and offer this.

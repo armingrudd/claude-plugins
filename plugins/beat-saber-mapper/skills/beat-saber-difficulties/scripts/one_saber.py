@@ -39,6 +39,7 @@ import choreo
 import figures as FG
 import music_walls as MW
 import placement as P
+import view as VW
 from bsmap import DIR_VEC, FLIP, Level, Note, offset_for_reaction, swing_parity
 
 HAND = 1                                    # the saber: the right hand's (blue)
@@ -251,8 +252,10 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     notes = walk(chosen, lanes, poses, twins, bar, diff, rng, bpm, got)
     P.on_the_music(notes, a, beats, bpm)
     mend(notes, diff)
-    lvl = Level(diff, "OneSaber", f"{diff}OneSaber.generated.dat", "2.6.0", tg["njs"],
-                offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"]), notes, [], [])
+    offset = offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"])
+    hj, far = VW.jump(bpm, tg["njs"], offset)
+    got["view_moves"] = VW.clear_view(notes, diff, tg["njs"], hj, far)   # (no cube behind a nearer one on screen)
+    lvl = Level(diff, "OneSaber", f"{diff}OneSaber.generated.dat", "2.6.0", tg["njs"], offset, notes, [], [])
     lvl.vocal_spans = spans
     lvl.beatless_spans = quiet_spans
     lvl.stats_note = {"hits_chosen": len(chosen), "cubes": len(notes), "voice_arcs": len(spans),
@@ -474,11 +477,15 @@ def flow_cube(st: dict, d_last, p: str, lane: float, m: dict, diff: str, rng, dt
 def mend(notes: list[Note], diff: str) -> int:
     """After timing moved or dropped a cube: every cut swings the other way from the one before
     (the closest cut on the right swing, turning comfortably), a cube on the spot of the one just
-    before it in a moment too short to see past it moves a row. Returns how many changed."""
+    before it in a moment too short to see past it moves a lane, towards the next cube (a row lower
+    or higher it stays behind the first one on screen: view.py). A cut straight back on the spot
+    stays (a chop), except on the spots right in front of the eyes (placement.EYE_SPOTS), where the
+    first cube hides the second whichever way it is cut. Returns how many changed."""
     changed = 0
     prev = None
     par = None
-    for n in sorted(notes, key=lambda n: n.t):
+    ns = sorted(notes, key=lambda n: n.t)
+    for i, n in enumerate(ns):
         dt = 9.0 if prev is None else n.t - prev.t
         if prev is None or dt >= RESTART_S:
             par = "fore" if n.d == 8 else swing_parity(HAND, n.d)
@@ -492,10 +499,15 @@ def mend(notes: list[Note], diff: str) -> int:
             opts = [d for d in DIRS[want] if turn_ok(prev.d, d, dt)] or [FLIP[prev.d]] if prev.d != 8 else DIRS[want]
             n.d = min(opts, key=lambda d: angle(d, n.d) if n.d != 8 else 0.0)
             changed += 1
-        if (n.x, n.y) == (prev.x, prev.y) and dt < P.VISION_S[diff] and n.d != 8 and prev.d != 8 \
-                and abs(angle(prev.d, n.d) - 180.0) > 1.0:
-            n.y = 1 if n.y != 1 else 0
-            changed += 1
+        if (n.x, n.y) == (prev.x, prev.y) and P.SWING_MERGE_S < dt < P.VISION_S[diff] and (
+                (n.x, n.y) in P.EYE_SPOTS or (n.d != 8 and prev.d != 8 and abs(angle(prev.d, n.d) - 180.0) > 1.0)):
+            nxt = ns[i + 1] if i + 1 < len(ns) else None
+            to = nxt.x if nxt is not None else 1.5
+            for x in sorted((x for x in (n.x - 1, n.x + 1) if 0 <= x <= 3), key=lambda x: abs(x - to)):
+                if not any(o is not n and abs(o.t - n.t) <= P.VISION_S[diff] and (o.x, o.y) == (x, n.y) for o in ns):
+                    n.x = x
+                    changed += 1
+                    break
         par = want
         prev = n
     return changed

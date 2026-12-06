@@ -32,6 +32,8 @@ from pathlib import Path
 
 DIFFS = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
 DIFF_RANK = {"Easy": 1, "Normal": 3, "Hard": 5, "Expert": 7, "ExpertPlus": 9}
+DIFF_SHOWN = {"Easy": "Easy", "Normal": "Normal", "Hard": "Hard", "Expert": "Expert", "ExpertPlus": "Expert+"}  # as the game names them
+GENERATED_LABEL = "{} (generated)"     # the label of a level this plugin made: "Expert+ (generated)"
 
 # Cut directions: 0 up, 1 down, 2 left, 3 right, 4 up-left, 5 up-right,
 # 6 down-left, 7 down-right, 8 any (dot)
@@ -93,9 +95,18 @@ def mode_entry_window(characteristic: str, njs: float) -> float:
     return 0.02 if characteristic == "OneSaber" else entry_window(njs)
 
 
+STACK_S = 0.02   # (s) cubes of one hand this close are one moment
+
+
+def stack_mates(a, b) -> bool:
+    """Two cubes of one hand at one moment, cut the same way (or one of them a dot): a stack, which
+    one swing cuts (mappers use them; the generator makes none). Neither is in the other's way."""
+    return a.c == b.c and abs(a.t - b.t) <= STACK_S and (a.d == b.d or a.d == 8 or b.d == 8)
+
+
 def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
     """Pairs (a, b) where cube b sits on the side cube a's swing enters from, arriving with a
-    or up to `window` seconds after it."""
+    or up to `window` seconds after it (b not a's stack-mate: the same swing cuts both)."""
     out = []
     srt = sorted(notes, key=lambda n: n.t)
     for i, a in enumerate(srt):
@@ -103,7 +114,7 @@ def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
         if not cells:
             continue
         for b in srt[max(0, i - 3):i + 8]:
-            if b is not a and -0.02 <= b.t - a.t <= window and (b.x, b.y) in cells:
+            if b is not a and -0.02 <= b.t - a.t <= window and (b.x, b.y) in cells and not stack_mates(a, b):
                 out.append((a, b))
     return out
 
@@ -175,6 +186,27 @@ def wall_covers(w: Wall, x: int, y: int) -> bool:
     x0, x1 = sorted((w.x, w.x + w.w))
     y0, y1 = sorted((w.y, w.y + w.h))
     return x0 <= x < x1 and y0 <= y < y1
+
+
+WALL_HIDE_S = 1.0   # (s) a cube coming this soon after a wall in its cell is hidden behind it
+WALL_REACH_S = 0.2  # (s) a wall this close in time to a cube can keep the player from reaching it
+
+
+def wall_hides(w: Wall, n) -> bool:
+    """Is cube n hidden behind floor wall w: in the wall's lanes and rows (a wall one row high hides
+    a bottom-row cube; the player sees a cube higher up over it), arriving up to WALL_HIDE_S after
+    the wall has passed? (fix_walls.py cuts such a wall.)"""
+    return w.y == 0 and w.w < 4 and w.t_end < n.t <= w.t_end + WALL_HIDE_S and wall_covers(w, n.x, n.y)
+
+
+def wall_keeps_out(w: Wall, n) -> bool:
+    """Does wall w keep the player from reaching cube n, the two meeting within WALL_REACH_S: a duck
+    wall (three lanes wide or more, from the top row down) over a cube in the middle or top row, or a
+    one-lane wall in a middle lane with the cube in its lane or beyond it? (fix_walls.py cuts it.)"""
+    if not (w.t - WALL_REACH_S <= n.t <= w.t_end + WALL_REACH_S):
+        return False
+    return (w.y >= 2 and w.w >= 3 and n.y >= 1) or \
+        (w.y == 0 and w.w == 1 and ((w.x == 1 and n.x <= 1) or (w.x == 2 and n.x >= 2)))
 
 
 def mod_positioned(src: dict | None) -> bool:
@@ -369,6 +401,28 @@ def arc_ends(data: dict) -> list[tuple[float, int, float]]:
         return [(float(s.get("b", 0)), int(s.get("c", 0)), float(s.get("tb", 0))) for s in data.get("sliders", [])]
     nd = data.get("colorNotesData", [])
     return [(float(s.get("hb", 0)), int(_row(nd, s.get("hi", 0)).get("c", 0)), float(s.get("tb", 0))) for s in data.get("arcs", [])]
+
+
+def arc_end_spots(data: dict) -> list[tuple[float, int, float, tuple[int, int], tuple[int, int]]]:
+    """arc_ends with where each arc starts and lands on the grid: (head beat, colour, tail beat,
+    (head x, y), (tail x, y)). An arc's end cube is the cube of its colour there at that beat (with a
+    stack or a pair of dots at an end, the one at the arc's own spot)."""
+    major = _version_of(data).split(".")[0]
+    if major == "2":
+        return [(float(s.get("_headTime", 0)), int(s.get("_colorType", 0)), float(s.get("_tailTime", 0)),
+                 (int(s.get("_headLineIndex", 0)), int(s.get("_headLineLayer", 0))),
+                 (int(s.get("_tailLineIndex", 0)), int(s.get("_tailLineLayer", 0)))) for s in data.get("_sliders", [])]
+    if major == "3":
+        return [(float(s.get("b", 0)), int(s.get("c", 0)), float(s.get("tb", 0)),
+                 (int(s.get("x", 0)), int(s.get("y", 0))), (int(s.get("tx", 0)), int(s.get("ty", 0))))
+                for s in data.get("sliders", [])]
+    nd = data.get("colorNotesData", [])
+    out = []
+    for s in data.get("arcs", []):
+        h, t = _row(nd, s.get("hi", 0)), _row(nd, s.get("ti", 0))
+        out.append((float(s.get("hb", 0)), int(h.get("c", 0)), float(s.get("tb", 0)),
+                    (int(h.get("x", 0)), int(h.get("y", 0))), (int(t.get("x", 0)), int(t.get("y", 0)))))
+    return out
 
 
 def read_tempo_regions(folder: Path, info: dict) -> list[tuple[float, float, float, float]]:

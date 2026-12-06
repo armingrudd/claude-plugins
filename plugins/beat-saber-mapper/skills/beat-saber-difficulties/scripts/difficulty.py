@@ -57,11 +57,21 @@ def load_model() -> dict:
     return _MODEL
 
 
+CROSS = NAMES.index("crossover share")
+
+
 def score(m: dict, model: dict | None = None) -> float | None:
+    """The level's rating (1 = Easy ... 5 = Expert+) from its metrics (metrics.level_metrics). A One
+    Saber level is rated without the crossover share (taken as the model's mean, so it adds nothing):
+    metrics.py counts a blue cube in the left two lanes as crossed arms, and with one saber every
+    cube is blue, so a third to almost half of a One Saber level would count as crossovers (human
+    One Saber levels have 33-45% of their cubes there at every difficulty); one saber cannot cross."""
     model = model or load_model()
     f = features(m)
     if f is None:
         return None
+    if m.get("characteristic") == "OneSaber":
+        f[CROSS] = model["mean"][CROSS]
     z = [(x - mu) / sd for x, mu, sd in zip(f, model["mean"], model["std"])]
     return model["bias"] + sum(w * x for w, x in zip(model["weights"], z))
 
@@ -121,9 +131,10 @@ def main():
         from metrics import level_metrics
         song = load_song(sys.argv[2])
         for lv in sorted(song.levels, key=lambda l: DIFF_RANK.get(l.difficulty, 0)):
-            if lv.characteristic == "Standard" and lv.notes:
+            if lv.characteristic in ("Standard", "OneSaber") and lv.notes:
                 s = score(level_metrics(song, lv))
-                print(f"{lv.difficulty:10} rated {s:.2f} (plays like {label_for(s)})")
+                name = lv.difficulty if lv.characteristic == "Standard" else f"{lv.difficulty} (One Saber)"
+                print(f"{name:21} rated {s:.2f} (plays like {label_for(s)})")
     else:
         sys.exit(__doc__)
 

@@ -180,7 +180,10 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   nearly all two rows apart).
 
 - **No vision blocks** (built in): a cube never comes right behind a cube of the other colour on
-  the same spot (it would hide its arrow until late); the check and the preview mark any.
+  the same spot (it would hide its arrow until late), nor behind one of its own colour on the spots
+  straight in front of the eyes (the middle row's two centre lanes: there the first cube hides the
+  second whichever way it is cut; a stack or a burst, cut in one swing, is fine); the check and the
+  preview mark any. Human One Saber levels have none of the second kind in 7,690 cubes.
 
 - **Echo words** (built in, with timed lyrics): a word or two the chorus sings twice in a row
   ("run run", "move move"), besides the hook, is found by its sound like the hook and gets a
@@ -568,8 +571,26 @@ has every number):
   (human One Saber levels reset after as little as half a second; the preview marks a reset that
   quick as a flow break, so a generated level waits longer).
 - A sung note held out: the saber follows it on an arc to its next cube (the hits under it go).
+- **Every cube in sight** (`view.py`, the preview's own camera and grid): one saber keeps to a few
+  lanes and the eye looks down them, so a middle-row cube hides a bottom-row cube coming 0.3-0.5 s
+  after it in its lane, and a cube on a spot hides the next one there for a while even past the
+  vision window. A cube hidden behind a nearer one for half its time on screen or more moves to
+  another lane of its row where it shows, the nearest first, else the cube in front of it does
+  (its cut kept; no other cube on that spot within the vision window, no swing blocked, no new
+  vision block, no cube near it hidden more than before). Human One Saber levels have 2 such cubes in
+  7,690 (leaving out quick chops on one bottom-row spot, which mappers use: 7 more).
+- **A cut back on a spot** (the timing pass moved a cube onto the spot of the one just before it,
+  too soon to see past it) moves a lane, towards the next cube: a row lower or higher it would
+  still be behind the first one on screen. A chop straight back on its spot stays, except on the
+  spots in front of the eyes.
+- **Density and the ladder**: a level the song's sounds leave sparse is built a step or two busier,
+  up to a share of the lighter human maps' density (the floor); `--pace` comes on top of those
+  steps, so a calmer pace makes a level calmer than the floor. The levels are rated as One Saber
+  levels (without the crossover share, `difficulty-rules.md`) and evened out: one closer than 0.35
+  to the level below it, or to one of the song's own One Saber levels above it, is built up to two
+  steps busier or calmer (the report's `ladder_evened`).
 - Arcs, chains, walls and bombs come as on the two-hand levels; the report's `one_saber` lists
-  each level (`moves` says what it travels with).
+  each level (`moves` says what it travels with, `rated` each level's rating).
 
 ## How the hook is found (with timed lyrics)
 

@@ -31,8 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFF_RANK, DIFFS, FLIP, Level, Note, Song, Wall, load_song,  # noqa: E402
-                   offset_for_reaction, swing_parity)
+from bsmap import (DIFF_RANK, DIFF_SHOWN, DIFFS, FLIP, GENERATED_LABEL, Level, Note, Song, Wall,  # noqa: E402
+                   load_song, offset_for_reaction, swing_parity)
 from metrics import grid_phase, level_metrics, metrical_weight, swing_dir, swings  # noqa: E402
 import restore  # noqa: E402
 
@@ -532,7 +532,7 @@ def main(argv=None):
         (folder / lvl.filename).write_text(json.dumps(build_beatmap(src, notes, walls), separators=(",", ":")), encoding="utf-8")
         new_files.append(lvl.filename)
         set_level_entry(song, diff, lvl.filename, njs, offset,
-                        "beat-saber-mapper (generated)" if v4 else f"{diff} (generated)", src.difficulty)
+                        "beat-saber-mapper (generated)" if v4 else GENERATED_LABEL.format(DIFF_SHOWN[diff]), src.difficulty)
 
     if not args.dry_run and new_files:
         song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")

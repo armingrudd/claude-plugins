@@ -11,6 +11,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))     # (python -I leaves the script's own folder out: bsmap)
+
 
 def _kind(data: bytes) -> str | None:
     if data[:3] == b"\xff\xd8\xff":

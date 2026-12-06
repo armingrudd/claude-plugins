@@ -20,6 +20,12 @@ Hard and Expert the same level, a top level labelled Expert. Every Standard leve
   4. The free slots are made from the song's audio (create_song.py --into), tuned to fall
      evenly between the levels that stay, with the song's own moves when it has them.
 
+One Saber levels have a ladder of their own, rated the same way (without the crossover share:
+one saber cannot cross). Of two One Saber levels closer than MIN_STEP or out of order, the one this
+plugin made (the higher one when both are) is made again from the audio (create_song.py --into
+--one-saber --replace), built between the One Saber levels that stay, a step or two busier or
+calmer; a mapper's or an official One Saber level is never changed.
+
 Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat; --undo puts them back.
 """
 from __future__ import annotations
@@ -36,7 +42,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import DIFF_RANK, DIFFS, load_song  # noqa: E402
+from bsmap import DIFF_RANK, DIFF_SHOWN, DIFFS, GENERATED_LABEL, load_song  # noqa: E402
 
 TYPICAL = {"Easy": 1.0, "Normal": 1.9, "Hard": 2.8, "Expert": 3.7, "ExpertPlus": 4.6}   # a level's usual rating
 MIN_STEP = 0.35          # neighbours closer than this are "the same level"
@@ -48,11 +54,35 @@ def _a(label: str) -> str:
     return "an" if label[0] in "AEIOU" else "a"
 
 
-def ratings(song) -> dict:
+def ratings(song, mode: str = "Standard") -> dict:
     import difficulty
     from metrics import level_metrics
     return {lv.difficulty: (difficulty.score(level_metrics(song, lv)) or 0.0, lv)
-            for lv in song.levels if lv.characteristic == "Standard" and lv.notes}
+            for lv in song.levels if lv.characteristic == mode and lv.notes}
+
+
+def one_saber_plan(song) -> dict:
+    """{ratings, made_by, remake, notes} for the song's One Saber levels ({} without any)."""
+    rated = ratings(song, "OneSaber")
+    if not rated:
+        return {}
+    order = sorted(rated, key=lambda x: DIFF_RANK[x])
+    remake, notes = [], []
+    for lo, hi in zip(order, order[1:]):
+        (rlo, llo), (rhi, lhi) = rated[lo], rated[hi]
+        if rhi - rlo >= MIN_STEP:
+            continue
+        mine = [x for x, lv in ((hi, lhi), (lo, llo)) if lv.generated and x not in remake]
+        if mine:
+            remake.append(mine[0])
+            notes.append(f"the One Saber {lo} ({rlo:.2f}) and {hi} ({rhi:.2f}) are "
+                         f"{'out of order' if rhi < rlo else 'the same level'}: the {mine[0]} is made again")
+        elif not (llo.generated or lhi.generated):
+            notes.append(f"the One Saber {lo} ({rlo:.2f}) and {hi} ({rhi:.2f}) are "
+                         f"{'out of order' if rhi < rlo else 'the same level'}; neither is this plugin's own: left as they are")
+    return {"ratings": {d: round(rated[d][0], 2) for d in order},
+            "made_by": {d: ("AI" if rated[d][1].generated else "human") for d in order},
+            "remake": sorted(set(remake), key=lambda x: DIFF_RANK[x]), "notes": notes}
 
 
 def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) -> dict:
@@ -134,6 +164,7 @@ def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) ->
                     final.pop(x, None)
                     break
     free = [d for d in DIFFS if d not in final]
+    one = one_saber_plan(song)
     return {"ratings": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
             "made_by": {d: ("AI" if lv.generated else "human") for d, (_, lv) in rated.items()},
             "relabel": {d: slot[d] for d in human if slot[d] != d and d not in aside},
@@ -141,7 +172,8 @@ def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) ->
             "displaced": displaced,
             "remake": sorted(set(free), key=lambda x: DIFF_RANK[x]),
             "stays": {d: round(final[d], 2) for d in sorted(final, key=lambda x: DIFF_RANK[x])},
-            "notes": notes, "already_even": not (aside or remake or free or any(slot[d] != d for d in human))}
+            "notes": notes, **({"one_saber": one} if one else {}),
+            "already_even": not (aside or remake or free or any(slot[d] != d for d in human) or one.get("remake"))}
 
 
 def _entries(info: dict) -> list[dict]:
@@ -184,8 +216,11 @@ def apply(folder: Path, p: dict) -> dict:
                 e["_difficultyRank"] = DIFF_RANK[new]
             cd = e.get("_customData") or e.get("customData") or {}
             for k in ("_difficultyLabel", "difficultyLabel"):
-                if str(cd.get(k, "")).lower().startswith(d.lower()):
-                    cd.pop(k)
+                lab = str(cd.get(k, ""))
+                if lab in (GENERATED_LABEL.format(DIFF_SHOWN[d]), f"{d} (generated)", f"{d} (from audio)"):
+                    cd[k] = GENERATED_LABEL.format(DIFF_SHOWN[new])     # (a level this plugin made: the new name)
+                elif lab.lower().startswith((d.lower(), DIFF_SHOWN[d].lower())):
+                    cd.pop(k)                                           # (a label naming the old difficulty goes)
             keep_entries.append(e)
         elif d not in gone:
             keep_entries.append(e)
@@ -206,14 +241,36 @@ def apply(folder: Path, p: dict) -> dict:
         with contextlib.redirect_stdout(io.StringIO()):
             add_into(folder, args, p["remake"])
         created = sorted({x.name for x in folder.iterdir()} - before)
+    one = (p.get("one_saber") or {}).get("remake") or []
+    if one:
+        # the One Saber levels made again: their files kept with the rest, then built between the
+        # One Saber levels that stay (create_song.add_one_saber_into evens them out)
+        from create_song import add_one_saber_into
+        for lv in load_song(folder).levels:
+            f = folder / lv.filename
+            if lv.characteristic == "OneSaber" and lv.difficulty in one and f.is_file():
+                shutil.copy2(f, bdir / f.name)
+                moved.append(f.name)
+        before = {x.name for x in folder.iterdir()}
+        args = SimpleNamespace(replace=True, format="v4" if v4 else None, seed=1, no_elements=False, style="dance",
+                               moves=None, look=None, dry_run=False, pace=0.0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            add_one_saber_into(folder, args, one)
+        created += sorted({x.name for x in folder.iterdir()} - before)
     (bdir / "ladder.json").write_text(json.dumps({"plan": p, "moved": moved, "created": created, "info": song.info_path.name},
                                                  indent=1), encoding="utf-8")
     after = load_song(folder)
     import preview
     rated = ratings(after)
-    return {"song": folder.name, "backup": bdir.name, "now": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
-            "made_by": {d: ("AI" if lv.generated else "human") for d, (_, lv) in rated.items()},
-            "problems": {d: sum(x["sev"] == "error" for x in preview.find_problems(lv)) for d, (_, lv) in rated.items()}}
+    res = {"song": folder.name, "backup": bdir.name, "now": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
+           "made_by": {d: ("AI" if lv.generated else "human") for d, (_, lv) in rated.items()},
+           "problems": {d: sum(x["sev"] == "error" for x in preview.find_problems(lv)) for d, (_, lv) in rated.items()}}
+    if one:
+        r1 = ratings(after, "OneSaber")
+        res["one_saber_now"] = {d: round(r, 2) for d, (r, _) in sorted(r1.items(), key=lambda kv: DIFF_RANK[kv[0]])}
+        res["one_saber_problems"] = {d: sum(x["sev"] == "error" for x in preview.find_problems(lv, bpm=after.bpm))
+                                     for d, (_, lv) in r1.items()}
+    return res
 
 
 def undo(folder: Path) -> dict:

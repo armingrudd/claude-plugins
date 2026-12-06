@@ -292,7 +292,7 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     """Fill the gaps (seconds on the new recording) of every level in `files` (raw level JSON by
     file name) from the audio-only generator; returns {file: notes added}. `f` maps the song's
     own times onto the new recording (identity when the levels are on it already)."""
-    from create_song import build_levels, human_grid, level_data, song_moves
+    from create_song import build_levels, human_grid, level_data, song_moves, song_music_type
     filled = {}
     # the beat grid and moves the song already has, moved onto the new recording
     view = copy.copy(song)
@@ -317,7 +317,8 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     # new parts is closest to the level's own (mappers' "Expert" differ a lot)
     from bsmap import DIFFS
     _, gbpm, beats, _, gen = build_levels(src, list(DIFFS), bpm=song.bpm, a=new_a, choreo=song_moves(folder),
-                                          beats_override=grid, title=song.title, artist=song.artist)
+                                          beats_override=grid, title=song.title, artist=song.artist,
+                                          music_type=song_music_type(folder))
     gap_len = sum(g1 - g0 - 2 * JOIN_REST_S for g0, g1 in gaps if g1 - g0 > 2 * JOIN_REST_S) or 1.0
     gen_nps = {d: sum(any(g0 + JOIN_REST_S <= n.t <= g1 - JOIN_REST_S for g0, g1 in gaps) for n in g.notes) / gap_len
                for d, g in gen.items()}

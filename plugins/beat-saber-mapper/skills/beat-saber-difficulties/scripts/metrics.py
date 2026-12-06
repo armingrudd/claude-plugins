@@ -35,6 +35,16 @@ def swing_dir(sw: list[Note]) -> int:
     return 8
 
 
+def swing_exit_dir(sw: list[Note]) -> int:
+    """The way a swing leaves: its last cut. A mapper's flick (up, then down-left 1/8 beat later) is
+    one swing that comes in cutting up and leaves cutting down-left: the hand's next cut follows on
+    from the down-left. 8 when it has only dots."""
+    for n in reversed(sw):
+        if n.d != 8:
+            return n.d
+    return 8
+
+
 def subdivision(b: float, phase: float = 0.0) -> str:
     b = b - phase
     for name, step in (("1", 1.0), ("1/2", 0.5), ("1/4", 0.25), ("1/3", 1 / 3), ("1/8", 0.125), ("1/6", 1 / 6)):
@@ -146,7 +156,8 @@ def _spearman(a: list[float], b: list[float]) -> float | None:
 
 def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
     notes = lvl.notes
-    m: dict = {"difficulty": lvl.difficulty, "version": lvl.version, "notes": len(notes)}
+    m: dict = {"difficulty": lvl.difficulty, "version": lvl.version, "notes": len(notes),
+               "characteristic": lvl.characteristic}
     if len(notes) < 2:
         return m
     t0, t1 = notes[0].t, notes[-1].t

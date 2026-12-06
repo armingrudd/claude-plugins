@@ -3,14 +3,17 @@
 Usage:
     python check.py <song folder> [--levels Easy,Normal] [--no-audio] [--json]
 
-Problems (exit code 1): notes outside the grid, two notes on one spot, notes inside walls,
-crossed hands on two-hand hits, missing files, levels out of time with the music (a stretch or
-the whole level early or late; in levels made from the audio also cubes with no sound under them
-or off the beat on a faint sound), and in generated levels every rule they promise (flow, vision,
-walls, arcs, bombs).
+Problems (exit code 1): notes outside the grid, two notes on one spot, a cube drawn twice (a copy
+in the file), notes inside walls, crossed hands on two-hand hits, missing files, levels out of time
+with the music (a stretch or the whole level early or late; in levels made from the audio also cubes
+with no sound under them or off the beat on a faint sound), and in generated levels every rule they
+promise (flow, vision, walls, arcs, bombs; in One Saber levels also no cube hidden on screen behind
+a nearer one, view.py).
 Warnings: numbers outside the usual range for that difficulty (density, spacing, flow breaks,
 reaction time, notes not following the music), and in human-made levels the rules mappers break
 on purpose.
+Notes (without --levels): each ladder, Standard and One Saber, where two levels are out of order or
+about the same level as rated (ladder.py evens it).
 """
 from __future__ import annotations
 
@@ -25,7 +28,8 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import elements as E  # noqa: E402
 import placement as PL  # noqa: E402
 import timing as TM  # noqa: E402
-from bsmap import DIFF_RANK, DIFFS, arc_ends, blocked_entry, load_song, mode_entry_window  # noqa: E402
+from bsmap import (DIFF_RANK, DIFFS, arc_end_spots, arc_ends, blocked_entry, load_song, mode_entry_window,  # noqa: E402
+                   wall_hides, wall_keeps_out)
 from metrics import level_metrics  # noqa: E402
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
@@ -78,13 +82,21 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         if not (0 <= n.x <= 3 and 0 <= n.y <= 2):
             problems.append(f"note outside the grid at beat {n.b:.2f}")
             break
+    copies: dict = {}
+    for n in lvl.notes:
+        k5 = (round(n.b, 3), n.c, n.x, n.y, n.d)
+        copies[k5] = copies.get(k5, 0) + 1
+    twice = sum(v - 1 for v in copies.values())
+    if twice:
+        problems.append(f"{twice} cubes drawn twice (the same moment, spot, colour and direction; "
+                        f"fix_cubes.py takes the copies out)")
     seen = {}
     for n in lvl.notes:
         k = (n.x, n.y)
-        if k in seen and abs(seen[k] - n.t) < 0.02:
+        if k in seen and abs(seen[k][0] - n.t) < 0.02 and seen[k][1] != (round(n.b, 3), n.c, n.d):  # (a copy: above)
             problems.append(f"two notes on the same spot at beat {n.b:.2f}")
             break
-        seen[k] = n.t
+        seen[k] = (n.t, (round(n.b, 3), n.c, n.d))
     hit_bombs = sum(1 for b in lvl.bombs if any(abs(n.t - b.t) < 0.15 and n.x == b.x and n.y == b.y for n in lvl.notes))
     if hit_bombs:
         problems.append(f"{hit_bombs} bombs on the same spot as a note")
@@ -115,9 +127,8 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         bad_arcs = 0
         # (the cubes of one chain of arcs, each arc's tail the next one's head, never block each other)
         linked = {(round(b_, 3), c_) for hb_, c_, tb_ in ends for b_ in (hb_, tb_)}
-        for hb, c, tb in ends:
-            head = next((n for n in lvl.notes if abs(n.b - hb) < 2e-3 and n.c == c), None)
-            tail = next((n for n in lvl.notes if abs(n.b - tb) < 2e-3 and n.c == c), None)
+        for hb, c, tb, hs, ts in arc_end_spots(lvl.raw):
+            head, tail = E.cube_at(lvl.notes, hb, c, spot=hs), E.cube_at(lvl.notes, tb, c, spot=ts)
             others = [n for n in lvl.notes if n is head or n is tail or (round(n.b, 3), n.c) not in linked]
             if head is not None and tail is not None and not E.arc_path_clear(head, tail, others):
                 bad_arcs += 1
@@ -165,11 +176,21 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
             strict.append(f"{len(bp)} bombs on a saber's path (e.g. at {bp[0][0].t:.1f} s, {bp[0][1]:.2f} m from the "
                           f"{'left' if bp[0][2] == 0 else 'right'} blade)" + ("; fix_cubes.py moves each off it or takes it out"
                                                                               if lvl.generated else " that the sabers cannot get around"))
-    # a cube right behind a cube of the other colour on the same spot (hidden until late)
+    # a cube right behind another on the same spot (hidden until late): one of the other colour, or
+    # of its own colour straight in front of the eyes
     vb = PL.vision_blocks(lvl.notes, PL.VISION_S.get(d, 0.3))
     if vb:
-        strict.append(f"{len(vb)} cubes right behind a cube of the other colour on the same spot "
-                      f"(hidden until late, e.g. at {vb[0][1].t:.1f} s)")
+        own = sum(1 for f, h in vb if f.c == h.c)
+        strict.append(f"{len(vb)} cubes right behind another cube on the same spot (hidden until late, e.g. at "
+                      f"{vb[0][1].t:.1f} s" + (f"; {own} behind one of their own colour in front of the eyes)" if own else ")"))
+    # One Saber: a cube behind a nearer one for half its time on screen or more (the eye looks down
+    # the lanes the one saber keeps to: view.py, the preview's own camera)
+    if lvl.characteristic == "OneSaber" and lvl.notes:
+        import view as VW
+        hv = VW.level_hidden(lvl, song.bpm)
+        if hv:
+            strict.append(f"{len(hv)} cubes hidden behind a nearer cube for half their time on screen or more (e.g. at "
+                          f"{hv[0][0].t:.1f} s)" + ("; fix_cubes.py moves them" if lvl.generated else ""))
     # a cube on the side another cube's swing enters from (blocks the swing); with one saber only a
     # cube arriving with it (its next cube is cut after it, as human One Saber levels play it)
     blocked = len(blocked_entry(lvl.notes, mode_entry_window(lvl.characteristic, lvl.njs)))
@@ -195,8 +216,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         if rate > 2:
             warnings.append(f"{sharp} sharp turns ({rate:.1f} per 100 notes; one hand turning less than 90 degrees between cuts within {reset_s:g} s)")
     # notes hidden right behind a wall (in its lanes up to ~1 s after it passes)
-    hidden = sum(1 for n in lvl.notes for w in lvl.walls
-                 if w.t_end < n.t <= w.t_end + 1.0 and w.y == 0 and w.x <= n.x < w.x + w.w and w.w < 4)
+    hidden = sum(1 for n in lvl.notes if any(wall_hides(w, n) for w in lvl.walls))
     if hidden:
         strict.append(f"{hidden} notes coming right after a wall in its lane (hidden behind it)")
     # cubes at eye height in the middle / top row on easy levels hide what comes next
@@ -205,14 +225,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         if high > (0.0 if d == "Easy" else 0.1):
             warnings.append(f"{high:.0%} of notes in the top row (hard to see past on {d})")
     # notes the player can't reach because of a wall: beyond a middle-lane wall, or above a duck wall
-    unreachable = 0
-    for n in lvl.notes:
-        for w in lvl.walls:
-            if not (w.t - 0.2 <= n.t <= w.t_end + 0.2):
-                continue
-            if (w.y >= 2 and w.w >= 3 and n.y >= 1) or (w.y == 0 and w.w == 1 and ((w.x == 1 and n.x <= 1) or (w.x == 2 and n.x >= 2))):
-                unreachable += 1
-                break
+    unreachable = sum(1 for n in lvl.notes if any(wall_keeps_out(w, n) for w in lvl.walls))
     if unreachable:
         strict.append(f"{unreachable} notes behind a middle wall or above a duck wall (hard or impossible to reach)")
     if m.get("notes_in_walls", 0):
@@ -321,14 +334,29 @@ def main(argv=None):
         results.append(check_level(song, lvl, stats, audio, music, grid,
                                    audio_timed=lvl.generated and id(lvl) not in ht, blades=blades))
 
+    # each mode's ladder: every level a step (ladder.MIN_STEP) above the one below it, as rated
+    # (One Saber levels without the crossover share: one saber cannot cross)
+    import difficulty
+    from ladder import MIN_STEP
+    ladder_notes = []
+    for mode, shown in (("Standard", ""), ("OneSaber", "One Saber ")) if not wanted else ():   # (all levels only)
+        rated = sorted((DIFF_RANK.get(r["difficulty"], 0), r["difficulty"], difficulty.score(r["metrics"]) or 0.0)
+                       for r in results if r.get("characteristic", "Standard") == mode and r["notes"] >= 2)
+        for (_, lo, rlo), (_, hi, rhi) in zip(rated, rated[1:]):
+            if rhi - rlo < MIN_STEP:
+                ladder_notes.append(f"{shown}{lo} ({rlo:.2f}) and {hi} ({rhi:.2f}) are "
+                                    f"{'out of order' if rhi < rlo else 'about the same level'}: ladder.py evens the ladder")
     bad = bool(info_problems) or any(r["problems"] for r in results)
     if args.json:
-        print(json.dumps({"song": song.folder.name, "info_problems": info_problems, "levels": results}, indent=1, default=str))
+        print(json.dumps({"song": song.folder.name, "info_problems": info_problems, "ladder_notes": ladder_notes,
+                          "levels": results}, indent=1, default=str))
     else:
         print(f"{song.folder.name}  (audio {'used' if audio else 'not used'}"
               + (", voice separated" if music is not None and music.voice is not None else "") + ")")
         for p in info_problems:
             print(f"  PROBLEM: {p}")
+        for p in ladder_notes:
+            print(f"  note: {p}")
         for r in results:
             m = r["metrics"]
             name = r["difficulty"] if r.get("characteristic", "Standard") == "Standard" else f"{r['difficulty']} (One Saber)"

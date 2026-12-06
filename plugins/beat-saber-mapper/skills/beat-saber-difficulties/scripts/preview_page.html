@@ -283,7 +283,7 @@ const DIR_VEC = [[0, 1], [0, -1], [-1, 0], [1, 0], [-0.7071, 0.7071], [0.7071, 0
 const COLORS = [[232, 67, 74], [59, 140, 240]];
 const rgb = (c, k = 1, a = 1) => `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${a})`;
 const KIND = { flow: "Flow break", wall: "Cube in a wall", spot: "Two cubes on one spot", clash: "Hands swing into each other", crossed: "Crossed hands", blocked: "Swing blocked by a cube", bomb: "Bomb on a cube", bombpath: "Bomb on a saber's path", hidden: "Hidden behind a wall", reach: "Out of reach behind a wall", arc: "Arc through a cube", arcbomb: "Bomb on an arc path",
-               vision: "Hidden behind a cube", cross: "Quick crossover", wallside: "Wall on the swing's side", silent: "No sound under the cube", offbeat: "Off the beat", drift: "Out of sync" };
+               vision: "Hidden behind a cube", view: "Hidden on screen behind a nearer cube", cross: "Quick crossover", wallside: "Wall on the swing's side", silent: "No sound under the cube", offbeat: "Off the beat", drift: "Out of sync" };
 
 const $ = id => document.getElementById(id);
 // the usual difficulty colours (as on BeatSaver): Easy green, Normal blue, Hard orange, Expert red, Expert+ purple

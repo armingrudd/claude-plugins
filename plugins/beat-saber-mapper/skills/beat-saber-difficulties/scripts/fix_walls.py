@@ -14,6 +14,9 @@ What it changes (cubes, arcs, bombs and lights are never touched):
      Pieces shorter than MIN_PIECE beats are dropped.
   3. A wall right beside a cube on the side its swing comes from (a "->" cube with a wall on its
      left: the saber would have to come through the wall) is cut SIDE_S around that cube.
+  4. A wall that keeps the player from reaching a cube (a duck wall over a cube in the middle or top
+     row; a one-lane wall in a middle lane with the cube in its lane or beyond it) is cut
+     WALL_REACH_S around that cube (bsmap.wall_keeps_out: what check.py and the preview mark).
 
 Each changed level file is first copied to <song>/.bsmapper/<file>.original; restore.py puts it back.
 Levels this tool generated (*.generated.dat) are left alone unless --generated is given;
@@ -31,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import restore  # noqa: E402
-from bsmap import entry_cells, load_song, mod_positioned, wall_covers
+from bsmap import WALL_REACH_S, entry_cells, load_song, mod_positioned, wall_covers, wall_keeps_out
 
 HIDE_S = 1.0      # a wall in a cube's cell must be gone this long before the cube arrives (check.py: 1 s)
 HIDE_PAD_S = 0.03 # ... plus this, so a cut wall never ends exactly HIDE_S before (rounding)
@@ -40,6 +43,7 @@ MIN_PIECE = 0.5   # beats; shorter leftover pieces of a cut wall are dropped
 SIDE_S = 0.2      # a wall beside a cube on its swing's side is cut this long before and after it
 EDGE_S = 0.005    # a cube this close to the edge of those windows is outside them (a wall already cut
                   # there starts or ends exactly on the edge: it must not be cut again on the next run)
+REACH_PAD_S = 0.01  # a wall cut for a cube out of reach ends this much more than WALL_REACH_S from it
 
 
 def bpm_at(beat: float, song, changes) -> float:
@@ -55,7 +59,8 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
     song.timeline(lvl)
     v2 = lvl.version.startswith("2")
     tkey, dkey = ("_time", "_duration") if v2 else ("b", "d")
-    stats = {"mod_walls_removed": 0, "walls_cut": 0, "walls_removed_by_cuts": 0, "pieces_added": 0}
+    stats = {"mod_walls_removed": 0, "walls_cut": 0, "walls_removed_by_cuts": 0, "pieces_added": 0,
+             "walls_cut_for_reach": 0}
     out = []
     for w in lvl.walls:
         x0, x1 = sorted((w.x, w.x + w.w))
@@ -67,7 +72,9 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         covered = [n for n in lvl.notes if wall_covers(w, n.x, n.y) and w.t - GAP_S + EDGE_S < n.t <= w.t_end + HIDE_S]
         beside = [n for n in lvl.notes if w.t - SIDE_S + EDGE_S < n.t < w.t_end + SIDE_S - EDGE_S
                   and any(wall_covers(w, cx, cy) for cx, cy in entry_cells(n.x, n.y, n.d))]
-        if not covered and not beside:
+        # a cube the wall keeps the player from reaching (beyond a middle-lane wall, above a duck wall)
+        kept_out = [n for n in lvl.notes if wall_keeps_out(w, n)]
+        if not covered and not beside and not kept_out:
             out.append(w.src)      # no cube passes through it: leave the mapper's wall as it is
             continue
         # windows (in beats) where this wall must not be
@@ -78,6 +85,9 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         for n in beside:
             bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
             blocks.append((n.b - SIDE_S * bps, n.b + SIDE_S * bps))
+        for n in kept_out:
+            bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
+            blocks.append((n.b - (WALL_REACH_S + REACH_PAD_S) * bps, n.b + (WALL_REACH_S + REACH_PAD_S) * bps))
         pieces, start, end = [], w.b, w.b + w.d
         for b0, b1 in sorted(blocks):
             if b0 > start:
@@ -90,6 +100,7 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
             out.append(w.src)      # (the windows fall outside it: nothing to cut)
             continue
         stats["walls_cut"] += 1
+        stats["walls_cut_for_reach"] += bool(kept_out)
         if not pieces:
             stats["walls_removed_by_cuts"] += 1
         stats["pieces_added"] += max(len(pieces) - 1, 0)

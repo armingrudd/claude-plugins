@@ -93,11 +93,13 @@ def plan(lvl, song) -> list[tuple]:
     if lvl.generated:
         # (a level this plugin made promises no marks: an arc with a cube in its way, on its curve
         # or crowding where it lands, goes; its cubes stay)
-        from elements import arc_path_clear, cube_at
+        from elements import arc_path_clear, arc_spots, cube_at
         done = {id(a_["src"]) for a_, _, _ in out}
+        nd = (lvl.raw or {}).get("colorNotesData")
         for arc in arcs:
             hb = float(arc["src"].get("hb", arc["src"].get("b", 0)))
-            head, tail = cube_at(notes, hb, arc["c"]), cube_at(notes, float(arc["tb"]), arc["c"])
+            hs, ts = arc_spots(arc["src"], nd)
+            head, tail = cube_at(notes, hb, arc["c"], spot=hs), cube_at(notes, float(arc["tb"]), arc["c"], spot=ts)
             if id(arc["src"]) not in done and head is not None and tail is not None and not arc_path_clear(head, tail, notes):
                 out.append((arc, "crowd", None))
     return out
@@ -108,7 +110,7 @@ def _clear(arc, tail, lvl, spb: float) -> bool:
     import elements as E
     s = arc["src"]
     hb = float(s.get("hb", s.get("b", 0)))
-    head = next((n for n in lvl.notes if n.c == arc["c"] and abs(n.b - hb) < 2e-3), None)
+    head = E.cube_at(lvl.notes, hb, arc["c"], spot=E.arc_spots(s, (lvl.raw or {}).get("colorNotesData"))[0])
     if head is None:
         # (an arc of a ribbon starts in the air: its own start shape)
         if "hi" in s or lvl.version.startswith("4"):

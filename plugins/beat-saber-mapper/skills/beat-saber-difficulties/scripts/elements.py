@@ -23,7 +23,7 @@ import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 import random
 
-from bsmap import Bomb, Note, Wall, blocked_entry, swing_parity, wall_covers
+from bsmap import Bomb, Note, Wall, blocked_entry, stack_mates, swing_parity, wall_covers
 
 # Upper limits for the looser arcs (a sound ringing on in the mix, no voice separated): elements only
 # where they clearly fit (an arc needs a sound held from one hit to the next, a bomb a free beat).
@@ -166,6 +166,8 @@ def arc_path_clear(head: Note, tail: Note, notes: list[Note]) -> bool:
     for n in notes:
         if n is head or n is tail or (n.c != head.c and (abs(n.t - head.t) < 0.01 or abs(n.t - tail.t) < 0.01)):
             continue                                        # (the other saber's cube of a double at either end)
+        if stack_mates(n, head) or stack_mates(n, tail):
+            continue                                        # (a stack at an end: the same swing cuts it)
         if head.t + 0.1 < n.t < tail.t - 0.1 and on_arc_path(path, n.t, n.x, n.y, near=0.9, pad_s=0.05):
             return False
         if abs(n.t - tail.t) <= 0.15 and max(abs(n.x - tail.x), abs(n.y - tail.y)) <= 1 and (n.x, n.y) in arc_landing_cells(head, tail):
@@ -173,10 +175,23 @@ def arc_path_clear(head: Note, tail: Note, notes: list[Note]) -> bool:
     return True
 
 
-def cube_at(notes: list[Note], b: float, c: int, tol: float = 0.002) -> Note | None:
-    """The cube of colour c at beat b (an arc's end, written rounded to 4 decimals: a hair off)."""
+def cube_at(notes: list[Note], b: float, c: int, tol: float = 0.002, spot: tuple | None = None) -> Note | None:
+    """The cube of colour c at beat b (an arc's end, written rounded to 4 decimals: a hair off); with
+    `spot` (x, y), the one there when the moment has more than one (a stack, a pair of dots)."""
     near = [n for n in notes if n.c == c and abs(n.b - b) < tol]
+    if spot is not None and len(near) > 1:
+        near = [n for n in near if (n.x, n.y) == tuple(spot)] or near
     return min(near, key=lambda n: abs(n.b - b)) if near else None
+
+
+def arc_spots(s: dict, nd: list | None = None) -> tuple[tuple, tuple]:
+    """An arc's head and tail spots (x, y) on the grid: a v3 slider's x/y and tx/ty, a v4 arc's
+    rows in the level's colorNotesData (nd)."""
+    if "hi" in s and nd is not None:
+        from bsmap import _row
+        h, t = _row(nd, s.get("hi", 0)), _row(nd, s.get("ti", 0))
+        return (h.get("x", 0), h.get("y", 0)), (t.get("x", 0), t.get("y", 0))
+    return (s.get("x", 0), s.get("y", 0)), (s.get("tx", 0), s.get("ty", 0))
 
 
 def crowded_arcs(notes: list[Note], arcs: list[dict]) -> list[dict]:
@@ -185,8 +200,9 @@ def crowded_arcs(notes: list[Note], arcs: list[dict]) -> list[dict]:
     colour; an arc whose cubes are not found is not judged here."""
     out = []
     for s in arcs:
-        head = cube_at(notes, float(s.get("b", 0.0)), s.get("c", 0))
-        tail = cube_at(notes, float(s.get("tb", 0.0)), s.get("c", 0))
+        hs, ts = arc_spots(s)
+        head = cube_at(notes, float(s.get("b", 0.0)), s.get("c", 0), spot=hs)
+        tail = cube_at(notes, float(s.get("tb", 0.0)), s.get("c", 0), spot=ts)
         if head is not None and tail is not None and not arc_path_clear(head, tail, notes):
             out.append(s)
     return out
@@ -921,8 +937,9 @@ def make_walls(notes: list[Note], bombs: list[Bomb], a, bpm: float, diff: str, b
     return walls
 
 
-WALL_ENTRY_PAD_S = 0.1     # a wall this close in time to a cube counts as beside it (check.py, the preview)
 WALL_ENTRY_CUT_S = 0.2     # a generated wall keeps this far from a cube on its swing's side (as fix_walls.py cuts)
+WALL_ENTRY_PAD_S = WALL_ENTRY_CUT_S - 0.005   # a wall this close in time to a cube counts as beside it (check.py,
+                                              # the preview): fix_walls.py's window, a wall just gone included
 
 
 def wall_entry_blocks(notes: list[Note], walls: list[Wall], pad: float = WALL_ENTRY_PAD_S) -> list:
