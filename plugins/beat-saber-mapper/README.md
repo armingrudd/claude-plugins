@@ -237,9 +237,10 @@ run finds nothing), makes an arc over a held note, evens a ladder, swaps in a lo
 and gives a song a lead-in (each undone too), runs fixers in turns and checks that `--undo` and
 `restore.py` keep their order and the song's own records, moves made-up scores through a merge
 and back, and checks the preview server (ranges, other host names refused, the page's security
-policy) and that the footprint check refuses a folder with no songs. Not covered: merging itself
-(it needs two recordings of one song) and `mapper_moves.py` (the test song has no human levels to
-learn from). Uses no real music; run it after any change.
+policy) and the footprint check (it refuses a folder with no songs, finds a title, a remixer and a
+quoted piece of a lyric line, and passes the game's own name, a docstring's prose and everyday
+speech). Not covered: merging itself (it needs two recordings of one song) and `mapper_moves.py` (the
+test song has no human levels to learn from). Uses no real music; run it after any change.
 
 Caveats: numbers cannot say whether a level is *fun*; play one before trusting it for many
 songs. The Easy to Hard rules mostly describe Beat Games' house style, because few custom

@@ -1662,7 +1662,12 @@ def merge_score_checks(tmp: Path) -> list[str]:
 
 def footprint_checks(tmp: Path) -> list[str]:
     """tools/footprint_check.py refuses a folder with no songs (a wrong path must not pass), finds a
-    song whose title the repository holds, and passes a song it does not hold."""
+    song whose title the repository holds, and passes a song it does not hold, also one subtitled "Beat
+    Saber Remix" (the game's name is no one's, while a remixer a subtitle names is a name). A piece of a
+    lyric line is found in a Python string (test data), in a quote inside a docstring or a comment and in a
+    page's quote, also with one rare word in it; not in a docstring's own prose, nor when its words are all
+    everyday ones or the repository's own (its prose's, in two files). A title that ends in "!" is found in
+    a sentence. Made-up words only."""
     import contextlib
     import io
     import uuid
@@ -1686,7 +1691,36 @@ def footprint_checks(tmp: Path) -> list[str]:
                     encoding="utf-8")
     if run() != 0:
         fails.append("footprint check: a song the repository does not hold was found")
-    print("footprint check: refuses an empty folder, finds and passes" if not fails else "footprint check: FAILED")
+    made_up = {"_songName": f"T{uuid.uuid4().hex[:12]}", "_songAuthorName": f"A{uuid.uuid4().hex[:12]}"}
+    info.write_text(json.dumps({**made_up, "_songSubName": "Beat Saber Remix"}), encoding="utf-8")
+    if run() != 0:
+        fails.append("footprint check: the subtitle \"Beat Saber Remix\" made the game's name a footprint")
+    info.write_text(json.dumps({**made_up, "_songSubName": "Vexil Quarn Remix"}), encoding="utf-8")
+    if ("Vexil Quarn", "artist", True) not in footprint_check.library_terms(lib)[0]:
+        fails.append("footprint check: the remixer a subtitle names was not taken as a name")
+    frags = {"morrow vexil quinth", "tell me what", "feel the thrum", "me a zorvex"}
+    own = footprint_check.own_words([(Path("a.py"), 'def f():\n    """We feel the thrum."""\n'),
+                                     (Path("b.md"), 'We feel the thrum, and "me a zorvex" quoted.\n')])
+    if not {"feel", "thrum"} <= own or "zorvex" in own:
+        fails.append("footprint check: the repository's own words (its prose in two files, not quotes) came out wrong")
+    for name, text, want, what in [
+            ("a.py", 'def f():\n    """Hums morrow vexil quinth all day."""\n', 0, "a docstring's own prose"),
+            ("b.py", 'def f():\n    """A line such as "morrow vexil quinth" quoted."""\n', 1, "a quote in a docstring"),
+            ("c.py", 'LRC = "[00:01.00] morrow vexil quinth again"\n', 1, "test data in a string"),
+            ("d.py", 'x = 1  # a hook like "morrow vexil quinth"\n', 1, "a quote in a comment"),
+            ("e.md", 'A hook such as "morrow\n  vexil quinth", quoted.\n', 1, "a page's quote over a line break"),
+            ("f.py", 'MSG = "tell me what you see"\n', 0, "everyday speech"),
+            ("g.py", 'MSG = "we feel the thrum of it"\n', 0, "the repository's own words"),
+            ("h.py", 'HOOK = "you made me a zorvex"\n', 1, "one rare word")]:
+        got = len(footprint_check.find_in(text, Path(name), [], frags, own))
+        if got != want:
+            fails.append(f"footprint check: {what}: {got} found, {want} expected")
+    title = [("Vexil Quarn!", "title", True)]           # (no word boundary after a "!")
+    if len(footprint_check.find_in("We hum Vexil Quarn! all day.\n", Path("g.md"), title, set())) != 1 \
+            or footprint_check.find_in("We hum Vexil Quarn!s all day.\n", Path("g.md"), title, set()):
+        fails.append("footprint check: a title that ends in \"!\" was not found in a sentence, or found inside a word")
+    print("footprint check: refuses an empty folder, finds names and quoted lyrics, passes the game's name and "
+          "everyday speech" if not fails else "footprint check: FAILED")
     return fails
 
 
@@ -2302,7 +2336,7 @@ def main() -> int:
             if shown != "cover.jpg" or not (d_ / "cover.jpg").is_file() or (d_ / "cover.jpg").read_bytes() != jpg:
                 fails.append(f"cover: cover_art.py wrote the art, but Info.dat ({key_}) shows {shown}")
         # timed lyrics: a section label is a pause; translations after most lines go, a sung echo stays
-        tags_ = [(1.0, "Chorus x2:"), (2.0, "Vela suni ko (the river runs so wide)"), (3.0, "Mira tolu (a lantern on the hill)"),
+        tags_ = [(1.0, "Chorus x2:"), (2.0, "Vela suni ko (the river runs so wide)"), (3.0, "Mira tolu (a lantern on the ferry)"),
                  (4.0, "Suni vela (the river runs again)"), (5.0, "Paper boats (oh, oh)")]
         cl_ = create_song.clean_lyrics(tags_)
         if [t for _, t in cl_] != ["", "Vela suni ko", "Mira tolu", "Suni vela", "Paper boats (oh, oh)"]:
