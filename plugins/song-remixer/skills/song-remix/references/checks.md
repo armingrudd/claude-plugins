@@ -15,7 +15,9 @@ found beat within 25 ms, and the median offset of the found beats.
   peak and the final, offsets of a few ms (a beat finder lands on the attack: -10 to 0 ms).
 - **The tempo found is another** (half, double, 3:2): hard failure. The beat is too weak against the
   band, or the hats push another feel: raise the kit (`levels.kit_over_original` +1.5), keep the
-  accents on (`"accent"` not false), lower the open hats.
+  accents on (`"accent"` not false), lower the open hats. A remix over 155 BPM is found at half its
+  tempo whatever its beat: the Beat Saber mapper folds a tempo over 155 to half (and maps one under 80
+  as a slow song). Build it at 155 BPM or under (`plan.py --bpm`).
 - **A drop found off the grid** (under 80 % on the grid, the found beats over 25 ms away): hard failure,
   the offbeat is heard as the beat: lower the open hats and the offbeat hats in that section's
   `beat`, raise the kick, keep the sixteenths accented.
@@ -57,7 +59,7 @@ By section (LUFS, ungated), the loud parts (the 90th percentile of 3-second wind
 Usual: drops, the peak and the final near -5 to -6 LUFS, the loud parts within a dB or two of the
 original's, the peak at -1.0 dBFS; verses and builds 1-3 LU under the drops; the breakdown at least
 2 LU under the final (`render.py` rides it down to 4 LU under when the voice alone keeps it loud, and
-says so in its master line); the peak section about as loud as the drops (a peak far under them has lost its
+says so in its master line; a verse within 1 LU of the drops it rides down to 1 LU under them); the peak section about as loud as the drops (a peak far under them has lost its
 weight: lift its band with `band_rides`, or its kick).
 
 ## 6. Colour
@@ -80,6 +82,7 @@ under the loudest (within 6 dB is harsh).
 |---|---|
 | sung lines end whole (hard) | a passage cuts through a line: move its `from` or `to` to a beat between lines (`work/lines.json`, `k_on` / `k_end`) |
 | no voice passages overlap (hard) | move one passage's `at`, or shorten it |
+| the voice cut where it is quiet | a passage starts or ends where the voice still sings (12 dB or less under its singing, `cut_db` in `work/remix_meta.json`): a word is clipped there. Move that end to another line's end, one whose cut is deep (`work/lines.json`: `quiet_db` -15 or lower), or check the line's times (a wrong shift of the lyrics) |
 | a peak in the second half | move the peak section after the middle of the remix (after the second-to-last drop) |
 | a low breakdown rising into the final | add a breakdown before the final, or take its drums and bass out |
 | a shaker in 16ths (triplets) in the grooves | add `{"inst": "shaker", "step": 0.25}` (`"1/3"` in a triplet feel) to that section's `beat` |

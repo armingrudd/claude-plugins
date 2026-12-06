@@ -19,10 +19,15 @@ cover, nothing private copied, the lossless ones the master's own samples, the l
 damaged one); the title helpers and key names; the voice's phrases as lines when there are no lyrics;
 an instrumental of the same song with two notes before its first bar (no voice found, the roles from
 its loudness, the pickup bar played, the kit and the bass set against the band, negative beats in --form
-and --peak); the same song in 12/8 at 96 BPM, each beat divided in three, with a breath of the band in
-its voice after its last line (the triplet feel found; that line ending where its singing stops, not at
-the breath; the kit, the repeats and the fills in triplets and no open hats; the last line echoed; the
-beat found on its grid; the rules, the shaker in triplets and the low breakdown among them); the footprint check;
+and --peak); the same song in 12/8 at 96 BPM, each beat divided in three, tuned 45 cents flat, with a
+breath of the band in its voice after its last line (the tuning found and the key and the chords read on
+it; the triplet feel found; that line ending where its singing stops, not at the breath; the kit, the
+repeats and the fills in triplets and no open hats; the last line echoed; the beat found on its grid;
+the rules, the shaker in triplets and the low breakdown among them); a voice singing legato for four
+minutes, its lines running into each other with a breath between them (some after a long dying tail
+or a low plateau), its lyrics timed a quarter of a second early (the lyrics' shift not a line's length,
+every line found where it starts to the end of the song, every cut in its breath); plan's notes on a
+tempo over 155 or under 110 BPM; the footprint check;
 and the version check at the start of each task (plugin_version.py, with
 no network: versions compared as numbers, a copy behind, up to date or updated after it was loaded,
 the marketplace read on GitHub or its copy on this computer, a copy not installed from a marketplace,
@@ -75,8 +80,8 @@ def ok(cond, what: str) -> bool:
 
 
 # ================================================================ the made-up song
-def hz(m):
-    return 440.0 * 2 ** ((m - 69) / 12)
+def hz(m, cents: float = 0.0):
+    return 440.0 * 2 ** ((m - 69 + cents / 100) / 12)
 
 
 def env(n, att, rel, dec=0.0):
@@ -120,10 +125,11 @@ def lines_truth():
     return out
 
 
-def make_song(beat: float = BEAT, t0: float = T0, tri: bool = False, breath: float | None = None):
+def make_song(beat: float = BEAT, t0: float = T0, tri: bool = False, breath: float | None = None, cents: float = 0.0):
     """The made-up song's parts. tri: in 12/8, each beat divided in three (the keys an arpeggio up the chord
     in triplets, the first of each three the loudest; the hats on every third). breath: a beat after the
-    last line where a breath of the band sits in the voice (a separator leaves such things there)."""
+    last line where a breath of the band sits in the voice (a separator leaves such things there). cents:
+    its tuning against A440 (an old recording off tape)."""
     n = int((t0 + BEATS * beat + 2.5) * SR)
     band, bass, drums, voice = (np.zeros(n) for _ in range(4))
     third = beat / 3
@@ -131,15 +137,15 @@ def make_song(beat: float = BEAT, t0: float = T0, tri: bool = False, breath: flo
         c, t = chord_of(bar * 4), t0 + bar * 4 * beat
         for m in TONES[c]:                                      # a pad, a bar long, and keys on 1 and 3
             ln = int(4 * beat * SR)
-            at(band, t, 0.045 * partials(hz(m), ln, (1, 0.35, 0.15)) * env(ln, 0.03, 0.05))
+            at(band, t, 0.045 * partials(hz(m, cents), ln, (1, 0.35, 0.15)) * env(ln, 0.03, 0.05))
             for b in () if tri else (0, 2):
                 ln = int(1.5 * beat * SR)
-                at(band, t + b * beat, 0.05 * partials(hz(m + 12), ln, (1, 0.5, 0.25, 0.12)) * env(ln, 0.002, 0.05, 4.0))
+                at(band, t + b * beat, 0.05 * partials(hz(m + 12, cents), ln, (1, 0.5, 0.25, 0.12)) * env(ln, 0.002, 0.05, 4.0))
         if tri:
             ln = int(0.95 * third * SR)
             for j in range(4 * 3):
                 at(band, t + j * third, (0.07 if j % 3 == 0 else 0.045)
-                   * partials(hz(TONES[c][j % 3] + 12), ln, (1, 0.5, 0.25, 0.12)) * env(ln, 0.002, 0.03, 5.0))
+                   * partials(hz(TONES[c][j % 3] + 12, cents), ln, (1, 0.5, 0.25, 0.12)) * env(ln, 0.002, 0.03, 5.0))
     tt = np.arange(int(0.35 * SR)) / SR
     kick = 0.8 * np.sin(2 * np.pi * np.cumsum(50 + 100 * np.exp(-tt * 30)) / SR) * np.exp(-tt * 9)
     rng = np.random.default_rng(7)
@@ -150,7 +156,7 @@ def make_song(beat: float = BEAT, t0: float = T0, tri: bool = False, breath: flo
         sec, t = section(k), t0 + k * beat
         if sec in ("verse", "chorus"):
             ln = int(0.9 * beat * SR)
-            at(bass, t, 0.22 * partials(hz(ROOTS[chord_of(k)]), ln, (1, 0.45, 0.2)) * env(ln, 0.004, 0.03, 2.0))
+            at(bass, t, 0.22 * partials(hz(ROOTS[chord_of(k)], cents), ln, (1, 0.45, 0.2)) * env(ln, 0.004, 0.03, 2.0))
         if sec == "chorus" or (sec == "outro" and k < 152):
             at(drums, t, kick)
             if k % 2:
@@ -167,11 +173,11 @@ def make_song(beat: float = BEAT, t0: float = T0, tri: bool = False, breath: flo
             ln = int(0.85 * beat * SR)
             t = np.arange(ln) / SR
             vib = 1 + 0.012 * np.sin(2 * np.pi * 5.5 * t) * np.clip((t - 0.15) / 0.2, 0, 1)
-            at(voice, t0 + b * beat, loud * partials(hz(m), ln, (1, 0.7, 0.5, 0.45, 0.3, 0.2, 0.12, 0.08), vib)
+            at(voice, t0 + b * beat, loud * partials(hz(m, cents), ln, (1, 0.7, 0.5, 0.45, 0.3, 0.2, 0.12, 0.08), vib)
                * env(ln, 0.04, 0.08))
     if breath is not None:
         ln = int(0.3 * SR)
-        at(voice, t0 + breath * beat, 0.05 * partials(hz(64), ln, (1, 0.6, 0.4, 0.3)) * env(ln, 0.06, 0.12))
+        at(voice, t0 + breath * beat, 0.05 * partials(hz(64, cents), ln, (1, 0.6, 0.4, 0.3)) * env(ln, 0.06, 0.12))
     parts = dict(band=band, bass=bass, drums=drums, vocals=voice)
     g = 0.89 / np.abs(sum(parts.values())).max()
     return {k: C.st(v * g).astype(np.float32) for k, v in parts.items()}
@@ -356,7 +362,10 @@ def steps(tmp: Path):
     run("plan.py", proj, expect=1)                                         # (it keeps an arrangement)
     form = [(0, 16, "intro"), (16, 48, "verse"), (48, 80, "drop"), (80, 112, "verse"), (112, 144, "drop"),
             (16, 48, "breakdown"), (112, 144, "final"), (144, 160, "outro")]          # (the song's beats)
-    run("plan.py", proj, "--form", " ".join(f"{a - n_shift}-{b - n_shift}:{r}" for a, b, r in form), "--force")
+    out = run("plan.py", proj, "--form", " ".join(f"{a - n_shift}-{b - n_shift}:{r}" for a, b, r in form), "--force")
+    ok("slow for Beat Saber" in out, "plan: a note that 104 BPM is slow for Beat Saber (ask the user)")
+    out = run("plan.py", proj, "--bpm", "160", "--out", tmp / "fast.json")
+    ok("over 155" in out and "half speed" in out, "plan --bpm 160: a note that the mapper hears it at half speed")
     AR = C.read_json(proj / "arrangement.json")
     roles = [s["role"] for s in AR["sections"]]
     ok(roles == ["intro", "verse", "drop", "verse", "drop", "peak", "breakdown", "final", "outro"],
@@ -441,8 +450,10 @@ def steps(tmp: Path):
 
     print("an instrumental with a pickup (two notes before its first bar), and no lyrics")
     instrumental(tmp, parts)
-    print("the song in 12/8 (each beat divided in three), a breath of the band after its last line")
+    print("the song in 12/8 (each beat divided in three), tuned 45 cents flat, a breath of the band after its last line")
     triplets(tmp)
+    print("a voice singing legato for four minutes, its lyrics timed early")
+    legato(tmp)
 
     print("footprint check, version check")
     lib = tmp / "library"
@@ -526,7 +537,7 @@ def triplets(tmp: Path) -> None:
     repeats and the fills too) and no open hats (one on each beat's last third pulls a beat finder a third
     early); the remix's last line echoes out; the remix's beat is found on its grid in the drops, the peak
     and the final; the method's rules hold (the shaker in triplets, the low breakdown)."""
-    parts = make_song(beat=BEAT3, t0=T03, tri=True, breath=BREATH)
+    parts = make_song(beat=BEAT3, t0=T03, tri=True, breath=BREATH, cents=-45.0)
     stems = tmp / "parts-triplets"
     stems.mkdir()
     for k in ("vocals", "drums", "bass"):
@@ -547,6 +558,19 @@ def triplets(tmp: Path) -> None:
        f"12/8: tempo {g['bpm']} (made at {BPM3:g}), {A['meter']['beats_per_bar']} beats a bar")
     ok(fe["subdivision"] == 3 and g["subdivision"] == 3,
        f"12/8: the beats divide in three (the onsets' thirds {fe['ratio']:.2f}x their halves and quarters)")
+    tu = A.get("tuning", {})
+    ok(abs(tu.get("cents", 0.0) + 45.0) < 4.0, f"12/8: tuned {tu.get('cents')} cents (made 45 cents flat)")
+    ok(A["key"]["name"] in ("Am", "C"), f"12/8, 45 cents flat: key {A['key']['name']} (made in A minor)")
+    right = total = 0
+    for k, name in A["chords"]["per_beat"]:
+        j = k + n_shift
+        if 0 <= j < BEATS:
+            total += 1
+            if name != "N":
+                r, q = C.parse_chord(name)
+                tr, tq = C.parse_chord(chord_of(j))
+                right += r == tr and (q in ("m", "m7")) == (tq == "m")
+    ok(total and right / total >= 0.8, f"12/8, 45 cents flat: chords right on {right}/{total} beats")
     run("lyrics.py", proj, "--lrc", lrc)
     L = C.read_json(proj / "work" / "lines.json")["lines"]
     sung_to = lines_truth()[-1]["k_on"] + 5.85 - n_shift
@@ -580,6 +604,96 @@ def triplets(tmp: Path) -> None:
        "12/8 beat lock in the drops, peak and final: " + ", ".join(f"{r['section']} {r['on_grid']:.0%}" for r in loud))
     for r in R["rules"]:
         ok(r["ok"], f"12/8 rule: {r['rule']} {r['note']}")
+
+
+def legato_voice(blocks: int = 12, per_block: int = 4, line_s: float = 3.0, gap_s: float = 7.0, lead_s: float = 5.0):
+    """A voice singing legato: blocks of lines, each line three notes sung on without a break, running into
+    the next line over a breath (the voice 18 dB down for 0.15 s); after every third line a long dying tail
+    instead (its last note fading over 0.4 s into a plateau that wobbles around 22 dB under the singing, as
+    a held note's tail and the hall do), after every fifth a low plateau 13 dB under it for 0.4 s; a break
+    of gap_s between blocks. Returns (the voice, the lines: dict(on, end, gap_from) where gap_from is where
+    the voice drops before the next line)."""
+    rng = np.random.default_rng(12)
+    n = int((lead_s + blocks * (per_block * line_s + gap_s)) * SR)
+    v, amp = np.zeros(n), np.zeros(n)
+    f = np.full(n, hz(64))
+    lines = []
+    scale = [57, 59, 60, 62, 64, 65, 67, 69, 71, 72]
+    for bi in range(blocks):
+        tb = lead_s + bi * (per_block * line_s + gap_s)
+        for li in range(per_block):
+            on = tb + li * line_s
+            last = li == per_block - 1
+            k = len(lines)
+            kind = "end" if last else "tail" if k % 3 == 2 else "plateau" if k % 5 == 4 else "breath"
+            drop = {"end": 0.3, "tail": 0.8, "plateau": 0.4, "breath": 0.15}[kind]
+            end = on + line_s - drop
+            a, b = int(on * SR), int(end * SR)
+            notes = rng.choice(scale, 3)
+            for j, m in enumerate(notes):                       # three notes, gliding into each other
+                s0, s1 = a + j * (b - a) // 3, a + (j + 1) * (b - a) // 3
+                f[s0:s1] = hz(m)
+            amp[a:b] = 1.0
+            amp[a:a + int(0.03 * SR)] = np.linspace(0.05, 1.0, int(0.03 * SR))
+            nxt = int((on + line_s) * SR)
+            if kind == "breath":
+                amp[b:nxt] = 10 ** (-18 / 20)
+            elif kind == "plateau":
+                amp[b:nxt] = 10 ** (-13 / 20)
+            elif kind == "tail":
+                fade = int(0.4 * SR)
+                tt = np.arange(nxt - b) / SR
+                lvl = np.where(tt < 0.4, -22.0 * tt / 0.4, -22.0 + 2.5 * np.sin(2 * np.pi * 7.0 * (tt - 0.4)))
+                amp[b:nxt] = 10 ** (lvl / 20)
+                f[b:b + fade] = f[b - 1]
+                f[b + fade:nxt] = f[b - 1]
+            if kind != "end":
+                f[b:nxt] = f[b - 1]
+            lines.append(dict(on=on, end=end if kind != "tail" else end + 0.4, gap_from=end, kind=kind))
+    amp = np.convolve(amp, np.ones(int(0.012 * SR)) / int(0.012 * SR), mode="same")    # (no clicks)
+    t = np.arange(n) / SR
+    vib = 1 + 0.01 * np.sin(2 * np.pi * 5.5 * t)
+    ph = 2 * np.pi * np.cumsum(f * vib) / SR
+    for h, w in enumerate((1, 0.7, 0.5, 0.45, 0.3, 0.2, 0.12, 0.08)):
+        v += w * np.sin((h + 1) * ph)
+    v = 0.2 * v * amp + 0.0005 * rng.standard_normal(n) * (amp > 0.001)
+    return v.astype(np.float32), lines
+
+
+def legato(tmp: Path, where: Path = SCRIPTS) -> None:
+    """lyrics.py on a voice singing legato for four minutes (legato_voice), its lyrics timed 0.25 s early:
+    the shift kept near that (never a line's length, which puts every text on its neighbour's singing:
+    every passage of a remix would then start in the middle of a line); every line found where it starts,
+    to the end of the song (a 0.2 % drift of the voice's frames would put the last ones half a second
+    late); every cut after a line in its breath (or the plateau, or the break), 12 dB or more under the
+    singing."""
+    v, truth = legato_voice()
+    proj = tmp / "legato"
+    (proj / "work" / "stems").mkdir(parents=True)
+    sf.write(proj / "work" / "stems" / "vocals.wav", np.stack([v, v], 1), SR, subtype="FLOAT")
+    C.write_json(proj / "work" / "analysis.json", dict(grid=dict(bpm=120.0, t0=0.0, beats_per_bar=4, subdivision=4),
+                                                      duration_s=round(len(v) / SR, 3), sections=[], phrases=[]))
+    lrc = tmp / "downloads" / "legato.lrc"
+    early = 0.25
+    lrc.write_text("\n".join(f"[{int(t // 60):02d}:{t % 60:05.2f}]la la la {i}" for i, ln in enumerate(truth)
+                             for t in [ln["on"] - early]) + "\n", encoding="utf-8")
+    run("lyrics.py", proj, "--lrc", lrc, where=where)
+    J = C.read_json(proj / "work" / "lines.json")
+    L, shift = J["lines"], J["source"]["shift_s"]
+    ok(len(L) == len(truth) and abs(shift - early) <= 0.3,
+       f"legato: the lyrics' shift {shift:+.2f} s (timed {early} s early; a line is 3 s long)")
+    off = [L[i]["on"] - tr["on"] for i, tr in enumerate(truth) if i < len(L)]
+    worst = max(range(len(off)), key=lambda i: abs(off[i])) if off else 0
+    ok(off and all(ln["found"] for ln in L) and max(abs(x) for x in off) < 0.06,
+       f"legato: every line found where it starts, to the end (worst line {worst}, {truth[worst]['kind']}, "
+       f"at {truth[worst]['on']:.0f} s: {off[worst] if off else 9:+.3f} s)")
+    bad = []
+    for i, (ln, tr) in enumerate(zip(L, truth)):
+        nxt = truth[i + 1]["on"] if i + 1 < len(truth) else len(v) / SR
+        if not (tr["gap_from"] - 0.03 <= ln["quiet"] <= nxt - 0.01 and ln["quiet_db"] <= -12.0):
+            bad.append(f"{i} ({tr['kind']}: {ln['quiet']:.2f} s, {ln['quiet_db']} dB; the voice drops {tr['gap_from']:.2f}-{nxt:.2f})")
+    ok(not bad, "legato: every cut after a line where the voice drops before the next, 12 dB or more under it"
+       + (": " + "; ".join(bad[:4]) if bad else ""))
 
 
 def version_checks(tmp: Path) -> None:

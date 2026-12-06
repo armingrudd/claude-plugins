@@ -23,8 +23,10 @@ voice, band, drums and bass.
   [Beat Saber mapper](../beat-saber-mapper)'s own beat finder when it is installed), the voice the
   original's own samples, the band under the voice playing the chords it was sung over, the balance,
   the loudness by section, the colour against the original, and the method's rules (whole lines, no
-  overlaps, a peak in the second half, a low breakdown, a shaker on the beat's division), with an
-  overview picture.
+  overlaps, the voice cut where it is quiet, a peak in the second half, a low breakdown, a shaker on
+  the beat's division), with an overview picture. The key and the chords are read on the recording's
+  own tuning (an old recording can be up to half a semitone off A440), and each sung line is found where
+  it starts, also in legato singing where the lines run into each other.
 - **Delivered**: "<title> (Beat Saber Remix)" as one file in the original's own format (an MP3 at
   320 kbps for an MP3, a 24-bit WAV or FLAC for a WAV or FLAC, an Ogg Vorbis or Opus for an Ogg), tagged
   from the original (nothing private of the original's file copied) with a cover made from the
@@ -105,9 +107,11 @@ runs every script on it, checking what each promises: the tempo, beat, key, chor
 the sung lines, the kick, the beat lock, the voice's samples, the rules, the file delivered for an
 original in each format (WAV, MP3, FLAC, Ogg Vorbis, Opus, and one export does not write) with its tags
 and cover, nothing private copied, the tags read from originals in each format, the title helpers, an
-instrumental that starts before its first bar, the same song in 12/8 (the triplet feel, the kit in
-triplets, a line's end not run on to a stray sound after it), the footprint check and the version
-check. About a minute and a half; it runs on every push in GitHub Actions (Python 3.10 and 3.13), with
+instrumental that starts before its first bar, the same song in 12/8 tuned 45 cents flat (the tuning,
+the key and the chords found, the triplet feel, the kit in triplets, a line's end not run on to a stray
+sound after it), a voice singing legato for four minutes with its lyrics timed early (the lyrics' shift,
+every line found where it starts, every cut in a breath), plan's notes on the tempo, the footprint check
+and the version check. About two minutes; it runs on every push in GitHub Actions (Python 3.10 and 3.13), with
 `claude plugin validate --strict` on the plugin and the marketplace.
 
 `python tools/footprint_check.py "<folder>" [...] [--term "<text>"]` checks, before a push, that no

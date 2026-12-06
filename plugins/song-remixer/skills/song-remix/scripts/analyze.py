@@ -5,8 +5,9 @@ voice sings.
                       [--parts "t1,t2"] [--downbeat SECONDS]
 
 Writes work/analysis.json and prints a report: the grid (tempo, where beat 0 is, how well a steady
-grid fits), the feel (whether the beats divide in two and four, or in three), the key and the chord
-loop, a table of sections (original beat numbers, times, which parts play, loudness, chords) with
+grid fits), the feel (whether the beats divide in two and four, or in three), the recording's tuning
+(cents against A440: the chroma, key and chords are read on its own semitones, and the kit's tuned
+drums follow it), the key and the chord loop, a table of sections (original beat numbers, times, which parts play, loudness, chords) with
 labels for sections that sound alike (A, B, ...) and a guess of each one's role, and the voice's
 phrases. Everything later refers to the original's beats by these numbers (k): beat 0 is a downbeat
 in the song's first bar.
@@ -274,8 +275,12 @@ def guess_roles(rows: list[dict]) -> None:
 def phrases(v_mono: np.ndarray, grid: C.Grid, hop_s: float = 0.005):
     """The voice's phrases (sung stretches between breaths) with the quietest point after each, and the
     voice's loud level (dB, 95th percentile)."""
+    # one frame every n samples, its time n / SR exactly (5 ms is 220.5 samples: counting 220 as 5 ms
+    # would put every time 0.2% late, most of a second by the end of a song)
+    n = max(1, int(round(hop_s * SR)))
+    hop_s = n / SR
     # (a running mean of squares can dip a hair under 0 in digital silence: no NaN from the root)
-    env = np.sqrt(np.maximum(uniform_filter1d(v_mono.astype(np.float64) ** 2, int(0.02 * SR)), 0))[::int(hop_s * SR)]
+    env = np.sqrt(np.maximum(uniform_filter1d(v_mono.astype(np.float64) ** 2, int(0.02 * SR)), 0))[::n]
     db = 20 * np.log10(env + 1e-9)
     act = db[db > -70]
     if len(act) < 100:
@@ -393,14 +398,15 @@ def main(argv=None):
         feel["subdivision"] = 3 if a.feel == "triplet" else 4
     feel["given"] = bool(a.feel)
 
-    # ---- chroma per beat
+    # ---- the recording's tuning, then chroma per beat on its own semitones
     harm = (st["band"] + st["bass"]) if have_stems else mix
-    hc, ht = C.chroma(C.mono(harm), fmin=80, fmax=2000)
+    cents, sure = C.estimate_tuning(C.mono(harm))
+    hc, ht = C.chroma(C.mono(harm), fmin=80, fmax=2000, cents=cents)
     cb = C.beat_means(hc, ht, edges)
     if have_stems:
-        bc, btm = C.chroma(C.mono(st["bass"]), fmin=30, fmax=300, down=8)
+        bc, btm = C.chroma(C.mono(st["bass"]), fmin=30, fmax=300, down=8, cents=cents)
     else:
-        bc, btm = C.chroma(C.mono(mix), fmin=30, fmax=200, down=8)
+        bc, btm = C.chroma(C.mono(mix), fmin=30, fmax=200, down=8, cents=cents)
     bb = C.beat_means(bc, btm, edges)
     low = C.filt(C.mono(st["drums"] if drums_on else mix), "low", 150, 2)
     kick = np.array([np.sqrt(np.mean(low[int(t * SR):int((t + 0.08) * SR)] ** 2)) if t >= 0 else 0.0 for t in bt])
@@ -446,7 +452,7 @@ def main(argv=None):
             cps[n] = cum_kpow(st[n])
     vchroma = None
     if have_stems:
-        vc, vt = C.chroma(C.mono(st["vocals"]), fmin=100, fmax=1000)
+        vc, vt = C.chroma(C.mono(st["vocals"]), fmin=100, fmax=1000, cents=cents)
         vchroma = C.beat_means(vc, vt, edges)
     bars = []
     kb0 = int(np.floor(k_of[0] / bpb))
@@ -562,6 +568,7 @@ def main(argv=None):
                   candidates=g["candidates"]) for g in fits],
         tempo_changes=[dict(t=round(t, 1), bpm=round(b, 2)) for t, b in odd],
         meter=dict(beats_per_bar=bpb, concentration=round(conc, 2), uncertain=unsure), feel=feel,
+        tuning=dict(cents=cents, a4_hz=round(440.0 * 2 ** (cents / 1200), 2), sure=sure),
         key=dict(name=C.key_name(key_pc, key_minor), pc=key_pc, minor=key_minor, r=round(best[1], 3),
                  alternatives=[(k[0], round(k[1], 3)) for k in keys[:4]]),
         chords=dict(per_beat=[[int(k_of[i]), chord_str(names[i])] for i in range(n_beats)],
@@ -602,6 +609,13 @@ def report(A: dict) -> None:
             if 0.8 <= fe["ratio"] <= 1.5:
                 how += "; unclear: if the song sways in threes, --feel triplet"
         print(f"feel      {what} ({how})")
+    tu = A.get("tuning")
+    if tu:
+        c = tu["cents"]
+        what = "at A440" if abs(c) < 3 else f"{abs(c):.0f} cents {'flat' if c < 0 else 'sharp'}"
+        print(f"tuning    {what} (A4 = {tu['a4_hz']:.1f} Hz; {100 * tu['sure']:.0f}% of its notes within 15 cents of that)"
+              + ("; near a quarter tone: the key and chord names could be a semitone off, the tuning is right"
+                 if abs(c) > 40 else ""))
     k = A["key"]
     print(f"key       {k['name']} (fit {k['r']:.2f}; next " + ", ".join(f"{n} {r:.2f}" for n, r in k["alternatives"][1:3]) + ")")
     if A["chords"]["loop"]:

@@ -120,7 +120,10 @@ def main(argv=None):
     for r in rows:
         print(f"     {r['section'][:22]:<22} {100 * r['on_grid']:5.0f}% of beats within 25 ms, median offset {r['median_offset_ms']:+.0f} ms")
     if not bpm_ok:
-        hard.append(f"the tempo found ({bpm_f:.3f}) is not the remix's ({M['bpm']:g}): a half/double or a lost beat")
+        half = abs(2 * bpm_f / M["bpm"] - 1) < 0.01
+        hard.append(f"the tempo found ({bpm_f:.3f}) is not the remix's ({M['bpm']:g}): a half/double or a lost beat"
+                    + ("; the mapper reads a tempo over 155 BPM at half speed (and then maps it as a slow song): "
+                       "build the remix at 155 BPM or under (plan.py --bpm)" if half and M["bpm"] > 155 else ""))
     elif any(r["on_grid"] < 0.8 and abs(r["median_offset_ms"]) > 25 for r in rows if r["section"] in
              [s["name"] for s in secs if s["role"] in ("drop", "peak", "final")]):
         hard.append("a drop's beats are found off the grid (offbeat lock): see references/checks.md")
@@ -265,6 +268,9 @@ def main(argv=None):
               and not any(e.get("inst") == "shaker" and "on" not in e and any(abs(C.frac(e.get("step", 1)) - x) < 1e-6 for x in steps)
                           for e in AR.get("beat", {}).get(s["name"], []))]
     rules.append((f"a shaker in {'16ths' if sub == 4 else 'triplets'} in the grooves", not no_shk, f"none in {no_shk}" if no_shk else ""))
+    shallow = [(p["name"], max(p["cut_db"])) for p in M["passages"] if p.get("cut_db") and max(p["cut_db"]) > -12.0]
+    rules.append(("the voice cut where it is quiet", not shallow,
+                  "cut where it still sings: " + ", ".join(f"{n} ({x:+.0f} dB)" for n, x in shallow) if shallow else ""))
     short = [p["name"] for p in M["passages"] if not p["lines"] and lines]
     rules.append(("no lone fragments of the voice", not short, f"passages with no whole line: {short}" if short else ""))
     res["rules"] = [dict(rule=r, ok=ok, note=nt) for r, ok, nt in rules]

@@ -17,7 +17,9 @@ follows the method (references/method.md); the creative changes are then made in
 --peak A-B   a new section after the second-to-last drop: the band, drums and bass of original beats
              A-B with the heaviest beat and no voice (default: the last chorus's first 8 bars).
 --bpm        the remix's tempo (default: the original's; another tempo stretches everything with WSOLA,
-             the voice keeping its pitch).
+             the voice keeping its pitch; twice the original's plays it in double time, unstretched).
+             Beat Saber remixes play best at 110-155 BPM: the Beat Saber mapper hears a tempo over 155 at
+             half speed, and a slow song stays slow in the game.
 Section by section it writes: which original beats the band, drums and bass play (drums and bass
 carried in from the most alike section where the original has none: drums into intros, verses,
 builds, drops and the outro, bass only into drops, the peak, the final and the intro's second half,
@@ -219,6 +221,12 @@ def main(argv=None):
     if abs(bpm / (q * obpm) - 1) > 2e-4:
         notes.append(f"the remix plays at {bpm:g} BPM, the original at {obpm:.3f}: everything is stretched by "
                      f"x{q * obpm / bpm:.4f} with WSOLA (the voice keeps its pitch); the original's own tempo keeps its character best")
+    if bpm > 155.0:
+        notes.append(f"{bpm:g} BPM is over 155: the Beat Saber mapper hears it at half speed ({bpm / 2:g}) and maps it as "
+                     "a slow song under 80; keep the remix at 155 BPM or under (--bpm)")
+    elif bpm < 110.0:
+        notes.append(f"{bpm:g} BPM is slow for Beat Saber (remixes play best at 110-155): ask the user whether they "
+                     "want the song at its own tempo or faster (--bpm; twice its tempo plays it in double time)")
 
     form = parse_form(a.form, A) if a.form else form_from_analysis(A)
     for f in form:

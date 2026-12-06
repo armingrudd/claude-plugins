@@ -52,7 +52,7 @@ DEFAULT_LEVELS = dict(
     toms_vs_snare=0.85, roll_vs_snare=0.6, vfx_vs_voice=0.3,
     voice_hp=90.0, voice_compressor="auto",
     reverb_voice={"intro": -14.0, "breakdown": -12.0, "outro": -16.0, "end": -14.0, "default": -24.0},
-    band_rides=[], voice_rides=[], drum_bus_drive=0.9, breakdown_under_final=4.0)
+    band_rides=[], voice_rides=[], drum_bus_drive=0.9, breakdown_under_final=4.0, verse_under_drop=1.0)
 DEFAULT_MASTER = dict(bus_comp_ratio=2.0, target=-5.0, clip_ceiling=-0.9, clip_knee=1.5, ceiling=-1.0)
 # what the balance was set against (remix_meta's balance.anchor; check.py prints it too)
 AGAINST = {"voice": "the voice",
@@ -265,9 +265,17 @@ class Remix:
             b1 = b0 + len(x) / SR / self.beat
             inside = [ln["i"] for ln in self.lines if ln["on"] >= s - 0.02 and ln["end"] <= e + 0.02]
             partial = [ln["i"] for ln in self.lines if ln["i"] not in inside and ln["on"] < e and ln["end"] > s]
+            # the voice's level where it is cut (80 ms), against its singing: a cut 12 dB or less under it clips a word
+            cut_db = [self.voice_level_at(s), self.voice_level_at(e)]
+            for side, lvl_c, tt in (("starts", cut_db[0], s), ("ends", cut_db[1], e)):
+                if lvl_c > -12.0:
+                    self.warn.append(f"\"{p.get('name', f'passage {i + 1}')}\" {side} where the voice still sings ({lvl_c:+.0f} dB "
+                                     f"against its singing, at {C.mmss(tt)} in the original): a word is clipped there; "
+                                     "end the passage a line earlier or later")
             self.passages.append(dict(name=p.get("name", f"passage {i + 1}"), s=round(s, 4), e=round(e, 4), k_from=ka, k_to=kb,
                                       at=ab, t0=round(t0, 5), b0=round(b0, 3), b1=round(b1, 3), r=r, lines=inside,
-                                      partial=partial, gain_db=p.get("gain_db", 0.0), fade_in=p.get("fade_in", 0.015),
+                                      partial=partial, cut_db=[round(x, 1) for x in cut_db],
+                                      gain_db=p.get("gain_db", 0.0), fade_in=p.get("fade_in", 0.015),
                                       fade_out=p.get("fade_out", 0.08), len=len(x),
                                       # exact samples (check.py's same-sample check): source cut and placement
                                       i_s=max(0, int(round(s * SR))), i_e=int(round(e * SR)), i_t0=int(round(t0 * SR))))
@@ -278,6 +286,15 @@ class Remix:
                                      f"\"{b['name']}\" ({b['b0']:.2f}-{b['b1']:.2f})")
             if a["partial"]:
                 self.warn.append(f"\"{a['name']}\" cuts through line(s) {a['partial']}: a sung line should end whole")
+
+    def voice_level_at(self, t: float) -> float:
+        """The voice's level over the 80 ms around original second t, in dB against its singing (the 95th
+        percentile of its level where it sounds)."""
+        i = int(round(t * SR))
+        a, b = max(0, i - int(0.04 * SR)), min(len(self.venv), i + int(0.04 * SR))
+        if b <= a:
+            return -120.0
+        return float(10 * np.log10(np.mean(self.venv[a:b] ** 2) + 1e-18) - self.vref)
 
     def word_onset(self, k_end, back=3.5):
         """Original beat where a line's last word starts: after the deepest dip in its last beats, the
@@ -748,6 +765,30 @@ class Remix:
             rides.append(round(-d, 1))
         return (self.gains(pts)[:, 0], rides) if pts else None
 
+    def verse_ride(self, mix):
+        """The verses under the drops: where a verse is not levels.verse_under_drop LU under the drops and the
+        final (a voice that carries the song's loudness keeps a verse as loud as a chorus, and the drop then
+        does not lift), the whole mix rides down there by the difference, back up over half a beat into what
+        follows. Returns (the gain curve, the dB per verse) or None."""
+        want = float(self.lv.get("verse_under_drop") or 0.0)
+        secs = self.sections
+        drops = [self.lufs(mix, s["start"], s["end"]) for s in secs if s["role"] in ("drop", "final")]
+        if want <= 0 or not drops:
+            return None
+        top = float(np.median(drops))
+        pts, rides = [], []
+        for i, s in enumerate(secs):
+            if s["role"] != "verse":
+                continue
+            d = self.lufs(mix, s["start"], s["end"]) - (top - want)
+            if d <= 0.25:
+                continue
+            nxt = secs[i + 1] if i + 1 < len(secs) else None
+            pts.append([s["start"], -d, 0.3])
+            pts.append([nxt["start"] if nxt else s["end"], 0.0, self.beat / 2])
+            rides.append(round(-d, 1))
+        return (self.gains(pts)[:, 0], rides) if pts else None
+
     def master(self):
         r0, r1 = self.ref
         mix = np.zeros((self.N, 2))
@@ -766,6 +807,10 @@ class Remix:
         if ride is not None:
             mix *= ride[0][:len(mix), None]
             st["breakdown_ride_db"] = ride[1]
+        ride = self.verse_ride(mix)
+        if ride is not None:
+            mix *= ride[0][:len(mix), None]
+            st["verse_ride_db"] = ride[1]
         if ms["bus_comp_ratio"] and ms["bus_comp_ratio"] > 1:
             lv_d = 10 * np.log10(np.mean((mix[a:b] ** 2).mean(1)) + 1e-20)
             gc = DY.comp_gain(mix, lv_d + 1.0, float(ms["bus_comp_ratio"]))
@@ -790,6 +835,8 @@ class Remix:
               f"({(self.N / SR):.0f} s)", flush=True)
         self.V = C.load_audio(P.need(P.stem("vocals") or P.stems / "vocals.wav", "separate.py"))
         self.venv = np.sqrt(np.maximum(uniform_filter1d(self.V.mean(1).astype(np.float64) ** 2, int(0.03 * SR)), 0))
+        lv_ = 20 * np.log10(self.venv[::220] + 1e-9)
+        self.vref = float(np.percentile(lv_[lv_ > -70], 95)) if np.any(lv_ > -70) else -20.0
         bs = self.balance_section()                  # (the original's own balance is measured on its parts there)
         if bs:
             ia, ib = max(0, int(self.K(bs["k"][0]) * SR)), int(self.K(bs["k"][1]) * SR)
@@ -806,7 +853,8 @@ class Remix:
         kit_cfg = self.AR.get("kit", {})
         if ki.get("found") and kit_cfg.get("kick", "original") == "original":
             orig = C.load_audio(P.hits / "kick.wav").mean(1)
-        self.kit = KT.Kit(self.key_pc, self.key_minor, self.beat, orig, seed=int(self.AR["remix"].get("seed", 11)))
+        self.kit = KT.Kit(self.key_pc, self.key_minor, self.beat, orig, seed=int(self.AR["remix"].get("seed", 11)),
+                          cents=float(self.A.get("tuning", {}).get("cents", 0.0)))
         print(f"kick: {self.kit.kick_how}", flush=True)
         self.hall = KT.ir(2.6)
         self.room = KT.ir(0.9, pre=0.008, lp=9000, seed=6)
@@ -856,7 +904,9 @@ class Remix:
         print(f"master: bus compressor {m.get('bus_comp_db', 0):.1f} dB, {m['clipped_pct']:.1f}% of the reference over the "
               f"clipper's knee, limiter {m['limiter_db_median']:.1f} dB median / {m['limiter_db_max']:.1f} max"
               + (f"; the breakdown ridden {', '.join(f'{d:+.1f}' for d in m['breakdown_ride_db'])} dB (the band and the voice "
-                 "alone sat too close to the final)" if m.get("breakdown_ride_db") else ""))
+                 "alone sat too close to the final)" if m.get("breakdown_ride_db") else "")
+              + (f"; the verses ridden {', '.join(f'{d:+.1f}' for d in m['verse_ride_db'])} dB (they sat as loud as the drops)"
+                 if m.get("verse_ride_db") else ""))
         rows = []
         for s in self.sections:
             rows.append(f"{s['name']} {self.lufs(mix, s['start'], s['end']):.1f}")

@@ -169,6 +169,7 @@ sung drop) and holds everywhere else as the arrangement makes it. All optional; 
 | `reverb_voice` | intro -14, breakdown -12, outro -16, end -14, else -24 | the hall on the voice by role (dB) |
 | `band_rides`, `voice_rides` | `[]` (`plan.py` lifts the band 2 dB in a peak without voice) | `[[remix beat, dB, ramp seconds], ...]`: each point steps the level to that dB, held until the next |
 | `drum_bus_drive` | 0.9 | the drum bus (the original's drums, kick, snare, toms) saturates together at this share of its loud peak on the reference |
+| `verse_under_drop` | 1.0 | where a verse is not this many LU under the drops and the final (their median), the whole mix rides down there by the difference, back up over half a beat into what follows; 0: off |
 | `breakdown_under_final` | 4.0 | where a breakdown before the final is not this many LU under it (the voice carries its loudness), the whole mix rides down there by the difference and back up through the build after it; 0: off |
 
 Tables by role (`odrums_db`, `sidechain_*`, `reverb_voice`) also take a section's name, and `default`.

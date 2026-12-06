@@ -37,15 +37,15 @@ def metal(n, scale=1.0, seed=0):
     return sum(np.sign(np.sin(2 * np.pi * f * scale * t + r.random() * 6.28)) for f in (205.3, 304.4, 369.6, 522.7, 540.0, 800.0))
 
 
-def kick_tail_note(key_pc: int) -> float:
+def kick_tail_note(key_pc: int, cents: float = 0.0) -> float:
     """Where the kick's tail sinks to: the key's root in octave 1 (41-62 Hz), or its fifth when the root
-    sits lower than that."""
+    sits lower than that; in the recording's tuning (cents against A440)."""
     m = 24 + key_pc
-    if C.hz(m) < 41.0:
+    if C.hz(m, cents) < 41.0:
         m = 24 + (key_pc + 7) % 12
-        if C.hz(m) < 41.0:
+        if C.hz(m, cents) < 41.0:
             m += 12
-    return float(C.hz(m))
+    return float(C.hz(m, cents))
 
 
 def heavy_kick(orig: np.ndarray | None, f_end: float, tail=0.30, hold=0.065, drive=1.5, click=1.25, beater=0.126,
@@ -106,9 +106,9 @@ def ghost_kick(kick: np.ndarray) -> np.ndarray:
 
 
 class Kit:
-    def __init__(self, key_pc: int, key_minor: bool, beat_s: float, orig_kick=None, seed: int = 11):
+    def __init__(self, key_pc: int, key_minor: bool, beat_s: float, orig_kick=None, seed: int = 11, cents: float = 0.0):
         self.rng = np.random.default_rng(seed)
-        self.f_end = kick_tail_note(key_pc)
+        self.f_end = kick_tail_note(key_pc, cents)
         self.kick, self.kick_how = heavy_kick(orig_kick, self.f_end)
         self.ghost = ghost_kick(self.kick)
         self.snare = self.snare_big()
@@ -125,7 +125,7 @@ class Kit:
         self.rcrash = self.crash[:n2][::-1] * np.linspace(0, 1, n2)[:, None] ** 2
         root = 48 + key_pc                   # toms: the key's fifth above, third, root, fifth below (around 130-330 Hz)
         third = 3 if key_minor else 4
-        self.toms = [self.tom_s(C.hz(m)) for m in (root + 7, root + third, root, root - 5)]
+        self.toms = [self.tom_s(C.hz(m, cents)) for m in (root + 7, root + third, root, root - 5)]
         self.impact = self.impact_s()
 
     def snare_big(self):

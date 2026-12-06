@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Song remix
@@ -56,6 +56,14 @@ and no installs; say what was skipped.
 - One song per remix (no mashups), the song's own key (no transposing), and the voice at its own
   pitch. Another tempo is possible (`plan.py --bpm`, the voice keeps its pitch), but the original's
   own tempo keeps its character best: say so before changing it.
+- **A slow song** (under about 110 BPM) remixed at its own tempo plays slow in Beat Saber. Once the
+  analysis gives its tempo, ask the user which they want: the song's own tempo and character (this
+  method), or faster (`plan.py --bpm`, up to 155; a song of 55-77 BPM can play in double time,
+  nothing stretched). Users have turned down both a faithful remix of slow songs ("just the original,
+  too slow for the game") and a fast synth party over a modern song ("toy music"), so ask. A remix
+  freer than this method (new synth parts, chopped vocal hooks) is beyond this plugin: say so.
+- **Over 155 BPM** the Beat Saber mapper hears a remix at half its tempo and maps it as a slow song:
+  keep a remix at 155 BPM or under.
 - The remix is checked by measurement (the beat, the voice, the harmony, the loudness, the rules),
   not by ear: the user listens and decides. Ask them to, before calling it done.
 
@@ -115,18 +123,23 @@ come out in 4 needs `--beats-per-bar 3`; a recording that changes tempo (a live 
 needs `--parts`. The feel line says how the beats divide: in two and four (straight), or in three
 (triplet: a song in 6/8 or 12/8, its beat the dotted quarter, or a shuffle). In a triplet feel the
 kit, the fills and the rolls play triplets; when the line says unclear, or is wrong for what the hats
-and the strumming do, give `--feel straight` or `--feel triplet`. Then the key, the chord loop and the sections
+and the strumming do, give `--feel straight` or `--feel triplet`. The tuning line says where the
+recording sits against A440 (an old recording off tape can be up to half a semitone off): the chords
+and the key are read on its own semitones and the kit's tuned drums follow it; near a quarter tone the
+key's name may be a semitone off, the tuning is right. Then the key, the chord loop and the sections
 table: original beat numbers (k), which parts play, loudness, chords, a letter per kind of section
 (alike sections share it) and a guess of each one's role. Everything later uses these beat numbers.
 
 ### 4. lyrics
 
 `--fetch` saves every lrclib result whose length fits and picks the one whose lines sit best on the
-voice (also with one constant shift). `--lrc <files>` uses lyrics the user has; `--none` uses the
+voice (also with one constant shift, never one that takes the lines opening a block, after an
+instrumental break, off where the voice comes in: the report says how many do). `--lrc <files>` uses lyrics the user has; `--none` uses the
 voice's own phrases (an instrumental, or no lyrics found: say so). The lines are where the voice can
 be cut: a passage starts and ends between lines, never inside a word. A line ends where its singing
 pauses for a second or more (what follows such a pause, a breath of the band left in the separated
-voice, is not the line's). The report lists the lines
+voice, is not the line's). In legato singing, where each line runs into the next, a line starts where
+the voice rises out of the breath before it, and is cut in that breath. The report lists the lines
 with their beats and sections; don't quote lyrics back to the user beyond a few words to name a line.
 
 ### 5. hits
@@ -156,6 +169,8 @@ levels. Read its table, then make it this song's remix: the draft is a start, no
   ballad's intimacy; not for every song.
 - **The peak** (`--peak A-B`, default the last chorus's first 8 bars): the band and drums of a chorus
   with no voice and the heaviest beat, after the second-to-last drop.
+- **The tempo** (`--bpm`): the original's unless the user chose faster (Limits: a slow song, and the
+  155 BPM ceiling). `plan.py` notes a tempo over 155 or under 110.
 
 Then edit `arrangement.json` itself for what the options don't cover (`references/arrangement.md`
 has every field): move a passage of the voice, give a section other bars, add a gap before a drop,
@@ -184,21 +199,25 @@ Writes `out/remix.wav` (24-bit) and prints each voice passage with the lines it 
 set (voice, band, kit and bass on the reference section against the original's own balance, both
 measured where the voice sings), the master's work and the loudness per section. A breakdown that
 sits within 4 dB of the final (the voice carries the loudness, not the beat) is ridden down and
-rises again through the build out of it; the master's line says by how much. A passage that cuts
-through a line, or two that overlap, is a warning: fix the arrangement. About 10-30 s for a song.
+rises again through the build out of it, and a verse within 1 LU of the drops is ridden down to 1 LU
+under them; the master's line says by how much. A passage that cuts through a line, or two that
+overlap, is a warning: fix the arrangement. So is a passage that starts or ends where the voice still
+sings (12 dB or less under its singing): a word is clipped there. About 10-30 s for a song.
 
 ### 8. check
 
 `check.py` measures the remix (`references/checks.md` says what each number means and what to do):
 1. **beat lock**: the remix's beats found by the Beat Saber mapper plugin's own beat finder (when that
-   plugin is installed; else this plugin's), against the grid it was built on, section by section;
+   plugin is installed; else this plugin's), against the grid it was built on, section by section
+   (a remix over 155 BPM is heard at half its tempo);
 2. **the voice**: every passage the original's own samples (a residual far under -60 dB);
 3. **harmony**: the band under the voice playing the chords the voice was sung over;
 4. **balance** against the original's own; 5. **loudness** by section and of the loud parts;
 6. **colour**: the drops' spectrum by octave against the original's loudest sung section, and the
    drops' own balance (judge an older recording, thin in the lows, by this one);
-7. **the rules**: whole lines, no overlaps, a peak in the second half, a low breakdown before the
-   final, a shaker on the beat's division in the grooves, no lone fragments.
+7. **the rules**: whole lines, no overlaps, the voice cut where it is quiet, a peak in the second
+   half, a low breakdown before the final, a shaker on the beat's division in the grooves, no lone
+   fragments.
 
 It draws `work/overview.png` (sections, waveform, loudness): show it to the user. Exit code 1 on a
 hard failure (the beat off its grid, the voice not the original's, cut lines, overlaps): fix those
@@ -219,6 +238,7 @@ means:
 | "too loud", "harsh", "pumping" | `master.target` down 1 (e.g. -6), `sidechain_band` lower |
 | "too long", "too short" | the form: a second verse of 8 bars, one drop fewer or more, a shorter outro |
 | "the breakdown is boring" | the heartbeat in its second half, a reverse swell into its first line, an echo on its last line |
+| "too slow for Beat Saber", "just the original, not a remix" | a faster tempo (`plan.py --bpm`, up to 155, or double time) and a busier beat; a freer remix (new synth parts, vocal chops) is beyond this plugin: say so |
 
 ### 10. export
 

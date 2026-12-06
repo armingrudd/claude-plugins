@@ -308,8 +308,9 @@ QUALITIES = {"": (0, 4, 7), "m": (0, 3, 7), "7": (0, 4, 7, 10), "m7": (0, 3, 7, 
 FLAT_MAJORS = {5, 10, 3, 8, 1, 6}
 
 
-def hz(midi_note):
-    return 440.0 * 2 ** ((np.asarray(midi_note, dtype=np.float64) - 69) / 12)
+def hz(midi_note, cents: float = 0.0):
+    """Frequency of a MIDI note; cents: the recording's tuning against A440 (analysis.json's tuning)."""
+    return 440.0 * 2 ** ((np.asarray(midi_note, dtype=np.float64) - 69 + cents / 100) / 12)
 
 
 def midi_of(f):
@@ -371,11 +372,48 @@ def estimate_key(chroma_sum) -> list[tuple[str, float, int, bool]]:
     return sorted(out, key=lambda x: -x[1])
 
 
+def estimate_tuning(x_mono, sr: int = SR, fmin: float = 150.0, fmax: float = 2000.0) -> tuple[float, float]:
+    """The recording's tuning against A440 in cents (-50..+50): the weighted circular mean of where its
+    spectral peaks (fmin-fmax, 0.37 s frames, parabolic interpolation) sit between the equal-tempered
+    semitones, refined on the peaks within 30 cents of it. Returns (cents, share of the peaks' weight
+    within 15 cents of it). Old recordings are often far from A440 (tape speed): a third of a semitone is common,
+    and a chroma on A440's semitones then smears every note over two pitch classes. Near +-50 the
+    recording reads as either semitone: its key's name may be a semitone off, its tuning is right."""
+    y = np.asarray(x_mono, dtype=np.float64)
+    n = 16384
+    offs, ws = [], []
+    for a in range(0, len(y) - n, n):
+        col = np.abs(np.fft.rfft(y[a:a + n] * np.hanning(n)))
+        top = col.max()
+        if top < 1e-4:
+            continue
+        pk, _ = ss.find_peaks(col, height=top * 0.1, distance=4)
+        f = pk * sr / n
+        pk = pk[(f > fmin) & (f < fmax) & (pk > 0) & (pk < len(col) - 1)]
+        if not len(pk):
+            continue
+        l0, l1, l2 = (np.log(col[pk + d] + 1e-12) for d in (-1, 0, 1))
+        den = l0 - 2 * l1 + l2
+        d = np.where(np.abs(den) > 1e-12, 0.5 * (l0 - l2) / np.where(np.abs(den) > 1e-12, den, 1), 0.0)
+        offs.append(1200 * np.log2((pk + d) * sr / n / 440.0))
+        ws.append(col[pk])
+    if not offs:
+        return 0.0, 0.0
+    o, w = np.concatenate(offs), np.concatenate(ws)
+    m0 = float(np.angle(np.sum(w * np.exp(2j * np.pi * o / 100))) / (2 * np.pi) * 100)
+    dev = (o - m0 + 50) % 100 - 50
+    sel = np.abs(dev) < 30
+    c = m0 + float(np.sum(w[sel] * dev[sel]) / np.sum(w[sel])) if sel.any() else m0
+    c = (c + 50) % 100 - 50
+    sure = float(np.sum(w[np.abs((o - c + 50) % 100 - 50) < 15]) / np.sum(w))
+    return round(c, 1), round(sure, 2)
+
+
 def chroma(x_mono, sr: int = SR, hop_s: float = 0.0232, fmin: float = 80.0, fmax: float = 2000.0,
-           down: int = 4, nfft: int = 2048) -> tuple[np.ndarray, np.ndarray]:
+           down: int = 4, nfft: int = 2048, cents: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     """Pitch-class energy (12, frames) and the frames' centre times: an STFT of the signal at sr/down,
-    each bin shared between its two nearest semitones, magnitudes log-compressed. For bass notes use
-    down=8 (2.7 Hz bins at 44.1 kHz with nfft 2048)."""
+    each bin shared between its two nearest semitones (of the recording's tuning, cents against A440),
+    magnitudes log-compressed. For bass notes use down=8 (2.7 Hz bins at 44.1 kHz with nfft 2048)."""
     y = np.asarray(x_mono, dtype=np.float32)
     if down > 1:
         y = ss.resample_poly(y, 1, down).astype(np.float32)
@@ -384,7 +422,7 @@ def chroma(x_mono, sr: int = SR, hop_s: float = 0.0232, fmin: float = 80.0, fmax
     f, t, S = ss.stft(y, fs=r, nperseg=nfft, noverlap=nfft - hop, boundary=None, padded=False)
     sel = (f >= fmin) & (f <= fmax)
     mag = np.log1p(100 * np.abs(S[sel])).astype(np.float32)
-    m = midi_of(f[sel])
+    m = midi_of(f[sel]) - cents / 100
     lo = np.floor(m).astype(int)
     w_hi = m - lo
     W = np.zeros((12, sel.sum()), dtype=np.float32)

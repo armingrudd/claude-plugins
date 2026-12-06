@@ -17,6 +17,13 @@ it; read it to explain a remix or to change an arrangement in its spirit.
    fragments, no stutter chops, no re-pitching. A line's last word may echo.
 4. **It has a shape.** Builds into drops; a peak in the second half that the song itself never had; a
    low, peaceful breakdown before the final; the final the longest and fullest stretch. No tape stops.
+5. **It plays well in Beat Saber.** Remixes play best at 110-155 BPM. A slow song remixed at its own
+   tempo plays slow in the game, and can sound like the original with a beat added; but a song turned
+   into a fast synth party loses its class (1). Which one the user wants differs from song to song, so
+   for a slow song ask them before planning. Faster is `plan.py --bpm` (WSOLA: the voice keeps its
+   pitch; keep the stretch within about 15 %, more sounds hurried), or double time for a song of
+   55-77 BPM (its beat split in two, nothing stretched). Over 155 BPM the Beat Saber mapper hears half
+   the tempo, and it maps a song under 80 BPM as a slow one, with few elements.
 
 ## The original's parts
 
@@ -43,6 +50,13 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   the bass are folded onto the beat and the profile's 3rd harmonic is set against its 2nd and 4th:
   onsets a third of a beat apart make the 3rd, a half or a quarter apart the 2nd and the 4th. Over
   1.5 times is a triplet feel; between 0.8 and 1.5 the report calls it unclear (`--feel` decides).
+- **Tuning**: where the recording sits against A440, from where its spectral peaks (150-2000 Hz,
+  0.37 s frames, interpolated between bins) fall between the equal-tempered semitones: their weighted
+  circular mean, refined on the peaks within 30 cents of it. An old recording copied off tape is often
+  off by up to half a semitone (a third of a semitone is common), and a chroma on A440's semitones would then
+  share every note between two pitch classes. The chroma is read on the recording's own semitones, and
+  the kick's tail and the toms are tuned to it. Near a quarter tone (40-50 cents off) a recording reads
+  as either semitone: the key's name may be a semitone off, its tuning is right.
 - **Chords**: a chroma per beat from the band and the bass, decoded over 60 chords (12 roots × major,
   minor, 7, m7, maj7) and "no chord" with Viterbi (a chord tends to last; changes at bar lines are
   likelier; the bass's note favours the chord's root; the key's own chords are favoured a little).
@@ -54,12 +68,28 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   the bars where the voice, drums or bass come in or stop. Alike sections share a letter by their
   chords and melody first (a chorus without its drums is still the chorus); each gets a guessed role.
 - **The voice's lines**: the song's synced lyrics (lrclib.net), each line found in the separated voice
-  where it is really sung, with the quietest point after it: where a passage can be cut. A line starts
-  where the voice rises near its time (where the voice already sings there, the lyrics time it late:
-  where it rose out of a pause, up to 2 s before) and ends where its singing pauses for a second or
-  more. What comes after such a pause is not the line's: a breath of the band left in the separated
-  voice, or the next line coming in early. A line run on to it would stretch the passage that holds it
-  whole over that stray sound (into a peak that has no voice) and throw its echo from the wrong word.
+  where it is really sung, with the quietest point after it: where a passage can be cut.
+  - **One shift for the whole song**: lyrics are often timed a little early or late throughout. A
+    constant shift (up to 3 s) is used when it puts more of the lines that open a block (the first
+    after a gap of 4 s or more, 1.8 times the usual gap: an instrumental break) where the voice comes in
+    after 0.8 s of quiet, or fits the lines clearly better without taking any of those off it. In legato
+    singing, where each line runs into the next, a shift of about one line's length fits the voice as
+    well as the true times (each line then sits on its neighbour's singing, and every passage of the
+    remix would start in the middle of a line): only the entries after a pause tell them apart.
+  - **Where a line starts**: where the voice rises near its time, 8 dB or more within 0.15 s (the
+    tail of the line before, dying away around the threshold, crosses it too). Where the voice already
+    sings there, either the lyrics time the line late (it starts where the voice rose out of a pause,
+    up to 2 s before), or the line runs on from the one before (legato): it starts where the voice
+    rises out of the breath between them, the lowest point of its 80 ms level, 3 dB or more under the
+    singing before it (the last word's tail can hold it up) and 8 dB or more under the line after.
+  - **Where it ends**: where its singing pauses for a second or more. What comes after such a pause is
+    not the line's: a breath of the band left in the separated voice, or the next line coming in early.
+    A line run on to it would stretch the passage that holds it whole over that stray sound (into a
+    peak that has no voice) and throw its echo from the wrong word.
+  - **The cut after it**: the lowest point of the 80 ms level between its end and the next line, 40 ms
+    or more before the next line comes in (its first consonant whole); in legato singing, the breath
+    within 0.35 s before the next line. Its depth under the singing is in `work/lines.json`
+    (`quiet_db`): a cut 12 dB or less under the singing clips a word, and `render.py` warns.
 
 ## The form
 
@@ -132,6 +162,10 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
   without it), the voice's level there is the band's less the original's band against its voice. An
   instrumental (no voice in the original) has the band as its lead: the kit and the bass against the
   band as in the original, heavier by the same 3.5 and 3 dB, with no voice to hold them under.
+- **Verses under the drops**: verses and builds sit 1-3 LU under the drops. Where a verse sits within
+  1 LU of the drops and the final (a voice that carries the song's loudness keeps a verse as loud as a
+  chorus, and the drop then does not lift), the whole mix rides down there by the difference, back up
+  over half a beat into what follows (`levels.verse_under_drop`).
 - **The voice**: a 90 Hz high-pass; a compressor (3:1 from 2 dB over its sung level, a limiter 9 dB
   over it) only when its loudest syllables jump out (13 dB or more over its sung level), its level on
   the reference kept; a hall reverb, more in the intro, breakdown and outro.
