@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.5.3"
+  version: "1.5.4"
 ---
 
 # Beat Saber difficulties
@@ -24,7 +24,7 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | A level to rate / check | `check.py`, `difficulty.py rate` (section E) |
 | A level that feels out of sync ("the cubes come late in the chorus"), or cubes check.py finds with no sound under them or off the beat | `fix_timing.py` (section E; undo: `--undo`) |
 | Cubes inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
-| An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks, bombs on a saber's path or an arc); cubes drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
+| An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks, bombs on a saber's path or an arc, two hands cutting opposite ways in the top row); cubes drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
 | Arcs that end in the air (no cube of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
 | To see / play a song's levels without the game, or to review what was generated | `preview.py` (section F) |
 | Their own copy of a song's audio (bought, ripped) to put under a custom song; a longer or different version | `swap_audio.py` (section G; undo: `--undo`) |
@@ -503,10 +503,20 @@ python scripts/fix_walls.py "<song folder>" --undo      # put the original level
 ```
 For an older **generated** song that `check.py` or the preview flags for quick crossovers, cubes
 hidden behind another (vision blocks), swings blocked by another cube, flow breaks, arcs whose two
-cubes swing the same way, bombs on a saber's path or on an arc's, or One Saber cubes hidden on
-screen, use `fix_cubes.py` (dry run first) instead of building it again: an approved song stays the
-song the user liked. A bomb on a saber's path moves to the nearest free cell at the same moment, or
-goes; a bomb on an arc's path goes (bombs are only decoration in a generated level; the arc stays).
+cubes swing the same way, bombs on a saber's path or on an arc's, One Saber cubes hidden on
+screen, or two-hand hits cutting opposite ways in the top row, use `fix_cubes.py` (dry run first)
+instead of building it again: an approved song stays the song the user liked. A two-hand hit cut
+opposite ways in the top row (a pose with one hand turned over: a figure come into on the other
+swing, in songs generated before 1.5.3) is put right around it: over a few seconds one hand's cubes
+turn over (the same spots, cut the other way; an arc between two of them turns too), or that hand
+sits the pose out and the other plays it alone, whichever costs the flow least. It never makes a
+flow break and keeps the hands' same-way repeats and sharp turns within check.py's limits; the
+level is checked again as check.py checks it, and where the repair would bring a note or problem it
+did not have (a ladder note too: two neighbouring levels about the same level), or cost a level
+already below its density range more than 2% of its swings, it turns cubes only, else leaves those
+poses (the report's `torn_turned`, `torn_sat_out`, `torn_check`). A
+bomb on a saber's path moves to the nearest free cell at the same moment, or goes; a bomb on an
+arc's path goes (bombs are only decoration in a generated level; the arc stays).
 A One Saber cube hidden behind a nearer one moves to another lane of its row where it shows, else
 the cube in front of it does (never into, behind or beside a wall). A cube drawn twice loses its
 copy in every level, a mapper's too: that is a file error, not style (the report's

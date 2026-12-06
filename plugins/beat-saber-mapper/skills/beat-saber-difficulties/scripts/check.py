@@ -11,8 +11,8 @@ promise (flow, vision, walls, arcs, bombs; in One Saber levels also no cube hidd
 a nearer one, view.py).
 Warnings: numbers outside the usual range for that difficulty (density, spacing, flow breaks,
 reaction time, notes not following the music), in generated levels two hands cutting opposite ways
-in the top row (a figure's pose with one hand turned over), and in human-made levels the rules
-mappers break on purpose.
+in the top row (a figure's pose with one hand turned over; fix_cubes.py turns it back), and in
+human-made levels the rules mappers break on purpose.
 Notes (without --levels): each ladder, Standard and One Saber, where two levels are out of order or
 about the same level as rated (ladder.py evens it).
 """
@@ -125,7 +125,8 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     # two hands cutting opposite ways in the top row (one up, the other down): a dance's pose with
     # both arms thrown up, one of them turned over. Human maps do it in about 1 of 200 two-hand hits;
     # levels generated before 1.5.3 have it where a hand came into a figure on the other swing, or
-    # where the flow was mended after a part played again by turning one hand's cubes over
+    # where the flow was mended after a part played again by turning one hand's cubes over;
+    # fix_cubes.py (pass 11) turns them back
     if lvl.generated:
         ups, downs = {0, 4, 5}, {1, 6, 7}
         opp_top = sum(1 for grp in by_t.values() for r in grp if r.c == 0 and r.y == 2 for b in grp
@@ -134,7 +135,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
             warnings.append(f"{opp_top} two-hand hits cutting opposite ways in the top row (one hand up, the other down: "
                             f"human maps do that in about 1 of 200 two-hand hits; in a level generated before 1.5.3, "
                             f"mostly a pose with one hand turned over: a figure come into out of step, or a part "
-                            f"played again)")
+                            f"played again; fix_cubes.py turns them back)")
     # arcs: a cube in the way of the arc (on its curve, or crowding where it lands)
     ends = arc_ends(lvl.raw) if lvl.raw else []
     if ends:

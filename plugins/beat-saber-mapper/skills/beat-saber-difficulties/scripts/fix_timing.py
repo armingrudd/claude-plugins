@@ -230,7 +230,7 @@ def smooth(song, lvl) -> Level:
     import fix_cubes
     import fix_walls
     import elements as E
-    raw, _ = fix_cubes.fix_level(lvl)
+    raw, _ = fix_cubes.fix_level(lvl, torn="off")          # (poses cut opposite ways: fix_cubes.py's own pass 11)
     lv = level_from(song, lvl, raw) if raw is not None else lvl
     if _version_of(lv.raw).startswith("3") and lv.raw.get("sliders"):
         crowded = {id(s) for s in E.crowded_arcs(lv.notes, lv.raw["sliders"])}

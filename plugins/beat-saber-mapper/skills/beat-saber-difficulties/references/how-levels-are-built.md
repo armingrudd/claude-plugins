@@ -67,7 +67,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   swing: thrown up, dropped): a hand that comes into such a pose on the other swing (after such a
   hit, a rest or the figure before) sits it out, the hand set up plays it alone, and the rest
   brings the other back in step for the next pose. (Human maps cut opposite ways in the top row in
-  under 1% of their two-hand hits.) A stretch, one arm up while the other comes down, is played
+  under 1% of their two-hand hits; `fix_cubes.py` puts such poses right in songs generated before
+  1.5.3, turning one hand's cubes over around them or having it sit the pose out.) A stretch, one arm up while the other comes down, is played
   turned over as any other pose. Easy
   to Hard leave a single one out, unless that would leave 2 s with nothing to cut (before a pose
   of both hands cutting the same way, the hand set up for it then plays that pose alone). A pose

@@ -35,7 +35,20 @@ What it changes, with the same passes a new build runs (placement.py):
      (view.py: the preview's camera looks down the lanes, so a middle-row cube hides a bottom-row
      one coming soon after it in its lane) moves to another lane of its row where it shows, else
      the cube in front of it does (view.clear_view, as a new build does).
-Arcs and chains move with their cubes (an arc's head or tail, a chain's head and its links).
+ 11. A two-hand hit cut opposite ways in the top row (one hand up, the other down: a pose with one
+     arm turned over, check.py's warning; levels generated before 1.5.3 have it where a hand came
+     into a figure on the other swing) is put right where the hands' flow allows: around it, one
+     hand's cubes over a stretch turn over (the same spots, cut the other way), or that hand sits
+     the pose out and the other plays it alone, as a new build does (turn_torn: the cheapest plan
+     of each hand's swings; a flow break is never made, and the hands' same-way repeats and sharp
+     turns stay under check.py's limits). It runs on its own: a level with no other problem gets
+     only this pass. The level is then checked as check.py checks it: where the repair brings a
+     note or problem the level did not have (cubes sat out leaving it below its density range, or
+     its new rating as close to a neighbour's in the song's ladder as check.py notes), or a level
+     already below that range loses more than 2% of its swings per second, it is done again turning
+     cubes only, else the poses stay (the report's torn_check says why).
+Arcs and chains move with their cubes (an arc's head or tail, a chain's head and its links); an arc
+between two cubes turned over turns with them.
 A cube the passes take out goes back on the nearest spot of its hand's grid where it breaks no rule
 and leaves the flow no worse (a cube taken out of down-up-down leaves down-down); only one with
 no such spot is taken out, together with an arc or chain that starts or ends on it. A two-hand
@@ -51,14 +64,18 @@ Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_cubes; -
 from __future__ import annotations
 
 import argparse
+import bisect
+import copy
 import json
+import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import DIR_VEC, blocked_entry, clear_entry_sides, load_song, mode_entry_window  # noqa: E402
-from metrics import SWING_MERGE_S, swing_dir, swing_exit_dir, swings  # noqa: E402
+from bsmap import (DIFF_RANK, DIR_VEC, FLIP, STACK_S, blocked_entry, clear_entry_sides, entry_cells, load_song,  # noqa: E402
+                   mode_entry_window, swing_parity)
+from metrics import SWING_MERGE_S, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
 import elements as EL  # noqa: E402
@@ -384,6 +401,398 @@ def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
     return notes
 
 
+# Pass 11: two-hand poses cut opposite ways. Of the library's human maps' two-hand hits in one row,
+# 6% of the top row's are cut one hand up and the other down, 14% of the middle row's and 12% of the
+# bottom row's (a stretch low down); of levels generated before 1.5.3, 35% of the top row's, a hand
+# come into a figure on the other swing and played it turned over. Around each top-row one, every
+# swing of a hand is kept, turned over or sat out at the least cost of these (the other hand as it
+# is; then the other hand, around the same pose):
+TORN_UPS, TORN_DOWNS = {0, 4, 5}, {1, 6, 7}
+TORN_ROW_W = (1.0, 3.0, 10.0)     # a pose cut opposite ways in the bottom, middle, top row
+TORN_AROUND_S = 5.0               # (s) how far from a top-row one a hand's cubes may change
+W_TURN, W_SIT = 0.4, 5.0          # a cube turned over; a cube sat out (taken out: the other hand plays the pose alone)
+W_BREAK = 1e6                     # a flow break (the same way again within FLOW_RESET_S): never made
+W_SNAP, W_QUICK, W_SLOW = 12.0, 4.0, 1.0   # the same swing again (forehand after forehand) within FLOW_RESET_S,
+#                                   sooner than the difficulty lets a hand reset (placement.RESET_S), later
+W_SHARP = 6.0                     # a sharp turn (check.py's: under 90 degrees within reset_window, 135 within 0.3 s)
+PARITY_S = 2.0                    # (metrics.parity_breaks: the same swing again this soon counts)
+SHARP_PER100 = 2.0                # (check.py notes more sharp turns than this per 100 cubes)
+MOMENT_S = 0.011                  # (s) cubes of both hands this close are one two-hand hit
+STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
+_KEEP, _TURN, _SIT = 0, 1, 2
+
+
+def _opposite(d1: int, d2: int) -> bool:
+    return (d1 in TORN_UPS and d2 in TORN_DOWNS) or (d1 in TORN_DOWNS and d2 in TORN_UPS)
+
+
+def torn_poses(notes, rows=(2,)) -> list:
+    """(red, blue) two-hand hits in a row of `rows` (default the top one, as check.py warns) whose
+    hands cut opposite ways: one up (or up-left, up-right), the other down."""
+    by_t: dict = {}
+    for n in notes:
+        by_t.setdefault(round(n.t, 2), []).append(n)
+    return [(r, b) for g in by_t.values() for r in g if r.c == 0 and r.y in rows for b in g
+            if b.c == 1 and b.y == r.y and _opposite(r.d, b.d)]
+
+
+def repeat_limit(diff: str) -> float:
+    """check.py's limit on a level's same-swing repeats per 100 swings (human maps' third quartile for
+    the difficulty, at least 2)."""
+    try:
+        st = json.loads(STATS_PATH.read_text(encoding="utf-8"))["difficulty"][diff]["parity_breaks_per100"]
+        return max(float(st["p75"]), 2.0)
+    except (OSError, KeyError, TypeError, ValueError):
+        return 2.0
+
+
+def repeats_per100(notes) -> float:
+    """Same-swing repeats (a hand's forehand after a forehand within 2 s) per 100 swings, as check.py counts."""
+    sws = swings(sorted(notes, key=lambda n: n.t))
+    return 100.0 * parity_breaks(sws) / max(1, len(sws))
+
+
+def _angle(d0: int, d1: int) -> float:
+    (x0, y0), (x1, y1) = DIR_VEC[d0], DIR_VEC[d1]
+    return math.degrees(math.acos(max(-1.0, min(1.0, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
+
+
+def _sharp(d0: int, d1: int, dt: float) -> bool:
+    """check.py's sharp turn between a hand's cuts dt seconds apart (within its reset window)."""
+    ang = _angle(d0, d1)
+    return (dt < 0.3 and ang < 135) or ang < 90
+
+
+def sharp_per100(notes, diff: str) -> float:
+    """Sharp turns per 100 cubes as check.py counts them: one hand's next cut (dots left out) turning less
+    than 90 degrees within placement.reset_window, or less than 135 within 0.3 s."""
+    reset_s = PL.reset_window(diff) if diff in PL.RESET_S else 1.0
+    count = 0
+    for c in (0, 1):
+        hand = [n for n in sorted(notes, key=lambda n: n.t) if n.c == c and n.d != 8]
+        for p, q in zip(hand, hand[1:]):
+            dt = q.t - p.t
+            count += 0.02 < dt < reset_s + 1e-6 and _sharp(p.d, q.d, dt)
+    return 100.0 * count / max(1, len(notes))
+
+
+class _TornHand:
+    """One hand's swings around a top-row torn pose (`span`, seconds): what each may do (be kept, turned
+    over, sat out) and what that costs; solve() finds the cheapest plan, the other hand as it is."""
+
+    def __init__(self, notes, c, diff, entry_w, sliders, chains, walls, span, scale, sit=True):
+        self.c, self.diff, self.scale = c, diff, scale
+        self.reset_s = PL.reset_window(diff) if diff in PL.RESET_S else 1.0
+        self.sws = [s for s in swings(notes) if s[0].c == c]
+        n_sw = len(self.sws)
+        others = [n for n in notes if n.c != c]
+        ot = [n.t for n in others]
+        index = {id(n): i for i, s in enumerate(self.sws) for n in s}
+        self.dot = [swing_dir(s) == 8 for s in self.sws]
+        self.t0 = [s[0].t for s in self.sws]
+        self.t1 = [s[-1].t for s in self.sws]
+        self.ent = [(swing_dir(s), FLIP[swing_dir(s)]) for s in self.sws]
+        self.ext = [(swing_exit_dir(s), FLIP[swing_exit_dir(s)]) for s in self.sws]
+        self.par = [(swing_parity(c, e), swing_parity(c, f)) for e, f in self.ent]
+        self.arrows = [sum(1 for n in s if n.d != 8) for s in self.sws]
+        self.mates = [others[bisect.bisect_left(ot, s[0].t - MOMENT_S):bisect.bisect_right(ot, s[-1].t + MOMENT_S)]
+                      for s in self.sws]
+        self.torn = []                                    # (cost as it is, cost turned over)
+        for s, mates in zip(self.sws, self.mates):
+            k = f = 0.0
+            for n in s:
+                for o in mates:
+                    if n.d != 8 and o.d != 8 and o.y == n.y and abs(o.t - n.t) <= MOMENT_S:
+                        k += TORN_ROW_W[n.y] * _opposite(n.d, o.d)
+                        f += TORN_ROW_W[n.y] * _opposite(FLIP[n.d], o.d)
+            self.torn.append((k, f))
+        self.lo = bisect.bisect_left(self.t0, span[0])
+        self.hi = bisect.bisect_right(self.t0, span[1])
+        free = [self.lo <= i < self.hi for i in range(n_sw)]
+        # (by beat: the passes before this one may have moved a chain's head; the hand cuts one swing there)
+        heads = {round(ch.get("b", 0), 3) for ch in chains if ch.get("c", 0) == c}
+        head = [any(round(n.b, 3) in heads for n in s) for s in self.sws]
+        # (a chain's head stays: its links point its way; so do a slider's cubes, cut in the swing's order)
+        pinned = [not free[i] or self.dot[i] or head[i] or s[-1].t - s[0].t > STACK_S for i, s in enumerate(self.sws)]
+        # an arc's two cubes in neighbouring swings turn over together (unless that puts a cube in the
+        # arc's way); any other arc end stays
+        self.tied = [False] * n_sw                        # tied[i]: swings i and i+1 do the same
+        arc_end = [False] * n_sw
+        linked = _arc_linked(sliders)
+        for a in sliders:
+            if a.get("c", 0) != c:
+                continue
+            ends = [EL.cube_at(notes, a.get(kb, 0), c, spot=(a.get(kx, 0), a.get(ky, 0)))
+                    for kb, kx, ky in (("b", "x", "y"), ("tb", "tx", "ty"))]
+            ix = [index.get(id(e)) if e is not None else None for e in ends]
+            for i in ix:
+                if i is not None:
+                    arc_end[i] = True
+            if None not in ix and ix[1] == ix[0] + 1 and _arc_turns_clear(ends[0], ends[1], self.sws[ix[0]] + self.sws[ix[1]],
+                                                                          notes, linked):
+                self.tied[ix[0]] = True
+            else:
+                for i in ix:
+                    if i is not None:
+                        pinned[i] = True
+        spread = True
+        while spread:
+            spread = False
+            for i in range(n_sw - 1):
+                if self.tied[i] and pinned[i] != pinned[i + 1]:
+                    pinned[i] = pinned[i + 1] = spread = True
+        at = [n.t for n in notes]
+        self.can_turn = [not pinned[i] and self._turn_fits(i, notes, at, entry_w, walls) for i in range(n_sw)]
+        # a cube sat out: a single one (no arc's or chain's end), alone or the half of a top-row torn pose
+        self.can_sit = [sit and free[i] and len(s) == 1 and not self.dot[i] and not arc_end[i] and not head[i]
+                        and (self.torn[i][0] >= TORN_ROW_W[2] or not any(abs(o.t - s[0].t) <= MOMENT_S for o in self.mates[i]))
+                        for i, s in enumerate(self.sws)]
+
+    def _turn_fits(self, i, notes, at, entry_w, walls) -> bool:
+        """Swing i turned over neither has a cube's swing come through another cube or a wall nor the
+        hands swing into each other, where they did not before."""
+        sw = self.sws[i]
+        mine = {id(m) for m in sw}
+        for n in sw:
+            if n.d == 8:
+                continue
+            near = [m for m in notes[bisect.bisect_left(at, n.t - 0.02):bisect.bisect_right(at, n.t + entry_w)] if m is not n]
+            if self._blocks(n, FLIP[n.d], near, mine) > self._blocks(n, n.d, near, mine):
+                return False
+            turned = copy.copy(n)
+            turned.d = FLIP[n.d]
+            if walls and len(EL.wall_entry_blocks([turned], walls)) > len(EL.wall_entry_blocks([n], walls)):
+                return False
+            for o in self.mates[i]:
+                if abs(o.t - n.t) <= MOMENT_S:
+                    now = _clash(turned, o) if self.c == 0 else _clash(o, turned)
+                    if now and not (_clash(n, o) if self.c == 0 else _clash(o, n)):
+                        return False
+        return True
+
+    @staticmethod
+    def _blocks(n, d, near, mine) -> int:
+        """Cubes on the side cube n's swing comes from when cut d (bsmap.blocked_entry's rule; the cubes
+        of its own swing turn with it)."""
+        cells = entry_cells(n.x, n.y, d)
+        count = 0
+        for m in near:
+            if (m.x, m.y) not in cells:
+                continue
+            md = FLIP[m.d] if id(m) in mine and d != n.d else m.d
+            if m.c == n.c and abs(m.t - n.t) <= STACK_S and (md == d or md == 8 or d == 8):
+                continue                                  # (a stack: one swing cuts both)
+            count += 1
+        return count
+
+    def _cost(self, i, a) -> float:
+        if a == _KEEP:
+            return self.torn[i][0]
+        if a == _TURN:
+            return W_TURN * self.arrows[i] + self.torn[i][1]
+        return W_SIT
+
+    def _step(self, st, j, b) -> tuple[float, tuple]:
+        """(cost, state) of the hand's next swing j done as b says, after state st = (swing i, its action,
+        the swing the hand is on after it (after a dot, the other one), its last cut that is no dot as
+        (swing, action)); i -1: no swing before."""
+        i, a, e, la = st
+        if self.dot[j]:
+            return 0.0, (j, b, None if e is None else "back" if e == "fore" else "fore", la)
+        p = self.par[j][b]
+        cost = 0.0
+        if i >= 0:
+            if not self.dot[i] and self.t0[j] - self.t1[i] < FLOW_RESET_S:
+                (x0, y0), (x1, y1) = DIR_VEC[self.ext[i][a]], DIR_VEC[self.ent[j][b]]
+                if x0 * x1 + y0 * y1 > 0.01:
+                    cost += W_BREAK
+            gap = self.t0[j] - self.t0[i]
+            if e is not None and p == e and gap < PARITY_S:
+                cost += W_SNAP if gap < FLOW_RESET_S else self.scale * (W_SLOW if gap >= PL.RESET_S[self.diff] else W_QUICK)
+        if la is not None:                                # (check.py's sharp turns look past dots)
+            k, ak = la
+            dt = self.t0[j] - self.t1[k]
+            if 0.02 < dt < self.reset_s + 1e-6 and _sharp(self.ext[k][ak], self.ent[j][b], dt):
+                cost += self.scale * W_SHARP
+        return cost, (j, b, p, (j, b))
+
+    def solve(self) -> tuple[float, dict]:
+        """The cheapest plan for the swings in the span: (how much cheaper than keeping them as they are,
+        {swing: _TURN or _SIT} for those that change). A dynamic program over the hand's swings from the
+        last one before the span that is no dot (kept, its swing known) to the first one after it."""
+        n, lo, hi = len(self.sws), self.lo, self.hi
+        if lo >= hi:
+            return 0.0, {}
+        s0 = lo - 1
+        while s0 >= 0 and self.dot[s0]:
+            s0 -= 1
+        s1 = hi
+        while s1 < n and self.dot[s1]:
+            s1 += 1
+        last = min(s1, n - 1)
+        start = (s0, _KEEP, self.par[s0][_KEEP], (s0, _KEEP)) if s0 >= 0 else (-1, _KEEP, None, None)
+        best = {start: (0.0, None, None)}                 # state -> (cost, state before, swing sat out)
+        at = {s0: [start]}
+        for j in range(s0 + 1, last + 1):
+            acts = (_KEEP, _TURN) if lo <= j < hi and self.can_turn[j] else (_KEEP,)
+            for i in (j - 1, j - 2):
+                sit = i == j - 2                          # (swing j-1 sat out; never two in a row)
+                if sit and not (lo <= j - 1 < hi and self.can_sit[j - 1]):
+                    continue
+                for st in at.get(i, ()):
+                    c0 = best[st][0] + (W_SIT if sit else 0.0)
+                    for b in acts:
+                        if not sit and i >= 0 and self.tied[i] and st[1] != b:
+                            continue
+                        sc, key = self._step(st, j, b)
+                        cost = c0 + sc + self._cost(j, b)
+                        if key not in best:
+                            at.setdefault(j, []).append(key)
+                        elif cost >= best[key][0] - 1e-9:
+                            continue
+                        best[key] = (cost, st, j - 1 if sit else None)
+        ends = [(best[st][0], st, None) for st in at.get(last, ())]
+        if s1 >= n and lo <= n - 1 < hi and self.can_sit[n - 1] and n - 2 >= s0:
+            ends += [(best[st][0] + W_SIT, st, n - 1) for st in at.get(n - 2, ())]
+        if not ends:
+            return 0.0, {}
+        cost, st, sat = min(ends, key=lambda z: z[0])
+        plan = {}
+        if sat is not None:
+            plan[sat] = _SIT
+        while st is not None and st[0] >= 0:
+            plan[st[0]] = st[1]
+            _, st, sat = best[st]
+            if sat is not None:
+                plan[sat] = _SIT
+        base, st = 0.0, start                             # (keeping every swing as it is)
+        for j in range(s0 + 1, last + 1):
+            sc, st = self._step(st, j, _KEEP)
+            base += sc + self._cost(j, _KEEP)
+        return base - cost, {i: a for i, a in plan.items() if a != _KEEP and lo <= i < hi}
+
+    def apply(self, notes, plan: dict) -> tuple[int, int]:
+        """Turn over and take out what the plan says; (cubes turned, cubes taken out)."""
+        turned, gone = 0, set()
+        for i, a in plan.items():
+            for n in self.sws[i]:
+                if a == _TURN and n.d != 8:
+                    n.d = FLIP[n.d]
+                    turned += 1
+                elif a == _SIT:
+                    gone.add(id(n))
+        if gone:
+            notes[:] = [n for n in notes if id(n) not in gone]
+        return turned, len(gone)
+
+
+def _arc_linked(sliders) -> set:
+    """(beat, colour) of every arc's end: the cubes of a chain of arcs never block each other (check.py)."""
+    return {(round(s.get(k, 0), 3), s.get("c", 0)) for s in sliders for k in ("b", "tb")}
+
+
+def _arc_clear(head, tail, notes, linked) -> bool:
+    """check.py's rule: nothing in the arc's way (on its curve, or crowding where it lands)."""
+    others = [n for n in notes if n is head or n is tail or (round(n.b, 3), n.c) not in linked]
+    return EL.arc_path_clear(head, tail, others)
+
+
+def _arc_turns_clear(head, tail, cubes, notes, linked) -> bool:
+    """An arc whose two swings (`cubes`) turn over stays clear, or was not before."""
+    if not _arc_clear(head, tail, notes, linked):
+        return True
+    for n in cubes:
+        n.d = FLIP[n.d]
+    try:
+        return _arc_clear(head, tail, notes, linked)
+    finally:
+        for n in cubes:
+            n.d = FLIP[n.d]
+
+
+def arcs_in_the_way(notes, sliders) -> int:
+    """Arcs with a cube in their way, as check.py counts them."""
+    linked = _arc_linked(sliders)
+    bad = 0
+    for s in sliders:
+        c = s.get("c", 0)
+        head = EL.cube_at(notes, s.get("b", 0), c, spot=(s.get("x", 0), s.get("y", 0)))
+        tail = EL.cube_at(notes, s.get("tb", 0), c, spot=(s.get("tx", 0), s.get("ty", 0)))
+        bad += head is not None and tail is not None and not _arc_clear(head, tail, notes, linked)
+    return bad
+
+
+def _torn_spans(notes) -> list[tuple[float, float]]:
+    """The stretches within TORN_AROUND_S of a top-row torn pose, overlapping ones joined."""
+    out: list[tuple[float, float]] = []
+    for t in sorted(r.t for r, _ in torn_poses(notes)):
+        if out and t - TORN_AROUND_S <= out[-1][1]:
+            out[-1] = (out[-1][0], t + TORN_AROUND_S)
+        else:
+            out.append((t - TORN_AROUND_S, t + TORN_AROUND_S))
+    return out
+
+
+def _turn_torn_once(notes, diff, entry_w, sliders, chains, walls, scale, sit) -> tuple[int, int]:
+    turned = sat = 0
+    for _ in range(2):                                    # (a second round for what the first left)
+        spans = _torn_spans(notes)
+        if not spans:
+            break
+        for span in spans:
+            done: set = set()
+            while len(done) < 2:                          # (the hand whose plan gains most first, then the other)
+                tries = []
+                for c in (0, 1):
+                    if c not in done:
+                        hand = _TornHand(notes, c, diff, entry_w, sliders, chains, walls, span, scale, sit)
+                        gain, plan = hand.solve()
+                        if plan and gain > 0.05:
+                            tries.append((gain, c, hand, plan))
+                if not tries:
+                    break
+                _, c, hand, plan = max(tries, key=lambda z: (z[0], -z[1]))
+                t, s = hand.apply(notes, plan)
+                turned, sat = turned + t, sat + s
+                done.add(c)
+    return turned, sat
+
+
+def turn_torn(notes, diff, njs, mode, sliders, chains, walls, sit: bool = True) -> tuple[int, int]:
+    """Pass 11 (Standard levels): put right the two-hand poses cut opposite ways in the top row, each
+    hand's cubes around them turned over or sat out where that costs least (_TornHand; sit=False: none
+    sat out). `notes` is changed in place (turned cubes' directions, sat-out cubes taken out of the
+    list); sliders and chains as in the level file (arcs' ends turn with their cubes when the file is
+    written). Where the result would have more vision blocks, crossovers, blocked swings, flow breaks,
+    hands swinging into each other, same-way arcs, arcs with a cube in their way or cubes swung at
+    through a wall, the level stays as it was; where it would have more same-swing repeats or sharp
+    turns than check.py allows (and than before), those cost more and the plans are made again.
+    Returns (cubes turned over, cubes sat out)."""
+    if mode != "Standard" or not torn_poses(notes):
+        return 0, 0
+    notes.sort(key=lambda n: n.t)
+    entry_w = mode_entry_window(mode, njs)
+    keep, dirs = list(notes), [(n, n.d) for n in notes]
+
+    def measures():
+        return problems(notes, diff, njs, mode) + (len(_clashes(notes)), len(EL.same_way_arcs(notes, sliders)),
+                                                    len(EL.wall_entry_blocks(notes, walls)), arcs_in_the_way(notes, sliders))
+    before = measures()
+    limit = max(repeat_limit(diff), repeats_per100(notes))
+    sharp_limit = max(SHARP_PER100, sharp_per100(notes, diff))
+    for scale in (1.0, 2.0, 4.0, 8.0):
+        turned, sat = _turn_torn_once(notes, diff, entry_w, sliders, chains, walls, scale, sit)
+        if not turned and not sat:
+            return 0, 0
+        if all(a <= b for a, b in zip(measures(), before)) and repeats_per100(notes) <= limit + 1e-9 \
+                and sharp_per100(notes, diff) <= sharp_limit + 1e-9:
+            return turned, sat
+        notes[:] = keep
+        for n, d in dirs:
+            n.d = d
+    return 0, 0
+
+
 def _key(b, c, x, y):
     return (round(b, 3), c, x, y)
 
@@ -451,7 +860,7 @@ def _arc_bombs(sliders: list, bombs) -> set:
     return {(round(b.b, 3), b.x, b.y) for b in bombs if EL.on_arc_path(paths, b.b, b.x, b.y, near=0.9, pad_s=0.1)}
 
 
-def _fix_level_v2(lvl, bpm: float | None = None) -> tuple[dict | None, dict]:
+def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict | None, dict]:
     """A v2 level (a song whose other levels are v2 gets v2 levels): cubes and bombs share _notes;
     the format has no arcs or chains, so only the cube passes and the bomb rule run."""
     raw = json.loads(json.dumps(lvl.raw))
@@ -463,10 +872,10 @@ def _fix_level_v2(lvl, bpm: float | None = None) -> tuple[dict | None, dict]:
     if len(cubes) != len(lvl.notes) or len(by_key) != len(cubes):
         return None, {"skipped": "cubes do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
-            "hidden_in_view")
+            "hidden_in_view", "torn_poses")
     view = _view_of(lvl, bpm)
     before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)),
-                                                                                 _hidden_in_view(lvl.notes, view))
+                                                                                 _hidden_in_view(lvl.notes, view), _torn_count(lvl))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
@@ -474,8 +883,13 @@ def _fix_level_v2(lvl, bpm: float | None = None) -> tuple[dict | None, dict]:
     if any(v is None for v in entry_of.values()):
         return None, {"skipped": "cubes do not match the file"}
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic)
+    others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
     view_moves = VW.clear_view(left, lvl.difficulty, *view, walls=lvl.walls) if view else 0
+    turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, [], [], lvl.walls,
+                                sit=torn == "full") if torn != "off" else (0, 0)
+    if not others and not turned and not sat_out:
+        return None, {**stats, "after": stats["before"]}
     kept = {id(n) for n in left}
     reach = {(round(b.b, 3), b.x, b.y) for b, _ in EL.bombs_in_reach(left, lvl.bombs)}
     out = []
@@ -488,20 +902,29 @@ def _fix_level_v2(lvl, bpm: float | None = None) -> tuple[dict | None, dict]:
             and not (o.get("_type") == 3 and (round(float(o.get("_time", 0)), 3), o.get("_lineIndex", 0), o.get("_lineLayer", 0)) in reach)]
     raw["_notes"] = sorted(out, key=lambda o: o.get("_time", 0))
     after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(left, [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach])),
-                                                                           len(_clashes(left)), _hidden_in_view(left, view))
+                                                                           len(_clashes(left)), _hidden_in_view(left, view),
+                                                                           _torn_count(lvl, left))
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)]),
                   "cubes_removed": len(lvl.notes) - len(left), "bombs_removed": len(reach)})
+    if turned or sat_out:
+        stats.update({"torn_turned": turned, "torn_sat_out": sat_out})
     if view:
         stats["view_moves"] = view_moves
     return raw, stats
 
 
-def fix_level(lvl, bpm: float | None = None) -> tuple[dict | None, dict]:
+def _torn_count(lvl, notes=None) -> int:
+    """Top-row two-hand poses cut opposite ways (pass 11), in a Standard level."""
+    return len(torn_poses(lvl.notes if notes is None else notes)) if lvl.characteristic == "Standard" else 0
+
+
+def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict | None, dict]:
     """Fix one v2 or v3 level; returns (new level JSON or None if nothing changed, stats). `bpm`: the
-    song's tempo, for a One Saber level's view (pass 10)."""
+    song's tempo, for a One Saber level's view (pass 10). `torn`: pass 11 in "full", "turn" (no cube
+    sat out) or "off"."""
     if lvl.version.startswith("2"):
-        return _fix_level_v2(lvl, bpm)
+        return _fix_level_v2(lvl, bpm, torn)
     if not lvl.version.startswith("3"):
         return None, {"skipped": f"version {lvl.version} (v2 and v3 files only)"}
     raw = json.loads(json.dumps(lvl.raw))
@@ -515,19 +938,24 @@ def fix_level(lvl, bpm: float | None = None) -> tuple[dict | None, dict]:
     if len(by_key) == len(src) and all(_key(n.b, n.c, n.x, n.y) in by_key for n in lvl.notes):
         src = [by_key[_key(n.b, n.c, n.x, n.y)] for n in lvl.notes]
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
-            "bombs_on_arcs", "hidden_in_view")
+            "bombs_on_arcs", "hidden_in_view", "torn_poses")
     view = _view_of(lvl, bpm)
     before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(lvl.notes, raw.get("sliders", []))),
                                                                                  len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)),
                                                                                  len(_arc_bombs(raw.get("sliders", []), lvl.bombs)),
-                                                                                 _hidden_in_view(lvl.notes, view))
+                                                                                 _hidden_in_view(lvl.notes, view), _torn_count(lvl))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     entry_of = {id(n): o for n, o in zip(lvl.notes, src)}
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic)
+    others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
     view_moves = VW.clear_view(left, lvl.difficulty, *view, walls=lvl.walls) if view else 0
+    turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, raw.get("sliders", []),
+                                raw.get("burstSliders", []), lvl.walls, sit=torn == "full") if torn != "off" else (0, 0)
+    if not others and not turned and not sat_out:
+        return None, {**stats, "after": stats["before"]}
     arcs_before = len(raw.get("sliders", []))
     EL.turn_arc_heads(left, raw.get("sliders", []))         # (an arc's first cube turned, or the one before it left out;
     arcs_removed = arcs_before - len(raw.get("sliders", []))  # an arc neither end of which can turn goes)
@@ -585,13 +1013,16 @@ def fix_level(lvl, bpm: float | None = None) -> tuple[dict | None, dict]:
     bombs_left = [b for b in bombs_left if (round(b.b, 3), b.x, b.y) not in on_arcs]
     after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(left, raw.get("sliders", []))),
                                                                             len(EL.bombs_in_reach(left, bombs_left)), len(_clashes(left)),
-                                                                            len(_arc_bombs(raw["sliders"], bombs_left)), _hidden_in_view(left, view))
+                                                                            len(_arc_bombs(raw["sliders"], bombs_left)), _hidden_in_view(left, view),
+                                                                            _torn_count(lvl, left))
     changed = sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)])
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": changed, "cubes_removed": len(lvl.notes) - len(left),
                   "arc_ends_moved": arcs_moved, "arcs_removed": arcs_dropped + arcs_removed,
                   "chains_moved": chains_moved, "chains_removed": chains_dropped, "bombs_removed": len(reach),
                   "bombs_on_arcs_removed": len(on_arcs)})
+    if turned or sat_out:
+        stats.update({"torn_turned": turned, "torn_sat_out": sat_out})
     if view:
         stats["view_moves"] = view_moves
     return raw, stats
@@ -643,6 +1074,103 @@ def fix_bomb_paths(song, lvl, data: dict | None, onset=None, duration: float | N
     return out, stats
 
 
+_CHECK_STATS: dict = {}
+THIN_LOSS = 0.02                  # a level already below its difficulty's usual density loses at most this share of it
+_DENSITY = {"sps": "swings per second", "peak_sps_4s": "busiest 4 s (swings/s)"}
+
+
+def _check_level(song, lvl) -> dict:
+    """check.py's report on a level, read without the audio (its rating needs none)."""
+    import check
+    if not _CHECK_STATS:
+        _CHECK_STATS.update(json.loads(check.STATS_PATH.read_text(encoding="utf-8")))
+    return check.check_level(song, lvl, _CHECK_STATS, None)
+
+
+def _rating(r: dict) -> float | None:
+    """A level's rating as check.py's ladder takes it (levels with fewer than 2 cubes left out)."""
+    import difficulty
+    return difficulty.score(r["metrics"]) if r["notes"] >= 2 else None
+
+
+def _check_messages(song, lvl) -> tuple[dict, dict, float | None]:
+    """What check.py reports for a level, read without the audio: ({the message with its numbers left
+    out: the message}, {density measure: (its value, the difficulty's usual lowest: p10)}, its rating)."""
+    import re
+    r = _check_level(song, lvl)
+    st = _CHECK_STATS["difficulty"].get(lvl.difficulty, {})
+    density = {k: (r["metrics"][k], st[k]["p10"]) for k in _DENSITY if r["metrics"].get(k) is not None and k in st}
+    return {re.sub(r"[0-9]+(?:\.[0-9]+)?", "#", m): m for m in r["problems"] + r["warnings"]}, density, _rating(r)
+
+
+def _ladder_step(gap: float | None) -> str | None:
+    """check.py's ladder note on two neighbouring levels the higher of which is rated `gap` above the other."""
+    from ladder import MIN_STEP
+    return None if gap is None or gap >= MIN_STEP else "out of order" if gap < 0 else "about the same level"
+
+
+def _ladder_news(song, lvl, r0: float | None, r1: float | None, ratings: dict) -> list[str]:
+    """check.py's ladder notes (each mode's levels a step apart, as rated) that the level's rating going
+    from r0 to r1 would bring with the nearest level below or above it in its mode. `ratings`: (mode,
+    difficulty) -> each level's rating as it is now, filled in from the song's levels where missing."""
+    if r0 is None or r1 is None:
+        return []
+    rank = lambda lv: DIFF_RANK.get(lv.difficulty, 0)  # noqa: E731
+    same = [lv for lv in song.levels if lv.characteristic == lvl.characteristic and rank(lv) != rank(lvl) and len(lv.notes) >= 2]
+    out = []
+    for other, up in ((max((lv for lv in same if rank(lv) < rank(lvl)), key=rank, default=None), True),
+                      (min((lv for lv in same if rank(lv) > rank(lvl)), key=rank, default=None), False)):
+        if other is None:
+            continue
+        key = (other.characteristic, other.difficulty)
+        if key not in ratings:
+            ratings[key] = _rating(_check_level(song, other))
+        ro = ratings[key]
+        if ro is None:
+            continue
+        note = _ladder_step(r1 - ro if up else ro - r1)
+        if note and note != _ladder_step(r0 - ro if up else ro - r0):
+            (lo, rlo), (hi, rhi) = ((other.difficulty, ro), (lvl.difficulty, r1)) if up else ((lvl.difficulty, r1), (other.difficulty, ro))
+            out.append(f"{lo} ({rlo:.2f}) and {hi} ({rhi:.2f}) are {note}: ladder.py evens the ladder")
+    return out
+
+
+def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None = None) -> tuple[dict | None, dict]:
+    """fix_level, keeping pass 11's changes only where check.py then reports nothing it did not before
+    (a density below the difficulty's usual range, from the cubes sat out, say; or, with the level's new
+    rating, two neighbours in the song's ladder about the same level) and a density already below that
+    range loses no more than THIN_LOSS of it: else the level is fixed again with no cube sat out, and if
+    that reports something new too, without pass 11 (the report's torn_check: what check.py would have
+    reported). `ratings`: (mode, difficulty) -> the rating of each of the song's levels as it is now
+    (pass the same dict for all of a song's levels: this level's goes in it). `lvl` is left as it is
+    (each try works on a fresh copy)."""
+    if not _torn_count(lvl):
+        return fix_level(lvl, bpm)
+    ratings = {} if ratings is None else ratings
+    before, dens0, r0 = _check_messages(song, lvl)
+    data, stats, why, r_new = None, {}, [], None
+    for torn in ("full", "turn", "off"):
+        data, stats = fix_level(_reparsed(song, lvl, lvl.raw), bpm, torn)
+        if torn == "off" or data is None or not (stats.get("torn_turned") or stats.get("torn_sat_out")):
+            break
+        after, dens1, r1 = _check_messages(song, _reparsed(song, lvl, data))
+        new = [m for k, m in after.items() if k not in before]
+        new += [f"{_DENSITY[k]} {dens1[k][0]:.2f} from {v:.2f}, already below the usual {lvl.difficulty} range "
+                f"({p10:.2f}): more than {THIN_LOSS:.0%} less" for k, (v, p10) in dens0.items()
+                if v < p10 and k in dens1 and dens1[k][0] < v * (1 - THIN_LOSS)]
+        new += _ladder_news(song, lvl, r0, r1, ratings)
+        if not new:
+            r_new = r1
+            break
+        why.append(f"{'with' if torn == 'full' else 'without'} cubes sat out: {new[0]}")
+    if why:
+        stats["torn_check"] = why
+    if r_new is None:                                       # (no pass 11 kept: the level as it is, or as the other passes left it)
+        r_new = r0 if data is None else _check_messages(song, _reparsed(song, lvl, data))[2]
+    ratings[(lvl.characteristic, lvl.difficulty)] = r_new
+    return data, stats
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("songs", nargs="+")
@@ -660,6 +1188,7 @@ def main(argv=None):
             continue
         song = load_song(folder)
         hear = {}                                            # (the song's onset curve, read once when a level has bombs)
+        ratings: dict = {}                                   # (each level's rating as it now is: pass 11 keeps the ladder)
         for lvl in song.levels:
             if want and lvl.difficulty not in want:
                 continue
@@ -675,7 +1204,7 @@ def main(argv=None):
                 continue
             if copied is not None:
                 lvl = _reparsed(song, lvl, copied)
-            data, stats = fix_level(lvl, song.bpm)
+            data, stats = fix_level_checked(song, lvl, song.bpm, ratings)
             if copied is not None:
                 stats["copies_removed"] = twice
                 if data is None:

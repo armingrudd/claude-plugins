@@ -23,7 +23,8 @@ preview and the fixers share, on made-up cubes and walls (a cube drawn twice, st
 front of the eyes, flicks, two hands cutting inwards, arc ends, walls one row high, duck walls, a wall
 just gone, One Saber cubes hidden on screen), the type of music set by hand, lyrics in presentation
 forms, the levels' labels, cover_art.py under python -I, bombs on an arc's path, copies in a mapper's
-level, and One Saber levels' own ladder (built calmer under a level too close, check.py's note,
+level, two hands cutting opposite ways in the top row turned back (fix_cubes.py, its arc with them),
+and One Saber levels' own ladder (built calmer under a level too close, check.py's note,
 ladder.py making one again and --undo). Not covered: merging itself (it needs two recordings of one
 song). Uses no real music. Exit code 1 on any failure.
 """
@@ -2612,6 +2613,50 @@ def fix_cubes_more_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def torn_pose_fix_checks() -> list[str]:
+    """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
+    cuts with it, rests 2.5 s and comes back on the other swing, so its next six cubes are cut opposite
+    to red's, two of them in a top-row pose both hands cut, and an arc joins two of them. Blue's six
+    cubes turn over (none sat out, red's flow kept), the arc turns with them, no pose is cut opposite
+    ways and no rule breaks; with no cube sat out allowed it turns them the same; a level with no torn
+    pose is left as it is."""
+    import fix_cubes as FC
+    from bsmap import Level, parse_beatmap
+    fails = []
+    red = [{"b": float(b), "x": 1, "y": 2 if b in (10, 12) else 0, "c": 0, "d": 1 if b % 2 == 0 else 0} for b in range(2, 18)]
+    blue = [{"b": float(b), "x": 2, "y": 0, "c": 1, "d": 1 if b % 2 == 0 else 0} for b in range(2, 6)]
+    blue += [{"b": float(b), "x": 2, "y": 2 if b in (10, 12) else 0, "c": 1, "d": 0 if b % 2 == 0 else 1} for b in range(10, 16)]
+    arc = {"b": 12.0, "c": 1, "x": 2, "y": 2, "d": 0, "mu": 1.0, "tb": 13.0, "tx": 2, "ty": 0, "tc": 1, "tmu": 1.0, "m": 0}
+
+    def level(cubes, arcs):
+        raw = {"version": "3.3.0", "colorNotes": cubes, "bombNotes": [], "obstacles": [], "sliders": arcs, "burstSliders": []}
+        ver, notes, bombs, walls, n_arcs, n_chains, _ = parse_beatmap(json.loads(json.dumps(raw)))
+        for n in notes:
+            n.t = n.b * 0.5
+        return Level("Hard", "Standard", "HardStandard.generated.dat", ver, 13.0, 0.0, notes, bombs, walls, n_arcs, n_chains, raw)
+
+    for torn in ("full", "turn"):
+        data, st = FC.fix_level(level(red + blue, [arc]), torn=torn)
+        if data is None:
+            fails.append(f"torn poses ({torn}): fix_cubes changed nothing ({st})")
+            continue
+        cut = {(o["b"], o["c"]): o.get("d", 0) for o in data["colorNotes"]}
+        wrong = [b for b in range(10, 16) if cut.get((float(b), 1)) != cut.get((float(b), 0))]
+        if st.get("before", {}).get("torn_poses") != 2 or st.get("after", {}).get("torn_poses") != 0 or wrong \
+                or st.get("torn_turned") != 6 or st.get("torn_sat_out") or len(data["colorNotes"]) != len(red) + len(blue):
+            fails.append(f"torn poses ({torn}): blue's cubes after its rest not turned over to cut with red (beats {wrong}; {st})")
+        if any(v for k, v in st.get("after", {}).items()):
+            fails.append(f"torn poses ({torn}): a rule broken after the repair ({st['after']})")
+        s = data["sliders"][0] if data.get("sliders") else {}
+        if (s.get("d"), s.get("tc")) != (1, 0):
+            fails.append(f"torn poses ({torn}): the arc between two cubes turned over did not turn with them ({s})")
+    data, st = FC.fix_level(level(red + blue[:4], []))
+    if data is not None:
+        fails.append(f"torn poses: a level with no torn pose was changed ({st})")
+    print("torn poses: a hand come back on the other swing turned back, its arc with it" if not fails else "torn poses: FAILED")
+    return fails
+
+
 def one_saber_ladder_checks(song, tmp: Path) -> list[str]:
     """One Saber levels' own ladder: built calmer below a level of the song's own that is too close;
     a calmer pace builds a calmer level (the density floor does not undo it); check.py notes two One
@@ -3301,6 +3346,7 @@ def main() -> int:
         fails += one_saber_view_checks()
         fails += file_rule_checks(song, Path(tmp))
         fails += fix_cubes_more_checks(Path(tmp))
+        fails += torn_pose_fix_checks()
         fails += one_saber_ladder_checks(song, Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"

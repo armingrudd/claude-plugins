@@ -302,7 +302,7 @@ python check.py       "<CustomLevels>/<song>"                            # check
 python difficulty.py rate "<CustomLevels>/<song>"                        # rate 1-5
 python fix_timing.py  "<CustomLevels>/<song>" --dry-run                  # out of sync, cubes off the music: re-time / move (undo: --undo)
 python fix_walls.py   "<CustomLevels>/<song>" --dry-run                  # walls that cover cubes (undo: --undo)
-python fix_cubes.py   "<CustomLevels>/<song>" --dry-run                  # older generated levels: crossovers, hidden cubes (undo: --undo)
+python fix_cubes.py   "<CustomLevels>/<song>" --dry-run                  # older generated levels: crossovers, hidden cubes, torn poses (undo: --undo)
 python fix_arcs.py    "<CustomLevels>/<song>" --dry-run                  # arcs that end in the air: end on a cube or go (undo: --undo)
 python fix_arcs.py    "<CustomLevels>/<song>" --follow-voice --dry-run   # older generated levels: arcs over the singing
 python preview.py     "<CustomLevels>/<song>" --serve --open             # watch and review the levels in the browser
