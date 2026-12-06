@@ -28,7 +28,11 @@ it; the triplet feel found; that line ending where its singing stops, not at the
 repeats and the fills in triplets and no open hats; the last line echoed; the beat found on its grid;
 the rules, the shaker in triplets and the low breakdown among them); the word an echo repeats (a line's
 last word after a breath found where the voice comes back, one sung on out of the word before found to
-have no breath, and the plan's echoes all on words after a breath); a voice singing legato for four
+have no breath, and the plan's echoes all on words after a breath); the added sounds in tune with the
+chords under them (an impact's sub on a note every chord its tail rings over has, sounding there; a tom
+fill down the chord's own tones; an echo's repeat turned down over a chord its word clashes with; the
+cold open moved to intro bars that play its line's chords; in the remix every impact and tom note on a
+tone of its chords and every echo's repeats measured); a voice singing legato for four
 minutes, its lines running into each other with a breath between them (some after a long dying tail
 or a low plateau), its lyrics timed a quarter of a second early (the lyrics' shift not a line's length,
 every line found where it starts to the end of the song, every cut in its breath); plan's notes on a
@@ -269,6 +273,7 @@ def steps(tmp: Path):
     ok(got == keys, f"key names read: {got}")
     voice_edges()
     echo_words()
+    tuned_added()
     damaged = tmp / "damaged.mp3"
     frames = T._frame("TIT2", b"\x03Test Song") + T._frame("APIC", b"\x00image/jpeg")   # (no terminator: damaged)
     damaged.write_bytes(b"ID3\x03\x00\x00" + T._ss(len(frames)) + frames + b"\x00" * 64)
@@ -412,6 +417,15 @@ def steps(tmp: Path):
     ok(vres and max(vres) < -90 and R["voice"]["chain_residual_db"] < -90,
        f"the voice is the original's own samples ({max(vres or [0]):.0f} dB; bus {R['voice']['chain_residual_db']} dB)")
     ok(R["harmony"]["agree"] >= 0.9, f"harmony under the voice {R['harmony']['agree']:.0%}")
+    ad = M.get("added_notes", [])
+    ok({"impact", "tom_fill"} <= {x["type"] for x in ad} and R["harmony"]["added_notes"] >= len(ad)
+       and not R["harmony"]["added_off"],
+       f"render: the impacts and the tom fill on tones of the chords under them ({R['harmony']['added_notes']} notes: "
+       + "; ".join(f"{x['type']} at {x['at']:g} {' '.join(dict.fromkeys(x['notes']))}" for x in ad) + ")")
+    eg = M.get("echo_gates", [])
+    ok(len(eg) == n_echo and all(len(e["gains"]) == 5 and all(0.15 <= x <= 1.0 for x in e["gains"]) for e in eg),
+       "render: each echo's repeats measured against the chords they land on ("
+       + "; ".join(f"{e['what']} {e['gains']}" for e in eg) + ")")
     for r in R["rules"]:
         ok(r["ok"], f"rule: {r['rule']} {r['note']}")
     ok((proj / "work" / "overview.png").exists(), "the overview picture")
@@ -764,6 +778,40 @@ def voice_edges() -> None:
     v, at_ = voice((0, 0.1, -30), (0.2, 1.5, 0))
     s, e = C.trim_edges(v, 0.25, len(v) / SR, ref)
     ok(at_[1] - 0.06 < s < at_[1], f"with no line's onset known, a quiet breath ahead of it goes (start {s:.3f})")
+
+
+def tuned_added() -> None:
+    """kit.py, common.py and plan.py: the added pitched sounds follow the chords under them."""
+    import kit as KT
+    import plan as PL
+    print("added sounds in tune with the chords under them")
+    got = [KT.note_over(c, 9) for c in (["Am"], ["E", "Am"], ["F", "G"], ["G", "Em"], [])]
+    ok(got == [9, 4, 5, 7, 9], f"an impact's note in A minor over Am, E-Am, F-G, G-Em, no chord: {got} "
+       "(the key's root, its fifth, the first chord's root, a shared tone, the root)")
+    lad = [KT.tom_ladder(C.chord_tones(c), 9) for c in ("Am", "E")] + [KT.tom_ladder(C.chord_tones("C"), 0)]
+    ok(lad == [[64, 60, 57, 52], [64, 59, 56, 52], [55, 52, 48, 43]],
+       f"tom fills down the chord's tones: {lad} (over the key's chord as before: fifth, third, root, fifth below)")
+    k = KT.Kit(9, True, 0.5, None)
+    tails = []
+    for pc in (2, 9, 10):
+        x = k.impact(pc).mean(1)[int(0.9 * SR):int(2.4 * SR)]
+        spec = np.abs(np.fft.rfft(x * np.hanning(len(x)), 1 << 19))
+        f = np.fft.rfftfreq(1 << 19, 1 / SR)
+        sel = (f > 20) & (f < 80)
+        tails.append((float(f[sel][np.argmax(spec[sel])]), float(C.hz(KT.impact_midi(pc)))))
+    ok(all(abs(a / b - 1) < 0.01 and 29 <= b < 58 for a, b in tails),
+       "an impact's sub sounds on its note, 29-58 Hz: " + ", ".join(f"{a:.1f}/{b:.1f} Hz" for a, b in tails))
+    a = np.zeros(12)
+    a[9] = 1.0                                       # a word sung on A
+    cb = np.zeros(12)
+    cb[0], cb[11] = 0.8, 0.2                         # on C, gliding from B
+    g = [C.harmony_gate(a, ["Am"]), C.harmony_gate(a, ["F"]), C.harmony_gate(a, ["E"]), C.harmony_gate(a, ["Am", "E"]),
+         C.harmony_gate(cb, ["C"]), C.harmony_gate(cb, ["G"])]
+    ok(g == [1.0, 1.0, 0.15, 0.15, 1.0, 0.15],
+       f"an echo's repeat: A over Am, F kept, over E turned down (a semitone above G#); C over C kept, over G down: {g}")
+    per = {j: c for j, c in enumerate(["Am"] * 4 + ["F"] * 4 + ["C"] * 4 + ["G"] * 4)} |         {48 + j: c for j, c in enumerate(["F"] * 4 + ["G"] * 4)}
+    fit = [PL.cold_open_fit(per, 48, 56, 0, 8, 4), PL.cold_open_fit(per, 48, 56, 0, 0, 4)]
+    ok(fit == [(0.5, 4), (0.0, 0)], f"a cold open sung over F-G, over an intro of Am F C G: a bar in ({fit})")
 
 
 def echo_words() -> None:

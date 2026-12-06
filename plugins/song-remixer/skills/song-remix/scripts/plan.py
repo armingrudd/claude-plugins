@@ -11,7 +11,8 @@ follows the method (references/method.md); the creative changes are then made in
              (choruses become drops, the last one the final, the bridge the breakdown, a pre-chorus a
              build).
 --cold-open  original beats A-B of the voice (e.g. the outro's hook lines) open the song over the
-             intro's band, low-passed, before the beat comes in.
+             intro's band, low-passed, before the beat comes in; a bar or more into the intro when
+             its chords there agree clearly better with the ones the line was sung over.
 --heartbeat  the kick's "da-DUM" motif: it opens the song, races through the build out of the
              breakdown and slows to a stop at the end.
 --peak A-B   a new section after the second-to-last drop: the band, drums and bass of original beats
@@ -92,6 +93,21 @@ def agree(x: list[str], y: list[str]) -> float:
             except ValueError:
                 pass
     return ok / len(pairs)
+
+
+def cold_open_fit(per_beat: dict, ca: float, cb: float, ia: float, room: float, bpb: int) -> tuple[float, int]:
+    """How well the chords a cold open's line was sung over (original beats ca..cb) agree with the intro's
+    chords under it, for each whole-bar offset 0..room (beats) from the intro's first beat ia: the best
+    (agreement, offset), the earliest of equals."""
+    n = max(1, int(round(cb - ca)))
+    want = [per_beat.get(int(math.floor(ca)) + j, "N") for j in range(n)]
+    best = None
+    for off in range(0, int(max(0.0, room)) + 1, bpb):
+        got = [per_beat.get(int(math.floor(ia)) + off + j, "N") for j in range(n)]
+        ag = agree(want, got)
+        if best is None or ag > best[0] + 1e-9:
+            best = (ag, off)
+    return best
 
 
 def donor(O: Orig, part: str, a: float, b: float, role: str, cands: list[dict]) -> tuple | None:
@@ -342,6 +358,21 @@ def main(argv=None):
         lead = max(lead, math.ceil(pick + 1.5))
         if secs[0]["role"] != "intro":
             notes.append("the cold open sits over the first section, which is not an intro")
+        # over intro bars that play the chords its line was sung over: a later bar of the intro's first half (before
+        # the beat comes in) when that agrees clearly better than its start
+        per = {int(k): c for k, c in A.get("chords", {}).get("per_beat", [])}
+        half = max(bpb, math.floor((secs[0]["end"] - secs[0]["start"]) / 2 / bpb) * bpb) / q
+        ag0, _ = cold_open_fit(per, ca, cb, form[0]["a"], 0, bpb)
+        ag, off = cold_open_fit(per, ca, cb, form[0]["a"], math.floor((half - (cb - ca)) / bpb) * bpb, bpb)
+        if off and ag >= ag0 + 0.15:
+            voice[0]["at"] += off * q
+            notes.append(f"the cold open comes in {off // bpb} bar{'s' if off // bpb > 1 else ''} into the intro, where its "
+                         f"chords agree with the line's own ({ag:.0%}; {ag0:.0%} at the intro's start)")
+        else:
+            ag = ag0
+        if ag < 0.75:
+            notes.append(f"the cold open's line is sung over other chords than its own ({ag:.0%} agree): take another line "
+                         "(--cold-open), or put the band of its own bars under it (arrangement.json)")
     if a.lead_in is not None:
         lead = a.lead_in
 

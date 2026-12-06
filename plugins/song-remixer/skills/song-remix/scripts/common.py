@@ -422,6 +422,25 @@ def chord_name(root: int, quality: str, flats: bool) -> str:
     return note_name(root, flats) + quality
 
 
+def avoid_share(pcw, chord: str) -> float:
+    """The share of a sound's pitch-class weights pcw (12) on the chord's 'avoid' notes: a semitone above one
+    of its tones and no tone itself (a minor ninth against it: the clash a sung note makes over another
+    chord than its own)."""
+    pcw = np.asarray(pcw, dtype=np.float64)
+    tot = float(pcw.sum())
+    if tot <= 0:
+        return 0.0
+    tones = set(chord_tones(chord))
+    return float(sum(pcw[(t + 1) % 12] for t in tones if (t + 1) % 12 not in tones) / tot)
+
+
+def harmony_gate(pcw, chords: list[str]) -> float:
+    """The gain for a repeat of a sound (an echo of a sung word) that lands over these chords: 1 while 15 %
+    or less of its notes clash with one of them, falling to 0.15 at 43 % (references/method.md)."""
+    share = max((avoid_share(pcw, c) for c in chords), default=0.0)
+    return float(np.clip(1.0 - 3.0 * (share - 0.15), 0.15, 1.0))
+
+
 # Krumhansl-Kessler key profiles
 KK_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
 KK_MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])

@@ -16,7 +16,10 @@ it; read it to explain a remix or to change an arrangement in its spirit.
 3. **The voice stays whole.** The original's own samples: lines end whole, no lone syllables or
    fragments, no stutter chops, no re-pitching. A line's last word may echo, when a breath comes
    before it: a word sung on out of the one before has no edge of its own, and its echo would start
-   every repeat with the end of that word.
+   every repeat with the end of that word. Effects on the voice are moments, not its sound: an echo
+   throw or a reverse swell where the song turns, a handful in a whole remix, and never one that
+   changes its pitch (no pitch shift, harmonizer, vocoder, auto-tune, tape stop or chorus). A singer's
+   voice is often what the song's listeners love and respect it for.
 4. **It has a shape.** Builds into drops; a peak in the second half that the song itself never had; a
    low, peaceful breakdown before the final; the final the longest and fullest stretch. No tape stops.
 5. **It plays well in Beat Saber.** Remixes play best at 110-155 BPM. A slow song remixed at its own
@@ -60,7 +63,7 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   circular mean, refined on the peaks within 30 cents of it. An old recording copied off tape is often
   off by up to half a semitone (a third of a semitone is common), and a chroma on A440's semitones would then
   share every note between two pitch classes. The chroma is read on the recording's own semitones, and
-  the kick's tail and the toms are tuned to it. Near a quarter tone (40-50 cents off) a recording reads
+  the kick's tail, the toms and the impact are tuned to it. Near a quarter tone (40-50 cents off) a recording reads
   as either semitone: the key's name may be a semitone off, its tuning is right.
 - **Chords**: a chroma per beat from the band and the bass, decoded over 60 chords (12 roots × major,
   minor, 7, m7, maj7) and "no chord" with Viterbi (a chord tends to last; changes at bar lines are
@@ -141,8 +144,8 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
   (41-62 Hz; else the fifth), saturated (tanh) and given a 3 ms beater click. One kit with the
   original's drums, not a sample on top of them. With no kick in the song, one of its own, tuned the
   same way.
-- **The kit**: a back-beat of snare and clap, closed and open hats, a shaker, a ride, toms tuned to the
-  key (fifth, third, root, fifth below), crashes. Sixteenths and eighths are accented on the beat
+- **The kit**: a back-beat of snare and clap, closed and open hats, a shaker, a ride, toms on the tones
+  of the chord under each hit (over the key's own chord: fifth, third, root, fifth below), crashes. Sixteenths and eighths are accented on the beat
   (sixteenths 0.62, 0.3, 0.42, 0.3; eighths 0.62, 0.42): with the offbeat strongest, a beat finder
   locks half a beat off and a map built on it is off.
   The open hats, on every "and", sit 21 dB under the original's drums: a beat finder sums the rise of
@@ -210,6 +213,20 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
   every repeat would start with that bit. `plan.py` leaves such an echo out and says so; `render.py`
   warns about one in the arrangement.
 - **Reverse swells**: into the breakdown's first line and into the cold open.
+- **In tune with the chords under them.** An added sound with a pitch rings on over the chords that
+  follow it, and one out of tune with them is what makes a transition sound off. An impact's sub falls
+  onto a note every chord under its tail has (1.6 s): the key's root, else its fifth, else a tone they
+  share, else the first chord's root. (An impact that always falls to the same low note is out of key
+  in most songs, and its saturation's overtones make that note clear.) A tom fill steps down the
+  tones of the chord under each hit. An echo's repeat that lands on a chord its word clashes with (a
+  semitone above one of its tones: the word sung over a chord it was not sung over) is turned down:
+  from 15 % of the word's notes on such tones to 0.15 of its level at 43 %. The kick's tail stays on
+  the key's root or fifth: short and low, it passes under every chord.
+- **The cold open's chords**: its line is sung over the intro's band, so `plan.py` puts it on the bars
+  of the intro's first half whose chords agree best with the ones the line was sung over (a later bar
+  only when clearly better) and notes it when they agree 75 % or less: a hook line over other chords
+  is the most audible clash of a remix, right at its start. Then take another line, or give the band
+  under it the bars it was sung over.
 
 ## Naming and tags
 

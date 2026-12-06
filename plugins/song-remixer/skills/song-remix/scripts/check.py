@@ -9,14 +9,17 @@
    beat's division (the "and", a 16th, a third);
 2. the voice: every passage is the original's own samples (a same-sample residual), or, where the
    remix's tempo stretched it, the same pitch (cents);
-3. harmony: where the voice sings, the band under it plays the chord the voice was sung over;
+3. harmony: where the voice sings, the band under it plays the chord the voice was sung over; the added
+   pitched sounds (an impact's sub, a tom fill) on tones of the chords under them, and how many echo
+   repeats were turned down where their word would clash with the chord they land on;
 4. balance: voice, band, kit and bass on the reference section against the original's own;
 5. loudness: by section, and the loud parts (p90 of 3 s) against the original;
 6. colour: the drops' spectrum by octave against the original's loudest sung section;
 7. the rules: whole lines, no overlapping passages, a peak in the second half, a breakdown before
    the final, a shaker in the grooves on the beat's division (16ths; triplets when the beats divide
    in three, a 6/8 feel), no lone fragments of the voice, no short sound at a passage's edges (a breath
-   after the last word, a bit of the line before ahead of the first);
+   after the last word, a bit of the line before ahead of the first), echoes on words that follow a
+   breath, the added sounds on the chords under them;
 and draws work/overview.png (the remix's sections, waveform and loudness). Writes work/check.json.
 Exit code 1 when a hard rule fails (beat lock, the voice, lines, overlaps).
 """
@@ -273,6 +276,22 @@ def main(argv=None):
           + (f"; not in the bars from remix beats {', '.join(str(c) for c in sorted(clash_bars)[:12])}" if clash_bars else ""))
     if total and share < 0.8:
         print("   WARNING: the voice is sung over other chords than its own in places: listen there (references/checks.md)")
+    # the added pitched sounds (impacts, tom fills) on tones of the chords under them; the echoes' repeats
+    off_notes, n_added = [], 0
+    for ad in M.get("added_notes", []):
+        under = ad["chords"] if ad["type"] == "tom_fill" else [ad["chords"]] * len(ad["notes"])
+        for nm, cs in zip(ad["notes"], under):
+            n_added += 1
+            bad = [c for c in cs if C.PC[nm] not in C.chord_tones(c)]
+            if bad:
+                off_notes.append(f"{ad['type'].replace('_', ' ')} at {ad['at']:g}: {nm} over {' '.join(bad)}")
+    reps = [g for e in M.get("echo_gates", []) for g in e["gains"]]
+    down = sum(g < 0.99 for g in reps)
+    res["harmony"].update(added_notes=n_added, added_off=off_notes, echo_repeats=len(reps), echo_repeats_down=down)
+    if n_added or reps:
+        print(f"   added sounds: {n_added - len(off_notes)} of {n_added} impact and tom notes on tones of the chords under them"
+              + (f"; echo repeats: {down} of {len(reps)} turned down where their word clashes with the chord they land on"
+                 if reps else ""))
 
     # ---- 4. balance and 5. loudness
     bal = M["balance"]
@@ -344,6 +363,7 @@ def main(argv=None):
     legato_echo = [f"{c['what']} ({c['dip_db']:+.0f} dB)" for c in M.get("echo_cuts", []) if c["dip_db"] > C.BREATH_DB]
     rules.append(("echoes on words that follow a breath", not legato_echo,
                   "sung on out of the word before: " + ", ".join(legato_echo) if legato_echo else ""))
+    rules.append(("added sounds on the chords under them", not off_notes, "; ".join(off_notes[:6])))
     res["rules"] = [dict(rule=r, ok=ok, note=nt) for r, ok, nt in rules]
     print("7. rules: " + "; ".join(f"{r} {'ok' if ok else 'NO'}" + (f" ({nt})" if nt and not ok else "") for r, ok, nt in rules))
     if partial or ov:

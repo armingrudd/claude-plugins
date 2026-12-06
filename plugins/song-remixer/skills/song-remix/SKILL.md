@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.5.0"
+  version: "1.6.0"
 ---
 
 # Song remix
@@ -179,7 +179,8 @@ an echo on a line's last word, a filter sweep, a crash. Keep to the method's rul
 
 - **The song's own character**: its own tempo, its band, its voice, its depth. The remix adds weight
   and drive, it does not turn the song into another one. No new chords, no new melody, no synth
-  leads replacing the band; few added sounds (impacts, risers, crashes) and only at transitions.
+  leads replacing the band; few added sounds (impacts, risers, crashes) and only at transitions,
+  those with a pitch (the impact, the toms) on the chords under them.
 - **Heavy beats**: a steady four-on-the-floor kick with a back-beat in the drops, the peak and the
   final; a shaker on the beat's division (16ths, triplets in a triplet feel), accented on the beat,
   in every groove; the original's drums kept under the new kit, as one kit. The beat must be found on
@@ -187,7 +188,9 @@ an echo on a line's last word, a filter sweep, a crash. Keep to the method's rul
   feel, no open hats: one on each beat's last third pulls a beat finder a third early.
 - **The voice whole**: sung lines end whole; no lone syllables or fragments, no stutter chops, no
   re-pitching; a line may be echoed on its last word, when a breath comes before that word (one sung
-  on out of the word before would be echoed with a bit of the line: render warns).
+  on out of the word before would be echoed with a bit of the line: render warns). Effects on the
+  voice only at a few moments (an echo, a reverse swell), never on its pitch (no pitch shift,
+  harmonizer, vocoder, auto-tune, tape stop or chorus).
 - **The shape**: a peak in the second half, a low breakdown before the final, the final the
   longest and loudest stretch, no tape stops (a slowing to a stop of the whole mix).
 
@@ -214,7 +217,8 @@ sings (12 dB or less under its singing): a word is clipped there. About 10-30 s 
    a small change: lower the open hats); the sections without the kick as information (where the beat
    finder follows a band that plays off the grid, a map's cubes do too);
 2. **the voice**: every passage the original's own samples (a residual far under -60 dB);
-3. **harmony**: the band under the voice playing the chords the voice was sung over;
+3. **harmony**: the band under the voice playing the chords the voice was sung over, and the added
+   sounds (impacts, tom fills, echo repeats) on the chords under them;
 4. **balance** against the original's own; 5. **loudness** by section and of the loud parts;
 6. **colour**: the drops' spectrum by octave against the original's loudest sung section, and the
    drops' own balance (judge an older recording, thin in the lows, by this one);
@@ -240,6 +244,7 @@ means:
 | "the drop doesn't hit" | a gap of half a beat before it, an impact and a reverse crash on it, the build's high-pass sweep and riser (`events`, `filters`) |
 | "too loud", "harsh", "pumping" | `master.target` down 1 (e.g. -6), `sidechain_band` lower |
 | "too long", "too short" | the form: a second verse of 8 bars, one drop fewer or more, a shorter outro |
+| "the transitions sound off", "out of harmony" | `check.py`'s harmony: the bars it lists (a passage over other chords: move it by whole bars), an added note off its chords, many echo repeats turned down (echo another line); a cold open over other chords than its own (plan's note): another line, or the band of its own bars under it |
 | "the breakdown is boring" | the heartbeat in its second half, a reverse swell into its first line, an echo on its last line |
 | "too slow for Beat Saber", "just the original, not a remix" | a faster tempo (`plan.py --bpm`, up to 155, or double time) and a busier beat; a freer remix (new synth parts, vocal chops) is beyond this plugin: say so |
 

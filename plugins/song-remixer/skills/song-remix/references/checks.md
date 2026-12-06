@@ -65,6 +65,12 @@ root, or two notes in common, a beat either side for chords pushed ahead of the 
 Move that passage by whole bars to where the band plays its chords, or take the band under it from
 the section the voice came from.
 
+Then the added sounds: how many of the impacts' and tom fills' notes are tones of the chords under
+them (all of them, unless an impact's `note` was given or its tail rings over chords that share no
+tone), and how many echo repeats were turned down where their word clashes with the chord they land
+on (`echo_gates` in `work/remix_meta.json`: each repeat's gain). Many turned down: the echo throws its
+word into another chord; echo another line's last word, or a shorter echo (`taps`).
+
 ## 4. Balance
 
 The voice, band, kit and bass on the reference section (K-weighted, against the voice), next to the
@@ -110,6 +116,7 @@ under the loudest (within 6 dB is harsh).
 | a shaker in 16ths (triplets) in the grooves | add `{"inst": "shaker", "step": 0.25}` (`"1/3"` in a triplet feel) to that section's `beat` |
 | no lone fragments of the voice | a passage holds no whole line: widen it to whole lines, or take it out |
 | echoes on words that follow a breath | an echo's word is sung on out of the one before it: the voice falls less than 20 dB under the line ahead of it (`echo_cuts` in `work/remix_meta.json`, `dip_db`), so every repeat starts with a cut-off bit of the line. Echo the last word of another line, one that follows a breath (`plan.py` picks only those), give `"word": [k_on, k_end]` where the voice is quiet before `k_on`, or take the echo out |
+| added sounds on the chords under them | an impact or a tom note is no tone of a chord under it (listed): an impact's `note` given by hand, or an impact whose tail rings over chords that share no tone. Move the impact to the drop's first beat, or give it a `note` of those chords |
 | no short sound at the voice's edges | heard in the voice as it is heard (after its compressor): a sound under 0.25 s at a passage's start, before its first line, or a quiet one at its end, with a gap after (before) it: a breath after the last word, the end of the line before. `render.py` cuts these off (`trim`, on by default, `trimmed` in `work/remix_meta.json`); one left means a sound the trim could not tell from singing: move that end to another line's end |
 
 ## The overview picture

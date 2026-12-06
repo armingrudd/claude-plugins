@@ -1,6 +1,6 @@
 """The remix's instruments: a heavy kick made from the original's own kick (or built, tuned to the key),
-snare, clap, hats, a shaker, ride, crash, toms tuned to the key, an impact, risers and downlifters, two
-reverbs. Drums only: no synth melody and no synth bass (the remix's music is the original's own).
+snare, clap, hats, a shaker, ride, crash, toms and an impact tuned to the chords under them, risers and
+downlifters, two reverbs. Drums only: no synth melody and no synth bass (the remix's music is the original's own).
 All sounds are float64 arrays at 44.1 kHz, stereo (n, 2) unless noted, peak 1.
 """
 from __future__ import annotations
@@ -46,6 +46,35 @@ def kick_tail_note(key_pc: int, cents: float = 0.0) -> float:
         if C.hz(m, cents) < 41.0:
             m += 12
     return float(C.hz(m, cents))
+
+
+def note_over(chords: list[str], key_pc: int) -> int:
+    """The pitch class for a sound that rings on over these chords (an impact's tail): the key's root when
+    every one of them has it, else the key's fifth, else a tone they all share (the first chord's root, fifth,
+    third, seventh), else the first chord's root; the key's root where no chord is heard."""
+    if not chords:
+        return key_pc % 12
+    sets = [set(C.chord_tones(c)) for c in chords]
+    first = C.chord_tones(chords[0])                  # root, third, fifth (, seventh)
+    for pc in (key_pc % 12, (key_pc + 7) % 12, first[0], first[2], first[1], *first[3:]):
+        if all(pc in x for x in sets):
+            return pc
+    return first[0]
+
+
+def tom_ladder(pcs, key_pc: int) -> list[int]:
+    """MIDI notes for a tom fill over these pitch classes (a chord's tones): those from the fifth below the
+    key's root (in octave 3) to the fifth above it, about 98-370 Hz, high to low. Over the key's own chord
+    that is its fifth, third, root and fifth below."""
+    lo = 48 + key_pc % 12 - 5
+    want = {int(p) % 12 for p in pcs}
+    return sorted((m for m in range(lo, lo + 13) if m % 12 in want), reverse=True)
+
+
+def impact_midi(pc: int, cents: float = 0.0) -> int:
+    """Where an impact's sub falls to: pitch class pc between 29 and 58 Hz."""
+    m = 24 + pc % 12
+    return m - 12 if C.hz(m, cents) >= 58.0 else m
 
 
 BEATER = 0.126            # the kick's beater click against the kick's peak (-18 dB): arrangement kit.beater
@@ -114,6 +143,8 @@ class Kit:
     def __init__(self, key_pc: int, key_minor: bool, beat_s: float, orig_kick=None, seed: int = 11, cents: float = 0.0,
                  beater: float = BEATER):
         self.rng = np.random.default_rng(seed)
+        self.cents = cents
+        self._toms, self._impacts = {}, {}         # (made when first used: each note a fill or an impact needs)
         self.f_end = kick_tail_note(key_pc, cents)
         self.kick, self.kick_how = heavy_kick(orig_kick, self.f_end, beater=beater)
         if abs(beater - BEATER) > 1e-9:
@@ -131,10 +162,19 @@ class Kit:
         self.crash = self.crash_s()
         n2 = int(2 * beat_s * SR)
         self.rcrash = self.crash[:n2][::-1] * np.linspace(0, 1, n2)[:, None] ** 2
-        root = 48 + key_pc                   # toms: the key's fifth above, third, root, fifth below (around 130-330 Hz)
-        third = 3 if key_minor else 4
-        self.toms = [self.tom_s(C.hz(m, cents)) for m in (root + 7, root + third, root, root - 5)]
-        self.impact = self.impact_s()
+
+    def tom(self, m: int):
+        """A tom on MIDI note m, in the recording's tuning."""
+        if m not in self._toms:
+            self._toms[m] = self.tom_s(float(C.hz(m, self.cents)))
+        return self._toms[m]
+
+    def impact(self, pc: int):
+        """The impact, its sub falling onto pitch class pc (29-58 Hz), in the recording's tuning."""
+        pc %= 12
+        if pc not in self._impacts:
+            self._impacts[pc] = self.impact_s(float(C.hz(impact_midi(pc, self.cents), self.cents)))
+        return self._impacts[pc]
 
     def snare_big(self):
         n = int(0.7 * SR)
@@ -204,10 +244,10 @@ class Kit:
         att = filt(self.rng.standard_normal(n), "band", [900, 5000]) * np.exp(-t / 0.006)
         return C.st(norm(np.tanh(1.5 * (body + 0.3 * att))))
 
-    def impact_s(self):
+    def impact_s(self, f_end: float):
         n = int(2.6 * SR)
         t = np.arange(n) / SR
-        f = 31 + 50 * np.exp(-t / 0.12)
+        f = f_end + 50 * np.exp(-t / 0.12)
         sub = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.95)
         boom = np.stack([filt(self.rng.standard_normal(n), "low", 450, 2) * np.exp(-t / 0.28) for _ in range(2)], 1)
         return norm(np.tanh(1.3 * (C.st(sub) + 0.6 * boom / (np.abs(boom).max() + 1e-12))))

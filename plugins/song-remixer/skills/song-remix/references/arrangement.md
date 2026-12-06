@@ -126,17 +126,17 @@ Each is `{ "type": ..., ... }`, in remix beats:
 | type | fields | what it does |
 |---|---|---|
 | `crash` | `at`, `level` | a crash cymbal |
-| `impact` | `at`, `level` | a deep sub drop with a low boom: the first beat of a drop |
+| `impact` | `at`, `level`, `note` | a deep sub drop with a low boom: the first beat of a drop. Its sub falls onto a note every chord under its tail has (29-58 Hz, in the recording's tuning); `note` ("D", "F#") sets it by hand |
 | `reverse_crash` | `at`, `level` | a reversed crash ending at `at` |
 | `riser` | `from`, `to`, `level` | a rising noise sweep |
 | `downlifter` | `at`, `beats`, `level` | a falling sweep from `at` |
 | `snare_roll` | `from`, `to`, `level` (start) | a roll speeding up (quarters, 8ths, 16ths, 32nds; in a triplet feel beats, 3rds, 6ths, 12ths) and swelling to full |
 | `snare_fill` | `at`, `levels`, `step` | a hit per level, `step` apart, from `at`: four 16ths (three triplets in a triplet feel) |
-| `tom_fill` | `at`, `n`, `step`, `level` | `n` hits `step` apart on the toms (tuned to the key) ending at `at`: eight 16ths (six triplets in a triplet feel); `n16` is `n`'s older name |
+| `tom_fill` | `at`, `n`, `step`, `level` | `n` hits `step` apart on the toms, down the tones of the chord under each hit, ending at `at`: eight 16ths (six triplets in a triplet feel); `n16` is `n`'s older name |
 | `kick`, `heartbeat` | `at`, `level` | one hit |
 | `gap` | `from`, `to` | the music stops (the voice and the effects go on): half a beat before a drop (a third in a triplet feel) |
 | `beat_repeat` | `from`, `to`, `slice` (beats: 0.5, `"1/3"` in a triplet feel), `buses` | the first `slice` of the span repeated over it (default: the drum buses) |
-| `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75; `"2/3"` in a triplet feel), `fb` (0.48), `taps` (5), `level` | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed. The line must be one a passage holds whole, and its last word one that follows a breath: render warns about a word sung on out of the one before (every repeat would start with a cut-off bit of the line) and records each echo's dip ahead of its word (`echo_cuts`) |
+| `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75; `"2/3"` in a triplet feel), `fb` (0.48), `taps` (5), `level`, `gate` (true) | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed. The line must be one a passage holds whole, and its last word one that follows a breath: render warns about a word sung on out of the one before (every repeat would start with a cut-off bit of the line) and records each echo's dip ahead of its word (`echo_cuts`). Each repeat is turned down where its word clashes with the chord it lands on (`echo_gates`: each repeat's gain); `"gate": false` keeps them all |
 | `reverse_swell` | `bus` (`band`, `voice`, or another bus), `src`, `beats`, `into`, `level`, `lp` | the reverb of `beats` beats of a bus from `src`, reversed, swelling into `into` |
 
 ## filters: sweeps

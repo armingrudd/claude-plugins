@@ -4,7 +4,9 @@ describes every field).
     python render.py "<project>"
 
 Builds every bus (the original's band, drums and bass where the arrangement places them; the voice's
-passages, the original's own samples; the heavy beat; the effects), sets the balance on the reference
+passages, the original's own samples; the heavy beat; the effects, the impacts and tom fills on notes of the
+chords under them and an echo's repeats turned down where its word would clash with the chord they land
+on), sets the balance on the reference
 section as the original's own (K-weighted, as heard), masters it (a slow 2:1 bus compressor, the
 loudness target, a soft clipper at 4x the sample rate, a peak limiter) and writes:
     out/remix.wav            24-bit WAV, the remix
@@ -96,6 +98,10 @@ class Remix:
         # echoes and repeats follow it
         self.sub = 3 if int(R.get("subdivision", self.grid.subdivision)) == 3 else 4
         self.key_pc, self.key_minor = C.parse_key(R.get("key") or A["key"]["name"])
+        self.flats = C.uses_flats(self.key_pc, self.key_minor)
+        self.cents = float(A.get("tuning", {}).get("cents", 0.0))
+        # the analysis' chord on each of the original's beats: the band's chord wherever the remix places it
+        self.per_beat = {int(k): c for k, c in A.get("chords", {}).get("per_beat", []) if c and c != "N"}
         self.N = int((self.G(self.tail) + 4.0) * SR)
         self.rng = np.random.default_rng(int(R.get("seed", 11)))
         self.sections = AR["sections"]
@@ -336,6 +342,44 @@ class Remix:
         word = self.venv[min(i, n - 1):max(min(i, n - 1) + 1, min(n, int(float(self.K(k_end)) * SR)))]
         return float(20 * np.log10((pre.min() + 1e-12) / (np.percentile(word, 90) + 1e-12)))
 
+    # ---------------------------------------------------------------- the chords under the remix
+    def chord_at(self, b):
+        """The band's chord at remix beat b (the chord of the original's beat placed there), None where no band
+        plays or no chord is heard."""
+        for b0, b1, k0 in self.AR.get("band", []):
+            if b0 <= b < b1:
+                return self.per_beat.get(int(np.floor(k0 + (b - b0) / self.q + 1e-6)))
+        return None
+
+    def chords_over(self, b0, b1, step=0.25) -> list[str]:
+        """The chords from remix beat b0 to b1, in order, each once in a row."""
+        out = []
+        for b in np.arange(b0, max(b1, b0 + 1e-6), step):
+            c = self.chord_at(float(b))
+            if c and (not out or out[-1] != c):
+                out.append(c)
+        return out
+
+    def tones_over(self, b0, b1) -> list[int]:
+        """The pitch classes every chord from b0 to b1 shares; else the first chord's; the key's own chord where
+        no chord is heard."""
+        over = self.chords_over(b0, b1)
+        if not over:
+            return C.chord_tones(C.key_name(self.key_pc, self.key_minor))
+        common = set.intersection(*(set(C.chord_tones(c)) for c in over))
+        return sorted(common) if common else C.chord_tones(over[0])
+
+    def pitch_classes(self, x) -> np.ndarray:
+        """The notes a voice sings in x, as weights per pitch class (its level where it holds a clear note), on
+        the recording's own semitones."""
+        _, f0, lvl = C.voice_pitch(np.asarray(x, dtype=np.float64))
+        w = np.zeros(12)
+        okf = np.isfinite(f0)
+        if okf.any():
+            pcs = np.round(C.midi_of(f0[okf]) - self.cents / 100).astype(int) % 12
+            np.add.at(w, pcs, lvl[okf])
+        return w
+
     def remix_beat_of(self, t_orig):
         for p in self.passages:
             if p["s"] <= t_orig < p["e"]:
@@ -415,16 +459,26 @@ class Remix:
             g = ev.get("level", 1.0)
             if ty == "crash":
                 self.add(self.B["crash"], K_.crash, self.G(ev["at"]), g)
-            elif ty == "impact":
-                self.add(self.B["impact"], K_.impact, self.G(ev["at"]), g)
+            elif ty == "impact":                         # its sub on a note of every chord its tail rings over
+                over = self.chords_over(ev["at"], ev["at"] + 1.6 / self.beat)
+                pc = C.PC[ev["note"]] if ev.get("note") in C.PC else KT.note_over(over, self.key_pc)
+                self.add(self.B["impact"], K_.impact(pc), self.G(ev["at"]), g)
+                self.added.append(dict(type="impact", at=round(float(ev["at"]), 2), notes=[C.note_name(pc, self.flats)],
+                                       chords=over, given="note" in ev))
             elif ty == "reverse_crash":
                 self.add(self.B["fx"], K_.rcrash, self.G(ev["at"]) - 2 * self.beat, ev.get("level", 0.7))
             elif ty == "tom_fill":                       # n hits a step apart (16ths; triplets in a 6/8 feel)
                 n = int(ev.get("n", ev.get("n16", 2 * self.sub)))
                 stp = frac(ev.get("step", 1.0 / self.sub))
-                for i in range(n):
-                    self.add(self.B["toms"], K_.toms[min(3, i * 4 // n)], self.G(ev["at"] - (n - i) * stp),
-                             ev.get("level", 0.9) * (0.75 + 0.25 * i / max(1, n - 1)))
+                names, over = [], []
+                for i in range(n):                       # down the tones of the chord under each hit
+                    x = ev["at"] - (n - i) * stp
+                    lad = KT.tom_ladder(self.tones_over(x, x + 0.5), self.key_pc)
+                    m = lad[min(len(lad) - 1, i * len(lad) // n)]
+                    self.add(self.B["toms"], K_.tom(m), self.G(x), ev.get("level", 0.9) * (0.75 + 0.25 * i / max(1, n - 1)))
+                    names.append(C.note_name(m % 12, self.flats))
+                    over.append(self.chords_over(x, x + 0.5))
+                self.added.append(dict(type="tom_fill", at=round(float(ev["at"]), 2), notes=names, chords=over))
             elif ty == "snare_roll":                     # quarters, 8ths, 16ths, 32nds (beats, 3rds, 6ths, 12ths)
                 b0, end, g0 = ev["from"], ev["to"], ev.get("level", 0.25)
                 stg = (1.0, 0.5, 0.25, 0.125) if self.sub == 4 else (1.0, 1 / 3, 1 / 6, 1 / 12)
@@ -490,10 +544,18 @@ class Remix:
             x = self.cut(s - 0.01, e, 0.005, 0.12).mean(1)
             beats = frac(ev.get("beats", 0.75 if self.sub == 4 else 2 / 3))   # (a dotted 8th; two triplets)
             fb, taps = ev.get("fb", 0.48), int(ev.get("taps", 5))
+            # each repeat in harmony with the chords it lands on: turned down where the word clashes with them
+            pcw = self.pitch_classes(x) if ev.get("gate", True) else None
+            word_b = len(x) / SR / self.beat
+            gains = []
             for n in range(1, taps + 1):
+                land = float(b) + n * beats
+                gg = 1.0 if pcw is None else C.harmony_gate(pcw, self.chords_over(land, land + word_b))
+                gains.append(round(gg, 2))
                 y = C.filt(C.filt(x, "high", 450, 2), "low", 5200 / (1 + 0.35 * n), 2) * ev.get("level", 1.0) * fb ** (n - 1)
-                self.add(self.B["vfx"], y, self.G(b) - 0.01 + n * beats * self.beat, 1.0, pan=0.6 if n % 2 else -0.6)
+                self.add(self.B["vfx"], y, self.G(b) - 0.01 + n * beats * self.beat, gg, pan=0.6 if n % 2 else -0.6)
             self.echoes.append(round(float(b), 2))
+            self.echo_gates.append(dict(at=round(float(b), 2), what=what, gains=gains))
 
     def reverse_swells(self):
         for ev in self.AR.get("events", []):
@@ -901,6 +963,8 @@ class Remix:
         self.room = KT.ir(0.9, pre=0.008, lp=9000, seed=6)
         self.echoes = []
         self.echo_cuts = []                       # each echo's word and the dip ahead of it (check.py's rules)
+        self.echo_gates = []                      # each echo's repeats: their gains, in harmony with where they land
+        self.added = []                           # the added pitched sounds: their notes and the chords under them
         self.render_beat()
         self.events()
         self.echo_throws()
@@ -921,7 +985,8 @@ class Remix:
         meta = dict(version=1, bpm=self.bpm, beat=self.beat, g0=self.g0, lead_in=self.lead, q=self.q, end=self.end,
                     tail=self.tail, beats_per_bar=self.bpb, key=C.key_name(self.key_pc, self.key_minor),
                     sections=self.sections, passages=self.passages, maps={k: self.AR.get(k, []) for k in ("band", "drums", "bass")},
-                    echoes=self.echoes, echo_cuts=self.echo_cuts, kicks=len(self.kicks), voice_hp=self.lv["voice_hp"],
+                    echoes=self.echoes, echo_cuts=self.echo_cuts, echo_gates=self.echo_gates, added_notes=self.added,
+                    kicks=len(self.kicks), voice_hp=self.lv["voice_hp"],
                     voice_comp=self.voice_comp,
                     balance=self.balance, master=self.master_stats, length_s=round(n / SR, 2), warnings=self.warn,
                     title=self.AR.get("title"))
@@ -954,6 +1019,15 @@ class Remix:
                  "alone sat too close to the final)" if m.get("breakdown_ride_db") else "")
               + (f"; the verses ridden {', '.join(f'{d:+.1f}' for d in m['verse_ride_db'])} dB (they sat as loud as the drops)"
                  if m.get("verse_ride_db") else ""))
+        if self.added:
+            print("added sounds on the chords under them: " + "; ".join(
+                f"{a['type'].replace('_', ' ')} at {a['at']:g} on {' '.join(dict.fromkeys(a['notes']))}"
+                f" ({' '.join(dict.fromkeys(c for cs in (a['chords'] if a['type'] == 'tom_fill' else [a['chords']]) for c in cs)) or 'no chord'})"
+                for a in self.added))
+        low = [(e, [i + 1 for i, g_ in enumerate(e["gains"]) if g_ < 0.99]) for e in self.echo_gates]
+        if any(r for _, r in low):
+            print("echo repeats turned down where their word clashes with the chord they land on: " + "; ".join(
+                f"{e['what']} at {e['at']:g}: repeat{'s' if len(r) > 1 else ''} {', '.join(map(str, r))}" for e, r in low if r))
         rows = []
         for s in self.sections:
             rows.append(f"{s['name']} {self.lufs(mix, s['start'], s['end']):.1f}")
