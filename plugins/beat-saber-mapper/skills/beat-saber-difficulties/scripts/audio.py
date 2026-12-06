@@ -480,9 +480,18 @@ def analyze_array(y: np.ndarray, sr: int) -> Audio:
     edges = np.geomspace(60, min(8000, sr / 2 - 1), 17)
     bands = np.stack([np.log1p((mag[:, (freqs >= lo) & (freqs < hi)] ** 2).sum(axis=1))
                       for lo, hi in zip(edges[:-1], edges[1:])], axis=1).astype(np.float32)
+    # the harmony: energy per pitch class (110 Hz - 4 kHz), each frame's share: two bars playing the
+    # same chords match here even where the drums differ (choreo.py finds the parts played again)
+    sel = (freqs >= 110) & (freqs <= 4000)
+    pcs = (np.round(12 * np.log2(freqs[sel] / 440.0)) % 12).astype(int)
+    fold = np.zeros((int(sel.sum()), 12), dtype=np.float32)
+    fold[np.arange(int(sel.sum())), pcs] = 1.0
+    ch = (mag[:, sel] ** 2) @ fold
+    chroma = (ch / (ch.sum(axis=1, keepdims=True) + 1e-9)).astype(np.float32)
     au = Audio(sr, dur, hop_s, flux, flux_low, flux_high, rms, onsets, np.sort(flux), centroid)
     au.path = None
     au.bands = bands
+    au.chroma = chroma
     au.tonal = _tonal_hold(logmag, freqs)
     au.sing = _melody_onsets(diff, freqs, au.tonal)
     return au

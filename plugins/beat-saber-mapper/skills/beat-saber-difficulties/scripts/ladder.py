@@ -44,6 +44,10 @@ FAR_OFF = 0.6            # a label this far from the level's rating (and another
 EASY_MAX = 1.6
 
 
+def _a(label: str) -> str:
+    return "an" if label[0] in "AEIOU" else "a"
+
+
 def ratings(song) -> dict:
     import difficulty
     from metrics import level_metrics
@@ -72,7 +76,7 @@ def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) ->
                     best = cand
                 break
         if best != d:
-            notes.append(f"the human {d} rates {r:.2f}, like a {best}: it becomes the {best}")
+            notes.append(f"the human {d} rates {r:.2f}, like {_a(best)} {best}: it becomes the {best}")
         slot[d] = best
         taken.add(best)
     displaced = sorted((d for d in ai if d in taken), key=lambda x: DIFF_RANK[x])   # AI levels a human level moves into
@@ -86,7 +90,7 @@ def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) ->
             continue
         if d in rebuild or abs(r - TYPICAL[lab]) > 1.0 + 1e-9 or (lab == "Easy" and r > EASY_MAX):
             aside.add(d)
-            notes.append(f"the human {d} rates {r:.2f}: too far from a {lab}")
+            notes.append(f"the human {d} rates {r:.2f}: too far from {_a(lab)} {lab}")
     changed = True
     while changed:
         changed = False

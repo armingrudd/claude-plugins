@@ -12,7 +12,7 @@ Usage:
     python swap_audio.py "<song folder>" "<audio file>" --lead-in    # the same, the new audio made from that copy
 
 What it does:
-  1. Lines up the old recording with the new one piece by piece (audio.align_pieces), so a
+  1. Lines up the old recording with the new one part by part (audio.align_pieces), so a
      different edit works: a radio edit against the album version, a longer intro, a cut
      verse, a shifted start. Refuses a recording that is not the same song.
   2. Moves every object of every level (all modes, lights included) to the moment it belongs
@@ -1004,7 +1004,7 @@ def swap(folder: Path, src: Path, dry_run: bool = False, no_fill: bool = False) 
         return report
     shifts = [p["shift_ms"] for p in summary]
     report["kind"] = ("same edit, shifted by %d ms" % shifts[0] if max(shifts) - min(shifts) <= 100 and not gaps
-                      else "different edit: lined up piece by piece" + (", new parts filled" if gaps and not no_fill else ""))
+                      else "different edit: lined up part by part" + (", new parts filled" if gaps and not no_fill else ""))
     # parts of the old recording that the new one does not have
     runs, t = [], 0.0
     while t <= old_a.duration:
@@ -1063,7 +1063,7 @@ def copy_offset(src: Path, old: Path) -> dict:
     sample, whose offsets must agree within COPY_LAG_S at a correlation of COPY_MATCH or more, and the
     music must start and end at the same moments. Returns {"offset_s", "match" (the lowest
     correlation), "stretches"}; exits with the reason when src is not such a copy (another edit, a rip
-    that drifts: a swap lines those up piece by piece)."""
+    that drifts: a swap lines those up part by part)."""
     import numpy as np
     import soundfile as sf
     from create_song import silence_edges

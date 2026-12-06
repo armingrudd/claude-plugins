@@ -227,6 +227,19 @@ def choose_swings(song: Song, src: Level, tg: dict, audio, metric=None) -> list[
     return chosen
 
 
+def tidy_notes(notes: list[Note], diff: str, njs: float) -> list[Note]:
+    """The rules every generated level keeps, on a level thinned from a harder one: a cube the harder
+    level could put close behind or across another (its pace allows it) goes where this level's
+    slower pace allows it, with the passes a new build and fix_cubes.py run (vision, crossovers,
+    blocked swings, two-hand hits, then the last flow pass). Needs each note's time (n.t). Without
+    numpy the notes stay as planned."""
+    try:
+        from fix_cubes import fix_notes
+    except ImportError:
+        return notes
+    return sorted(fix_notes(notes, diff, njs), key=lambda n: (n.b, n.c))
+
+
 def _fits_pair(p, s, last_by_hand, all_times, tg) -> bool:
     for u in last_by_hand[p[0].c]:
         if abs(u - p[0].t) < tg["min_hand_gap"]:
@@ -321,7 +334,7 @@ def plan_notes(chosen: list[list[Note]], diff: str, tg: dict) -> list[Note]:
         grp = [n for n in out if round(n.t, 2) == group]
         for r in (n for n in grp if n.c == 0):
             for b in (n for n in grp if n.c == 1):
-                if (r.y == b.y and b.x - r.x == 1) or (r.d in (3, 5, 7) and b.d in (2, 4, 6)):
+                if (r.y == b.y and b.x - r.x == 1) or (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2):
                     r.d = {3: 1, 5: 0, 7: 1}.get(r.d, r.d)
                     b.d = {2: 1, 4: 0, 6: 1}.get(b.d, b.d)
     return out
@@ -496,17 +509,12 @@ def main(argv=None):
         tg = targets_for(stats, diff, src_m["sps"], src.difficulty)
         chosen = choose_swings(song, src, tg, audio)
         notes = plan_notes(chosen, diff, tg)
-        try:                                   # the same last flow pass as the audio-made levels
-            from placement import smooth_turns
-        except ImportError:                    # (it needs numpy; without it the levels stay as planned)
-            smooth_turns = None
-        if smooth_turns:
-            for n in notes:
-                n.t = song.beat_to_sec(n.b, src.bpm_changes)
-            smooth_turns(notes, diff, tg["njs"])
-        walls = choose_walls(src, notes, diff, tg)
         above = njs_of_next_harder(song, diff, targets)
         njs = min(tg["njs"], above) if above else tg["njs"]
+        for n in notes:
+            n.t = song.beat_to_sec(n.b, src.bpm_changes)
+        notes = tidy_notes(notes, diff, njs)
+        walls = choose_walls(src, notes, diff, tg)
         offset = offset_for_reaction(song.bpm, njs, tg["reaction_ms"])
         lvl = Level(diff, "Standard", f"{diff}Standard.generated.dat", src.version, njs, offset, notes, [], walls,
                     bpm_changes=src.bpm_changes)   # the new file copies the source's bpmEvents

@@ -1,4 +1,4 @@
-"""Check the levels of a Beat Saber song against what human mappers do.
+"""Check the levels of a Beat Saber song (Standard and One Saber) against what human mappers do.
 
 Usage:
     python check.py <song folder> [--levels Easy,Normal] [--no-audio] [--json]
@@ -25,11 +25,15 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import elements as E  # noqa: E402
 import placement as PL  # noqa: E402
 import timing as TM  # noqa: E402
-from bsmap import DIFF_RANK, DIFFS, arc_ends, blocked_entry, entry_window, load_song  # noqa: E402
+from bsmap import DIFF_RANK, DIFFS, arc_ends, blocked_entry, load_song, mode_entry_window  # noqa: E402
 from metrics import level_metrics  # noqa: E402
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
 VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
+# stretches of 2 s or more with no cubes while the music plays on, a minute: human maps leave some
+# (half of 116 levels of 49 human custom maps leave one or more on Easy and Normal, a third on
+# Expert); a level leaving more than 9 in 10 of them is noted (their 90th percentile)
+EMPTY_PER_MIN = {"Easy": 0.88, "Normal": 1.33, "Hard": 0.82, "Expert": 0.58, "ExpertPlus": 0.52}
 
 
 def timing_findings(song, lvl, music, grid, audio_timed: bool) -> dict:
@@ -91,7 +95,8 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     wb = E.wall_entry_blocks(lvl.notes, lvl.walls)
     if wb:
         strict.append(f"{len(wb)} cubes with a wall on the side their swing comes from (e.g. at {wb[0][0].t:.1f} s)")
-    # two hands side by side swinging into each other (the sabers collide)
+    # two hands side by side swinging into each other (the sabers collide), or both swinging inward
+    # at heights where they meet (a handclap; one high and one low, two rows apart, pass each other)
     clash = 0
     by_t: dict = {}
     for n in lvl.notes:
@@ -100,7 +105,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         for r in (n for n in grp if n.c == 0):
             for b in (n for n in grp if n.c == 1):
                 if (r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or \
-                   (r.d in (3, 5, 7) and b.d in (2, 4, 6)):          # side by side, or a handclap
+                   (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2):   # side by side, or a handclap
                     clash += 1
     if clash:
         strict.append(f"{clash} two-hand hits side by side swinging into each other")
@@ -126,15 +131,16 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
             strict.append(f"{len(loose)} arcs that end with no cube (e.g. at {song.beat_to_sec(loose[0], lvl.bpm_changes):.1f} s)"
                           + ("" if lvl.generated else "; fix_arcs.py ends each on a cube or takes it out"))
     # a stretch with no cubes while the music plays on at about its usual loudness (quiet intros
-    # and breaks may rest)
+    # and breaks may rest), more often than human maps leave one
     if audio is not None and len(lvl.notes) > 10:
         import numpy as np
         ts = sorted({n.t for n in lvl.notes})
         loud = 0.8 * float(np.median(audio.rms))
         empty = [(x, y) for x, y in zip(ts, ts[1:]) if y - x >= 2.0 and audio.loudness(x + 0.3, y - 0.3) >= loud]
-        if empty:
+        per_min = len(empty) / max(0.5, (ts[-1] - ts[0]) / 60.0)
+        if empty and per_min > EMPTY_PER_MIN.get(d, 0.5):
             warnings.append(f"{len(empty)} stretches of 2 s or more with no cubes while the music plays on "
-                            f"(e.g. {empty[0][0]:.1f}-{empty[0][1]:.1f} s)")
+                            f"({per_min:.1f} a minute, more than human {d} maps leave; e.g. {empty[0][0]:.1f}-{empty[0][1]:.1f} s)")
     # a quick crossover: the other hand's cube on this hand's side right after it
     cx = PL.crossovers(lvl.notes, PL.CROSS_S.get(d, 0.2))
     if cx:
@@ -164,17 +170,21 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if vb:
         strict.append(f"{len(vb)} cubes right behind a cube of the other colour on the same spot "
                       f"(hidden until late, e.g. at {vb[0][1].t:.1f} s)")
-    # a cube on the side another cube's swing enters from (blocks the swing)
-    blocked = len(blocked_entry(lvl.notes, entry_window(lvl.njs)))
+    # a cube on the side another cube's swing enters from (blocks the swing); with one saber only a
+    # cube arriving with it (its next cube is cut after it, as human One Saber levels play it)
+    blocked = len(blocked_entry(lvl.notes, mode_entry_window(lvl.characteristic, lvl.njs)))
     if blocked:
         strict.append(f"{blocked} cubes with another cube on the side their swing enters from")
-    # sharp turns: one hand's next cut turning less than 135 degrees within 0.3 s (or < 90 within 1 s)
+    # sharp turns: one hand's next cut turning less than 135 degrees within 0.3 s (or < 90 within 1 s;
+    # on Easy and Normal a hand that rested 0.8 or 0.9 s may cut any way: as human Easy maps play
+    # 85% of their same-way cuts, placement.reset_window)
     sharp = 0
+    reset_s = PL.reset_window(d) if d in PL.RESET_S else 1.0
     for c in (0, 1):
         hand = [n for n in lvl.notes if n.c == c and n.d != 8]
         for p, q in zip(hand, hand[1:]):
             dt = q.t - p.t
-            if dt <= 0.02 or dt > 1.0:
+            if dt <= 0.02 or dt >= reset_s + 1e-6:
                 continue
             (x0, y0), (x1, y1) = VEC[p.d], VEC[q.d]
             ang = math.degrees(math.acos(max(-1, min(1, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
@@ -183,7 +193,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if sharp:
         rate = 100 * sharp / max(len(lvl.notes), 1)
         if rate > 2:
-            warnings.append(f"{sharp} sharp turns ({rate:.1f} per 100 notes; one hand turning less than 90 degrees between cuts within 1 s)")
+            warnings.append(f"{sharp} sharp turns ({rate:.1f} per 100 notes; one hand turning less than 90 degrees between cuts within {reset_s:g} s)")
     # notes hidden right behind a wall (in its lanes up to ~1 s after it passes)
     hidden = sum(1 for n in lvl.notes for w in lvl.walls
                  if w.t_end < n.t <= w.t_end + 1.0 and w.y == 0 and w.x <= n.x < w.x + w.w and w.w < 4)
@@ -232,8 +242,10 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
             warnings.append(f"{label} {fmt.format(v)} is below the usual {d} range ({fmt.format(r[lo])}-{fmt.format(r[hi])})"
                             + (" -> feels easier" if higher_is_harder else ""))
 
-    rng("sps", "swings per second")
-    rng("peak_sps_4s", "busiest 4 s (swings/s)")
+    one = lvl.characteristic == "OneSaber"          # (one saber: the two-hand maps' density is no measure)
+    if not one:
+        rng("sps", "swings per second")
+        rng("peak_sps_4s", "busiest 4 s (swings/s)")
     rng("reaction_ms", "reaction time (ms)", fmt="{:.0f}", higher_is_harder=False)
     v, r = m.get("hand_gap_p5_s"), st.get("hand_gap_p5_s")
     if v is not None and r and v < r["p10"]:
@@ -248,12 +260,12 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     # which difficulty does it feel like?
     sps = m.get("sps")
     feels = None
-    if sps:
+    if sps and not one:
         feels = min((dd for dd in DIFFS if dd in stats["difficulty"]),
                     key=lambda dd: abs(stats["difficulty"][dd]["sps"]["median"] - sps))
         if feels != d:
             warnings.append(f"by density it feels like {feels}")
-    out = {"difficulty": d, "file": lvl.filename, "notes": len(lvl.notes), "metrics": m,
+    out = {"difficulty": d, "characteristic": lvl.characteristic, "file": lvl.filename, "notes": len(lvl.notes), "metrics": m,
            "feels_like": feels, "problems": problems, "warnings": warnings}
     if tf is not None:
         out["timing"] = tf
@@ -302,8 +314,8 @@ def main(argv=None):
     import sabers as SB
     onset = SB.song_onset(song) if audio is not None else None      # (the swings' strength, as the preview hears it)
     duration = SB.song_duration(song)
-    for lvl in sorted(song.levels, key=lambda lv: DIFF_RANK.get(lv.difficulty, 0)):
-        if lvl.characteristic != "Standard" or (wanted and lvl.difficulty not in wanted):
+    for lvl in sorted(song.levels, key=lambda lv: (lv.characteristic != "Standard", DIFF_RANK.get(lv.difficulty, 0))):
+        if lvl.characteristic not in ("Standard", "OneSaber") or (wanted and lvl.difficulty not in wanted):
             continue
         blades = SB.level_blades(song, lvl, onset, duration) if lvl.bombs and lvl.notes else None
         results.append(check_level(song, lvl, stats, audio, music, grid,
@@ -319,7 +331,8 @@ def main(argv=None):
             print(f"  PROBLEM: {p}")
         for r in results:
             m = r["metrics"]
-            print(f"\n  {r['difficulty']:10} {r['notes']:4} notes  {m.get('sps', 0):.2f} swings/s  "
+            name = r["difficulty"] if r.get("characteristic", "Standard") == "Standard" else f"{r['difficulty']} (One Saber)"
+            print(f"\n  {name:10} {r['notes']:4} notes  {m.get('sps', 0):.2f} swings/s  "
                   f"reaction {m.get('reaction_ms', 0):.0f} ms  NJS {m.get('njs', 0)}  "
                   + (f"on-beat-with-music {m['onset_hit_frac']:.0%}" if 'onset_hit_frac' in m else ""))
             for p in r["problems"]:

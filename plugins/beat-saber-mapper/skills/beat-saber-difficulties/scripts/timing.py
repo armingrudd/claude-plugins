@@ -344,8 +344,11 @@ def off_time(times, music: Music, grid: Grid, spb: float, tails=()) -> list[dict
 
 
 def for_build(a, beats) -> tuple[Music, Grid]:
-    """The song builder's music and grid: its own analysis (with the voice it separated) and its
-    own beat grid (the map's beats), kept on the analysis so every build of the song reuses them."""
+    """The song builder's music and grid: its own analysis (with the voice it separated) and the
+    grid check.py judges the cubes' timing on, the beat tracked from the recording, split as finely
+    as the build's beats (a level added to a mapped song can be built on the mapper's grid, which
+    may sit a little off the tracked beat: the cubes are still judged as check.py will judge them).
+    Kept on the analysis so every build of the song reuses them."""
     beats = np.asarray(beats, dtype=float)
     key = (len(beats), round(float(beats[0]), 4) if len(beats) else 0.0, round(float(beats[-1]), 4) if len(beats) else 0.0)
     hit = getattr(a, "_timing_for_build", None)
@@ -353,7 +356,11 @@ def for_build(a, beats) -> tuple[Music, Grid]:
         return hit[1], hit[2]
     music = Music(a, getattr(getattr(a, "voice", None), "a", None))
     bpm = 60.0 / float(np.median(np.diff(beats))) if len(beats) > 1 else 120.0
-    grid = Grid(music, bpm, bpm, beats)
+    tracked = getattr(a, "_tracked_beat", None)
+    if tracked is None:
+        import audio as A
+        tracked = a._tracked_beat = A.find_beats(a)
+    grid = Grid(music, bpm, tracked[0], tracked[1])
     a._timing_for_build = (key, music, grid)
     return music, grid
 

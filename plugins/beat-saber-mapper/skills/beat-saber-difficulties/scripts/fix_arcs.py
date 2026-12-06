@@ -341,7 +341,7 @@ def main(argv=None):
     ap.add_argument("--follow-voice", action="store_true",
                     help="levels made from the audio: arcs over the held notes, hook words and sung endings that have none")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files as they were before fix_arcs")
+    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_arcs")
     args = ap.parse_args(argv)
     want = set(args.levels.split(",")) if args.levels else None
     for folder in map(Path, args.songs):

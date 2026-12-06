@@ -46,9 +46,9 @@ import soundfile as sf
 import audio as A  # noqa: E402
 import look as LK  # noqa: E402
 from bsmap import DIFF_RANK, DIFFS, Level, Note, Song, offset_for_reaction  # noqa: E402
-from generate import choose_swings, load_stats, njs_of_next_harder, plan_notes, q, targets_for  # noqa: E402
+from generate import choose_swings, load_stats, njs_of_next_harder, plan_notes, q, targets_for, tidy_notes  # noqa: E402
 from metrics import level_metrics  # noqa: E402
-from placement import bar_phase, build_level, load_library  # noqa: E402
+from placement import bar_phase, beat_division, build_level, load_library  # noqa: E402
 
 
 MOVES_FILE = "moves.json"      # a song's own moves live with the song: <song folder>/.bsmapper/moves.json
@@ -63,20 +63,29 @@ def song_moves(folder: Path | None, path: str | None = None) -> dict | None:
         if path:
             sys.exit(f"No moves file at {path}")
         return None
+    import figures as FG
     try:
         c = json.loads(p.read_text(encoding="utf-8"))
-        defs = c["move_defs"]
-        assert isinstance(defs, dict) and defs, "move_defs is empty"
-        for name, mv in defs.items():
-            assert mv.get("steps"), f"move {name!r} has no steps"
-            for step in mv["steps"]:
-                assert step and set(step) <= {"L", "R"}, f"move {name!r}: a step needs L and/or R"
-                for x, y, d in step.values():
-                    assert 0 <= x <= 3 and 0 <= y <= 2 and 0 <= d <= 7, f"move {name!r}: lane 0-3, row 0-2, direction 0-7"
+        if c.get("figures"):
+            # (version 2: figures of poses on counts, and the parts of the song they are danced in)
+            found = FG.check_moves(c)
+            errs = [e for e in found if not FG.is_note(e)]
+            assert not errs, "; ".join(errs)
+            notes = [e for e in found if FG.is_note(e)]
+        else:
+            defs = c["move_defs"]
+            assert isinstance(defs, dict) and defs, "move_defs is empty"
+            for name, mv in defs.items():
+                assert mv.get("steps"), f"move {name!r} has no steps"
+                for step in mv["steps"]:
+                    assert step and set(step) <= {"L", "R"}, f"move {name!r}: a step needs L and/or R"
+                    for x, y, d in step.values():
+                        assert 0 <= x <= 3 and 0 <= y <= 2 and 0 <= d <= 7, f"move {name!r}: lane 0-3, row 0-2, direction 0-7"
+            notes = move_flow_notes(defs)
     except (KeyError, ValueError, TypeError, AssertionError) as e:
         sys.exit(f"{p} is not a usable moves file ({e}). See references/song-moves.md for the format.")
     c["file"] = "this song's own moves"
-    c["notes"] = move_flow_notes(defs)
+    c["notes"] = notes
     return c
 
 
@@ -326,12 +335,86 @@ def shift_lyrics(lines: list | None, s: float) -> list | None:
                   [(max(0.0, t + s), x) for t, x in getattr(lines, "labels", [])])
 
 
-def save_song_moves(folder: Path, path: str) -> None:
-    """Keep the moves given with --moves in the song's folder, so later rebuilds find them."""
+# A song's saved lyrics are on its audio (save_song_lyrics moves them by the audio's lead-in or
+# trim). Lyrics saved by other tools can be left in the recording's timing: then they come a lead-in
+# early, and every sung entrance, hook and arc with them. Each line starting on a sung note (one
+# starting LYRIC_FIT_BEFORE_S before to LYRIC_FIT_AFTER_S after its time tag) is a line that fits:
+LYRIC_FIT_BEFORE_S = 0.15
+LYRIC_FIT_AFTER_S = 0.35
+LYRIC_FIT_MIN = 0.8      # moved by the audio's shift, at least this share of the lines fit ...
+LYRIC_FIT_GAIN = 0.12    # ... and this much more of them than where they are: they are moved
+
+
+def lyrics_fit(lines: list, onsets, off: float = 0.0) -> float:
+    """The share of the sung lines (with words) that start on a sung note when moved off seconds."""
+    on = np.asarray(onsets, dtype=float)
+    starts = [t0 + off for t0, text, _ in lines if text.strip() and text != UNWRITTEN]
+    if not starts or not len(on):
+        return 0.0
+    i0 = np.searchsorted(on, np.asarray(starts) - LYRIC_FIT_BEFORE_S)
+    i1 = np.searchsorted(on, np.asarray(starts) + LYRIC_FIT_AFTER_S, side="right")
+    return float(np.mean(i1 > i0))
+
+
+def fix_saved_lyrics_timing(a: A.Audio, src: Path, move: float, info: dict | None) -> None:
+    """The song's saved lyrics moved by `move` (its audio's lead-in or trim) when the separated voice
+    says they were left in the recording's timing: moved, they fit the singing clearly better."""
+    if not a.lyrics or not move:
+        return
+    try:
+        import vocals
+        v = vocals.voice(Path(src)) if vocals.available() else None
+    except Exception:                                       # (never let the check stop a build)
+        v = None
+    if v is None or not v.notes:
+        return
+    on = sorted(n["t"] for n in v.notes)
+    now, moved = lyrics_fit(a.lyrics, on), lyrics_fit(a.lyrics, on, move)
+    if moved >= LYRIC_FIT_MIN and moved - now >= LYRIC_FIT_GAIN:
+        a.lyrics = shift_lyrics(a.lyrics, move)
+        note = (f"the song's saved lyrics were in the recording's timing ({now:.0%} of the lines start on the singing): "
+                f"used {move:+.2f} s later, where {moved:.0%} do; the saved file is left as it is")
+        if info is not None:
+            info["lyrics_moved"] = note
+        print("lyrics timing: " + note, file=sys.stderr)
+
+
+def save_song_moves(folder: Path, path: str, shift_s: float = 0.0) -> None:
+    """Keep the moves given with --moves in the song's folder, so later rebuilds find them; with
+    shift_s (the song's audio was padded or cut at the start) their sections moved by it, so they
+    fit song.egg, as the saved lyrics do."""
     dst = Path(folder) / ".bsmapper" / MOVES_FILE
-    if Path(path).resolve() != dst.resolve():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, dst)
+    if Path(path).resolve() == dst.resolve() and not shift_s:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    c = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not shift_s or not c.get("sections"):
+        if Path(path).resolve() != dst.resolve():
+            shutil.copy2(path, dst)
+        return
+    dst.write_text(json.dumps(shift_moves(c, shift_s), indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def shift_moves(c: dict | None, s: float) -> dict | None:
+    """A moves file's sections moved s seconds later (prepare_audio's shift): their times are the
+    recording's, as its video plays it, like the lyrics' time tags."""
+    if not c or not s or not c.get("sections"):
+        return c
+    import figures as FG
+
+    def at(v):
+        t = max(0.0, FG.parse_time(v) + s)
+        return f"{int(t // 60)}:{t % 60:05.2f}"
+    return {**c, "sections": [{**sec, "from": at(sec["from"]), "to": at(sec["to"])} if "from" in sec and "to" in sec else sec
+                              for sec in c["sections"]]}
+
+
+def moves_shift(folder: Path, path: str | None) -> float:
+    """How far the sections of a moves file given with --moves move onto a song's audio (as
+    lyrics_shift: by audio_prep_shift); the song's own saved moves are on its audio already."""
+    if not path or Path(path).resolve() == (Path(folder) / ".bsmapper" / MOVES_FILE).resolve():
+        return 0.0
+    return audio_prep_shift(folder)
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +452,7 @@ def make_lights(notes: list[Note], beats, a: A.Audio, bpm: float) -> list[dict]:
 FORMATS = ("v2", "v3", "v4")
 LADDER_STEP = 0.2        # a new level should rate at least this far from its neighbours (1 = one whole difficulty)
 LADDER_STEP_ONE_SIDE = 0.6   # a new level next to a kept one on one side only: this far per difficulty
+LADDER_DENSITY_GAP = 0.95    # ... and plays at most this share of a kept harder level's swings a second (at least 1/this of an easier one's)
 
 
 def drop_v2_extras(levels: dict) -> None:
@@ -389,7 +473,7 @@ def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0
 
 
 def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, levels: dict, subtitle: str = "",
-                  cover: str = "cover.png") -> None:
+                  cover: str = "cover.png", one_saber: dict | None = None) -> None:
     """Info.dat v4, AudioData.dat (tempo), one lightshow file and the v4 level files of a new song.
     song.egg and the cover must already be in the folder."""
     import elements as E
@@ -402,9 +486,10 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
     (folder / "Lightshow.dat").write_text(
         json.dumps(E.lightshow_v4(make_lights(hardest.notes, beats, a, bpm)), separators=(",", ":")), encoding="utf-8")
     entries = []
-    for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]):
+    for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]) + sorted((one_saber or {}).items(),
+                                                                                key=lambda kv: DIFF_RANK[kv[0]]):
         (folder / lv.filename).write_text(json.dumps(level_data(lv, "v4", beats, a, bpm), separators=(",", ":")), encoding="utf-8")
-        entries.append({"characteristic": "Standard", "difficulty": d,
+        entries.append({"characteristic": lv.characteristic, "difficulty": d,
                         "beatmapAuthors": {"mappers": ["beat-saber-mapper (generated)"], "lighters": ["beat-saber-mapper (generated)"]},
                         "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0,
                         "noteJumpMovementSpeed": lv.njs, "noteJumpStartBeatOffset": lv.offset,
@@ -516,7 +601,7 @@ def split_title(title: str) -> tuple[str, str]:
     """A store's track title into (song name, subtitle): notes in brackets about the version,
     a featured artist or the source ("(Radio Edit)", "(feat. X)", "(2012 Remaster)", "(From X
     Soundtrack)") go to the subtitle the game shows under the name; "[Explicit]" / "[Clean]" are
-    dropped. Brackets that are part of the name ("Tonight (I'm Not Alone)") stay."""
+    dropped. Brackets that are part of the name ("Mira Tolu (Vela Suni)") stay."""
     notes = []
 
     def take(m):
@@ -550,7 +635,8 @@ def attach_words(a: A.Audio, info: dict | None = None) -> None:
                          if a.words else "not aligned (the lyrics' line times are used)")
 
 
-DENSITY_CATCH_UP = 2      # at most this many steps busier (each about 10% more hits)
+DENSITY_CATCH_UP = 3      # at most this many steps busier (each about 10% more hits) ...
+DENSITY_AIM = 0.95        # ... towards this share of the human maps' median density of the difficulty
 PACE_REACH = 2            # --pace: up to this many steps more where its own land on the same hits
 LADDER_EVEN = 0.65        # a level whose step up from the level below is under this share of its
 LADDER_EVEN_MAX = 3       # step to the level above is built up to this many steps busier
@@ -691,7 +777,7 @@ TAIL_SINGING_S = 8.0      # the voice singing this long after the last lyric lin
 def lyrics_timing_notes(lines: list | None, duration: float | None = None) -> list[str]:
     """Signs that synced lyrics are badly timed (the search result closest in length can be): lines
     in a row whose words come faster than anyone sings (a verse squeezed into a few seconds, the last
-    lines stacked at the end), or a quarter of the lines or more lasting under a second (the times
+    lines stacked in the last seconds), or a quarter of the lines or more lasting under a second (the times
     of a shorter or faster version; the lyrics then also end early). One note per finding, saying
     where; an empty list when nothing looks wrong."""
     if not lines:
@@ -825,7 +911,8 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
     with it where a blade swings."""
     import preview as PV
     import sabers as SB
-    sec = lambda b: round(b * 60.0 / bpm, 4)  # noqa: E731
+    # (in seconds as check.py reads the file: Python floats, never numpy's rounding)
+    sec = lambda b: round(float(b) * 60.0 / float(bpm), 4)  # noqa: E731
     lights = [[sec(e["_time"]), e["_type"], e["_value"], e.get("_floatValue", 1)]
               for e in make_lights(lv.notes if light_notes is None else light_notes, beats, a, bpm) if e["_type"] in PV.LIGHT_TYPES]
     lights.sort(key=lambda e: e[0])
@@ -833,7 +920,8 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
     return SB.Blades([(sec(b), x, y, c, d) for b, c, x, y, d in sorted((round(n.b, 4), n.c, n.x, n.y, n.d) for n in lv.notes)],
                      bpm=bpm, njs=round(lv.njs, 2) if lv.njs > 0.01 else 16.0,
                      arcs=[{**s, "t": sec(s["b"]), "tt": sec(s["tb"])} for s in arcs],
-                     walls=[(sec(w.b), sec(w.b + max(w.d, 0)), w.x, w.y, w.w, w.h) for w in walls if w.d > 0 and w.w and w.h],
+                     walls=[(sec(round(w.b, 4)), sec(round(w.b, 4) + round(max(w.d, 0), 4)), w.x, w.y, w.w, w.h)
+                            for w in walls if w.d > 0 and w.w and w.h],      # (a wall's beat and length as written: 4 decimals)
                      lights=lights[:PV.MAX_LIGHT_EVENTS], onset=SB.page_onset(a.path) if getattr(a, "path", None) else None,
                      duration=max(end, float(getattr(a, "duration", 0) or 0)))
 
@@ -861,6 +949,17 @@ def bombs_for_format(levels: dict, fmt: str, a: A.Audio, beats, bpm: float) -> N
     for lv in levels.values():
         if fmt == "v2" or lv is not hardest:
             settle_bombs(lv, a, beats, bpm, (lv.raw or {}).get("sliders", []), hardest.notes if fmt == "v4" else None)
+
+
+def music_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int) -> list:
+    """The walls that follow the music (music_walls.py): in the stretches with no beat (the level
+    has no cubes there), and the beat beside the track in the song's loudest part and before its
+    biggest entrances. In time order with the rest once added."""
+    import music_walls as MW
+    spans = getattr(lv, "beatless_spans", None) or []
+    bar = (getattr(lv, "stats_note", None) or {}).get("bar_phase", 0)
+    return (MW.span_walls(lv.notes, a, bpm, lv.difficulty, spans, seed * 41 + DIFF_RANK[lv.difficulty])
+            + MW.show_walls(lv.notes, a, bpm, beats, bar, spans))
 
 
 def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):
@@ -895,8 +994,111 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
                             character) if with_elements else []
     lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs,
                             character, beats)
+    lv.walls = sorted(lv.walls + music_walls(lv, a, beats, bpm, seed), key=lambda w: w.b)
+    # a stretch of 8 s or more still left with no cubes while the music sounds (a held chord, a
+    # riser: nothing to cut and no beat to put walls on) gets idle_walls.py's walls on its bars
+    import idle_walls
+    lv.walls = sorted(lv.walls + idle_walls.level_walls(lv, bpm, a), key=lambda w: w.b)
     if lv.walls:
         settle_bombs(lv, a, beats, bpm, arcs)
+    lv.raw = {"sliders": arcs, "burstSliders": chains}
+    lv.arcs, lv.chains = len(arcs), len(chains)
+    lv.version = "3.3.0"
+
+
+def level_targets(stats: dict, d: str, push: float = 0.0, njs_max: float | None = None) -> dict:
+    """A level's targets from human maps of its difficulty; push steps busier (> 0) or calmer."""
+    tg = targets_for(stats, d, q(stats, d, "sps"), d)
+    if push:
+        f = 1.1 ** push
+        tg["sps"] *= f
+        tg["min_any_gap"] = max(0.09, tg["min_any_gap"] / f)
+        tg["min_hand_gap"] = max(0.14, tg["min_hand_gap"] / f)
+        # (note speed stays where human maps of this difficulty keep it: NJS_CAP)
+        hi = NJS_CAP[d]
+        lo = q(stats, d, "njs", "p10", default=8)
+        tg["njs"] = float(min(hi, 22, max(lo, 8, round(tg["njs"] + 0.6 * push))))
+        tg["reaction_ms"] = min(1500.0, max(450.0, tg["reaction_ms"] * 0.97 ** push))
+    if njs_max:                                             # (never faster than the song's level above)
+        tg["njs"] = min(tg["njs"], njs_max)
+    return tg
+
+
+def build_one_saber_levels(a: A.Audio, beats, bpm: float, wanted: list[str], stats: dict | None = None, seed: int = 1,
+                           choreo: dict | None = None, mapper_grid: bool = False, pace: float = 0.0,
+                           with_elements: bool = True, info: dict | None = None) -> dict:
+    """One Saber levels (one_saber.py) on the song as build_levels analysed it (its voice, lyrics
+    and beat grid): {difficulty: Level}, with their arcs, chains and walls. A level the song's
+    sounds left sparse is built a step or two busier, up to the lighter human maps' density."""
+    import figures as FG
+    import one_saber as OS
+    stats = stats or load_stats()
+    bar = bar_phase(a, beats, mapper_grid=mapper_grid)
+    figs, sections = FG.song_figures(choreo)
+    figset = {"figs": figs, "sections": sections} if figs else None
+    gsong = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", bpm, "song.egg", 0.0)
+    out = {}
+    for d in sorted(wanted, key=lambda x: DIFF_RANK[x]):
+        def make(push):
+            tg = level_targets(stats, d, push + pace)
+            lv_ = OS.build_one_saber_level(a, beats, stats, d, random.Random(seed * 100 + DIFF_RANK[d] + 50), bpm, tg,
+                                           bar, whole_share=q(stats, d, "sub_1_frac", default=0.6), figset=figset)
+            gsong.timeline(lv_)
+            return lv_
+        lv = make(0)
+        low = OS.SHARE[d] * (q(stats, d, "sps", "p25") or 0.0)
+        push = 0
+        while low and level_metrics(gsong, lv).get("sps", 0.0) < low and push < DENSITY_CATCH_UP:
+            push += 1
+            lv2 = make(push)
+            if level_metrics(gsong, lv2).get("sps", 0.0) <= level_metrics(gsong, lv).get("sps", 0.0):
+                break
+            lv = lv2
+        add_one_saber_elements(lv, a, beats, bpm, stats, seed, with_elements)
+        out[d] = lv
+    if info is not None:
+        info["one_saber"] = {"moves": "the song's own figures" if figset else
+                             ("the melody (the separated voice's pitch)" if getattr(a, "voice", None) is not None
+                              else "sweeps across the grid")}
+    return out
+
+
+def one_saber_report(gsong, levels: dict, a: A.Audio, info: dict) -> dict:
+    """What the One Saber levels came out as, for the build's report."""
+    out = {"moves": (info.get("one_saber") or {}).get("moves")}
+    for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]):
+        m = level_metrics(gsong, lv, a)
+        st = getattr(lv, "stats_note", {}) or {}
+        out[d] = {"notes": len(lv.notes), "swings_per_s": round(m.get("sps", 0), 2), "njs": lv.njs,
+                  "reaction_ms": round(m.get("reaction_ms", 0)), "cuts": st.get("kinds"), "arcs": lv.arcs,
+                  "chains": lv.chains, "walls": len(lv.walls), "on_sounds": round(m.get("onset_hit_frac", 0), 2)}
+    return out
+
+
+def add_one_saber_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):
+    """Arcs (the voice's held notes, then flow arcs as the song's kind gets them), chains and walls
+    for a One Saber level; no bombs (the free hand has nothing to dodge with)."""
+    import elements as E
+    rng = random.Random(seed * 37 + DIFF_RANK[lv.difficulty])
+    d = lv.difficulty
+    character = getattr(a, "character", None) or {}
+    spans = getattr(lv, "vocal_spans", None) or []
+    arcs = E.make_arcs(lv.notes, a, bpm, d, rng, spans) if with_elements else []
+    ends = {(s["b"], s["c"]) for s in arcs} | {(s["tb"], s["c"]) for s in arcs}
+    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends, character) if with_elements else [])
+              if (ch["b"], ch["c"]) not in ends]
+    if with_elements:
+        chain_heads = {(round(ch["b"], 3), ch["c"]) for ch in chains}
+        arcs += [s for s in E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character)
+                 if (round(s["b"], 3), s["c"]) not in chain_heads and (round(s["tb"], 3), s["c"]) not in chain_heads]
+    crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
+    arcs = [s for s in arcs if id(s) not in crowded]
+    lv.bombs = []
+    lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs,
+                            character, beats)
+    lv.walls = sorted(lv.walls + music_walls(lv, a, beats, bpm, seed), key=lambda w: w.b)
+    import idle_walls                                       # as add_elements: a long stretch left empty
+    lv.walls = sorted(lv.walls + idle_walls.level_walls(lv, bpm, a), key=lambda w: w.b)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
     lv.arcs, lv.chains = len(arcs), len(chains)
     lv.version = "3.3.0"
@@ -907,7 +1109,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                  with_elements: bool = True, style: str = "dance", choreo: dict | None = None,
                  beats_override=None, info: dict | None = None, neighbours: dict | None = None,
                  lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0,
-                 njs_above: dict | None = None):
+                 njs_above: dict | None = None, saved_lyrics_move: float = 0.0, neighbour_sps: dict | None = None):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -920,8 +1122,12 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     level is then tuned (denser and faster, or sparser and slower) until the rating model
     puts it above every easier level and below every harder one, so the song's ladder stays
     in order whatever the human mapper's idea of "Hard" or "Expert" was.
+    neighbour_sps: {difficulty: swings a second} of those levels: a new level is then also no
+    busier than a harder one of them and busier than an easier one, while its rating keeps it in order.
     njs_above: {difficulty: note speed of the song's next harder level}: a new level is never
-    faster than that."""
+    faster than that.
+    saved_lyrics_move: the lyrics are the song's saved ones and its audio was moved this much by
+    its prep: they are moved by it too when the voice says they were left in the recording's timing."""
     stats = stats or load_stats()
     a = a or A.analyze(src)
     # timed lyrics: where each sung line starts, and which lines carry the hook (the title's words)
@@ -932,6 +1138,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
             info["lyrics_timing"] = notes
             for n in notes:
                 print("lyrics timing: " + n + " (compare other search results: align.py --lyrics)", file=sys.stderr)
+    fix_saved_lyrics_timing(a, src, saved_lyrics_move, info)
     attach_voice(a, src, info)
     a.hook_words = hook_words(title, a.lyrics)
     a.hook_offset = hook_offset
@@ -942,52 +1149,52 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         beats = A.track_beats(a, bpm)
     else:
         bpm, beats = A.find_beats(a)
+        a._tracked_beat = (bpm, beats)                     # (timing.for_build judges the cubes on it)
     bpm = round(float(bpm), 3)
     profile = A.music_profile(a, beats, bpm)
     family = profile["family"]
     import elements as E
     a.character = E.song_character(a, profile)              # which elements suit the song
     own = None
+    figset = None
     if style == "dance":
         lib = load_library()
         own = choreo["move_defs"] if choreo and choreo.get("move_defs") else lib.get(family, lib["pop"])["moves"]
+        # the song's own moves as figures, played as written (a song with none: the general moves
+        # of its kind of music, mixed with patterns from human maps)
+        import figures as FG
+        figs, sections = FG.song_figures(choreo)
+        if figs:
+            figset = {"figs": figs, "sections": sections}
     bar = bar_phase(a, beats, mapper_grid=beats_override is not None)
     if info is not None:
         info.update({"music_type": family, "music_profile": profile, "elements": a.character,
-                     "moves": ((choreo or {}).get("file") if choreo and choreo.get("move_defs") else f"general {family} moves"),
-                     "move_notes": (choreo or {}).get("notes") or []
-                     if style == "dance" else "idioms from human maps only",
+                     "moves": (((choreo or {}).get("file") if choreo and (choreo.get("move_defs") or choreo.get("figures"))
+                                else f"general {family} moves") if style == "dance" else "idioms from human maps only"),
+                     "move_notes": (choreo or {}).get("notes") or [],
                      "beat_grid": "from the existing map" if beats_override is not None else "tracked from the audio",
-                     "bar_starts_on_beat": bar})
+                     "bar_starts_on_beat": bar,
+                     "feel": ("a triplet feel: cubes on the thirds of the beat" if beat_division(a, beats) == 3
+                              else "straight: cubes on the sixteenths of the beat")})
     song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", title, artist, bpm, "song.egg", 0.0)
 
-    def build(d: str, push: float = 0.0):
+    def build(d: str, push: float = 0.0, speed: float | None = None):
         """push > 0: harder than this difficulty's usual targets (denser, faster); < 0: easier.
         The song's pace (--pace) is added: every level of a song that feels fast (or slow) is a
-        step busier (or calmer)."""
-        tg = targets_for(stats, d, q(stats, d, "sps"), d)
-        push = push + pace
-        if push:
-            f = 1.1 ** push
-            tg["sps"] *= f
-            tg["min_any_gap"] = max(0.09, tg["min_any_gap"] / f)
-            tg["min_hand_gap"] = max(0.14, tg["min_hand_gap"] / f)
-            # (note speed stays where human maps of this difficulty keep it: NJS_CAP)
-            hi = NJS_CAP[d]
-            lo = q(stats, d, "njs", "p10", default=8)
-            tg["njs"] = float(min(hi, 22, max(lo, 8, round(tg["njs"] + 0.6 * push))))
-            tg["reaction_ms"] = min(1500.0, max(450.0, tg["reaction_ms"] * 0.97 ** push))
-        if (njs_above or {}).get(d):                         # (never faster than the song's level above)
-            tg["njs"] = min(tg["njs"], njs_above[d])
+        step busier (or calmer). speed: the note speed and reaction time of that push instead."""
+        tg = level_targets(stats, d, push + pace, (njs_above or {}).get(d))
+        if speed is not None:
+            at = level_targets(stats, d, speed + pace, (njs_above or {}).get(d))
+            tg["njs"], tg["reaction_ms"] = at["njs"], at["reaction_ms"]
         return build_level(a, beats, stats, d, random.Random(seed * 100 + DIFF_RANK[d]), bpm, tg, own, bar,
-                           whole_share=q(stats, d, "sub_1_frac", default=0.6))
+                           whole_share=q(stats, d, "sub_1_frac", default=0.6), figset=figset)
 
     levels = {}
     if independent:
         import difficulty
         rated = {DIFF_RANK[k]: v for k, v in (neighbours or {}).items()}
         fitted = {}
-        built_sps = 0.0                                     # density of the densest easier level built in this run
+        built_sps = (0.0, "")                               # (density, name) of the densest easier level built in this run
         unpushed: dict = {}                                 # level -> (as first built, its density), when caught up
         pushes: dict = {}                                   # level -> how many steps busier it was built
         for d in sorted(wanted, key=lambda x: DIFF_RANK[x]):
@@ -1024,7 +1231,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                     m = level_metrics(song, lv)
                     r = difficulty.score(m) or 0.0
                     miss = max(want_lo - r, r - want_hi, 0.0)
-                    if miss <= tol and m.get("sps", 0) < built_sps * 1.05 and r + 0.1 < want_hi:
+                    if miss <= tol and m.get("sps", 0) < built_sps[0] * 1.05 and r + 0.1 < want_hi:
                         miss, r_low = tol + 0.1, True       # in order by rating, but sparser than the level below
                     else:
                         r_low = r < want_lo
@@ -1038,18 +1245,66 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                     lv, _ = build(d, push)
                     song.timeline(lv)
                 _, lv, push, r = best
+                # the rating weighs a level's awkward spots too (a mapper's Expert full of resets can
+                # rate above a smooth level that plays more cubes): a player feels the density first,
+                # so the new level is also no busier than the song's own harder level and busier than
+                # its easier one, a step at a time while the rating keeps it in order
+                dens = {DIFF_RANK[k]: (v, k) for k, v in (neighbour_sps or {}).items()}
+                above = min((v for k, v in dens.items() if k > rank), default=None)
+                below = max((v for k, v in dens.items() if k < rank), default=None)
+                cap = above[0] * LADDER_DENSITY_GAP if above else None
+                floor = below[0] / LADDER_DENSITY_GAP if below else None
+                if cap and floor and floor > cap:
+                    cap = floor = None                      # (no room between the two: the rating alone decides)
+                why = {}
+                for step, bad in ((-1.0, lambda s_: cap is not None and s_ > cap),
+                                  (1.0, lambda s_: floor is not None and s_ < floor)):
+                    while bad(s0 := level_metrics(song, lv).get("sps", 0.0)):
+                        if not -8.0 <= push + step <= 10.0:
+                            why[step] = "it is tuned to the limit"
+                            break
+                        lv2, _ = build(d, push + step)
+                        song.timeline(lv2)
+                        m2 = level_metrics(song, lv2)
+                        r2, s2 = difficulty.score(m2) or 0.0, m2.get("sps", 0.0)
+                        if (s2 - s0) * step <= 0:
+                            why[step] = ("a busier build finds no more clear sounds for cubes" if step > 0
+                                         else "a calmer build plays no fewer cubes")
+                            break
+                        if (step < 0 and lo is not None and r2 <= lo) or (step > 0 and hi is not None and r2 >= hi):
+                            why[step] = "it would fall out of order with the song's levels by rating"
+                            break
+                        if step > 0 and cap is not None and s2 > cap:
+                            why[step] = "it would be busier than the song's harder level"
+                            break                           # (keep the last: past the other bound)
+                        lv, push, r = lv2, push + step, r2
                 rated[rank] = r
-                built_sps = max(built_sps, level_metrics(song, lv).get("sps", 0.0))
+                s_end = level_metrics(song, lv).get("sps", 0.0)
                 fitted[d] = {"rated": round(r, 2), "tuned": push,
                              "in_order": (lo is None or r > lo) and (hi is None or r < hi)}
+                # a new level still sparser than (or hardly busier than) the song's easier level, busier
+                # than (or nearly as busy as) its harder one, or sparser than the new level below it (the
+                # song has no more sounds for it, or the rating holds it): the report says so
+                if floor is not None and s_end < floor:
+                    fitted[d]["density"] = (f"{s_end:.2f} swings/s, {'sparser' if s_end < below[0] else 'hardly busier'} "
+                                            f"than the song's own {below[1]} ({below[0]:.2f}): "
+                                            f"{why.get(1.0, 'the rating holds it')}; it is harder by its speed")
+                elif cap is not None and s_end > cap:
+                    fitted[d]["density"] = (f"{s_end:.2f} swings/s, {'busier than' if s_end > above[0] else 'nearly as busy as'} "
+                                            f"the song's own {above[1]} ({above[0]:.2f}): {why.get(-1.0, 'the rating holds it')}")
+                elif s_end < built_sps[0]:
+                    fitted[d]["density"] = (f"{s_end:.2f} swings/s, sparser than the new {built_sps[1]} ({built_sps[0]:.2f}): "
+                                            "the song has no more clear sounds for a busier one; it is harder by its speed")
+                built_sps = max(built_sps, (s_end, d))
             else:
                 # a level the song's strong moments thinned out (breaths before powerful doubles, a
-                # saber resting through an arced burst) is built a little busier again, up to what
-                # the lighter human maps of its difficulty have. Its steps are found as the level is
+                # saber resting through an arced burst) is built a little busier again, towards what
+                # the human maps of its difficulty have (their median: a level below it plays like the
+                # difficulty under it, and check.py warns of it). Its steps are found as the level is
                 # without --pace, and the pace's steps come on top of them (a catch-up started from
                 # the paced level can stop on the same level as an unpaced one, and the pace would
                 # change nothing)
-                low = q(stats, d, "sps", "p25")
+                low = DENSITY_AIM * (q(stats, d, "sps") or 0.0)
                 sps = level_metrics(song, lv).get("sps", 0.0)
                 unpushed[d] = (lv, sps)
                 if pace:
@@ -1065,30 +1320,42 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                     if sps2 <= sps:
                         break
                     sps, kept = sps2, push
-                    if not pace:
+                    if pace:
+                        base = lv2
+                    else:
                         lv = lv2
                 if kept:
                     pushes[d] = kept
                     if info is not None:
                         info.setdefault("density_catch_up", {})[d] = kept
                 if pace:
-                    # the first level busier (calmer) than the unpaced level: the pace's own
-                    # steps, or up to PACE_REACH more where they land on the same hits. Where none
-                    # is, the song's sounds or the difficulty's rules leave no room: the pace's own
-                    # steps, which differ by note speed only (the report's pace_no_room)
+                    # the first level busier (calmer) than the unpaced level, by its swings or, as
+                    # many swings, by its hits: the pace's own steps, or up to PACE_REACH more where
+                    # they land on the same hits. Where none is, the song's sounds or the
+                    # difficulty's rules leave no room (the report's pace_no_room): the unpaced
+                    # level's cubes at the pace's note speed. Never a level calmer (busier) than
+                    # without the pace: near its rules' limit a paced build can trade two-hand hits
+                    # for single ones and come out with fewer swings
                     way = 1 if pace > 0 else -1
+
+                    def busy(lv_):
+                        return level_metrics(song, lv_).get("sps", 0.0), len({round(n.b, 3) for n in lv_.notes})
+                    was = busy(base)
                     found = None
                     for extra in range(PACE_REACH + 1):
                         k = kept + way * extra
                         cand = unpushed[d][0] if k == 0 else build(d, k)[0]
                         song.timeline(cand)
-                        found = found or (cand, k)
-                        if way * (level_metrics(song, cand).get("sps", 0.0) - sps) > 0:
+                        now = busy(cand)
+                        if way * (now[0] - was[0]) > 1e-9 or (abs(now[0] - was[0]) <= 1e-9 and way * (now[1] - was[1]) > 0):
                             found = (cand, k)
                             break
-                    else:
+                    if found is None:
                         if info is not None:
                             info.setdefault("pace_no_room", []).append(d)
+                        cand = build(d, kept - pace, speed=kept)[0]
+                        song.timeline(cand)
+                        found = (cand if way * (busy(cand)[0] - was[0]) >= -1e-9 else base, kept)
                     lv, k = found
                     if k:
                         pushes[d] = k
@@ -1169,7 +1436,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 lv = top
             else:
                 tg = targets_for(stats, d, top_sps, top_diff)
-                notes = plan_notes(choose_swings(song, top, tg, a, metric=metric), d, tg)
+                notes = tidy_notes(plan_notes(choose_swings(song, top, tg, a, metric=metric), d, tg), d, tg["njs"])
                 lv = Level(d, "Standard", f"{d}Standard.generated.dat", "2.6.0", tg["njs"],
                            offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"]), notes, [], [])
                 song.timeline(lv)
@@ -1182,9 +1449,10 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
 
 def human_grid(song, a: A.Audio):
     """The beat grid a human mapper already set for this song by hand (BPM + where the beats
-    fall), as beat times; None when the song has tempo changes or no human level. It is more
-    exact than tracking the beat again, so hits land squarely on the beat. Only the grid is
-    used, none of the mapper's notes. Levels of any mode count (e.g. One Saber)."""
+    fall), as beat times, where it lands on this recording's hits clearly more often than the
+    beat tracked from it (keep_mapper_grid); None otherwise, and when the song has tempo changes
+    or no human level: then the levels are built on the tracked beat, as a new song is. Only the
+    grid is used, none of the mapper's notes. Levels of any mode count (e.g. One Saber)."""
     human = sorted((lv for lv in song.levels if lv.notes and not lv.generated),
                    key=lambda lv: (lv.characteristic == "Standard", DIFF_RANK.get(lv.difficulty, 0)))
     if not human or human[-1].bpm_changes or abs(song.song_offset) > 1e-6:
@@ -1200,7 +1468,33 @@ def human_grid(song, a: A.Audio):
     # A mapper's grid fits the recording they mapped. On a longer recording (or one whose
     # real tempo is a hair off the BPM they typed) it can slowly drift off the beat: then it is
     # bent back onto this recording's beat.
-    return corrected_grid(grid, a)
+    grid = corrected_grid(grid, a)
+    return grid if keep_mapper_grid(grid, song.bpm, a) else None
+
+
+GRID_FIT_MARGIN = 0.07   # a mapper's grid is built on where it puts this much more of the song's clear hits on the beat
+
+
+def keep_mapper_grid(grid, bpm: float, a: A.Audio) -> bool:
+    """Whether to build a song's new levels on its mapper's grid rather than the beat tracked from
+    the recording. check.py judges every cube's timing on the tracked beat (timing.Grid: the share
+    of the song's clearest hits on a quarter or third of the beat), so the levels are built on it
+    too, unless the mapper's grid puts clearly more of those hits on the beat (both split as finely)
+    or the tracked beat fits the song too poorly to judge by. A mapper's grid sits where their cubes
+    sit, often 10-25 ms after the hits (on one human map both grids catch every clear hit, 20 ms
+    apart: enough to put a cube on a faint sound off the beat as check.py hears it); of 39 human
+    maps with their own audio and one tempo, 11 trail the tracked beat by 0.08 to 0.66 (a BPM typed
+    a hair off, a whole beat adrift by the end, or a grid set for another edit) and none leads it by
+    more than 0.04. Where a song changes tempo (a v4 song's tempo regions) the mapper's grid follows
+    it and the steady tracked beat cannot."""
+    import timing as TM
+    music = TM.Music(a)
+    tracked = TM.Grid(music, bpm)
+    a._tracked_beat = (tracked.bpm, tracked.beats)      # (timing.for_build judges on it: found once)
+    if not tracked.trusted:
+        return True
+    mine = TM.Grid(music, tracked.bpm, bpm, grid)      # (split as finely as the tracked beat)
+    return mine.fit > tracked.fit + GRID_FIT_MARGIN
 
 
 GRID_DRIFT_S = 0.03      # a grid whose fit to the beat changes more than this along the song drifts
@@ -1262,6 +1556,38 @@ def remap_lights(events: list[dict], song, bpm: float) -> list[dict]:
     return [{**e, "_time": round(song.sec_to_beat(e["_time"] * 60.0 / bpm), 4)} for e in events]
 
 
+def on_tempo_map(data: dict, song, bpm: float) -> dict:
+    """A v2/v3 level file built on a plain grid (beat = seconds * bpm / 60) for a song whose
+    BPMInfo.dat holds a tempo map (song.regions): every object and light moves to the map's beat
+    numbers, and a v3 file gets the map's tempos as its own BPM events, as the official editor
+    writes them into every level from the map. The level is then in time whether a reader goes by
+    the map or by the level's own events (a v2 file has no BPM events: it goes by the map)."""
+    import copy
+    data = copy.deepcopy(data)                              # (its arcs are the level's own)
+    def f(b):
+        return round(song.sec_to_beat(float(b) * 60.0 / bpm), 4)
+    if "_notes" in data:                                    # v2
+        for o in data.get("_notes", []) + data.get("_events", []):
+            o["_time"] = f(o.get("_time", 0))
+        for w in data.get("_obstacles", []):
+            b0, b1 = f(w.get("_time", 0)), f(w.get("_time", 0) + w.get("_duration", 0))
+            w["_time"], w["_duration"] = b0, round(b1 - b0, 4)
+        return data
+    for key in ("colorNotes", "bombNotes", "basicBeatmapEvents", "colorBoostBeatmapEvents"):
+        for o in data.get(key, []):
+            o["b"] = f(o.get("b", 0))
+    for w in data.get("obstacles", []):
+        b0, b1 = f(w.get("b", 0)), f(w.get("b", 0) + w.get("d", 0))
+        w["b"], w["d"] = b0, round(b1 - b0, 4)
+    for sl in data.get("sliders", []) + data.get("burstSliders", []):
+        sl["b"], sl["tb"] = f(sl.get("b", 0)), f(sl.get("tb", 0))
+    s0, s1, b0, b1 = song.regions[0]
+    if abs(s0 - b0 * (s1 - s0) / (b1 - b0)) < 1e-3:         # (the map starts with the song, as BPM events do)
+        data["bpmEvents"] = [{"b": round(rb0, 4), "m": round((rb1 - rb0) / (rs1 - rs0) * 60.0, 6)}
+                             for rs0, rs1, rb0, rb1 in song.regions]
+    return data
+
+
 def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = None):
     """The levels `wanted` made from an existing song's own audio as --into makes them: on the beat
     grid of its levels, with its moves and lyrics (args.moves / args.lyrics, else the song's saved
@@ -1273,17 +1599,20 @@ def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = 
     info: dict = {}
     # the levels that stay, rated on one scale: the new ones are tuned to fit between them
     import difficulty
-    stay = {lv.difficulty: difficulty.score(level_metrics(song, lv)) or 0.0 for lv in song.levels
-            if lv.characteristic == "Standard" and lv.notes and lv.difficulty not in wanted}
+    kept = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and lv.difficulty not in wanted]
+    stay = {lv.difficulty: difficulty.score(level_metrics(song, lv)) or 0.0 for lv in kept}
+    stay_sps = {lv.difficulty: level_metrics(song, lv).get("sps", 0.0) for lv in kept}
     _, bpm, beats, gsong, levels = build_levels(folder / song.song_file, wanted, bpm=song.bpm, seed=args.seed,
                                                 title=song.title, artist=song.artist,
                                                 a=a, independent=not args.derived, with_elements=not args.no_elements,
-                                                style=args.style, choreo=song_moves(folder, args.moves),
+                                                style=args.style, choreo=shift_moves(song_moves(folder, args.moves), moves_shift(folder, args.moves)),
                                                 lyrics=shift_lyrics(song_lyrics(folder, getattr(args, "lyrics", None)), lyr_shift),
+                                                saved_lyrics_move=0.0 if lyr_shift else audio_prep_shift(folder),
                                                 pace=getattr(args, "pace", 0.0),
                                                 hook_offset=getattr(args, "hook_offset", 0.0),
                                                 beats_override=grid, info=info,
                                                 neighbours=None if args.derived else stay,
+                                                neighbour_sps=None if args.derived else stay_sps,
                                                 njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted})
     return a, bpm, beats, gsong, levels, info, lyr_shift
 
@@ -1329,6 +1658,15 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         report["lead_in"] = (f"the music starts {edges[0]:.1f} s in, with no lead-in: the new levels leave out what comes "
                              f"before {FIRST_CUBE_S} s. swap_audio.py --lead-in adds one: it moves every level of the song "
                              "(ask the user) and gives the generated ones their opening")
+    # the song's own levels off their labels (a "Normal" that plays like a Hard, two levels the same):
+    # the new levels still fit between them as they are labelled, squeezed; ladder.py relabels or
+    # sets those aside and makes the rest evenly (the user's call)
+    import ladder
+    lp = ladder.plan(song)
+    if lp["relabel"] or lp["set_aside"]:
+        report["ladder_advice"] = lp["notes"] + [
+            "the new levels fit between the song's own levels as they are labelled; ladder.py relabels or sets "
+            "those aside and makes the rest evenly from the audio instead (ask the user)"]
     for d, lv in levels.items():
         m = level_metrics(gsong, lv, a)
         report["levels"][d] = {**info.get("ladder", {}).get(d, {}),
@@ -1359,6 +1697,8 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
             label = "beat-saber-mapper (generated from the audio)"
         else:
             data = level_data(lv, fmt, beats, a, bpm)
+            if song.regions:                                # the song's tempo map (BPMInfo.dat): the levels follow it
+                data = on_tempo_map(data, song, bpm)
             label = f"{d} (from audio)"
         (folder / fn).write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         set_level_entry(song, d, fn, lv.njs, lv.offset, label, like)
@@ -1372,7 +1712,100 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         report["look"] = "the song's own (no look file for it)"
     song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
     if args.moves:
-        save_song_moves(folder, args.moves)
+        save_song_moves(folder, args.moves, moves_shift(folder, args.moves))
+    if getattr(args, "lyrics", None):
+        save_song_lyrics(folder, args.lyrics, lyr_shift)
+    if args.look:
+        LK.save_look(folder, args.look)
+    write_manifest(bdir, song, new_files, report, replaced=bool(getattr(args, "replace", False)))
+    print(json.dumps(report, indent=1))
+    return 0
+
+
+def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
+    """Add One Saber levels to an existing song, built from its own audio on the beat grid of its
+    levels (its two-hand levels stay as they are), with the same backup and manifest as add_into,
+    so restore.py undoes it."""
+    from bsmap import load_song, set_level_entry
+    from generate import backup, write_manifest
+    song = load_song(folder)
+    ours = {lv.difficulty for lv in song.levels if lv.characteristic == "OneSaber" and lv.filename.endswith(".generated.dat")}
+    have = {lv.difficulty for lv in song.levels if lv.characteristic == "OneSaber"}
+    if args.replace:
+        have -= ours                                        # One Saber levels this tool made are built again
+    wanted = wanted if wanted is not None else [d for d in DIFFS if d not in have]
+    clash = [d for d in wanted if d in have]
+    if clash:
+        sys.exit(f"One Saber {', '.join(clash)} already exist in this song; leave them or remove them first.")
+    if not wanted:
+        print("Nothing to do: every One Saber difficulty exists.")
+        return 0
+    v4 = song.info_version.startswith("4")
+    fmt = args.format or ("v4" if v4 else "v3")
+    if v4 != (fmt == "v4"):
+        sys.exit("This song is in the v4 format, so its levels must be v4 too." if v4 else
+                 "This song is in the older format (Info.dat v2); it can take v2 or v3 levels, not v4.")
+    if not (folder / song.song_file).is_file():
+        sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it.")
+    readable_audio(folder / song.song_file)
+    a = A.analyze(folder / song.song_file)
+    grid = human_grid(song, a)
+    lyr_shift = lyrics_shift(folder, getattr(args, "lyrics", None))
+    info: dict = {}
+    choreo = shift_moves(song_moves(folder, args.moves), moves_shift(folder, args.moves))
+    # (the song's analysis as its two-hand levels get it: voice, lyrics, beat grid; no level built)
+    a, bpm, beats, gsong, _ = build_levels(folder / song.song_file, [], bpm=song.bpm, seed=args.seed,
+                                           title=song.title, artist=song.artist, a=a, style=args.style, choreo=choreo,
+                                           lyrics=shift_lyrics(song_lyrics(folder, getattr(args, "lyrics", None)), lyr_shift),
+                                           saved_lyrics_move=0.0 if lyr_shift else audio_prep_shift(folder),
+                                           hook_offset=getattr(args, "hook_offset", 0.0), beats_override=grid, info=info)
+    one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=choreo, mapper_grid=grid is not None,
+                                 pace=getattr(args, "pace", 0.0), with_elements=not args.no_elements, info=info)
+    if fmt == "v2":
+        drop_v2_extras(one)
+    report = {"song": folder.name, "method": "audio, One Saber", "format": fmt, "bpm": bpm,
+              **{k: v for k, v in info.items() if k not in ("music_profile", "ladder", "one_saber")},
+              "one_saber": one_saber_report(gsong, one, a, info)}
+    if args.dry_run:
+        print(json.dumps(report, indent=1))
+        return 0
+    import elements as E
+    bdir = backup(song)
+    new_files = []
+    human = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated),
+                   key=lambda lv: DIFF_RANK[lv.difficulty])
+    like = human[-1].difficulty if human else None
+    if v4 and not any(e.get("lightshowDataFilename") for e in song.info.get("difficultyBeatmaps", [])):
+        first = one[min(one, key=lambda d: DIFF_RANK[d])]
+        (folder / "Lightshow.generated.dat").write_text(
+            json.dumps(E.lightshow_v4(remap_lights(make_lights(first.notes, beats, a, bpm), song, bpm)), separators=(",", ":")),
+            encoding="utf-8")
+        new_files.append("Lightshow.generated.dat")
+    for d, lv in sorted(one.items(), key=lambda kv: DIFF_RANK[kv[0]]):
+        fn = f"{d}OneSaber.audio.generated.dat"
+        if v4:
+            remap_beats(lv, song, bpm)
+            ver = human[-1].version if human and human[-1].version.startswith("4") else "4.0.0"
+            data = E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), ver)
+            label = "beat-saber-mapper (generated from the audio)"
+        else:
+            data = level_data(lv, fmt, beats, a, bpm)
+            if song.regions:                                # (as add_into)
+                data = on_tempo_map(data, song, bpm)
+            label = f"{d} (from audio)"
+        (folder / fn).write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+        set_level_entry(song, d, fn, lv.njs, lv.offset, label, like, characteristic="OneSaber")
+        if v4:
+            e = next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn)
+            if not e.get("lightshowDataFilename"):
+                e["lightshowDataFilename"] = "Lightshow.generated.dat"
+        new_files.append(fn)
+    lk = LK.load_look(folder, args.look)
+    if lk:
+        report["look"] = {"applied": LK.apply_look(song.info, lk, new_files), **{k: v for k, v in lk.items() if k != "file"}}
+    song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
+    if args.moves:
+        save_song_moves(folder, args.moves, moves_shift(folder, args.moves))
     if getattr(args, "lyrics", None):
         save_song_lyrics(folder, args.lyrics, lyr_shift)
     if args.look:
@@ -1407,6 +1840,9 @@ def make_parser() -> argparse.ArgumentParser:
     ap.add_argument("--derived", action="store_true",
                     help="build Expert+ and derive the easier levels from it (default: every level built on its own, so each is unique)")
     ap.add_argument("--no-elements", action="store_true", help="notes and walls only: no arcs, chains or bombs")
+    ap.add_argument("--one-saber", action="store_true",
+                    help="One Saber levels too (a new song), or with --into: add One Saber levels to the song (its "
+                         "two-hand levels stay as they are)")
     ap.add_argument("--replace", action="store_true",
                     help="with --into: build the levels this tool made from the audio earlier again (human-made levels are never touched)")
     ap.add_argument("--style", choices=["dance", "standard"], default="dance",
@@ -1452,6 +1888,8 @@ def main(argv=None):
         if (Path(args.into) / ".bsmapper" / "audio-swap-pending").exists():   # (swap_audio.py --remake builds in it itself)
             sys.exit(f"{Path(args.into).name}: an audio swap or lead-in is waiting (swap_audio.py): check it, then "
                      "--finish it (or --undo it) before building levels on it.")
+        if args.one_saber:
+            return add_one_saber_into(Path(args.into), args, wanted)
         return add_into(Path(args.into), args, wanted)
     wanted = wanted or list(DIFFS)
     if not args.audio or not args.out:
@@ -1476,14 +1914,17 @@ def main(argv=None):
     encoded = write_audio(play, egg)
     a, bpm, beats, song, levels = build_levels(play, wanted, a=A.analyze(egg), bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
-                                               style=args.style, choreo=song_moves(None, args.moves), info=binfo,
+                                               style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)), info=binfo,
                                                lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
                                                pace=args.pace, hook_offset=args.hook_offset)
     binfo["audio_prep"] = prep
+    one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)),
+                                 pace=args.pace, with_elements=not args.no_elements, info=binfo) if args.one_saber else {}
 
     fmt = args.format or "v3"
     if fmt == "v2":
         drop_v2_extras(levels)
+        drop_v2_extras(one)
     bombs_for_format(levels, fmt, a, beats, bpm)
     vibe = LK.song_vibe(play, binfo.get("music_profile") or {})
     lk = LK.load_look(None, args.look) or LK.auto_look(vibe)
@@ -1502,6 +1943,8 @@ def main(argv=None):
                                "njs": lv.njs, "reaction_ms": round(m.get("reaction_ms", 0)),
                                "arcs": lv.arcs, "chains": lv.chains, "bombs": len(lv.bombs),
                                "walls": len(lv.walls), "on_sounds": round(m.get("onset_hit_frac", 0), 2)}
+    if one:
+        report["one_saber"] = one_saber_report(song, one, a, binfo)
     folder = Path(args.out) / safe_name(f"{artist} - {title} (generated)")
     report["folder"] = str(folder)
     if args.dry_run:
@@ -1522,19 +1965,22 @@ def main(argv=None):
         pass
     cover = write_song_cover(folder, src, f"{artist}{title}")
     if fmt == "v4":
-        write_song_v4(folder, title, artist, bpm, a, beats, levels, subtitle, cover)
-    entries = []
-    for d, lv in levels.items() if fmt != "v4" else ():
-        (folder / lv.filename).write_text(json.dumps(level_data(lv, fmt, beats, a, bpm), separators=(",", ":")), encoding="utf-8")
-        entries.append({"_difficulty": d, "_difficultyRank": DIFF_RANK[d], "_beatmapFilename": lv.filename,
-                        "_noteJumpMovementSpeed": lv.njs, "_noteJumpStartBeatOffset": lv.offset,
-                        "_customData": {"_difficultyLabel": f"{d} (generated)"}})
+        write_song_v4(folder, title, artist, bpm, a, beats, levels, subtitle, cover, one_saber=one)
+    entries, entries_one = [], []
+    for group, out_ in ((levels, entries), (one, entries_one)):
+        for d, lv in group.items() if fmt != "v4" else ():
+            (folder / lv.filename).write_text(json.dumps(level_data(lv, fmt, beats, a, bpm), separators=(",", ":")),
+                                              encoding="utf-8")
+            out_.append({"_difficulty": d, "_difficultyRank": DIFF_RANK[d], "_beatmapFilename": lv.filename,
+                         "_noteJumpMovementSpeed": lv.njs, "_noteJumpStartBeatOffset": lv.offset,
+                         "_customData": {"_difficultyLabel": f"{d} (generated)"}})
     info = {"_version": "2.0.0", "_songName": title, "_songSubName": subtitle, "_songAuthorName": artist,
             "_levelAuthorName": "beat-saber-mapper", "_beatsPerMinute": bpm, "_songTimeOffset": 0, "_shuffle": 0,
             "_shufflePeriod": 0.5, "_previewStartTime": preview_start(a), "_previewDuration": 10,
             "_songFilename": "song.egg", "_coverImageFilename": cover, "_environmentName": "DefaultEnvironment",
             "_allDirectionsEnvironmentName": "GlassDesertEnvironment",
-            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": entries}]}
+            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": entries}]
+            + ([{"_beatmapCharacteristicName": "OneSaber", "_difficultyBeatmaps": entries_one}] if entries_one else [])}
     if fmt != "v4":
         (folder / "Info.dat").write_text(json.dumps(info, indent=2), encoding="utf-8")
     ip = folder / "Info.dat"                               # the song's environment and colours
@@ -1547,7 +1993,7 @@ def main(argv=None):
         (folder / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": src.name, **prep}, indent=1),
                                                               encoding="utf-8")
     if args.moves:
-        save_song_moves(folder, args.moves)
+        save_song_moves(folder, args.moves, prep.get("shift_s", 0.0))
     if args.lyrics:
         save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0))
     if args.look:

@@ -467,7 +467,7 @@ def main(argv=None):
     ap.add_argument("songs", nargs="+")
     ap.add_argument("--levels", help="comma list of difficulties (default: all Standard levels)")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files as they were before fix_timing")
+    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_timing")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
     args = ap.parse_args(argv)
     want = {x.strip() for x in args.levels.split(",")} if args.levels else None

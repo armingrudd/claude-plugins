@@ -10,7 +10,8 @@ What it changes, with the same passes a new build runs (placement.py):
   2. A cube of one hand on or beyond the other hand's lane right after it (a quick crossover) moves
      back to its own side.
   3. A cube whose swing enters through another cube turns to a free direction of the same swing,
-     else the other cube steps a lane away.
+     else the other cube steps a lane away. In a One Saber level only a cube arriving with it counts
+     (the cube after it is the saber's next cut, as check.py and the preview judge it).
   4. Two-hand hits never end up on one spot or with crossed hands.
   5. A hand cutting the same way again with no time to reset (a flow break, as the preview marks
      it) gets the cube turned to the closest direction that turns far enough (placement's last
@@ -45,7 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import DIR_VEC, blocked_entry, clear_entry_sides, entry_window, load_song  # noqa: E402
+from bsmap import DIR_VEC, blocked_entry, clear_entry_sides, load_song, mode_entry_window  # noqa: E402
 from metrics import swing_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
@@ -56,11 +57,12 @@ SUFFIX = ".before-fix_cubes"
 ARC_FIELDS = ("b", "c", "x", "y", "d", "mu", "tb", "tx", "ty", "tc", "tmu", "m")
 
 
-def problems(notes, diff, njs) -> tuple[int, int, int, int, int]:
+def problems(notes, diff, njs, mode: str = "Standard") -> tuple[int, int, int, int, int]:
     """(vision blocks, quick crossovers, blocked swings, crossed or stacked two-hand hits, flow
-    breaks: a hand cutting the same way again with no time to reset, as the preview marks them)."""
+    breaks: a hand cutting the same way again with no time to reset, as the preview marks them).
+    mode: the level's characteristic (One Saber has its own rule for blocked swings)."""
     return (len(PL.vision_blocks(notes, PL.VISION_S[diff])), len(PL.crossovers(notes, PL.CROSS_S[diff])),
-            len(blocked_entry(notes, entry_window(njs))), len(_bad_doubles(notes)), _flow_breaks(notes, -1e9, 1e9))
+            len(blocked_entry(notes, mode_entry_window(mode, njs))), len(_bad_doubles(notes)), _flow_breaks(notes, -1e9, 1e9))
 
 
 def _bad_doubles(notes) -> list:
@@ -166,8 +168,10 @@ INWARD = ((3, 5, 7), (2, 4, 6))     # red cutting right, blue cutting left: towa
 
 
 def _clash(r, b) -> bool:
-    """A two-hand hit whose hands swing into each other (the preview's rule)."""
-    return (r.y == b.y and b.x - r.x == 1 and (r.d in INWARD[0] or b.d in INWARD[1])) or (r.d in INWARD[0] and b.d in INWARD[1])
+    """A two-hand hit whose hands swing into each other (the preview's rule; both inward one high
+    and one low, two rows apart, pass each other)."""
+    return (r.y == b.y and b.x - r.x == 1 and (r.d in INWARD[0] or b.d in INWARD[1])) or \
+        (r.d in INWARD[0] and b.d in INWARD[1] and abs(r.y - b.y) < 2)
 
 
 def _clashes(notes) -> list:
@@ -195,14 +199,14 @@ def _flow_breaks(notes, t0: float, t1: float) -> int:
     return count
 
 
-def _fits(notes, n, diff, njs) -> bool:
+def _fits(notes, n, diff, njs, mode: str = "Standard") -> bool:
     """n, where it is now, breaks none of the rules: vision, crossover, one spot, clash, blocked swing."""
     if not _clean_around(notes, [n], diff):
         return False
     if any(_clash(o, n) if o.c == 0 else _clash(n, o) for o in notes if o.c != n.c and abs(o.t - n.t) <= 0.01):
         return False
     near = [o for o in notes if abs(o.t - n.t) <= 1.0]
-    return not any(n is a or n is b for a, b in blocked_entry(near, entry_window(njs)))
+    return not any(n is a or n is b for a, b in blocked_entry(near, mode_entry_window(mode, njs)))
 
 
 def _spots(n, diff, home):
@@ -213,7 +217,7 @@ def _spots(n, diff, home):
     return sorted(cells, key=lambda p: (abs(p[0] - home[0]) + abs(p[1] - home[1]), (p[0] > 1) == (n.c == 0)))
 
 
-def rescue(notes, removed, diff, njs) -> int:
+def rescue(notes, removed, diff, njs, mode: str = "Standard") -> int:
     """A cube the passes took out goes back on the nearest spot where it breaks no rule and leaves the
     hand's flow no worse than without it (taking a cube out of a down-up-down can leave down-down).
     Returns how many came back."""
@@ -225,7 +229,7 @@ def rescue(notes, removed, diff, njs) -> int:
         notes.sort(key=lambda o: o.t)
         for x, y in _spots(n, diff, home):
             n.x, n.y = x, y
-            if _fits(notes, n, diff, njs) and _flow_breaks(notes, t0, t1) <= without:
+            if _fits(notes, n, diff, njs, mode) and _flow_breaks(notes, t0, t1) <= without:
                 back += 1
                 break
         else:
@@ -233,17 +237,16 @@ def rescue(notes, removed, diff, njs) -> int:
     return back
 
 
-def part_clashes(notes, diff, njs) -> None:
-    """A two-hand hit left swinging into each other (side by side, a hand cutting towards the other):
-    one of its cubes moves to the nearest spot where they no longer do."""
+def part_clashes(notes, diff, njs, mode: str = "Standard") -> None:
+    """A two-hand hit left swinging into each other (side by side, a hand cutting towards the other,
+    or both cutting inwards at heights where they meet): one of its cubes moves to the nearest spot
+    where they no longer do (for both cutting inwards: one high and one low, two rows apart)."""
     for r, b in _clashes(notes):
-        if r.d in INWARD[0] and b.d in INWARD[1]:
-            continue                       # (both cut inwards: no spot helps; the directions are the level's)
         for n in (b, r):
             home = (n.x, n.y)
             for x, y in _spots(n, diff, home)[1:]:
                 n.x, n.y = x, y
-                if _fits(notes, n, diff, njs) and not _clash(r, b):
+                if _fits(notes, n, diff, njs, mode) and not _clash(r, b):
                     break
             else:
                 n.x, n.y = home
@@ -251,7 +254,7 @@ def part_clashes(notes, diff, njs) -> None:
             break
 
 
-def fix_notes(notes, diff, njs) -> list:
+def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
     """Run the build's passes until the four rules hold (or six rounds), then put back what they
     took out where a spot allows and part two-hand hits that swing into each other. Returns the
     notes left."""
@@ -262,13 +265,13 @@ def fix_notes(notes, diff, njs) -> list:
         PL.clear_vision(notes, diff)
         PL.clear_crossings(notes, diff)
         _fix_doubles(notes)
-        clear_entry_sides(notes, entry_window(njs))
+        clear_entry_sides(notes, mode_entry_window(mode, njs))
         PL.smooth_turns(notes, diff, njs)                  # (the build's last flow pass: no turn under 90 degrees)
-        if not any(problems(notes, diff, njs)):
+        if not any(problems(notes, diff, njs, mode)):
             break
     kept = {id(n) for n in notes}
-    rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs)
-    part_clashes(notes, diff, njs)
+    rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs, mode)
+    part_clashes(notes, diff, njs, mode)
     PL.smooth_turns(notes, diff, njs)                      # (parting a two-hand hit can turn a cube)
     return notes
 
@@ -289,7 +292,7 @@ def _fix_level_v2(lvl) -> tuple[dict | None, dict]:
     if len(cubes) != len(lvl.notes) or len(by_key) != len(cubes):
         return None, {"skipped": "cubes do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes")
-    before = problems(lvl.notes, lvl.difficulty, lvl.njs) + (0, len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)))
+    before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
@@ -297,7 +300,7 @@ def _fix_level_v2(lvl) -> tuple[dict | None, dict]:
     if any(v is None for v in entry_of.values()):
         return None, {"skipped": "cubes do not match the file"}
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic)
     kept = {id(n) for n in left}
     reach = {(round(b.b, 3), b.x, b.y) for b, _ in EL.bombs_in_reach(left, lvl.bombs)}
     out = []
@@ -309,8 +312,8 @@ def _fix_level_v2(lvl) -> tuple[dict | None, dict]:
     out += [o for o in entries if o.get("_type") not in (0, 1)
             and not (o.get("_type") == 3 and (round(float(o.get("_time", 0)), 3), o.get("_lineIndex", 0), o.get("_lineLayer", 0)) in reach)]
     raw["_notes"] = sorted(out, key=lambda o: o.get("_time", 0))
-    after = problems(left, lvl.difficulty, lvl.njs) + (0, len(EL.bombs_in_reach(left, [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach])),
-                                                       len(_clashes(left)))
+    after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(left, [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach])),
+                                                                           len(_clashes(left)))
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)]),
                   "cubes_removed": len(lvl.notes) - len(left), "bombs_removed": len(reach)})
@@ -334,14 +337,14 @@ def fix_level(lvl) -> tuple[dict | None, dict]:
     if len(by_key) == len(src) and all(_key(n.b, n.c, n.x, n.y) in by_key for n in lvl.notes):
         src = [by_key[_key(n.b, n.c, n.x, n.y)] for n in lvl.notes]
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes")
-    before = problems(lvl.notes, lvl.difficulty, lvl.njs) + (len(EL.same_way_arcs(lvl.notes, raw.get("sliders", []))),
-                                                             len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)))
+    before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(lvl.notes, raw.get("sliders", []))),
+                                                                                 len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     entry_of = {id(n): o for n, o in zip(lvl.notes, src)}
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic)
     arcs_before = len(raw.get("sliders", []))
     EL.turn_arc_heads(left, raw.get("sliders", []))         # (an arc's first cube turned, or the one before it left out;
     arcs_removed = arcs_before - len(raw.get("sliders", []))  # an arc neither end of which can turn goes)
@@ -349,9 +352,9 @@ def fix_level(lvl) -> tuple[dict | None, dict]:
     # a bomb where a hand reaches for its next cube goes (the cubes, not the bombs, are the level)
     reach = {(round(b.b, 3), b.x, b.y) for b, _ in EL.bombs_in_reach(left, lvl.bombs)}
     raw["bombNotes"] = [o for o in raw.get("bombNotes", []) if (round(float(o.get("b", 0)), 3), o.get("x", 0), o.get("y", 0)) not in reach]
-    after = problems(left, lvl.difficulty, lvl.njs) + (len(EL.same_way_arcs(left, raw.get("sliders", []))),
-                                                        len(EL.bombs_in_reach(left, [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach])),
-                                                        len(_clashes(left)))
+    after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(left, raw.get("sliders", []))),
+                                                                            len(EL.bombs_in_reach(left, [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach])),
+                                                                            len(_clashes(left)))
     # where each cube was -> where it is now (None: taken out)
     moved: dict = {}
     for n in lvl.notes:
@@ -454,7 +457,7 @@ def main(argv=None):
     ap.add_argument("songs", nargs="+")
     ap.add_argument("--levels", help="comma list of difficulties (default: all)")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files as they were before fix_cubes")
+    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_cubes")
     args = ap.parse_args(argv)
     want = set(args.levels.split(",")) if args.levels else None
     for folder in map(Path, args.songs):

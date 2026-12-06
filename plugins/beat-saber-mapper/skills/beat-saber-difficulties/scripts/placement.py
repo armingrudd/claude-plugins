@@ -27,14 +27,19 @@ import json
 import re
 import bisect
 import math
+import zlib
 from pathlib import Path
 
 import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
 
 import audio as A
+import choreo
+import figures as FG
+import music_walls as MW
 import timing as TM
 from bsmap import DIR_VEC, FLIP, Level, Note, clear_entry_sides, entry_cells, entry_window, offset_for_reaction, swing_parity
+from metrics import SWING_MERGE_S, swings
 
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
 FORE = {0: {1, 3, 6, 7}, 1: {1, 2, 6, 7}}   # forehand directions per hand (red 0, blue 1)
@@ -45,6 +50,15 @@ DIAG_TO_SIDE = {"Easy": 0.3, "Normal": 0.3, "Hard": 0.3, "Expert": 0.05, "Expert
 # swings that move sideways towards the other hand (red: right-ish, blue: left-ish) -> straight
 # version with the same forehand/backhand, used when the two hands are side by side
 TOWARD_OTHER = {0: {3: 1, 5: 0, 7: 1}, 1: {2: 1, 4: 0, 6: 1}}
+# Both hands swinging inward at one moment (a handclap) collide; one high and one low, two rows
+# apart, the arms pass each other: human dance maps use that arm cross (4% of Expert two-hand hits
+# of 49 human custom maps, nearly all two rows apart)
+CROSS_ROWS = 2
+
+
+def _inward(red_y: int, red_d: int, blue_y: int, blue_d: int) -> bool:
+    """Both hands of a two-hand hit swinging toward each other at heights where they meet."""
+    return red_d in TOWARD_OTHER[0] and blue_d in TOWARD_OTHER[1] and abs(red_y - blue_y) < CROSS_ROWS
 LIBRARY_PATH = Path(__file__).resolve().parent.parent / "references" / "moves" / "library.json"
 
 # --- rhythm -----------------------------------------------------------------
@@ -71,13 +85,54 @@ SAME_WAY_SHARE = {"Easy": 0.92, "Normal": 0.85, "Hard": 0.68, "Expert": 0.57, "E
 # Normal, 9% Hard, 12% Expert, 17% Expert+ off the beat; a little more here, for the singing)
 OFFBEAT_DOUBLE_MAX = {"Easy": 0.02, "Normal": 0.05, "Hard": 0.08, "Expert": 0.12, "ExpertPlus": 0.18}
 ACCENT_SING = 0.7        # how much a sung note starting on the beat counts towards a two-hand accent
+# A sung line's last hit before a breath (no hit for LINE_END_GAP_S after it). Human custom maps
+# (the sung lines of 26 pop and dance songs with timed lyrics and human levels) make it a two-hand
+# hit about half the time: Normal 0.37-0.54, Hard 0.43-0.55, Expert 0.55-0.59, Expert+ 0.49-0.76
+# (Easy about 0.2, as the accents already give); a line running straight on into more hits far
+# less often (0.14-0.32). A line sung again (a chorus line) more often than a verse line. The
+# doubles inside a sung run give way to them: there human maps keep single cubes, the hands
+# taking turns (alternating singles at 8th-note steps: 56% Hard, 54% Expert, 44% Expert+).
+LINE_END_GAP_S = 0.5
+# (of the line ends that can be played as one: a hand still on its way from the hit before can not)
+LINE_END_DOUBLE = {"Normal": 0.7, "Hard": 0.5, "Expert": 1.0, "ExpertPlus": 1.0}
+LINE_END_REPEAT = 0.25   # how much more a line sung again counts towards it
+LINE_MAX_S = 8.0         # a sung line lasts this long after its time tag at most
+# Human custom maps put their two-hand hits where the chorus is sung. Doubles among the hits (the
+# sung lines of 26 pop and dance songs with timed lyrics and human levels, median per level):
+#              lines sung again (chorus)   lines sung once (verse)   no line (instrumental)
+#   Easy              0.26                         0.06                      0.15
+#   Normal            0.32                         0.15                      0.22
+#   Hard              0.27                         0.17                      0.15
+#   Expert            0.25                         0.18                      0.19
+#   Expert+           0.28                         0.20                      0.25
+# (chorus more than verse in 56 of 69 levels). Each kind of part gets its share of the level's
+# doubles by these weights (the strongest of its hits; the weights allow for the line ends added
+# later, which fall in the sung lines), so the chorus is marked, the verses stay lighter and an
+# instrumental part keeps its accents.
+REGION_ACCENT = {"Easy": {"chorus": 1.45, "verse": 0.17, None: 1.0},
+                 "Normal": {"chorus": 1.5, "verse": 0.5, None: 1.2},
+                 "Hard": {"chorus": 1.33, "verse": 0.7, None: 0.71},
+                 "Expert": {"chorus": 1.14, "verse": 0.7, None: 0.89},
+                 "ExpertPlus": {"chorus": 1.34, "verse": 0.75, None: 1.07}}
+# A sung line's first hit (from LINE_START_EARLY_S before its time tag, in a line of 3 hits or
+# more) is a double about as often as the rest of its part (human: chorus 0.14-0.39, verse
+# 0.04-0.23), a verse line's less, and less on Easy: mappers mark where a line lands, not where the
+# singer comes in, though the voice is strongest there. At most this many times the part's share
+# of them are doubles.
+LINE_START_EARLY_S = 0.3
+LINE_START_RATE = {"chorus": 1.0, "verse": 0.5}
+LINE_START_RATE_EASY = {"chorus": 0.5, "verse": 0.3}
+LINE_ALIKE = 0.6         # two lines with this share of words in common are the same line sung again
+UNWRITTEN_LINE = chr(0x2026)  # (create_song.UNWRITTEN: singing the lyrics leave out, a line with no words)
 # A sweep: both hands cutting the same diagonal (or sideways) way at once, one body move. Official
 # Expert+ maps make ~17% of their doubles sweeps, dance-like human maps 27-43%, always in these spots
 # (L = left hand, R = right hand), usually alternating left and right like a dance step.
 SWEEPS = {6: ((0, 1), (1, 0)), 7: ((2, 0), (3, 1)),     # down-left, down-right: along the cut, low
           4: ((0, 1), (1, 2)), 5: ((2, 2), (3, 1)),     # up-left, up-right
           2: ((0, 1), (0, 0)), 3: ((3, 0), (3, 1))}     # left, right: both hands in the outer lane
-SWEEP_CHANCE = {"Hard": 0.3, "Expert": 0.4, "ExpertPlus": 0.4}   # of the doubles that are not the powerful kind
+# Sweeps are same-way doubles: of those, human custom maps (49 songs) make a quarter sweeps on Hard,
+# a third on Expert and two fifths on Expert+ (the rest both down or both up); some cannot be reached.
+SWEEP_SHARE = {"Hard": 0.3, "Expert": 0.4, "ExpertPlus": 0.45}   # of the same-way doubles that are not a hook's or the finale's
 SIDEWAYS_SWEEP = {"Expert", "ExpertPlus"}               # (sideways sweeps only there)
 SWEEP_ALTERNATE_S = 6.0   # a sweep this soon after another goes the other way
 SUNG_ENTRY = 0.7         # audio.sing at least this (1 = the song's clearest sung notes): a strong vocal entrance
@@ -87,6 +142,9 @@ ANCHOR_CLEAR_S = 0.17    # no other hit this close to a strong vocal entrance (b
 SINGLE_FROM_DOUBLE = {"Easy": 1.0, "Normal": 0.95, "Hard": 0.9, "Expert": 0.85, "ExpertPlus": 0.8}
 # official maps: diagonals Easy 1%, Normal 3%, Hard 11%, then free
 DIAG_KEEP = {"Easy": 0.0, "Normal": 0.15, "Hard": 0.5, "Expert": 1.0, "ExpertPlus": 1.0}
+# a figure's poses keep more of theirs (the arms' angles are the dance), as the custom maps that
+# dance a song do: diagonals Normal 9%, Hard 26% of their cuts (medians of 49 custom maps)
+POSE_DIAG_KEEP = {"Easy": 0.0, "Normal": 0.3, "Hard": 0.85, "Expert": 1.0, "ExpertPlus": 1.0}
 # share of bars that play an idiom from human maps (the rest: the song's own / its music type's moves)
 IDIOM_SHARE = {"Easy": 0.45, "Normal": 0.4, "Hard": 0.4, "Expert": 0.45, "ExpertPlus": 0.45}
 # how strongly a cube is pulled to the most-used spots for its swing (easy levels: strongly, so
@@ -110,15 +168,44 @@ SHIFT = {"Easy": (0.0, 0.0), "Normal": (0.15, 0.0), "Hard": (0.45, 0.0), "Expert
 # official maps: after a one-hand hit, the next one-hand hit is the SAME hand this often (a hand
 # doing down-up on its own while the other rests)
 SAME_HAND_SHARE = {"Easy": 0.36, "Normal": 0.36, "Hard": 0.33, "Expert": 0.27, "ExpertPlus": 0.26}
-# A part of the song that comes back (the chorus again, a repeated riff) gets the pattern it had
-# the first time: on Easy and Normal the same cubes, on harder levels the same pattern mirrored
-# (the other hand, the other side) or turned to other angles, so it reads as the same part but
-# plays fresh. At most this share of bars replays an earlier one; the chance a bar that sounds
-# like an earlier one replays it.
-REPEAT_MAX = {"Easy": 0.5, "Normal": 0.45, "Hard": 0.4, "Expert": 0.35, "ExpertPlus": 0.3}
-REPEAT_CHANCE = {"Easy": 0.9, "Normal": 0.85, "Hard": 0.8, "Expert": 0.75, "ExpertPlus": 0.7}
+# The song's figures (figures.py) are played as written: each pose's cubes where the figure puts
+# them. A two-hand pose (both arms moving in the video's dance) stays two hands this share of the
+# time (the rest: one hand, the hands taking turns). A human map that dances its song (two
+# levels measured against the video's dance) keeps both arms on most counts: half of its
+# Expert's hits and 58% of its easier level's are two-hand poses, against 20-23% in other maps.
+POSE_DOUBLE_KEEP = {"Easy": 0.3, "Normal": 0.6, "Hard": 0.85, "Expert": 1.0, "ExpertPlus": 1.0}
+# A danced bar is played on the figure's counts: a pose on each count (that human map: one pose a
+# beat, 2.2 hits a second on Expert, with nothing between the counts of its chorus), its
+# two-hand poses taking the place of moments, so the level keeps its number of swings. Hits
+# between the counts are left to what the singing needs (a hook, a sung line's ending, the words
+# of a pair, an arced burst) and, on the hardest levels, this share of the bar's counts on the
+# music's strongest sounds between them (fills: the same map's Expert verses add a quick hit
+# or two on the voice between its counts; a quarter left a song danced all through below the
+# lighter human Expert maps' pace even after its density catch-up). Expert+ takes as many as its
+# pace needs (up to two between each two counts): a song danced all through would otherwise stay
+# at Expert's pace (a human Expert+ of the same song: 4.5 swings a second, a fifth of its hits
+# two-handed). A count with no sound under it (the music rests on that beat) gives its place to
+# the sound after it.
+DANCE_FILL = {"Easy": 0.0, "Normal": 0.0, "Hard": 0.0, "Expert": 0.4, "ExpertPlus": 2.0}
+DANCE_HOLE_S = 1.9        # ... and a stretch this long with no hit while the music plays on gets one (fill_holes)
+# The hardest levels keep their pace between the figure's counts: where both hands are wanted by the
+# next pose, a hand whose next cube is not one of a same-way pair still swings in between, and its
+# next cubes come turned over (the same spots and lines, cut the other way). Easier levels leave the
+# hit out and play the pose as written.
+BETWEEN_TURNS = {"Easy": False, "Normal": False, "Hard": False, "Expert": True, "ExpertPlus": True}
+ROT180 = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5, 8: 8}     # a cut turned half round
+POSE_TOL = 0.3           # a hit this close to a pose's count (beats) plays that pose
+
+# A part of the song that comes back (the chorus again, a repeated riff: choreo.song_twins) gets the
+# pattern it had before, as human mappers repeat theirs (their levels play 40-80% of their
+# bars as an earlier bar, the same or mirrored): on Easy and Normal the same cubes, on harder levels
+# the same or mirrored (the other hand, the opposite side) or turned to other angles, so it reads as the
+# same part. The variant is the one the hands arrive set up for; a hand arriving on the other swing
+# plays its cubes turned over (down for up). The chance a repeated part replays its bar (harder
+# levels play a few repeats fresh, as human ones vary more):
+REPEAT_HONOR = {"Easy": 1.0, "Normal": 1.0, "Hard": 0.95, "Expert": 0.9, "ExpertPlus": 0.85}
 REPEAT_VARIANTS = {"Easy": ("same",), "Normal": ("same",), "Hard": ("same", "mirror"),
-                   "Expert": ("mirror", "angle"), "ExpertPlus": ("mirror", "angle")}
+                   "Expert": ("same", "mirror", "angle"), "ExpertPlus": ("same", "mirror", "angle")}
 # a straight swing turned 45 degrees outwards (left hand to the left, right hand to the right),
 # a diagonal one straightened: the same forehand/backhand, another angle
 ANGLE_TURN = {0: {0: 4, 1: 6, 4: 0, 5: 0, 6: 1, 7: 1}, 1: {0: 5, 1: 7, 4: 0, 5: 0, 6: 1, 7: 1}}
@@ -136,10 +223,14 @@ STRONG_HIT = {"Easy": 0.92, "Normal": 0.9, "Hard": 0.85, "Expert": 0.8, "ExpertP
 VERY_STRONG_HIT = 0.93    # ... this strong: not on a diagonal either (up to Hard; a diagonal is a strong cut on Expert)
 FINAL_LOOK_S = 8.0        # the song's final hit is searched this far from its last sound
 PREP_S = 0.5              # the hits this close before a powerful double set the hands up for it
+# ... and where both hands are set up already, the hardest levels play on: one hand cuts the hit and
+# swings back on a sound in between, arriving set up as before (human Expert and Expert+ maps play
+# half their same-way doubles half a beat or less after the cube before, Hard a quarter: as ours)
+PREP_SWING_BACK = {"Easy": False, "Normal": False, "Hard": False, "Expert": True, "ExpertPlus": True}
 FLIP_PAR = {"fore": "back", "back": "fore"}
 MUST_RESET_S = 0.9        # a hook or the last hit: a hand that rested this long resets and comes down
 REPLAY_REST_MAX_S = 0.9   # the hands rest to replay a bar's cubes only when they cut this recently
-EMPTY_REST_S = 2.0        # a rest before a big hit that would leave this long without cubes is filled
+EMPTY_REST_S = 2.0        # a rest before a big hit that would leave this long without cubes is filled (nor may a bar played again leave it)
 PREP_MAX_S = 1.0          # ... never longer (a longer breath before it is an empty stretch on Easy)
 FINAL_CLEAR_S = 0.45      # a breath before the finale: no other cube this close before it
 END_LOUD = 0.5            # the music has stopped where it is quieter than this share of its usual loudness
@@ -168,6 +259,26 @@ def load_library() -> dict:
     return json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))["families"]
 
 
+def pose_diag_kept(salt: int, key: str, diff: str) -> bool:
+    """Whether a figure's pose keeps its diagonals on this difficulty: POSE_DIAG_KEEP of the poses,
+    the same pose always the same way (salt: per song), and one kept on a level kept on every harder one."""
+    return zlib.crc32(f"{salt}:{key}".encode()) % 1000 < 1000 * POSE_DIAG_KEEP[diff]
+
+
+def lone_spot(pose: dict, c: int, x: int, y: int) -> tuple[int, int]:
+    """Where hand c plays alone its cube of a two-hand pose. A sideways pair stacked in one lane
+    (figures.lined_up: both hands cutting left, or right, one above the other in the outer lane the
+    swing goes to) is for both hands swinging over together: the hand from the far side, playing
+    it alone, cuts in its own inner lane (no higher than the middle row), so the other hand's cubes
+    around it neither cross it nor hide behind it. Anything else stays where it is."""
+    if len(pose) != 2:
+        return x, y
+    (xa, _, da), (xb, _, db) = pose[0], pose[1]
+    if da == db and da in (2, 3) and xa == xb and (x >= 2 if c == 0 else x <= 1):
+        return (1 if c == 0 else 2), min(y, 1)
+    return x, y
+
+
 def turn_angle(d0: int, d1: int) -> float:
     """Degrees one hand turns between two cuts (180 = straight back, the most comfortable)."""
     if d0 == 8 or d1 == 8:
@@ -178,6 +289,8 @@ def turn_angle(d0: int, d1: int) -> float:
 
 
 TURN_WINDOW_S = 1.0       # cuts of one hand further apart than this may turn any way (time to reset)
+QUICK_S = 0.3             # cuts of one hand closer than this turn at least 135 degrees where they can (human
+                          # custom maps almost never turn less: median 0 per 100 notes on every level)
 
 
 def quick_turn_s(diff: str) -> float:
@@ -219,27 +332,26 @@ def comfortable_dir(c: int, prev: int | None, d: int, dt: float, quick_s: float 
 
 def _clashes(red_xy, red_d: int, blue_xy, blue_d: int) -> bool:
     """Two cubes hit together whose swings run into each other (side by side and one swings
-    toward the other, or both swing toward each other)."""
+    toward the other, or both swing toward each other at heights where they meet)."""
     return ((red_xy[1] == blue_xy[1] and blue_xy[0] - red_xy[0] == 1 and (red_d in TOWARD_OTHER[0] or blue_d in TOWARD_OTHER[1]))
-            or (red_d in TOWARD_OTHER[0] and blue_d in TOWARD_OTHER[1]))
+            or _inward(red_xy[1], red_d, blue_xy[1], blue_d))
 
 
 def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
     """Last pass over a finished level: no hand turns less than 90 degrees between cuts less than
-    1 s apart (a flow break: the hand has to wind back). The passes that keep two-hand hits apart
-    and swings unblocked, and the two-hand shapes themselves, can leave such a turn; this turns
-    the cube to the closest
-    direction on the same forehand/backhand side that turns far enough, does not swing into
-    the other hand, does not enter through another cube and, if it can, also suits the hand's
-    next cut. A two-hand hit that went the same way keeps doing so when the other hand can
-    turn too. Returns how many swings were turned. (Only the hard rule: the softer 135 degrees
-    when quick is a preference of the single-cube choice, and enforcing it here too would make
-    two-hand hits and quick passages plainer than human maps.) Where no direction turns far
-    enough without blocking or clashing (a cube sits on the side the turn would enter from), the
-    swing becomes a dot, which the hand hits whichever way it is already moving; never on Easy,
-    which has no dots: there the hand's previous cut is turned instead (with its two-hand hit's other
-    cube when that went the same way), so the hit stays as it is (a song's final down hit)."""
-    quick_s, win = 0.0, reset_window(diff)
+    1 s apart (a flow break: the hand has to wind back), nor less than 135 degrees between cuts
+    less than QUICK_S apart where it can. The passes that keep two-hand hits apart and swings
+    unblocked, the two-hand shapes and the dance's poses can leave such a turn; this turns the
+    cube to the closest direction on the same forehand/backhand side that turns far enough, does
+    not swing into the other hand, does not enter through another cube and, if it can, also suits
+    the hand's next cut. A two-hand hit that went the same way keeps doing so when the other hand
+    can turn too. Returns how many swings were turned. Where no direction turns 90 degrees without
+    blocking or clashing (a cube sits on the side the turn would enter from), the swing becomes a
+    dot, which the hand hits whichever way it is already moving; never on Easy, which has no dots:
+    there the hand's previous cut is turned instead (with its two-hand hit's other cube when that
+    went the same way), so the hit stays as it is (a song's final down hit). A quick turn of 90
+    degrees or more with no better way stays."""
+    quick_s, win = QUICK_S, reset_window(diff)
     window = entry_window(njs)
     srt = sorted(notes, key=lambda n: n.t)
     allowed = (lambda o: o in (0, 1, 2, 3)) if diff == "Easy" else (lambda o: o != 8)
@@ -290,7 +402,7 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
         """Cutting n in direction o turns far enough from the hand's cut before (prev) and into
         its cut after (nxt), each (direction, time) or (None, None)."""
         for (dd, tt), dt in ((prev, n.t - (prev[1] or 0.0)), (nxt, (nxt[1] or 0.0) - n.t)):
-            if dd is not None and dd != 8 and turn_angle(dd, o) < turn_needed(dt, quick_s, win):
+            if dd is not None and dd != 8 and turn_angle(dd, o) < turn_needed(dt, 0.0, win):
                 return False
         return True
 
@@ -327,6 +439,7 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
             need = turn_needed(sw[0].t - pv[-1].t, quick_s, win)
             if turn_angle(pd, d) >= need:
                 continue
+            soft = turn_angle(pd, d) >= turn_needed(sw[0].t - pv[-1].t, 0.0, win)   # (only too quick)
             nxt = sws[i + 1] if i + 1 < len(sws) else None
 
             def spoils_next(o):
@@ -347,10 +460,14 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
                     best = min(both, key=lambda o: (spoils_next(o), turn_angle(d, o)))
                     for m in partner:
                         m.d = best
+                elif soft:
+                    continue                               # (a two-hand hit stays whole for a quick turn)
             if best is None:
                 alone = [o for o in options if fits(sw, o, [])]
                 if alone:
                     best = min(alone, key=lambda o: (spoils_next(o), turn_angle(d, o)))
+                elif soft:
+                    continue                               # (a quick 90-degree turn with no better way)
                 elif diff != "Easy":
                     best = 8                               # no way turns far enough: a dot
                 else:
@@ -403,24 +520,60 @@ GROOVE_STRONG = 0.7     # a sixteenth the song keeps hitting this hard (1 = its 
 
 
 GROOVE_BARS = 4         # the groove at a moment: the same sixteenth in this many bars before and after
+TRIPLET_SHARE = 0.15    # the song's sounds between the beats fall on the thirds of the beat: at least this
+TRIPLET_OVER = 3.0      # share of them all there, and this many times as many as on its quarters and half
+
+
+def beat_division(a: A.Audio, beats) -> int:
+    """How the song splits its beat: 4 (sixteenths, most songs) or 3 (a triplet feel: a shuffle, a
+    6/8 or 12/8 song, whose sounds between the beats fall on its thirds). The grid of places a cube
+    can go follows it, as human maps of such songs put their cubes on the thirds."""
+    bts = np.asarray(beats, dtype=float)
+    key = (len(bts), round(float(bts[0]), 3) if len(bts) else 0.0)
+    got = getattr(a, "_division", None)
+    if got is not None and got[0] == key:
+        return got[1]
+    div = 4
+    ons = np.asarray(getattr(a, "onsets", []), dtype=float)
+    if len(bts) > 16 and len(ons):
+        i = np.searchsorted(bts, ons) - 1
+        ok = (i >= 0) & (i < len(bts) - 1)
+        i = i[ok]
+        f = (ons[ok] - bts[i]) / np.maximum(bts[i + 1] - bts[i], 1e-6)
+        bins = np.bincount(np.round(f * 12).astype(int) % 12, minlength=12)
+        thirds, quarters = bins[4] + bins[8], bins[3] + bins[6] + bins[9]
+        if thirds >= TRIPLET_SHARE * bins.sum() and thirds >= TRIPLET_OVER * quarters:
+            div = 3
+    try:
+        a._division = (key, div)
+    except AttributeError:
+        pass
+    return div
+
+
+def grid_off(x: float) -> float:
+    """A place in the bar (in beats) as a key: to the twelfth of a beat, which holds both the
+    sixteenths and the thirds of a triplet feel."""
+    return round(x * 12) / 12
 
 
 def groove_profile(a: A.Audio, beats, bar: int = 0) -> np.ndarray:
-    """How hard each sixteenth of each bar is hit (rows: bars, columns: the 16 sixteenths),
-    against the same sixteenths in the bars around it (GROOVE_BARS before and after), 1 = the
-    hardest there. Shows the song's groove where it is played: in a straight four-on-the-floor
-    song the beats; in a syncopated one (a reggaeton or Middle Eastern beat, a funk riff) also
-    the offbeat sixteenths the drums and the singer keep landing on, in the sections that have
-    them."""
+    """How hard each sixteenth of each bar is hit (rows: bars, columns: the 16 sixteenths; in a
+    triplet feel the 12 thirds), against the same places in the bars around it (GROOVE_BARS before
+    and after), 1 = the hardest there. Shows the song's groove where it is played: in a straight
+    four-on-the-floor song the beats; in a syncopated one (a reggaeton or Middle Eastern beat, a
+    funk riff) also the offbeat sixteenths the drums and the singer keep landing on, in the
+    sections that have them."""
+    div = beat_division(a, beats)
     n_bars = int(len(beats) // 4) + 2
-    hit = np.zeros((n_bars, 16))
-    seen = np.zeros((n_bars, 16))
-    for k in range(int((len(beats) - 1) * 4)):
-        t = A.beat_time(beats, k / 4.0)
+    hit = np.zeros((n_bars, 4 * div))
+    seen = np.zeros((n_bars, 4 * div))
+    for k in range(int((len(beats) - 1) * div)):
+        t = A.beat_time(beats, k / float(div))
         if t < 1.0 or t > a.duration - 1.0 or a.loudness(t - 0.1, t + 0.1) < 0.05:
             continue
         f0, f1 = a.frame(t - 0.03), a.frame(t + 0.03) + 1
-        b, c = divmod(k - 4 * bar, 16)
+        b, c = divmod(k - div * bar, 4 * div)
         if 0 <= b < n_bars:
             hit[b, c] = 0.5 * float(a.flux[f0:f1].max()) + 0.5 * float(a.flux_low[f0:f1].max())
             seen[b, c] = 1
@@ -441,9 +594,11 @@ FIRST_CUBE_S = 1.9
 
 
 def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
-    """Quarter-beat grid positions where something can be heard. A sixteenth the song's groove
-    keeps hitting hard (groove_profile) counts like a beat: it gets the weight of one and can
-    carry a two-hand accent."""
+    """Quarter-beat grid positions where something can be heard (in a triplet feel, beat_division,
+    the thirds of the beat: the last third, where a swung eighth lands, counts as the half beat).
+    A place the song's groove keeps hitting hard (groove_profile) counts like a beat: it gets the
+    weight of one and can carry a two-hand accent."""
+    div = beat_division(a, beats)
     groove = groove_profile(a, beats, bar)
     out, spares = [], []
     start = FIRST_CUBE_S
@@ -453,13 +608,13 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
         end = min(a.duration - 0.8, loud[-1] * a.hop_s)
     else:
         end = a.duration - 0.8
-    for k in range(int((len(beats) + 2) * 4)):
-        pos = k / 4.0
+    for k in range(int((len(beats) + 2) * div)):
+        pos = k / float(div)
         t = A.beat_time(beats, pos)
         if t < start or t > end:
             continue
-        whole, half = k % 4 == 0, k % 2 == 0
-        gb, gc = divmod(k - 4 * bar, 16)
+        whole, half = k % div == 0, (k % 2 == 0 if div == 4 else k % 3 == 2)
+        gb, gc = divmod(k - div * bar, 4 * div)
         gw = float(groove[min(max(gb, 0), len(groove) - 1), gc])
         in_groove = not whole and gw >= GROOVE_STRONG
         pct = a.percentile(t, 0.035)
@@ -487,7 +642,7 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
             sing0, syll = getattr(a, "sing", None), getattr(a, "syll", None)
             spare = (sing0 is None or float(sing0[a.frame(t - 0.035):a.frame(t + 0.035) + 1].max()) < OFFBEAT_SUNG) \
                     and (syll is None or not syll[a.frame(t - 0.035):a.frame(t + 0.035) + 1].any())
-        metric = BAR_WEIGHT[(k // 4 - bar) % 4] if whole else HALF_WEIGHT if half else QUARTER_WEIGHT
+        metric = BAR_WEIGHT[(k // div - bar) % 4] if whole else HALF_WEIGHT if half else QUARTER_WEIGHT
         if in_groove:
             metric = max(metric, 0.85 * gw)              # the groove's own strong offbeat
         sing = getattr(a, "sing", None)
@@ -636,6 +791,70 @@ def _unsung(a: A.Audio, t: float) -> bool:
     loud = float(np.percentile(v.a.rms, 95)) or 1.0
     seg = v.a.rms[v.a.frame(t - 0.03):v.a.frame(t + 0.15) + 1] / loud
     return len(seg) > 0 and float(np.max(seg)) < PHRASE_LOUD
+
+
+def sung_lines(a: A.Audio) -> list[tuple[float, float, bool]]:
+    """(start s, end s, sung again) of each lyric line with words. A line is sung again when its
+    words come back in another line (all of them, or LINE_ALIKE of the words of both): the chorus,
+    a refrain; a line sung once is a verse line. Its end: the next line's time tag, at most
+    LINE_MAX_S on."""
+    lyr = [(t0, text, t1) for t0, text, t1 in (getattr(a, "lyrics", None) or []) if text.strip() and text != UNWRITTEN_LINE]
+    words = [set(re.findall(r"[^\W_]+", text.lower())) for _, text, _ in lyr]
+    keys = [re.sub(r"[\W_]+", "", text.lower()) for _, text, _ in lyr]
+    out = []
+    for i, (t0, _, t1) in enumerate(lyr):
+        again = any(j != i and (keys[j] == keys[i] or (len(words[i]) >= 3 and len(words[j]) >= 3 and
+                                len(words[i] & words[j]) >= LINE_ALIKE * len(words[i] | words[j])))
+                    for j in range(len(lyr)))
+        out.append((t0, min(t1, t0 + LINE_MAX_S), again))
+    return out
+
+
+def line_kind_at(ts: list[float], a: A.Audio) -> list[str | None]:
+    """For each time: "chorus" in a line sung again, "verse" in a line sung once, None elsewhere
+    (no lyrics, or between the lines)."""
+    out: list[str | None] = [None] * len(ts)
+    for t0, t1, again in sung_lines(a):
+        for k in range(bisect.bisect_left(ts, t0 - 0.1), bisect.bisect_left(ts, t1 - 0.05)):
+            out[k] = "chorus" if again else "verse"
+    return out
+
+
+def line_start_moments(chosen: list[dict], a: A.Audio) -> dict[int, str]:
+    """{index: "chorus" or "verse"} of each sung line's first hit (from LINE_START_EARLY_S before
+    its time tag; lines of 3 hits or more)."""
+    ts = [m["t"] for m in chosen]
+    out: dict[int, str] = {}
+    for t0, t1, again in sung_lines(a):
+        k0, k1 = bisect.bisect_left(ts, t0 - LINE_START_EARLY_S), bisect.bisect_left(ts, t1 - 0.05)
+        if k1 - k0 >= 3 and k0 not in out:
+            out[k0] = "chorus" if again else "verse"
+    return out
+
+
+def line_end_moments(chosen: list[dict], a: A.Audio, min_gap: float = 0.0) -> list[tuple[float, int]]:
+    """(strength, index) of each sung line's last hit (before the next line starts) when no hit follows it
+    for LINE_END_GAP_S (the line ends on a breath) and the hit before it is at least min_gap
+    before (both hands free for a double). Strength: loud, on a strong beat, sung, and a line sung
+    again (a chorus line) more."""
+    lines = sung_lines(a)
+    if not lines or not chosen:
+        return []
+    ts = [m["t"] for m in chosen]
+    out, seen = [], set()
+    for t0, t1, again in lines:
+        k = bisect.bisect_left(ts, t1 - 0.05) - 1
+        if k < 0 or ts[k] < t0 - 0.1 or k in seen:
+            continue
+        if k + 1 < len(ts) and ts[k + 1] - ts[k] < LINE_END_GAP_S:
+            continue                                    # (the line runs straight on into more hits)
+        if k > 0 and ts[k] - ts[k - 1] < min_gap:
+            continue                                    # (a hand still on its way from the hit before)
+        m = chosen[k]
+        seen.add(k)
+        out.append((0.5 * m["pct"] + 0.3 * m["metric"] + 0.3 * min(1.0, m.get("sing", 0.0))
+                    + (LINE_END_REPEAT if again else 0.0), k))
+    return out
 
 
 def _voice_silent(a: A.Audio, t: float, lyr: list) -> bool:
@@ -827,7 +1046,7 @@ def shouts_on_voice(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list) -
 def line_entry(moms: list[dict], a: A.Audio, t0: float, m: dict) -> dict:
     """Where a line opening with the hook word really starts: the voice's first attack near the
     line's time tag that comes after a breath (0.15 s quiet), the hit on it. A strong beat near the
-    tag can be the last syllable before the breath ("...la, la | Go home"): an arc from it
+    tag can fall on the last syllable before the breath ("...la, la | Go home"): an arc from it
     reads as early. Returns m when the voice shows no such entry, or no hit is on it."""
     v = getattr(a, "voice", None)
     va = getattr(a, "voice_attacks", None)
@@ -954,7 +1173,7 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
     """Timed lyrics (a.lyrics): where the singing is, and where the hook is.
     - Outside the sung lines a melody note starting is an instrument (an intro's flute, a
       synth lead): it is no vocal entrance, so it gets no double hit there.
-    - Every time the hook (the title's words) is sung is a strong vocal entrance: the powerful
+    - The hook (the title's words), wherever it is sung, is a strong vocal entrance: the powerful
       same-way double hit (hook_moments finds them by their sound).
     - Each other line's first sung note is a vocal entrance."""
     lyr = getattr(a, "lyrics", None) or []
@@ -1155,7 +1374,9 @@ def vision_blocks(notes, window: float) -> list:
 # A quick crossover: right after one hand's cube, the other hand's cube in its lane or beyond (the
 # left hand on or right of the right hand's lane, or the other way round), so the arms must cross. Human maps
 # have none on Easy and Normal and few fast ones on harder levels; within these windows the
-# generator has none.
+# generator has none. Both hands moving over together is no crossover (a sway: both left, then
+# both right, each pair stacked on its side): the first hand has a cube of its own at the second's
+# time, on its own side of it.
 CROSS_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.35, "Expert": 0.2, "ExpertPlus": 0.15}
 
 
@@ -1170,6 +1391,9 @@ def crossovers(notes, window: float) -> list:
             if m.c != n.c and m.t - n.t > 0.02:
                 l, r = (n, m) if n.c == 0 else (m, n)
                 if l.x >= r.x:                              # (one lane for both hands in quick turn: as bad)
+                    along = [o for o in ns if o.c == n.c and abs(o.t - m.t) < 0.02]
+                    if along and all(o.x <= m.x if o.c == 0 else o.x >= m.x for o in along):
+                        continue                            # (both hands moved over together)
                     out.append((n, m))
     return out
 
@@ -1478,7 +1702,7 @@ def hook_in_ending(t0: float, t1: float, endings) -> bool:
 def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
     """Every hook hit the voice sings on from ("Go!" shouted out, "to-mor-rooow" held): an arc
     from the hit to where the singing stops or the next clear syllable starts (HOOK_ARC_MAX_S at
-    most), when that is HOOK_ARC_MIN_S or more. The same every time the hook comes."""
+    most), when that is HOOK_ARC_MIN_S or more. The same on each repeat of the hook."""
     v = getattr(a, "voice", None)
     if v is None:
         return []
@@ -1785,14 +2009,14 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
                 marked.append(got)                          # a held note, then the run: the part's signature
     # a repeat of a part with an arced burst gets it at the same places in the bar, also where
     # the voice cannot be read there (backing vocals over it, a doubled voice)
-    by_pos = {round(m["pos"] * 4): m for m in moms}
+    by_pos = {round(m["pos"] * 12): m for m in moms}
     next_id = len(runs) + 1
     copies = 0
     for got in marked:
         k0 = int((got[0]["pos"] - bar) // 8)
         offs = [m["pos"] - (bar + 8 * k0) for m in got]
         for k in family(k0) - {k0}:
-            copy = [by_pos.get(round((bar + 8 * k + o) * 4)) for o in offs]
+            copy = [by_pos.get(round((bar + 8 * k + o) * 12)) for o in offs]
             copy = [m for m in copy if m is not None and not m.get("run") and clear_of_prio(m)]
             taken = [m["t"] for v in (wins.get(k - 1, []), wins.get(k, []), wins.get(k + 1, [])) for m in v if m.get("run")]
             # ... only where this time the voice really sings syllables there: each on an attack of
@@ -1833,7 +2057,13 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
     return len(runs)
 
 
+COUNT_PICK = 1.5         # how strongly the rhythm takes the counts the song's figures put a pose on
+DANCE_COUNT_PICK = 3.5   # ... in a danced bar (dance_bars): before anything but the song's most important hits
+COUNTS_TAKEN = 0.9       # the share of a danced bar's counts the rhythm takes (a count with no sound under it has none)
 REPEAT_RHYTHM = 3.0      # how strongly a window that sounds like an earlier one takes that one's hit places
+RHYTHM_REFILL = 3        # a rhythm that came out short of its hits is picked again, up to this many times ...
+RHYTHM_FULL = 0.97       # ... while under this share of the hits asked ...
+RHYTHM_SCALE_MAX = 1.6   # ... asking at most this much more (the windows with room take what the others could not)
 
 
 def repeat_twins(wins: dict, a: A.Audio, bar: int = 0) -> dict[int, int]:
@@ -1872,13 +2102,126 @@ def repeat_twins(wins: dict, a: A.Audio, bar: int = 0) -> dict[int, int]:
     return twin
 
 
+def rhythm_marks(moms: list[dict]):
+    """What the rhythm keeps room around: the song's most important hits (is_priority), the pairs'
+    spans (an arced burst of doubles needs both hands free from its first word to its second), the
+    singer's strong entrances on a beat (or a strong offbeat of the groove: both hands free for the
+    double hit there) and the finale's first hit (None without one)."""
+    priority = [m["t"] for m in moms if is_priority(m)]
+    pair_ends: dict = {}
+    for m in moms:
+        if m.get("pair"):
+            pair_ends.setdefault(m["pair"][0], []).append(m["t"])
+    pair_spans = [(min(v), max(v)) for v in pair_ends.values() if len(v) == 2]
+    anchors = [m["t"] for m in moms if (m["sub"] == 1.0 or m.get("in_groove")) and m.get("sing_lead", 0.0) >= SUNG_ENTRY
+               and m.get("sing", 0.0) >= SUNG_ENTRY]
+    final_t = next((m["t"] for m in moms if m.get("finale")), None)
+    return priority, pair_spans, anchors, final_t
+
+
+PEAK_S = 4.0     # the stretch whose swings check.py's "busiest 4 s" counts
+
+
+def ease_peaks(notes: list, cap, keep, spans, weight=None) -> list:
+    """Two-hand hits one after another (an ending's figure, the doubles that set the hands up for a
+    run of powerful ones, a bar played again) can make PEAK_S busier than the busiest human maps of
+    the difficulty (cap: swings a second, their 90th percentile; check.py's "busiest 4 s"). Where
+    they do, one hand leaves out two of its cubes in a row, each half of a two-hand hit, so its cuts
+    still alternate and the other hand plays on: the lightest such pair first (weight: time ->
+    sortable, lighter first; of pairs as light, the hand that gave up fewer, so both hands rest in
+    turn), never on the song's most important hits (keep: times) or inside a followed span (an arc,
+    a burst). Removes them from notes; returns the cubes taken out."""
+    gone: list = []
+    if not cap:
+        return gone
+    given = {0: 0, 1: 0}
+    for _ in range(len(notes)):
+        ns = sorted(notes, key=lambda n: (n.t, n.c))
+        ts = [s[0].t for s in swings(ns)]
+        best, a, win = 0, 0, None
+        for b in range(len(ts)):
+            while ts[b] - ts[a] > PEAK_S:
+                a += 1
+            if b - a + 1 > best:
+                best, win = b - a + 1, (ts[a], ts[b])
+        if win is None or best <= cap * PEAK_S + 1e-6:
+            break
+        at: dict = {}
+        for n in ns:
+            at.setdefault(round(n.t, 3), []).append(n)
+
+        def half(n):
+            grp = at[round(n.t, 3)]
+            return (n.d != 8 and len(grp) == 2 and grp[0].c != grp[1].c
+                    and not any(x is not n and x.c == n.c and abs(x.t - n.t) <= SWING_MERGE_S for x in ns)
+                    and not any(abs(n.t - k) < 0.02 for k in keep)
+                    and not any(f["t0"] - 0.02 <= n.t <= f["t1"] + 0.02 for f in spans))
+        cands = []
+        for c in (0, 1):
+            hand = [n for n in ns if n.c == c]
+            for p, q in zip(hand, hand[1:]):
+                if win[0] - 1e-6 <= p.t and q.t <= win[1] + 1e-6 and half(p) and half(q):
+                    w = (weight(p.t), weight(q.t)) if weight else (0, 0)
+                    cands.append((max(w), min(w), given[c], p.t, c, p, q))
+        if not cands:
+            break
+        *_, c, p, q = min(cands, key=lambda x: x[:5])
+        given[c] += 1
+        for n in (p, q):
+            notes.remove(n)
+            gone.append(n)
+    return gone
+
+
+def fill_holes(chosen: list[dict], moms: list[dict], min_gap: float, bar: int, bars, marks,
+               prio_clear: float = 0.0) -> list[dict]:
+    """A stretch of DANCE_HOLE_S left with no hit while the music plays on (room kept around a
+    singer's entrance or a hook, a window's few hits all in one part of it, on the easier levels
+    the bars' other sounds waiting for the dance): the strongest sound near the gap's middle is
+    played, clear of what made the gap (marks: rhythm_marks; at least prio_clear from the song's
+    most important hits). bars: the bars (of 4 beats) whose stretches are filled, None for every
+    bar; a stretch with no strong sound in it (a quiet part) stays as it is. Returns the moments
+    in time order."""
+    chosen = sorted(chosen, key=lambda m: m["t"])
+    if bars is not None and not bars:
+        return chosen
+    priority, pair_spans, anchors, final_t = marks
+    clear = max(ANCHOR_CLEAR_S, 1.5 * min_gap)
+    p_clear = max(clear, prio_clear)
+    for _ in range(3):
+        ids = {id(m) for m in chosen}
+        add = []
+        for g0, g1 in zip(chosen, chosen[1:]):
+            if g1["t"] - g0["t"] < DANCE_HOLE_S or (bars is not None and not any(int((g["pos"] - bar) // 4) in bars
+                                                                                    for g in (g0, g1))):
+                continue
+            mid = (g0["t"] + g1["t"]) / 2.0
+            cand = [m for m in moms if id(m) not in ids and g0["t"] + min_gap <= m["t"] <= g1["t"] - min_gap
+                    and m["pct"] >= 0.8 and not any(t0 < m["t"] < t1 for t0, t1 in pair_spans)
+                    and not (anchors and m["t"] not in anchors and min(abs(m["t"] - x) for x in anchors) < clear)
+                    and not (priority and min(abs(m["t"] - x) for x in priority) < p_clear)
+                    and not (final_t is not None and final_t - FINAL_CLEAR_S < m["t"] < final_t)]
+            if cand:
+                add.append(min(cand, key=lambda m: abs(m["t"] - mid) - 0.3 * (m["metric"] + m["pct"])))
+        if not add:
+            break
+        chosen = sorted(chosen + add, key=lambda m: m["t"])
+    return chosen
+
+
 def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: float, whole_share: float,
-                bar: int = 0) -> list[dict]:
+                bar: int = 0, twins: dict | None = None, counts: dict | None = None,
+                count_pick: float = 0.0, dance_bars: set | None = None, dance_fill: float = 0.0) -> list[dict]:
     """Choose the hit moments, 8 beats (two bars) at a time.
 
     Within a window the strongest places in the bar are taken first, then the strongest
     sounds; at least `whole_share` of the hits sit on whole beats (human maps: Easy ~93%,
-    Normal ~84%, Hard ~64%, Expert ~53%). Windows get hits in proportion to how loud they are."""
+    Normal ~84%, Hard ~64%, Expert ~53%). Windows get hits in proportion to how loud they are.
+    In a danced bar (dance_bars: bars whose `counts` are a figure's poses) the counts come first
+    (after the song's most important hits), and a hit between them only where the singing needs
+    one or, up to `dance_fill` of the window's counts, on the strongest sounds between them; a
+    beat the dance leaves without a pose, or whose count has no sound under it, is taken as in
+    any bar."""
     if not moms:
         return []
     dur = moms[-1]["t"] - moms[0]["t"]
@@ -1893,15 +2236,21 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
     ws = sum(weights.values())
     w_on = ONSET_WEIGHT[diff]
     # a window that sounds like an earlier one (the chorus again) prefers the places in the bar
-    # that one was hit on, so the part comes back with its rhythm
-    twin = repeat_twins(wins, a, bar)
-    priority = [m["t"] for m in moms if is_priority(m)]
-    # a pair (an arced burst of doubles) needs both hands free from its first word to its second
-    pair_ends: dict = {}
-    for m in moms:
-        if m.get("pair"):
-            pair_ends.setdefault(m["pair"][0], []).append(m["t"])
-    pair_spans = [(min(v), max(v)) for v in pair_ends.values() if len(v) == 2]
+    # that one was hit on, so the part comes back with its rhythm (bar by bar: choreo.song_twins)
+    twin = repeat_twins(wins, a, bar) if twins is None else {}
+    taken_bar: dict[int, set] = {}
+
+    def was_for(k):
+        if twins is None:
+            return taken_offs.get(twin.get(k), set())
+        out = set()
+        for h in (0, 1):
+            src = twins.get(2 * k + h)
+            if src is not None:
+                out |= {4 * h + o for o in taken_bar.get(src[0], set())}
+        return out
+    marks = rhythm_marks(moms)
+    priority, pair_spans, anchors, final_t = marks
 
     def gap_to(m, g):
         """Two hits at least this far apart; an arced burst's syllables come faster (one hand,
@@ -1909,15 +2258,35 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
         if m.get("run") and m.get("run") == g.get("run"):
             return VOICE_RUN_GAP_S.get(diff, min_gap) - 0.02
         return min_gap
-    final_t = next((m["t"] for m in moms if m.get("finale")), None)            # the finale's first hit
     taken_offs: dict[int, set] = {}
 
     def off_in(k, m):
-        return round((m["pos"] - bar - 8 * k) * 4) / 4
-    # a singer coming in strong on a beat (or a strong offbeat of the groove) gets room around it,
-    # so both hands are free for the double hit there
-    anchors = [m["t"] for m in moms if (m["sub"] == 1.0 or m.get("in_groove")) and m.get("sing_lead", 0.0) >= SUNG_ENTRY
-               and m.get("sing", 0.0) >= SUNG_ENTRY]
+        return grid_off(m["pos"] - bar - 8 * k)
+
+    def danced(m):
+        return dance_bars is not None and int((m["pos"] - bar) // 4) in dance_bars
+
+    def on_count(k, m):
+        return off_in(k, m) in (counts or {}).get(k, ())
+
+    def rest_beat(k, m):
+        """A whole beat of a danced bar the dance puts no pose on (a slow figure's other beats, a
+        rest in it): played at the level's pace, like any beat."""
+        o = off_in(k, m)
+        return o == round(o) and all(abs(o - c) >= 0.5 for c in (counts or {}).get(k, ()))
+
+    def silent_count(k, m):
+        """A sound after a count of the dance that has none under it (the music rests on that
+        beat): the pose has nowhere to go, and this sound takes its place at the level's pace."""
+        o = off_in(k, m)
+        prev = [c for c in (counts or {}).get(k, ()) if c <= o]
+        return bool(prev) and o - max(prev) < 1.0 and max(prev) not in sounded.get(k, set())
+    sounded = {k: {off_in(k, m) for m in v if on_count(k, m)} for k, v in wins.items()}
+
+    def sung_need(m):
+        """A hit the singing needs, wherever it is (a hook, a pair's word, a sung line's ending,
+        an arced burst's syllable, a held note's start)."""
+        return is_priority(m) or bool(m.get("pair")) or bool(m.get("phrase")) or bool(m.get("burst")) or bool(m.get("hold"))
     chosen: list[dict] = []
     carry = 0.0
     for k in sorted(wins):
@@ -1937,7 +2306,7 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
         per_bar = [0, 0, 0, 0]
         bar_cap = max(1, math.ceil(BAR_SHARE_MAX * quota))
         loud_bars = [any(x["pct"] >= 0.8 and int((x["pos"] - bar - 8 * k) // 2) == h for x in wins[k]) for h in range(4)]
-        was = taken_offs.get(twin.get(k), set())
+        was = was_for(k)
         if was:
             # a part played again takes the hit places it had: as many hits, and a place its
             # first time had keeps its cube even where this time the sound there is set aside
@@ -1949,6 +2318,7 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
                                                   + (0.5 if (m["sub"] == 1.0 or m.get("in_groove"))
                                                      and m.get("sing_lead", 0.0) >= SUNG_ENTRY else 0.0)
                                                   + (REPEAT_RHYTHM if off_in(k, m) in was else 0.0)
+                                                  + ((DANCE_COUNT_PICK if danced(m) else count_pick) if on_count(k, m) else 0.0)
                                                   + (VOICE_BURST_PICK if m.get("burst") or m.get("hold") else 0.0)
                                                   + (PRIORITY_PICK if m.get("phrase") else 0.0)
                                                   + (PRIORITY_PICK if is_priority(m) else 0.0)
@@ -1968,12 +2338,23 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
                     firsts.append(m)
             ordered = [m for m in ordered if is_priority(m)] + \
                 [m for m in firsts if not is_priority(m)] + [m for m in ordered if not is_priority(m) and all(m is not f for f in firsts)]
+        # a danced bar: its counts right after the song's most important hits, then the rest
+        n_cnt = len((counts or {}).get(k, ())) if dance_bars else 0
+        if n_cnt and any(danced(m) for m in wins[k]):
+            cnt_ids = {id(m) for m in ordered if not is_priority(m) and danced(m) and on_count(k, m)}
+            ordered = [m for m in ordered if is_priority(m)] + [m for m in ordered if id(m) in cnt_ids] + \
+                [m for m in ordered if not is_priority(m) and id(m) not in cnt_ids]
+        max_fill, fills = int(dance_fill * n_cnt + 0.5), 0
         for m in ordered:
             if len(got) >= quota:
                 break
             # a hook, a pair's word, a sung ending's arc start or landing: taken wherever it is sung
             key = is_priority(m) or bool(m.get("pair")) or bool(m.get("phrase"))
-            if m["sub"] < 1.0 and not m.get("in_groove") and not m.get("burst") and not key and off >= max_off:
+            step = danced(m) and on_count(k, m)            # (a figure's count: wherever the dance puts it)
+            fill = danced(m) and not step and not sung_need(m) and not rest_beat(k, m) and not silent_count(k, m)
+            if fill and fills >= max_fill:
+                continue                                    # (between the counts of a dance: only so many)
+            if m["sub"] < 1.0 and not m.get("in_groove") and not m.get("burst") and not key and not step and off >= max_off:
                 continue
             if final_t is not None and final_t - FINAL_CLEAR_S < m["t"] < final_t:
                 continue
@@ -1991,12 +2372,59 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
                 got.append(m)
                 per_bar[half] += 1
                 off += m["sub"] < 1.0 and not m.get("in_groove") and not m.get("burst")
+                fills += fill
         carry += quota - len(got)                           # what this window could not take goes to the next
         carry = min(carry, 2.0)
         chosen += sorted(got, key=lambda m: m["t"])
         taken_offs[k] = {off_in(k, m) for m in got}
-    chosen.sort(key=lambda m: m["t"])
-    return chosen
+        for m in got:
+            o = off_in(k, m)
+            taken_bar.setdefault(2 * k + (1 if o >= 4 else 0), set()).add(o - 4 if o >= 4 else o)
+    return fill_holes(chosen, moms, min_gap, bar, None, marks)
+
+
+def repeat_rhythm(chosen: list[dict], moms: list[dict], a: A.Audio, bar: int, twins: dict, min_gap: float) -> list[dict]:
+    """A bar that plays an earlier bar again (choreo.song_twins) takes that bar's hit places, where
+    it has a sound there: the part comes back with its rhythm, so its cubes can come back too. The
+    bar's own hook words, sung endings, pairs and bursts stay (the singing decides those)."""
+    if not twins:
+        return chosen
+
+    def k_of(m):
+        return int((m["pos"] - bar) // 4)
+
+    def off(m):
+        return grid_off(m["pos"] - bar - 4 * k_of(m))
+    by_bar: dict[int, list] = {}
+    for m in chosen:
+        by_bar.setdefault(k_of(m), []).append(m)
+    at: dict[int, dict] = {}
+    for m in list(moms) + list(getattr(a, "spare_moments", None) or []):
+        at.setdefault(k_of(m), {}).setdefault(off(m), m)
+    for k in sorted(twins):
+        src = twins[k][0]
+        if src not in by_bar and k not in by_bar:
+            continue
+        keep = [m for m in by_bar.get(k, []) if is_priority(m) or m.get("final") or m.get("pair")
+                or m.get("phrase") or m.get("run")]
+        new = list(keep)
+        for o in sorted({off(m) for m in by_bar.get(src, [])}):
+            m = at.get(k, {}).get(o)
+            if m is not None and all(m is not x for x in new) and all(abs(m["t"] - x["t"]) >= min_gap for x in keep):
+                new.append(m)
+        by_bar[k] = sorted(new, key=lambda m: m["t"])
+    out = sorted((m for v in by_bar.values() for m in v), key=lambda m: m["t"])
+    # where a bar meets its neighbour: two hits too close, the one that matters less goes
+    res: list[dict] = []
+    for m in out:
+        if res and m["t"] - res[-1]["t"] < min_gap:
+            key_m = is_priority(m) or m.get("final") or m.get("phrase")
+            key_p = is_priority(res[-1]) or res[-1].get("final") or res[-1].get("phrase")
+            if key_m and not key_p:
+                res[-1] = m
+            continue
+        res.append(m)
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -2063,7 +2491,7 @@ class Vocabulary:
                     (_, x0, y0, d0), (_, x1, y1, d1) = _hands(s)
                     if d0 == 8 or d1 == 8 or x0 > x1 or (x0, y0) == (x1, y1) or not (self.cell_ok(x0, y0, 0) and self.cell_ok(x1, y1, 1)):
                         continue
-                    if d0 in TOWARD_OTHER[0] and d1 in TOWARD_OTHER[1]:
+                    if _inward(y0, d0, y1, d1):
                         continue                            # hands swinging into each other: never
                     if y0 == y1 and x1 - x0 == 1 and (d0 in TOWARD_OTHER[0] or d1 in TOWARD_OTHER[1]):
                         continue
@@ -2135,19 +2563,6 @@ class Vocabulary:
 # ---------------------------------------------------------------------------
 # the level
 # ---------------------------------------------------------------------------
-def phrase_fingerprints(a: A.Audio, beats, bar: int) -> dict[int, np.ndarray]:
-    """Band-energy fingerprint of every bar (to spot bars that sound alike)."""
-    fp = {}
-    for k in range(bar, len(beats) - 4, 4):
-        i0, i1 = a.frame(beats[k]), a.frame(beats[k + 4])
-        if i1 - i0 < 8:
-            continue
-        v = np.concatenate([p.mean(axis=0) for p in np.array_split(a.bands[i0:i1], 4)])
-        v = v - v.mean()
-        fp[(k - bar) // 4] = v / (np.linalg.norm(v) + 1e-9)
-    return fp
-
-
 def on_the_music(notes: list[Note], a: A.Audio, beats, bpm: float) -> bool:
     """Every cube moment on the music (timing.plan_fixes): an off-time one moves onto a sound in
     time (one on the beat first, else a clear hit or a sung syllable), else it goes; where a hook
@@ -2172,7 +2587,7 @@ def on_the_music(notes: list[Note], a: A.Audio, beats, bpm: float) -> bool:
 
 
 def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: dict, own_moves: dict | None = None,
-                bar: int | None = None, whole_share: float = 0.6):
+                bar: int | None = None, whole_share: float = 0.6, figset: dict | None = None):
     """One level from the audio. own_moves: {name: {"steps": [...]}} (the song's choreography or
     its music type's moves); None = idioms only. Returns (Level, {id(note): beat position})."""
     if bar is None:
@@ -2228,9 +2643,83 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     if ring_out is not None:
         moms = [m for m in moms if m["t"] <= ring_out + 0.05]     # nothing in the quiet after the music
         a.spare_moments = [m for m in (getattr(a, "spare_moments", None) or []) if m["t"] <= ring_out + 0.05]
+    # a stretch with no beat to play (no drums, no singing, weak and uneven beats): no cubes there
+    # but the song's most important hits; walls follow its sounds instead (music_walls.py), and
+    # the rest of the level keeps its pace
+    quiet_spans = MW.beatless_spans(a, beats, bar)
+    span_keep = 1.0
+    if quiet_spans and moms:
+        dur_ = moms[-1]["t"] - moms[0]["t"]
+        moms = [m for m in moms if is_priority(m) or m.get("final") or not MW.in_spans(m["t"], quiet_spans)]
+        a.spare_moments = [m for m in (getattr(a, "spare_moments", None) or []) if not MW.in_spans(m["t"], quiet_spans)]
+        if moms and dur_ > 0:
+            gone = sum(max(0.0, min(t1, moms[-1]["t"]) - max(t0, moms[0]["t"])) for t0, t1 in quiet_spans)
+            span_keep = max(0.5, ((moms[-1]["t"] - moms[0]["t"]) - gone) / max(1e-6, moms[-1]["t"] - moms[0]["t"]))
     # the density target counts swings; a two-hand hit is two swings in one moment
     doubles = ACCENT_SHARE[diff]
-    chosen = pick_rhythm(moms, a, diff, tg["sps"] / (1.0 + doubles), tg["min_any_gap"], whole_share, bar)
+    twins = choreo.song_twins(a, beats, bar)               # the parts the song plays again, bar by bar
+    # the song's figures, bar by bar (where its moves are danced; a part that comes back takes the
+    # figures it had), and the counts they put a pose on, which the rhythm takes first
+    figs = (figset or {}).get("figs") or {}
+    secs_ = (figset or {}).get("sections") or []
+    fig_salt = zlib.crc32(",".join(sorted(figs)).encode())    # (which poses' diagonals an easier level keeps: per song)
+    bar_t0 = {k: v[0] for k, v in choreo.bar_times(beats, bar).items()}
+    if figs and secs_:
+        # a part that sounds like an earlier one is played like it only where the video dances the
+        # same moves there (music like the chorus's under a verse is still danced as the verse)
+        twins = {k: v for k, v in twins.items()
+                 if FG.section_key(bar_t0.get(k, -1.0), secs_) == FG.section_key(bar_t0.get(v[0], -1.0), secs_)}
+    fig_bars = FG.plan_bars(bar_t0, twins, figs, secs_, rng) if figs else {}
+    counts: dict[int, set] = {}
+    for k_, fb in fig_bars.items():
+        f_ = figs[fb["fig"]]
+        if f_.by_hit:
+            continue
+        for at, p_ in f_.poses:
+            if p_ and fb["phase"] <= at < fb["phase"] + 4:
+                counts.setdefault(k_ // 2, set()).add(grid_off((k_ % 2) * 4 + at - fb["phase"]))
+    # a song danced with two arms at once (its own figures' two-hand poses) has as many two-hand
+    # hits as they make, and as many fewer moments: the cubes stay as many as the level wants
+    fig_dbl = 0.0
+    dance_bars = {k_ for k_, fb in fig_bars.items() if not figs[fb["fig"]].by_hit}
+    if dance_bars:
+        per = []
+        for k_ in dance_bars:
+            fb = fig_bars[k_]
+            ps = [p_ for at, p_ in figs[fb["fig"]].poses if p_ and fb["phase"] <= at < fb["phase"] + 4]
+            per.extend(len(p_) == 2 for p_ in ps)
+        fig_dbl = POSE_DOUBLE_KEEP[diff] * (sum(per) / len(per)) if per else 0.0
+    dbl_share = max(doubles, fig_dbl)
+    if fig_dbl > doubles and moms:
+        # (only the danced counts are two-handed that often: the hits between them, and the bars
+        # no figure dances, have the usual share; as many moments as the swings need, counted so)
+        span = max(1.0, moms[-1]["t"] - moms[0]["t"])
+        for _ in range(4):
+            on = min(1.0, COUNTS_TAKEN * len(per) / max(1.0, tg["sps"] * span / (1.0 + dbl_share)))
+            dbl_share = doubles + (fig_dbl - doubles) * on
+    target = tg["sps"] / (1.0 + dbl_share) * span_keep
+    dance = {"dance_bars": dance_bars or None, "dance_fill": DANCE_FILL[diff]}
+    picked = pick_rhythm(moms, a, diff, target, tg["min_any_gap"], whole_share, bar, twins, counts, COUNT_PICK, **dance)
+    # (windows that cannot take their share of the hits, for want of sounds, around a hook or where
+    # a part comes back with fewer places, leave the level short of its pace: the rhythm is picked
+    # again asking as much more, so the windows with room take those hits, up to the pace asked)
+    asked = max(4, int(round(target * (moms[-1]["t"] - moms[0]["t"])))) if moms else 0
+    scale = 1.0
+    for _ in range(RHYTHM_REFILL):
+        if not picked or len(picked) >= RHYTHM_FULL * asked:
+            break
+        s2 = min(RHYTHM_SCALE_MAX, scale * asked / len(picked))
+        again = pick_rhythm(moms, a, diff, target * s2, tg["min_any_gap"], whole_share, bar, twins, counts, COUNT_PICK, **dance)
+        if abs(len(again) - asked) >= abs(len(picked) - asked):
+            break
+        picked, scale = again, s2
+    chosen = repeat_rhythm(picked, moms, a, bar, twins, tg["min_any_gap"])
+    if len(chosen) < 0.97 * len(picked):
+        # (the parts played again with their first rhythm came out with fewer hits: the rhythm is
+        # picked again busier by as much, so the level keeps its pace)
+        picked = pick_rhythm(moms, a, diff, target * scale * len(picked) / max(1, len(chosen)), tg["min_any_gap"], whole_share,
+                             bar, twins, counts, COUNT_PICK, **dance)
+        chosen = repeat_rhythm(picked, moms, a, bar, twins, tg["min_any_gap"])
     # a line's sung ending is played whole: its syllables' hits are all taken, a hit too close to
     # one gives way to it
     ph = [m for m in moms if m.get("phrase")]
@@ -2263,6 +2752,12 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             else:
                 keep_t = m["t"]
         chosen = [m for m in chosen if id(m) not in drop]
+    # (a part played again with its first rhythm, and the hits that give way to a sung ending, a
+    # hook or the last hit, can leave a stretch empty again: filled as pick_rhythm fills one, as
+    # far from a hook or the last hit as a hand needs)
+    pri_, *rest_ = rhythm_marks(moms)
+    chosen = fill_holes(chosen, moms, tg["min_any_gap"], bar, None,
+                        (pri_ + ([fin["t"]] if fin is not None else []), *rest_), tg["min_hand_gap"] + 0.01)
 
     last_t = {0: -9.0, 1: -9.0}
     last_d: dict = {0: None, 1: None}
@@ -2408,7 +2903,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         (c0, d0, (x0, y0)), (c1, d1, (x1, y1)) = p0, p1
         if x0 > x1 or (x0, y0) == (x1, y1):
             x0, x1 = min(x0, x1, 1), max(x0, x1, 2)
-        if (d0 in TOWARD_OTHER[0] and d1 in TOWARD_OTHER[1]) or (y0 == y1 and x1 - x0 == 1):
+        if _inward(y0, d0, y1, d1) or (y0 == y1 and x1 - x0 == 1):
             d0, d1 = TOWARD_OTHER[0].get(d0, d0), TOWARD_OTHER[1].get(d1, d1)
         return [c0, d0, (x0, y0)], [c1, d1, (x1, y1)]
 
@@ -2418,20 +2913,51 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     # the strongest accents are the powerful same-way double hits.
     accent_ids: set[int] = set()
     very_ids: set[int] = set()
+    line_ends: set[int] = set()                          # sung lines' last hits before a breath, as doubles
     if chosen:
         low_sorted = np.sort([m["low"] for m in chosen])
         acc = sorted(((0.6 * m["pct"] + 0.4 * np.searchsorted(low_sorted, m["low"]) / len(low_sorted)
                        + 0.25 * (m["metric"] - 0.6) + ACCENT_SING * m.get("sing_lead", 0.0), i)
                       for i, m in enumerate(chosen) if m["sub"] == 1.0 or m.get("in_groove")), reverse=True)
-        top_acc = acc[:int(doubles * len(chosen))]
+        # each kind of part (chorus lines, verse lines, the rest) its share of the doubles, the
+        # strongest of its hits; a part with too few strong hits leaves its share to the others
+        kinds = line_kind_at([m["t"] for m in chosen], a)      # chorus / verse line / neither
+        n_acc = int(doubles * len(chosen))
+        size: dict = {}
+        for r in kinds:
+            size[r] = size.get(r, 0) + 1
+        weight = {r: REGION_ACCENT[diff][r] * n for r, n in size.items()}
+        quota = {r: round(n_acc * w / max(sum(weight.values()), 1e-9)) for r, w in weight.items()}
+        # (a sung line's first hit: no more of them than the part's own share)
+        starts = line_start_moments(chosen, a)
+        n_st: dict = {}
+        for r in starts.values():
+            n_st[r] = n_st.get(r, 0) + 1
+        st_quota = {r: round((LINE_START_RATE_EASY if diff == "Easy" else LINE_START_RATE)[r] * quota.get(r, 0) * n / max(size.get(r, 0), 1))
+                    for r, n in n_st.items()}
+        top_acc, got, got_st = [], {}, {}
+        for sc, i in acc:
+            if got.get(kinds[i], 0) >= quota.get(kinds[i], 0):
+                continue
+            if i in starts:
+                if got_st.get(starts[i], 0) >= st_quota[starts[i]]:
+                    continue
+                got_st[starts[i]] = got_st.get(starts[i], 0) + 1
+            top_acc.append((sc, i))
+            got[kinds[i]] = got.get(kinds[i], 0) + 1
+        taken_ = {i for _, i in top_acc}
+        top_acc += [(sc, i) for sc, i in acc if i not in taken_ and i not in starts][:max(0, n_acc - len(top_acc))]
+        top_acc.sort(reverse=True)
         accent_ids = {i for _, i in top_acc}
         very_ids = {i for _, i in top_acc[:int(round(SAME_WAY_SHARE[diff] * len(top_acc)))]}
-        # a singer coming in strong on the beat is always a double hit: it takes the place of the
-        # weakest ordinary accent (the share of doubles stays as in human maps), and the strongest
-        # of those are the powerful same-way kind
+        # a singer coming in strong on the beat is always a double hit (in a sung line of the lyrics
+        # only a very strong entrance, a shout, and not the line's first hit: that has had its
+        # share): it takes the place of the weakest ordinary accent (the share of doubles stays as
+        # in human maps), and the strongest of those are the powerful same-way kind
         loud_in = sorted(((m.get("sing_lead", 0.0), i) for i, m in enumerate(chosen)
-                          if (m["sub"] == 1.0 or m.get("in_groove")) and m.get("sing_lead", 0.0) >= SUNG_ENTRY
-                          and i not in accent_ids), reverse=True)
+                          if (m["sub"] == 1.0 or m.get("in_groove"))
+                          and m.get("sing_lead", 0.0) >= (SUNG_ENTRY if kinds[i] is None else SUNG_ENTRY_VERY)
+                          and i not in accent_ids and i not in starts), reverse=True)
         weakest = [i for _, i in reversed(top_acc) if chosen[i].get("sing_lead", 0.0) < SUNG_ENTRY]
         for (sg, i), out in zip(loud_in, weakest):
             accent_ids.discard(out)
@@ -2458,6 +2984,31 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             if m.get("pair"):
                 accent_ids.add(i)
                 very_ids.discard(i)
+        # a sung line ending on a breath: its last hit is a double (LINE_END_DOUBLE of them, the
+        # strongest first; the strongest of those the same-way kind). For each new one the weakest
+        # ordinary double inside a run of hits (another hit within LINE_END_GAP_S on both sides)
+        # becomes a single cube: the inside of a line keeps the hands taking turns
+        ends = sorted(line_end_moments(chosen, a, tg["min_hand_gap"]), reverse=True)
+        ends = [i for _, i in ends[:int(round(LINE_END_DOUBLE.get(diff, 0.0) * len(ends)))]
+                if not chosen[i].get("run")]
+        line_ends = set(ends)
+        added = [i for i in ends if i not in accent_ids]
+        special = set(first) | {i for i, m in enumerate(chosen) if m.get("pair") or m.get("soft_double")
+                                or m.get("final") or m.get("sing_lead", 0.0) >= SUNG_ENTRY}
+
+        def inside(i):
+            return (0 < i < len(chosen) - 1 and chosen[i]["t"] - chosen[i - 1]["t"] < LINE_END_GAP_S
+                    and chosen[i + 1]["t"] - chosen[i]["t"] < LINE_END_GAP_S)
+        give = sorted((i for i in accent_ids if i not in special and i not in line_ends and inside(i)),
+                      key=lambda i: (i in very_ids, chosen[i]["pct"]))
+        for i in give[:len(added)]:
+            accent_ids.discard(i)
+            very_ids.discard(i)
+        for r, i in enumerate(ends):
+            if i in added:
+                accent_ids.add(i)
+                if r < SAME_WAY_SHARE[diff] * len(ends):
+                    very_ids.add(i)
         for j in first:
             for i in range(j - 1, -1, -1):
                 if chosen[j]["t"] - chosen[i]["t"] > min(PREP_MAX_S, max(PREP_S, tg["min_hand_gap"] + 0.25)) + 0.1:
@@ -2474,7 +3025,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
 
             def keep_rank(i):
                 m = chosen[i]
-                return (3 if m.get("final") else 2 if i in first else 1 if m.get("pair") or i in very_ids else 0,
+                return (3 if m.get("final") else 2 if i in first else 1 if m.get("pair") or i in very_ids or i in line_ends else 0,
                         -0.5 if m.get("soft_double") else 0.0)
             for _ in range(len(accent_ids)):
                 worst = None
@@ -2495,9 +3046,10 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         # on Easy down to 83% on Expert+): off-beat doubles (a sung entrance or a hard hit on a
         # groove's offbeat, a stab between the beats) beyond OFFBEAT_DOUBLE_MAX of the level's
         # doubles become single cubes, the weakest first and the ending's figure's stabs last.
-        # Hooks, the finale and a word sung twice stay doubles wherever they are sung.
+        # Hooks, the finale and a word sung twice stay doubles wherever they are sung; from Hard on a
+        # sung line's end too (human maps double a line ending on a breath off the beat as often)
         keep_off = {i for i in accent_ids if chosen[i].get("final") or chosen[i].get("finale") or chosen[i].get("pair")
-                    or chosen[i].get("lyric") == "hook"}
+                    or chosen[i].get("lyric") == "hook" or (i in line_ends and diff not in ("Easy", "Normal"))}
         off = [i for i in accent_ids if chosen[i]["sub"] != 1.0 and i not in keep_off]
         extra = len(off) - int(OFFBEAT_DOUBLE_MAX[diff] * len(accent_ids))
         for i in sorted(off, key=lambda i: (bool(chosen[i].get("stab")), chosen[i]["pct"]))[:max(0, extra)]:
@@ -2593,10 +3145,6 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return None
 
     # moves, bar by bar
-    fps = phrase_fingerprints(a, beats, bar)
-    ks = sorted(fps)
-    best_prev = [max(float(fps[k] @ fps[j]) for j in ks[:i] if j < k - 1) for i, k in enumerate(ks) if any(j < k - 1 for j in ks[:i])]
-    alike = max(0.8, float(np.percentile(best_prev, 75))) if best_prev else 1.1
     plans: dict[int, dict] = {}
     memory: dict[int, dict] = {}                            # bar -> {beat offset: what was placed}
     repeated = replayed = 0
@@ -2612,25 +3160,44 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         last_idiom[0] = it
         return it["steps"]
 
+    def set_up_for(tpl_bar, variant, t):
+        """How many hands arrive set up for an earlier bar's cubes played as `variant` (each hand's
+        first cube there on the swing the hand is due)."""
+        firsts = {}
+        for off in sorted(tpl_bar):
+            for c, d, _ in varied(tpl_bar[off], variant):
+                if c not in firsts and swing_parity(c, d):
+                    firsts[c] = swing_parity(c, d)
+        return sum(1 for c, p in firsts.items() if parity_for(c, t) == p)
+
     def plan_for(k: int, t: float) -> dict:
         nonlocal repeated
         if k in plans:
             return plans[k]
         plan = None
-        f = fps.get(k)
-        if f is not None and repeated < REPEAT_MAX[diff] * (len(plans) + 1):
-            # the part comes back: keep following the earlier part bar by bar, else the bar that sounds most alike
+        tw = twins.get(k)
+        if tw is not None and tw[0] in plans and memory.get(tw[0]) and k not in fig_bars:
+            # (a bar dancing a figure plays it again through the figure itself: fig_bars)
+            # the part comes back: the bar it plays again, bar by bar along the part (the same, or a
+            # variant the hands arrive set up for; a hand arriving the other way turns its cubes over)
+            src = tw[0]
             prev = plans.get(k - 1)
-            nxt = prev["copy_of"] + 1 if prev is not None and prev.get("copy_of") is not None else None
-            if nxt is not None and nxt in fps and nxt in plans and float(f @ fps[nxt]) >= alike:
-                best = (float(f @ fps[nxt]), nxt)
-            else:
-                best = max(((float(f @ fps[j]), j) for j in plans if j in fps and j < k - 1), default=(0, None))
-            if best[0] >= alike and rng.random() < REPEAT_CHANCE[diff]:
-                variant = prev["variant"] if nxt is not None and best[1] == nxt and prev.get("variant") else \
-                    rng.choice(REPEAT_VARIANTS[diff])
-                plan = {**plans[best[1]], "copy_of": best[1], "i": 0, "variant": variant}
+            go_on = prev is not None and prev.get("copy_of") == src - 1 and prev.get("variant") is not None
+            if go_on or rng.random() < REPEAT_HONOR[diff]:
+                keep = prev["variant"] if go_on else "same"
+                v = max(REPEAT_VARIANTS[diff], key=lambda v_: (set_up_for(memory[src], v_, t), v_ == keep))
+                plan = {**plans[src], "copy_of": src, "i": 0, "variant": v, "flip": set(), "seen": set()}
                 repeated += 1
+        if plan is not None and plan.get("kind") == "figure":
+            # (a copied figure starts afresh, carried on bar by bar along the copied part)
+            prev = plans.get(k - 1)
+            same_run = prev is not None and prev.get("kind") == "figure" and prev.get("copy_of") == plan["copy_of"] - 1 \
+                and prev["fig"] == plan["fig"] and prev["phase"] + 4 == plan["phase"]
+            plan["inst"] = prev["inst"] if same_run else ("copy", k)
+        if plan is None and fig_bars.get(k) is not None:
+            fb = fig_bars[k]
+            plan = {"kind": "figure", "fig": fb["fig"], "phase": fb["phase"], "inst": fb["inst"], "name": fb["fig"],
+                    "steps": [], "i": 0, "left": 0, "copy_of": None, "src_bar": fb.get("copy_of")}
         if plan is None:
             prev = plans.get(k - 1)
             if prev is not None and prev.get("left", 0) > 0 and prev["kind"] == "own":
@@ -2652,6 +3219,221 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         plans[k] = plan
         return plan
 
+    fig_state: dict = {}
+
+    def fig_offset(mm):
+        """Beats into its figure of a hit (None: the hit's bar plays no figure)."""
+        k2 = int((mm["pos"] - bar) // 4)
+        p2 = plan_for(k2, mm["t"])
+        if p2.get("kind") != "figure":
+            return None, None
+        return mm["pos"] - bar - 4 * k2 + p2["phase"], p2["inst"]
+
+    def start_variant(plan, t):
+        """How a figure's play starts: a part played again as its first time did, else as fits; a
+        move danced twice in a row is mirrored the second time (as dancers do a move
+        right, then left) when that fits as well."""
+        src = fig_bars.get(plan.get("src_bar")) if plan.get("src_bar") is not None else None
+        st0 = fig_state.get(src["inst"]) if src is not None else None
+        if st0 is not None and st0.get("f") is not None:
+            return st0["f"]
+        prefer = None
+        if isinstance(plan["inst"], int):
+            st1 = fig_state.get(plan["inst"] - 1)
+            if st1 is not None and st1.get("f") is not None and st1["f"].name == plan["fig"]:
+                prefer = (not st1["f"].flags[0], st1["f"].flags[1])
+        return fig_variant(figs[plan["fig"]], t, prefer)
+
+    def fig_variant(fig, t, prefer=None):
+        """The figure as written, mirrored or upside down: the one the hands arrive set up for
+        (as written, or as preferred, when it fits as well)."""
+        due = {c: parity_for(c, t) for c in (0, 1)}
+        best = None
+        for mi, up in ((False, False), (True, False), (False, True), (True, True)):
+            f = fig.variant(mi, up)
+            fp = f.first_parities()
+            score = (sum(1 for c, p in fp.items() if p == due[c]),
+                     (mi, up) == prefer if prefer is not None else (not mi and not up), not up)
+            if best is None or score > best[0]:
+                best = (score, f)
+        return best[1]
+
+    def fig_pose(plan, m, i):
+        """The pose this hit plays (its index, the pose, the figure's state), or (None, None, state)
+        for a hit between the figure's counts."""
+        st = fig_state.setdefault(plan["inst"], {"f": None, "flip": {0: False, 1: False}, "used": set(), "hits": 0})
+        if st["f"] is None:
+            st["f"] = start_variant(plan, m["t"])
+        f = st["f"]
+        if f.by_hit:
+            j = st["hits"] % len(f.poses)
+            st["hits"] += 1
+            return j, f.poses[j][1], st
+        o, _ = fig_offset(m)
+        j = min(range(len(f.poses)), key=lambda j_: abs(f.poses[j_][0] - o))
+        if abs(f.poses[j][0] - o) > POSE_TOL or j in st["used"] or not f.poses[j][1]:
+            return None, None, st
+        if i + 1 < len(chosen):                             # (the next hit is closer to this count: it plays it)
+            o2, inst2 = fig_offset(chosen[i + 1])
+            if inst2 == plan["inst"] and o2 is not None and abs(f.poses[j][0] - o2) < abs(f.poses[j][0] - o):
+                return None, None, st
+        st["used"].add(j)
+        return j, f.poses[j][1], st
+
+    def diag_kept(key: str) -> bool:
+        """Whether a pose's diagonals stay diagonals at this difficulty (pose_diag_kept)."""
+        return pose_diag_kept(fig_salt, key, diff)
+
+    def fig_cube(c, x, y, d, t, st, keep=None):
+        """A pose's cube for hand c as written; a hand arriving on the other swing cuts it (and the
+        figure's next ones) the other way. Easier levels keep to the spots and cuts they allow
+        (keep: whether its diagonal stays one, decided for the whole pose; None: for this cube)."""
+        if keep is None:
+            keep = diag_kept(f"{c}:{x}:{y}:{d}")
+        if d != 8:
+            if st["flip"][c]:
+                d = FLIP[d]
+            if swing_parity(c, d) != parity_for(c, t):
+                st["flip"][c] = not st["flip"][c]
+                d = FLIP[d]
+        return fig_spot(c, x, y, d, keep)
+
+    def fig_spot(c, x, y, d, keep=None):
+        """A figure's cube on a spot and cut the level allows (Spots.cell_ok: no top row on Easy
+        and Normal, no far lane for a hand there; a diagonal straightened unless kept, see
+        diag_kept) and, on every level, out of the view's middle: human maps keep 2-4% of their
+        cubes at eye height in the two middle lanes, where a dance's poses (arms in front of the
+        body) would put a seventh of them."""
+        easy = diff in ("Easy", "Normal")
+        if d in STRAIGHT and not (diag_kept(f"{c}:{x}:{y}:{d}") if keep is None else keep):
+            d = STRAIGHT[d]                                 # (up or down: the same forehand or backhand)
+        if easy and y == 2:
+            y = 1
+        if easy and x == (3 if c == 0 else 0):
+            x = 2 if c == 0 else 1
+        if x in (1, 2) and y == 1:
+            # (a diagonal a lane outward, keeping a two-hand blade's shape, unless that is the
+            # hand's far lane on an easy level; any other cube down or up a row, to the one human
+            # maps of this difficulty put that cut in more often in that lane: the bottom row for
+            # nearly every cut, an up cut in its own hand's inner lane on Expert+ the top row)
+            out = 0 if x == 1 else 3
+            if d in (4, 5, 6, 7) and not (easy and out == (3 if c == 0 else 0)):
+                x = out
+            elif d == 8 or easy:
+                y = 0
+            else:
+                p = voc.cell_p.get((c, d), {})
+                y = 2 if p.get((x, 2), 0.0) > p.get((x, 0), 0.0) else 0
+        return d, (x, y)
+
+    def sways_on(st, j):
+        """Whether the figure's pose after pose j is a sideways pair too (both hands swinging
+        left, or right: a sway from side to side)."""
+        if j is None or st["f"].by_hit:
+            return False
+        nxt = [p for _, p in st["f"].poses[j + 1:] if p]
+        return bool(nxt) and len(nxt[0]) == 2 and nxt[0][0][2] == nxt[0][1][2] in (2, 3)
+
+    def fig_pair(cubes, t, st, j=None):
+        """A two-hand pose's cubes [[c, d, (x, y)], ...] as played (j: the pose's index in its
+        figure). A sideways pair (both hands swinging left, or right: one a forehand, the other a
+        backhand) is played as written when the hands come in on those swings, stacked in the
+        outer lane the swing goes to (FG.lined_up), and on the opposite side when both come in
+        turned over. When both come in on the same swing: on Normal a pair of dots stacked on
+        that side (the hands go any way: a human Normal dances its sway so); on harder levels,
+        where the figure sways on (its next pose a sideways pair too), as written, so the hand set
+        up for it plays it alone and the sway after it comes as written; else that way diagonally,
+        down or up as they come in (laid out as one blade): the swing to that side stays whole.
+        Any other pose: each hand's cube by fig_cube. Both hands' diagonals stay or go together."""
+        (c0, x0, y0, d0), (c1, x1, y1, d1) = cubes
+        keep = diag_kept(f"{c0}:{x0}:{y0}:{d0}|{c1}:{x1}:{y1}:{d1}")
+        side_pair = d0 == d1 and d0 in (2, 3) and diff != "Easy"
+        if side_pair and parity_for(c0, t) == parity_for(c1, t):
+            p0 = parity_for(c0, t)
+            if diff == "Normal" and not st["f"].by_hit:
+                lay = FG.lined_up({c0: (x0, y0, d0), c1: (x1, y1, d0)})
+                return [[c, *fig_spot(c, lay[c][0], lay[c][1], 8, keep)] for c in (c0, c1)]
+            if not sways_on(st, j):
+                nd = (6 if d0 == 2 else 7) if p0 == "fore" else (4 if d0 == 2 else 5)
+                lay = FG.lined_up({c0: (x0, y0, nd), c1: (x1, y1, nd)})
+                return [[c, *fig_spot(c, lay[c][0], lay[c][1], nd, keep)] for c in (c0, c1)]
+        out = [[c, *fig_cube(c, x, y, d, t, st, keep)] for c, x, y, d in cubes]
+        if side_pair and out[0][1] == out[1][1] != d0:
+            # (both hands turned over: the pair swings the opposite way, stacked on that side)
+            lay = FG.lined_up({c0: (x0, y0, out[0][1]), c1: (x1, y1, out[1][1])})
+            out = [[c, *fig_spot(c, lay[c][0], lay[c][1], out[i][1], keep)] for i, c in enumerate((c0, c1))]
+        return out
+
+    def fig_next_need(plan, m):
+        """The figure's next pose after this hit: hand -> the swing its cube needs, as the figure
+        plays it now (None for a dot)."""
+        pose, st = fig_next_pose(plan, m)
+        return {c: swing_parity(c, FLIP[d] if st["flip"][c] else d) if d != 8 else None
+                for c, (x, y, d) in pose.items()}
+
+    def fig_between(plan, m2):
+        """Whether hit m2 falls between the counts of this play of the figure (no pose of its own)."""
+        st = fig_state.get(plan["inst"])
+        f = st["f"] if st else None
+        o2, inst2 = fig_offset(m2)
+        if f is None or f.by_hit or inst2 != plan["inst"] or o2 is None:
+            return False
+        j = min(range(len(f.poses)), key=lambda j_: abs(f.poses[j_][0] - o2))
+        return abs(f.poses[j][0] - o2) > POSE_TOL or not f.poses[j][1] or j in st["used"]
+
+    def fig_next_pose(plan, m):
+        """The figure's next pose after this hit (hand -> (x, y, cut) as written) and the state of
+        the play it belongs to; ({}, None) when there is none."""
+        st = fig_state.get(plan["inst"])
+        f = st["f"] if st else None
+        if f is None or f.by_hit:
+            return {}, None
+        o, _ = fig_offset(m)
+        if o is None:
+            return {}, None
+        later = [p for at, p in f.poses if at > o + POSE_TOL and p]
+        if not later:
+            # the figure ends: the next bar's figure, its way of playing decided now (so the hands
+            # can be set up for its first pose)
+            k2 = int((m["pos"] - bar) // 4) + 1
+            if fig_bars.get(k2) is None or k2 not in bar_t0:
+                return {}, None
+            p2 = plan_for(k2, bar_t0[k2])
+            if p2.get("kind") != "figure" or p2["inst"] == plan["inst"]:
+                return {}, None
+            st = fig_state.setdefault(p2["inst"], {"f": None, "flip": {0: False, 1: False}, "used": set(), "hits": 0})
+            if st["f"] is None:
+                st["f"] = start_variant(p2, m["t"])
+            if st["f"].by_hit:
+                return {}, None
+            later = [p for at, p in st["f"].poses if at >= p2["phase"] - 1e-6 and p]
+            if not later:
+                return {}, None
+        return later[0], st
+
+    def set_between(c, d1, t):
+        """The cut between the hand's last cut and its next one (d1): on the swing between them,
+        turning the most it can from both (against the next cut when that turns as much)."""
+        par = parity_for(c, t)
+        d_last = last_d[c] if last_d[c] is not None and last_d[c] != 8 and t - last_t[c] <= 1.0 else None
+
+        def ang(a, b):
+            (ax, ay), (bx, by) = DIR_VEC[a], DIR_VEC[b]
+            return math.degrees(math.acos(max(-1.0, min(1.0, (ax * bx + ay * by) / (math.hypot(ax, ay) * math.hypot(bx, by))))))
+        best = None
+        for d_ in DIR_VEC:
+            if swing_parity(c, d_) != par:
+                continue
+            score = (min(ang(d_, d1), ang(d_, d_last) if d_last is not None else 180.0), ang(d_, d1))
+            if best is None or score > best[0]:
+                best = (score, d_)
+        return best[1] if best is not None else FLIP[d1]
+
+    def keep_double(plan, j):
+        """Whether a two-hand pose stays two hands at this difficulty (the same pose always the
+        same way: a part that comes back looks the same)."""
+        return zlib.crc32(f"{plan['fig']}:{j}:{diff}".encode()) % 1000 < 1000 * POSE_DOUBLE_KEEP[diff]
+
     def shifted(hands, plan):
         dx, dy = plan.get("dx", 0), plan.get("dy", 0)
         if not (dx or dy):
@@ -2672,15 +3454,21 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
 
     def varied(tpl, variant):
         """An earlier bar's cubes at one moment, played again: the same, mirrored (other hand,
-        other side) or turned to other angles (same forehand/backhand)."""
+        other side) or turned to other angles (same forehand/backhand); (variant, hands) turns the
+        given hands' cubes over as well (down for up: a hand that arrives on the other swing)."""
+        flip = frozenset()
+        if isinstance(variant, tuple):
+            variant, flip = variant
         if variant == "mirror":
-            return tuple(sorted((1 - c, MIRROR_DIR[d], (3 - xy[0], xy[1])) for c, d, xy in tpl))
-        if variant == "angle":
-            return tuple((c, ANGLE_TURN[c].get(d, d) if diff != "Easy" else d, xy) for c, d, xy in tpl)
+            tpl = tuple(sorted((1 - c, MIRROR_DIR[d], (3 - xy[0], xy[1])) for c, d, xy in tpl))
+        elif variant == "angle":
+            tpl = tuple((c, ANGLE_TURN[c].get(d, d) if diff != "Easy" else d, xy) for c, d, xy in tpl)
+        if flip:
+            tpl = tuple((c, FLIP[d] if c in flip else d, xy) for c, d, xy in tpl)
         return tpl
 
     def remember(k, m, placed):
-        memory.setdefault(k, {})[round((m["pos"] - bar - k * 4) * 4) / 4] = tuple((c, d, tuple(xy)) for c, d, xy in placed)
+        memory.setdefault(k, {})[grid_off(m["pos"] - bar - k * 4)] = tuple((c, d, tuple(xy)) for c, d, xy in placed)
 
     # how strong each hit is among the level's hits (0..1): strong ones cut straight
     punch_sorted = np.sort([m["pct"] + m["low"] for m in chosen]) if chosen else np.zeros(1)
@@ -2740,8 +3528,8 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
 
     def prepare(m, t, T, ok, want=None):
         """The hands that would arrive at T on the wrong swing (want: hand -> 'fore'/'back';
-        default both 'fore', coming down on a strong double) swing once more now, as far as they
-        can in time; the others rest. Returns True when this moment is done."""
+        default both 'fore', coming down on a strong double) swing once more now, where there is
+        time for it; the others rest. Returns True when this moment is done."""
         nonlocal prepped
         want = want or {0: "fore", 1: "fore"}
         # a hand that cut too recently to swing once more here: its last cube, an ordinary single
@@ -2774,13 +3562,15 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         need = [c for c, w in want.items() if parity_for(c, T) != w and ok[c] and T - t >= tg["min_hand_gap"]]
         placed = []
         # both hands already set up: resting here would leave the music without cubes for long
-        # (a sparse level, a slow song). Then one hand cuts here and swings back on a heard sound
-        # in between, arriving as set up as before
+        # (a sparse level, a slow song), and the hardest levels play on anyway (PREP_SWING_BACK).
+        # Then one hand cuts here and swings back on a heard sound in between, arriving as set up
+        # as before
         g = tg["min_hand_gap"]
-        if not need and T - max(last_t.values()) >= EMPTY_REST_S:
+        rest = T - max(last_t.values()) >= EMPTY_REST_S
+        if not need and (rest or PREP_SWING_BACK[diff]):
             # a hand whose swing here still leaves it set up (it was due a backhand anyway, or the
             # big hit is far enough away for a fresh start) just cuts here
-            free = [c for c in (0, 1) if ok[c] and want.get(c) is not None and T - t >= g
+            free = [c for c in (0, 1) if rest and ok[c] and want.get(c) is not None and T - t >= g
                     and (T - t > 2.0 or FLIP_PAR[parity_for(c, t)] == want[c])]
             if free:
                 c = min(free, key=lambda h: last_t[h])
@@ -2790,7 +3580,8 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 note_moment([[c, d, xy]])
                 prepped += 1
                 return True
-            back = [x for x in moms if t + g <= x["t"] <= T - g and x["pct"] >= 0.5]
+            back = [x for x in moms if t + g <= x["t"] <= T - g and x["pct"] >= 0.5     # (not a sung ending's arc's start)
+                    and not any(y.get("phrase") and abs(y["t"] - x["t"]) < 0.02 for y in chosen)]
             hands = [c for c in (0, 1) if ok[c] and want.get(c) == parity_for(c, t)]
             if back and hands:
                 c = min(hands, key=lambda h: last_t[h])
@@ -2804,7 +3595,19 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 note_moment([[c, d2, xy2]])
                 prepped += 1
                 return True
-        if not need and not must and T - max(last_t.values()) >= EMPTY_REST_S:
+            # neither, before a hit both hands come down on (a hook, the ending): a hand set up for
+            # it touches a dot here. A dot needs no swing back, so the hand still comes down on
+            # the big hit and the music does not go on without cubes
+            dots = [c for c in (0, 1) if rest and must and ok[c] and want.get(c) == "fore" and T - t >= g]
+            if dots:
+                c = min(dots, key=lambda h: last_t[h])
+                x0, y0 = last_xy[c] if last_xy[c] is not None else ((1, 0) if c == 0 else (2, 0))
+                _, xy = fig_spot(c, x0, y0, 8, True)
+                place(c, m, 8, xy)
+                note_moment([[c, 8, xy]])
+                prepped += 1
+                return True
+        if not need and not must and rest:
             return False                                    # an ordinary big hit (a line's first word) is not
                                                             # worth a long silence: play on, it may come up
         for c in need:
@@ -2818,9 +3621,13 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         for c, d, xy in placed:
             place(c, m, d, xy)
         note_moment(placed) if placed else None
+        if len(placed) == 2:
+            dbl_from["prepare"] = dbl_from.get("prepare", 0) + 1
         prepped += 1
         return True
 
+    fig_cubes = 0                                           # cubes placed as a figure's pose
+    dbl_from: dict = {}                                     # where the two-hand hits come from
     for i, m in enumerate(chosen):
         t = m["t"]
         ok = {c: t - last_t[c] >= tg["min_hand_gap"] and t >= busy_until[c] for c in (0, 1)}
@@ -2918,23 +3725,34 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             if k_ != k:
                 plan_ = plan_for(k_, n_["t"])
                 if plan_.get("copy_of") is not None:
-                    tp = memory.get(plan_["copy_of"], {}).get(round((n_["pos"] - bar - k_ * 4) * 4) / 4)
+                    tp = memory.get(plan_["copy_of"], {}).get(grid_off(n_["pos"] - bar - k_ * 4))
                     if tp is not None:
-                        tp = varied(tp, plan_.get("variant", "same"))
+                        tp = varied(tp, (plan_.get("variant", "same"), frozenset(plan_.get("flip", ()))))
                         want = {c: swing_parity(c, d) for c, d, _ in tp if swing_parity(c, d)}
                         # (not when the hands have rested a while already: a bar played fresh
                         # beats a long silence)
                         if t - max(last_t.values()) < REPLAY_REST_MAX_S \
                                 and any(parity_for(c, n_["t"]) != w for c, w in want.items()) and prepare(m, t, n_["t"], ok, want):
                             continue
-        off = round((m["pos"] - bar - k * 4) * 4) / 4
+        off = grid_off(m["pos"] - bar - k * 4)
         tpl = memory.get(plan["copy_of"], {}).get(off) if plan["copy_of"] is not None else None
+        flip = set()
         if tpl is not None:
-            tpl = varied(tpl, plan.get("variant", "same"))
+            # a hand that arrives on the other swing than in the earlier bar plays its cubes there
+            # turned over (decided where the hand first plays in the bar)
+            seen = plan.get("seen", set())
+            flip = {c for c in plan.get("flip", ()) if c in seen}
+            for c, d, _ in varied(tpl, plan.get("variant", "same")):
+                p = swing_parity(c, d)
+                if c not in seen and p and parity_for(c, t) != p:
+                    flip.add(c)
+            tpl = varied(tpl, (plan.get("variant", "same"), frozenset(flip)))
         if tpl is not None and all(ok[c] and parity_for(c, t) == swing_parity(c, d) for c, d, _ in tpl) \
                 and not (due and all(c != due[0] for c, _, _ in tpl)):
             for c, d, xy in tpl:
                 place(c, m, d, xy)
+            plan["flip"] = flip
+            plan["seen"] = set(plan.get("seen", ())) | {c for c, _, _ in tpl}
             memory.setdefault(k, {})[off] = tpl
             replayed += len(tpl)
             note_moment(tpl)
@@ -2960,7 +3778,63 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             very = i in very_ids
             pl, pr = accent_parities(t, very)
             pair = None
-            if plan["kind"] == "own":
+            if plan["kind"] == "figure" and not (m.get("final") or m.get("finale")):
+                # (a hook word too: the figure's two hands when they hit as hard as a hook wants)
+                j, pose, st = fig_pose(plan, m, i)
+                if pose:
+                    cubes = [(c, *pose[c]) for c in sorted(pose)]
+                    # the dance's own pose wins on an ordinary accent: only the song's biggest
+                    # hits (the strongest drums, a hook, the ending's figure) make it two-handed
+                    # or stronger
+                    big = very or is_priority(m) or st["f"].by_hit
+                    alone = None
+                    if len(cubes) == 1 and not big:
+                        c, x, y, d = cubes[0]
+                        alone = [[c, *fig_cube(c, x, y, d, t, st)]]
+                    elif len(cubes) == 1:
+                        # a one-hand pose on a two-hand accent: the other hand answers it across
+                        # the grid (one up while the other comes down, a stretch corner to corner,
+                        # arms out to both sides) when it arrives on that swing; else it joins
+                        # it, mirrored (both down, both up)
+                        c, x, y, d = cubes[0]
+                        flips0 = dict(st["flip"])
+                        own_ = [c, *fig_cube(c, x, y, d, t, st)]
+                        d1 = own_[1]
+                        rot = ROT180[d1]
+                        # (its cut the kind the posed hand's is: a diagonal answers a diagonal)
+                        if d1 != 8 and swing_parity(1 - c, rot) == parity_for(1 - c, t):
+                            other_ = [1 - c, *fig_spot(1 - c, 3 - x, 2 - y, rot, True)]
+                        else:
+                            md = MIRROR_DIR[d1]
+                            md = md if md == 8 or swing_parity(1 - c, md) == parity_for(1 - c, t) else FLIP[md]
+                            other_ = [1 - c, *fig_spot(1 - c, 3 - x, y, md, True)]
+                        cand = sorted([own_, other_])
+                        cubes = [(cc, xy[0], xy[1], dd) for cc, dd, xy in cand]
+                    else:
+                        flips0 = dict(st["flip"])
+                        cand = fig_pair(cubes, t, st, j)
+                    if alone is None:
+                        split = cubes[0][3] == cubes[1][3] and cand[0][1] != cand[1][1]   # (a same-way pair torn apart)
+                        if split and not big:
+                            # (one hand arrives on the other swing: the hand set up plays it alone,
+                            # as on any other count)
+                            alone = [p for p, u in zip(cand, cubes) if p[1] == u[3]] or cand[:1]
+                            for c in (0, 1):
+                                if all(p[0] != c for p in alone):
+                                    st["flip"][c] = flips0[c]
+                        elif split:
+                            st["flip"].update(flips0)
+                        elif not big or (cand[0][2][0] <= cand[1][2][0] and cand[0][2] != cand[1][2]):
+                            pair = tidy_pair(*cand)
+                    if alone is not None:
+                        for c, d, xy in alone:
+                            place(c, m, d, xy)
+                        remember(k, m, alone)
+                        note_moment(alone)
+                        fig_cubes += len(alone)
+                        dbl_from["accent_pose_as_danced"] = dbl_from.get("accent_pose_as_danced", 0) + 1
+                        continue
+            if pair is None and plan["kind"] == "own":
                 # the song move's own two-hand step, when it fits this accent
                 two = [s for s in plan["steps"] if len(s) == 2]
                 if two:
@@ -2969,20 +3843,136 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                     cand = tidy_pair([0, r0[0], r0[1]], [1, r1[0], r1[1]])
                     if (cand[0][1] == cand[1][1]) == (very and pl == pr) and cand[0][2] != cand[1][2]:
                         pair = cand
-            if pair is not None and very and pair_power(tuple(pair[0][2]) + (pair[0][1],), tuple(pair[1][2]) + (pair[1][1],)) < 1.0:
+            if pair is not None and very and pair_power(tuple(pair[0][2]) + (pair[0][1],), tuple(pair[1][2]) + (pair[1][1],)) < 1.0 \
+                    and not (plan["kind"] == "figure" and (all(swing_parity(c, d) == "fore" for c, d, _ in pair)
+                                                           or not (is_priority(m) or m.get("final")))):
                 pair = None                                 # the move's step is too weak for this moment
-            # a sweep (both hands the same diagonal way): official and human maps' dance move, most
-            # where the voice sings; never on a hook, the finale or the last hit (those come down hard)
-            if pair is None and not very and not (m.get("final") or m.get("finale") or m.get("lyric") == "hook") \
-                    and rng.random() < SWEEP_CHANCE.get(diff, 0.0) * (1.3 if m.get("sing", 0.0) >= 0.5 else 0.7):
+                # (a dance pose stays, unless a hook or the ending's figure needs a stronger
+                # double; one with both arms coming down is strong enough even there)
+            if pair is not None and plan["kind"] == "figure":
+                fig_cubes += 2
+            # a sweep (both hands the same diagonal way): official and human maps' dance move, one
+            # of the same-way kind, most where the voice sings; never on a hook, the finale or the
+            # last hit (those come down hard), nor a word sung twice
+            if pair is None and very and not (m.get("final") or m.get("finale") or m.get("stab") or m.get("pair")
+                                               or m.get("lyric") == "hook") \
+                    and rng.random() < SWEEP_SHARE.get(diff, 0.0) * (1.15 if m.get("sing", 0.0) >= 0.5 else 0.85):
                 pair = sweep_shape(t, pl, pr)
+                swept = pair is not None
+            else:
+                swept = False
             strength = 2.0 if m.get("final") else 1.0 if very else -0.6 if m.get("soft_double") else 0.5
+            src_ = "sweep" if swept else ("accent_figure" if plan["kind"] == "figure" else "accent_own") if pair is not None else \
+                ("accent_very" if very else "accent_learned")
+            dbl_from[src_] = dbl_from.get(src_, 0) + 1
             pair = pair or learned_shape(t, very, pl, pr, strength) or fallback_shape(pl, pr)
             pair = tidy_pair(*pair)
             for c, d, xy in pair:
                 place(c, m, d, xy)
             remember(k, m, pair)
             note_moment(pair)
+            continue
+        if plan["kind"] == "figure":
+            j, pose, st = fig_pose(plan, m, i)
+            if pose:
+                hands = [[c, *pose[c]] for c in sorted(pose)]
+                # (an old moves file's two-hand step is for the song's accents, as it always was)
+                if len(hands) == 2 and (st["f"].by_hit or not keep_double(plan, j)):
+                    # one hand: the one that did not hit last (the hands take turns), unless a
+                    # danced figure plays one hand turned over: that one rests, which sets it back
+                    # to the figure's own cuts (an old moves file's steps keep the hands in turn)
+                    ls = single["last"]
+                    set_ = [h for h in hands if not st["flip"][h[0]]] if not st["f"].by_hit else []
+                    hands = set_ if len(set_) == 1 else [h for h in hands if h[0] != ls] if ls is not None else \
+                        [min(hands, key=lambda h: last_t[h[0]])]
+                usable = [h for h in hands if ok[h[0]]]
+                if not usable and len(hands) == 1 and ok[1 - hands[0][0]]:
+                    c, x, y, d = hands[0]                   # this hand is busy: the other one, mirrored
+                    usable = [[1 - c, 3 - x, y, MIRROR_DIR[d]]]
+                if len(usable) == 1:                        # (alone: on its own side, lone_spot)
+                    c, x, y, d = usable[0]
+                    usable = [[c, *lone_spot(pose, c, x, y), d]]
+                if usable:
+                    flips0 = dict(st["flip"])
+                    placed = fig_pair(usable, t, st, j) if len(usable) == 2 else \
+                        [[c, *fig_cube(c, x, y, d, t, st)] for c, x, y, d in usable]
+                    if len(placed) == 2 and usable[0][3] == usable[1][3] and placed[0][1] != placed[1][1]:
+                        # one hand of a same-way pair arrives on the other swing (the pair would
+                        # swing into itself): the hand set up plays it alone, on its own side; the
+                        # other keeps the figure as written (a swing in between sets it up for its
+                        # next cube)
+                        placed = [p for p, u in zip(placed, usable) if p[1] == u[3]] or placed[:1]
+                        if len(placed) == 1:
+                            c, d, (x, y) = placed[0]
+                            placed = [[c, d, lone_spot(pose, c, x, y)]]
+                        for c in (0, 1):
+                            if all(p[0] != c for p in placed):
+                                st["flip"][c] = flips0[c]
+                    if len(placed) == 2:
+                        placed = list(tidy_pair(*placed))
+                        if placed[0][2] == placed[1][2]:
+                            placed = placed[:1]
+                    for c, d, xy in placed:
+                        place(c, m, d, xy)
+                    remember(k, m, placed)
+                    note_moment(placed)
+                    fig_cubes += len(placed)
+                    if len(placed) == 2:
+                        dbl_from["figure_step"] = dbl_from.get("figure_step", 0) + 1
+                    continue
+            # a hit between the figure's counts: a hand that would arrive at the next pose on the
+            # other swing swings once more here, so the pose comes as written (both: a two-hand
+            # swing); else a hand the next pose leaves free (the one that did not hit last) swings
+            # back toward where its next cube is (first a hand the figure plays turned over: the
+            # swing sets it back to the figure's own cuts). Two hits in a row between the counts
+            # are one hand's swing there and back, so the next pose still comes as written (the
+            # second is that hand's: it arrives on the other swing). Otherwise the hit is left out:
+            # a swing in between would turn the next pose over
+            need = fig_next_need(plan, m)
+            nxt, nst = fig_next_pose(plan, m)
+            fix = [c for c, p in need.items() if p and ok[c] and parity_for(c, t) != p]
+            free = [c for c in (0, 1) if ok[c] and c not in need]
+            there_back = []
+            if not fix and not free and i + 1 < len(chosen) and fig_between(plan, chosen[i + 1]) \
+                    and chosen[i + 1]["t"] - t >= tg["min_hand_gap"]:
+                there_back = sorted((c for c, p in need.items() if p and ok[c]), key=lambda c: (c == single["last"], last_t[c]))[:1]
+            # (a hit whose leaving out would leave a long stretch empty is played too: the next pose
+            # comes turned over rather than the music playing on with nothing to cut; before a
+            # same-way pair, whose hands would come in on different swings, the hand set up plays
+            # that pose alone)
+            hole = i + 1 < len(chosen) and chosen[i + 1]["t"] - max(last_t.values()) >= DANCE_HOLE_S
+            if not fix and not free and not there_back and (BETWEEN_TURNS[diff] or hole) \
+                    and (hole or not (len(nxt) == 2 and nxt[0][2] == nxt[1][2])):
+                free = [c for c in (0, 1) if ok[c]]
+            if fix or free or there_back:
+                ls = single["last"]
+                cur = fig_state.get(plan["inst"])
+                back = [c for c in free if cur is not None and cur["f"] is not None and not cur["f"].by_hit and cur["flip"][c]]
+                placed = []
+                for c in (fix or there_back or back[:1] or [next((h for h in free if h != ls), free[0])]):
+                    x0, y0 = last_xy[c] if last_xy[c] is not None else ((1, 0) if c == 0 else (2, 0))
+                    d0 = FLIP[last_d[c]] if last_d[c] is not None and last_d[c] != 8 else 1
+                    if c in nxt and nxt[c][2] != 8:
+                        # (on its way to its next pose, halfway there: cut against the way it will cut
+                        # there, so the hand is set up for it)
+                        x1, y1, d1 = nxt[c]
+                        d1 = FLIP[d1] if nst["flip"][c] else d1
+                        d1 = FLIP[d1] if swing_parity(c, d1) == parity_for(c, t) else d1
+                        d0, x0, y0 = set_between(c, d1, t), x0 + int((x1 - x0) / 2), y0 + int((y1 - y0) / 2)
+                    d, xy = realize(c, x0, y0, d0, t)
+                    placed.append([c, d, xy])
+                if len(placed) == 2:
+                    placed = list(tidy_pair(*placed))
+                    if placed[0][2] == placed[1][2]:
+                        placed = placed[:1]
+                for c, d, xy in placed:
+                    place(c, m, d, xy)
+                remember(k, m, placed)
+                note_moment(placed)
+                if len(placed) == 2:
+                    dbl_from["figure_between"] = dbl_from.get("figure_between", 0) + 1
+            else:
+                dbl_from["skipped_between"] = dbl_from.get("skipped_between", 0) + 1
             continue
         steps = plan["steps"]
         if plan["kind"] == "idiom" and plan["i"] >= len(steps):
@@ -3030,6 +4020,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         note_moment(placed)
 
     notes.sort(key=lambda n: (n.b, n.c))
+    hits_placed = len({round(n.t, 3) for n in notes})
     # final safety passes over two-hand hits: never crossed, never swinging into each other,
     # never a cube on the side another cube's swing enters from
     def no_clash():
@@ -3051,7 +4042,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                             o is not n and abs(o.t - n.t) <= VISION_S[diff] and (o.x, o.y) == (x, n.y) for o in notes):
                         n.x = x
                         continue
-                if (r.y == b.y and b.x - r.x == 1) or (r.d in TOWARD_OTHER[0] and b.d in TOWARD_OTHER[1]):
+                if (r.y == b.y and b.x - r.x == 1) or _inward(r.y, r.d, b.y, b.d):
                     r.d = TOWARD_OTHER[0].get(r.d, r.d)
                     b.d = TOWARD_OTHER[1].get(b.d, b.d)
     def safety():
@@ -3076,6 +4067,53 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     # word's landing cube only snaps onto the beat. Then the safety passes again.
     if on_the_music(notes, a, beats, bpm):
         safety()
+    # a part that comes back plays its finished cubes again; then the flow is mended where the
+    # copies meet the bars around them, and the safety passes run once more
+    music_, grid_ = TM.for_build(a, beats)
+    cand_at: dict = {}
+    for m_ in list(moms) + list(getattr(a, "spare_moments", None) or []):
+        if not TM.clear_sound(m_["t"], music_, grid_):
+            continue                                        # (a faint sound off the beat: sound_at decides there)
+        k_ = int((m_["pos"] - bar) // 4)
+        cand_at.setdefault(k_, {}).setdefault(grid_off(m_["pos"] - bar - 4 * k_), m_["t"])
+    beat_idx = np.arange(len(beats), dtype=float)
+
+    def sound_at(pos):
+        # a place in a bar played again where the rhythm took no hit: a cube there is still on the
+        # music when a sound lies this close to its beat (timing.off_time's rule, as check.py judges
+        # it): on that sound when it is in time, else on the beat, as check.py's grid has it (the
+        # build's beat can sit a little off it); neither: the bar stays as it was
+        tg_ = float(np.interp(pos, beat_idx, beats))
+        s_ = float(music_.nearest(tg_)[0])
+        if not abs(s_ - tg_) <= TM.SILENT_S:
+            return None
+        if TM.clear_sound(s_, music_, grid_):
+            return s_
+        return tg_ if TM.clear_sound(tg_, music_, grid_) else None
+    # (a bar dancing a figure comes back through its figure, and then plays the finished cubes
+    # too, where its plan copies the earlier bar's: the dance's moves repeat as human mappers repeat them;
+    # a hand may come into a copy on either swing after the rest it needs for that anywhere in the
+    # level, RESET_S, on a hook or the final hit MUST_RESET_S; a copy that would leave the music
+    # without cubes for EMPTY_REST_S where the bar has them stays as it was)
+    must_times = [m["t"] for m in chosen if is_priority(m) or m.get("final")]
+    replayed_bars = choreo.replay_bars(notes, beats, bar, {k: v for k, v in twins.items()
+                                                           if k not in fig_bars or fig_bars[k].get("copy_of") == v[0]},
+                                       REPEAT_VARIANTS[diff], tg["min_hand_gap"], rng, bpm,
+                                       cand_at, REPEAT_HONOR[diff], pos_of, ANGLE_TURN if diff != "Easy" else None,
+                                       followed, must_times, RESET_S[diff], tg["min_any_gap"], sound_at,
+                                       min(RESET_S[diff], MUST_RESET_S), EMPTY_REST_S)
+    if replayed_bars:
+        choreo.mend_flow(notes, RESET_S[diff], must_times, min(RESET_S[diff], MUST_RESET_S))
+        safety()
+    # the busiest 4 s no busier than the busiest human maps of this difficulty (the doubles that set
+    # the hands up and the bars played again come after the rhythm's own check of it): as there, the
+    # finale's and the ending's figure's doubles give way last, the last hit, a hook and a word sung
+    # twice never
+    rank_at = {round(m["t"], 3): (2 if m.get("finale") or m.get("stab") else 0, m["pct"]) for m in chosen}
+    for n in ease_peaks(notes, (stats.get("difficulty", {}).get(diff, {}).get("peak_sps_4s") or {}).get("p90"),
+                        [m["t"] for m in chosen if m.get("final") or m.get("lyric") == "hook" or m.get("pair")], followed,
+                        lambda t_: rank_at.get(round(t_, 3), (0, 0.5))):
+        pos_of.pop(id(n), None)
     lvl = Level(diff, "Standard", f"{diff}Standard.generated.dat", "2.6.0", tg["njs"],
                 offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"]), notes, [], [])
     by_pair: dict = {}
@@ -3086,7 +4124,10 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         if 0 in ends and 1 in ends:
             followed.append({"kind": "pairarc", "c": -1, "t0": ends[0], "t1": ends[1], "n": 2, "times": [ends[0], ends[1]]})
     lvl.vocal_spans = followed
-    lvl.stats_note = {"replayed_share": round(replayed / max(len(notes), 1), 2), "repeated_bars": repeated,
+    lvl.beatless_spans = quiet_spans
+    lvl.stats_note = {"replayed_share": round(replayed / max(len(notes), 1), 2), "repeated_bars": repeated, "replayed_bars": replayed_bars, "twin_bars": len(twins),
+                      "figure_cubes": fig_cubes, "doubles_from": dbl_from, "hits_chosen": len(chosen),
+                      "hits_placed": hits_placed, "hits_played": len({round(n.t, 3) for n in notes}),
                       "voice_arcs": sum(1 for x in followed if x["kind"] == "arc"),
                       "voice_arc_runs": sum(1 for x in followed if x["kind"] == "arcrun"),
                       "prepared_doubles": prepped, "ends_on_final_hit": ring_out is not None,

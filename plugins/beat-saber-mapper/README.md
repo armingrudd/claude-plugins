@@ -3,8 +3,8 @@
 A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 
 - **Song from audio only**: give it an `.ogg`/`.egg`/`.mp3`/`.wav`/`.flac` and get a
-  complete custom song folder with Easy to Expert+ (or only the levels you ask for), in
-  the file format you choose (v2, v3 or v4). With the song's timed lyrics and a free voice
+  complete custom song folder with Easy to Expert+ (or only the levels you ask for; One Saber
+  levels only when you ask for them, with `--one-saber`), in the file format you choose (v2, v3 or v4). With the song's timed lyrics and a free voice
   separator (optional: MelBand-RoFormer and Demucs), the levels follow the singing and the
   instruments: a powerful two-hand hit on every hook, arcs on held notes and flowing on through
   sung lines, bursts on syllables sung again and again, chains on bass hits and flourishes.
@@ -91,10 +91,14 @@ the start of the song, ready to play.
    and 4, then half and quarter beats, each only where something really sounds, the cube exactly
    on that sound (a faint sound off the beat gets none: it feels out of time). Easy keeps a steady
    pulse, harder levels add the music's syncopation; loud sections get more hits.
-2. **Moves.** Every bar plays a short move: one of the song's own (Claude looks at the
-   song's official video and writes a small moves file for it, which stays with your copy
-   of the song), general moves for its type of music, or an *idiom*, a 4-hit pattern that
-   many human maps share. The plugin ships the method, not moves for particular songs.
+2. **Moves.** The song's own dance: Claude watches the song's official video, reads the dance
+   count by count on the song's beat and writes it as the song's *figures* (where each arm
+   arrives on each count, and which parts of the song dance which figures), a small moves file
+   that stays with your copy of the song. Every level dances them on the counts, easier ones
+   simpler, and a part that comes back (the chorus again) plays what it had before.
+   Without one, every bar plays general moves for the song's type of music or an *idiom*, a
+   4-hit pattern that many human maps share. The plugin ships the method, not moves for
+   particular songs: each song's moves come from its own video.
    Claude asks you before it opens YouTube, once for all the songs of a request; say no and
    it makes them as if they had no video.
    The same look at the video gives the song its **look**: the environment and colours that
@@ -104,7 +108,10 @@ the start of the song, ready to play.
    colours are checked so the two hands stay easy to tell apart.
 3. **Accents.** The strongest beats get both hands at once, swinging the same way on the
    very strongest; on Hard and up some become sweeps, both hands cutting the same diagonal way
-   side by side, like a dance move.
+   side by side, like a dance move. With timed lyrics they go where human maps put them: the
+   chorus gets more than the verses, a sung line ending on a breath lands on one, and a line's
+   first word gets one no more often than the rest of its part. A song in a triplet feel (a
+   shuffle, a 6/8 song) gets its cubes on the thirds of the beat.
 4. **Spots.** Every cube goes on a spot human mappers use for that hand and swing at that
    difficulty: down cuts in the bottom row, nothing at eye height in the middle below
    Expert, no top row on Easy/Normal.
@@ -126,8 +133,12 @@ the start of the song, ready to play.
    faster than the song's own level above it.
 8. **Order.** When a level is added to a song that already has some, it is made denser and
    faster, or sparser and slower, until the rating model puts it above every easier level
-   of that song and below every harder one. Mappers label difficulty very differently, so
-   the song's own levels are the yardstick, not the label.
+   of that song and below every harder one, and, where that allows, no busier than the
+   song's harder levels and busier than its easier ones. Mappers label difficulty very
+   differently, so the song's own levels are the yardstick, not the label. It is built on the
+   beat tracked from the recording, as a new song is (the mapper's grid only where it fits the
+   recording clearly better). When the song's own levels are off their labels (a "Normal" that
+   plays like a Hard), the report says so and points to evening out the ladder instead.
 
 What the human maps look like, in numbers:
 [`difficulty-rules.md`](skills/beat-saber-difficulties/references/difficulty-rules.md); mapping
@@ -383,8 +394,10 @@ checkout of this repository:
 - New songs can be written in any of the three formats (`--format v2|v3|v4`, default v3);
   v2 has no arcs or chains because the format has none. Levels added to an existing song
   follow that song's format.
-- Making and fixing levels: Standard only (the preview also plays One Saber, No Arrows and
-  Lawless levels). Not supported: official/DLC songs, Quest standalone installs.
+- Making levels: Standard, and One Saber when asked for (`--one-saber`: a new song, or added
+  to one you have). Fixing levels: Standard (`fix_cubes.py` generated One Saber levels too; the
+  preview also plays One Saber, No Arrows and Lawless levels). Not supported: official/DLC
+  songs, Quest standalone installs.
 
 ## Plugin layout
 
@@ -400,7 +413,9 @@ skills/beat-saber-difficulties/
                          elements.md (names of everything in a level), preview.md
   scripts/               bsmap.py (read/write maps), audio.py (onsets, beats, alignment),
                          metrics.py, analyze_corpus.py, difficulty.py,
-                         placement.py (rhythm, moves, spots), elements.py (arcs, chains,
+                         placement.py (rhythm, moves, spots), figures.py (a song's dance
+                         as figures), choreo.py (the parts that come back), one_saber.py
+                         (One Saber levels), elements.py (arcs, chains,
                          bombs, walls), voice_arcs.py (arcs over the singing),
                          sabers.py (the preview's saber motion: bombs against the blades),
                          timing.py (cubes against the music, drift), create_song.py,

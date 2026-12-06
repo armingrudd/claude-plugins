@@ -1,11 +1,11 @@
 ---
 name: beat-saber-difficulties
-description: Make Beat Saber custom songs and levels. It builds a complete song (Easy to Expert+) from just an audio file, adds the levels a custom song is missing (easier and harder), merges several maps of one track into one song, puts the user's own audio under a downloaded map, evens out levels that are too alike, checks levels (timing against the music too) and fixes walls, sync and arcs, and previews levels in 3D with the song, every problem marked, right inside Claude. Use whenever someone wants to map or chart a song for Beat Saber, has a song file to play there, says a custom song is "too hard", "too easy", "only has Expert+", "has no Expert" or "out of sync", has duplicate versions of a song, wants their own (bought) audio under a downloaded map, says the levels feel the same, wants levels rated, wants to see or preview a level without the game, or asks about Beat Saber mapping rules (note density, NJS, reaction time, swing flow/parity), even if they don't say "difficulty", "map" or "skill".
+description: Make Beat Saber custom songs and levels. It builds a complete song (Easy to Expert+, One Saber if asked) from just an audio file, adds the levels a custom song is missing (easier and harder), merges several maps of one track into one song, puts the user's own audio under a downloaded map, evens out levels that are too alike, checks levels (timing against the music too) and fixes walls, sync and arcs, and previews levels in 3D with the song, every problem marked, right inside Claude. Use whenever someone wants to map or chart a song for Beat Saber, has a song file to play there, says a custom song is "too hard", "too easy", "only has Expert+", "has no Expert" or "out of sync", has duplicate versions of a song, wants their own (bought) audio under a downloaded map, says the levels feel the same, wants levels rated, wants to see or preview a level without the game, or asks about Beat Saber mapping rules (note density, NJS, reaction time, swing flow/parity), even if they don't say "difficulty", "map" or "skill".
 license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.4.6"
+  version: "1.5.0"
 ---
 
 # Beat Saber difficulties
@@ -18,6 +18,7 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 |---|---|
 | Just an audio file, wants a playable song | `create_song.py` (section A) |
 | A custom song that is missing levels, **easier or harder** ("too hard", "only has Expert+", "no Expert", "stops at Hard") | `create_song.py --into` (section B) |
+| One Saber levels, only when the user asks for them (a new song, or added to one in the library) | `create_song.py --one-saber` (sections A and B) |
 | Only when asked for it: an easier level that stays close to the mapper's own notes | `generate.py` (section C) |
 | Several maps of the same song, wants one song | `merge.py` (section D; undo: `unmerge.py`) |
 | A level to rate / check | `check.py`, `difficulty.py rate` (section E) |
@@ -78,8 +79,10 @@ both as no: no update, no video.
   the format of the level it builds from. Generated v2 and v4 files are checked by reading
   them back, not in the game: ask the user to try one before making many.
 - Not supported: official/DLC songs (packed game files), Quest standalone installs, and
-  making or changing levels in modes other than Standard (the preview plays One Saber, No
-  Arrows and Lawless levels too).
+  making levels in modes other than Standard and One Saber (the preview plays No Arrows and
+  Lawless levels too). The tools that change levels (`fix_*.py`, `ladder.py`, `idle_walls.py`,
+  `swap_audio.py`'s new beats) work on Standard levels (`fix_cubes.py` on generated One Saber
+  levels too); `check.py` checks One Saber levels too.
 - Only map audio the user has the right to use; don't help redistribute
   copyrighted songs.
 
@@ -173,7 +176,10 @@ from the music's strong beats, moves bar by bar, two-hand hits on the strongest 
 cube on a sound, arcs and arced bursts on the voice. `references/how-levels-are-built.md`
 has every rule; read it to explain a level, not to run anything. `--derived` instead builds
 Expert+ and thins it; `--style standard` uses only patterns common to human maps (no moves);
-`--no-elements` leaves out arcs, chains and bombs.
+`--no-elements` leaves out arcs, chains and bombs. **One Saber levels only on request**: a new song
+gets Standard levels only; pass `--one-saber` only when the user asks for One Saber levels. It adds
+them (every cube for one saber, flowing as human One Saber levels do; how-levels-are-built.md, "One
+Saber levels"), built with the same moves, lyrics and voice; the report's `one_saber` lists them.
 
 **Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`) and which
 look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and lyrics used
@@ -182,7 +188,8 @@ look (`look`, and why) were used; whether the voice was separated (`voice`, `par
 instrument holds its notes, and the factors for arcs, chains, walls and bombs, as official maps use
 them: arcs where there is singing or a held lead, chains and walls mostly in rock, hip-hop and dance
 songs, bombs mostly in electronic songs, hardly any of them in a ballad); each level's rating;
-`density_catch_up` and `ladder_evened` when present. When even the top level is short of cubes
+`density_catch_up` and `ladder_evened` when present; `feel` when it is a triplet feel (cubes on the
+thirds of the beat: a shuffle, a 6/8 song); `move_notes` (figures to redesign) when present. When even the top level is short of cubes
 (Expert+ "feels like Expert" by density), the song has no more sounds for it and Expert+ differs by
 speed (NJS): say so rather than filling it with cubes on no sound.
 
@@ -239,9 +246,12 @@ speed (NJS): say so rather than filling it with cubes on no sound.
   folder the tools move them onto its audio (its lead-in), as they moved its own lyrics.
 - **The song's own moves** (for every new song, before building, once the user said yes to the
   video: "First, once per task"): look at the song's official music video in the user's browser,
-  write down what the dancers do (a cookie or sign-in wall in the way: `references/song-moves.md`,
-  "Getting to the video", says what to click and what to ask the user), and turn that into a small
-  moves file for this one song. The method and the file format are in `references/song-moves.md`.
+  read the dance count by count on the song's beat (a cookie or sign-in wall in the way:
+  `references/song-moves.md`, "Getting to the video", says what to click and what to ask the user),
+  and write it as this song's figures (poses on the counts: where each arm arrives and which way it
+  moves) and the parts of the song each is danced in. The method and the file format are in
+  `references/song-moves.md`; every song's figures come from its own video, so no two songs dance
+  alike.
   Pass the file with `--moves <file>`; it is saved with the song
   (`<song folder>/.bsmapper/moves.json`) and found again on later runs. This skill ships no moves
   for any particular song: they are worked out per song and stay with the user's copy of it. With no
@@ -315,15 +325,28 @@ python scripts/create_song.py --into "<song folder>" [--difficulties Hard,Expert
   Expert+ gets Easy, Normal, Hard and Expert; a song with Easy to Hard gets Expert and
   Expert+; a song with only Normal gets the other four. It never touches a level that exists.
 - Each level is built from the song's audio exactly as in section A (rhythm, moves, accents,
-  spots, elements). The existing map's own beat grid is used (none of its notes), which is
-  more exact than tracking the beat again.
+  spots, elements), on the beat tracked from the audio, the beat `check.py` judges timing by
+  (none of the mapper's notes are used). The mapper's own grid is used only where it lands on
+  the song's hits clearly more often, as on a song whose tempo changes (the report's
+  `beat_grid` says which): a mapper's grid sits where their cubes sit, often a little after the
+  hits, and some are typed a hair off the recording's tempo or set for another edit of it.
+  A song with a **tempo map** (`BPMInfo.dat`, v4 `AudioData.dat`): the new levels follow it, and
+  a v3 level also carries its tempos as its own BPM events, as the official editor writes them.
 - **The levels stay in order.** Mappers disagree on labels (one mapper's "Hard" is another's
   "Expert"), so each new level is tuned, denser and faster or sparser and slower, until the
-  rating model puts it above every easier level of the song and below every harder one. A
-  harder level is also never sparser than the generated level below it.
+  rating model puts it above every easier level of the song and below every harder one. Where
+  that order allows, it is also no busier than the song's own harder levels and busier than
+  its easier ones, and a harder level is never sparser than the generated level below it.
 - Read the report: each new level has `rated` (1 = Easy ... 5 = Expert+) and `in_order`.
   If `in_order` is false (the neighbours are too close, or a human "Expert" is already at
-  the limit of what is playable), tell the user which level and why.
+  the limit of what is playable), tell the user which level and why. A level's `density`, when
+  present, says it plays fewer cubes than the song's own easier level (or more than its harder
+  one) and why: most often the song has no more clear sounds for cubes, so it is harder by its
+  speed. Tell the user.
+- **`ladder_advice`** in the report (the dry run too): the song's own levels are off their labels
+  (a "Normal" that plays like a Hard, a human "Expert" that rates like an Expert+, two levels the
+  same), so the new levels are squeezed between them as labelled. Tell the user and offer
+  `ladder.py` (section H) instead: it relabels or sets those aside and makes the rest evenly.
 - A level whose slot is taken is left alone even if it is empty (some mappers put a
   lightshow with no cubes in the Easy slot). Say so; replace it only if the user asks.
 - **No lead-in** (the report's `lead_in`): the song's music starts at once, so the new levels
@@ -336,6 +359,13 @@ python scripts/create_song.py --into "<song folder>" [--difficulties Hard,Expert
 - The new files are named `<Difficulty>Standard.audio.generated.dat`. Undo with
   `restore.py "<song folder>"`. After changing the song's moves, look or lyrics file,
   `--into "<song folder>" --replace` builds the song's audio-made levels again.
+- **One Saber levels**, only when the user asks for them (`--into` alone adds Standard levels):
+  `--into "<song folder>" --one-saber` adds the One Saber levels the song is missing
+  (`<Difficulty>OneSaber.audio.generated.dat`; its two-hand levels stay as they are; `--replace`
+  builds this tool's One Saber levels again). Undo with `restore.py`.
+- **`lyrics_moved`** in the report: the song's saved lyrics were in the recording's timing (a
+  lead-in early); the build used them moved onto the audio. Tell the user, and offer to correct
+  the song's `.bsmapper/lyrics.lrc` (move every time tag by the lead-in, with their OK).
 
 ## C. Alternative for easier levels only: thin the song's own map
 
@@ -352,6 +382,9 @@ python scripts/generate.py "<song folder>" [--targets Easy,Normal] [--source Exp
 ```
 - Default: every missing difficulty below the hardest level. Never overwrites a human
   level; `--replace` only rebuilds its own `*.generated.dat` files.
+- The cubes it keeps follow the rules of every generated level: one the harder level could put
+  right behind or across another at its faster pace moves a lane, as `fix_cubes.py` would move it
+  (with `--no-audio`, without numpy, they stay where the mapper put them).
 - Backs up Info.dat to `<song>/.bsmapper/`; `restore.py "<song folder>"` undoes.
 - `--out <folder>` works on a copy instead.
 
@@ -672,6 +705,12 @@ wall every other bar on Easy, one per bar on Normal (now and then a corridor), s
 walls on Hard, plus a duck wall every fourth bar on Expert and Expert+. Silent bars stay empty;
 stretches the mapper already filled with walls (a quarter of the time or more) are left alone, and
 new walls keep clear of the mapper's own. v2/v3 levels without tempo changes.
+
+Levels the generator builds have this built in, following the music: a stretch with no beat to
+play (no drums, no singing, weak beats or hardly any sound) gets walls on its sounds instead of
+cubes, the song's loudest eight bars show the beat with walls beside the track, and a stretch of
+8 s or more still left without cubes while the music sounds (a held chord) gets this tool's walls
+(`how-levels-are-built.md`, walls). This tool is for human maps and for songs built before that.
 
 ## Explaining results to the user
 

@@ -67,7 +67,7 @@ def landing_time(music: TM.Music, grid: TM.Grid, t1: float, early: float, after:
 
 def cuts_for(head_d: int, next_d: int | None, gap_next: float) -> list[int]:
     """Landing cuts: 135 degrees or more from the head's, and 90 or more from the hand's next cube's
-    when it comes soon; the most turned first."""
+    when that one is soon; the most turned first."""
     out = []
     for d in range(8):
         if angle(head_d, d) < 135:
@@ -78,15 +78,19 @@ def cuts_for(head_d: int, next_d: int | None, gap_next: float) -> list[int]:
     return sorted(out, key=lambda d: -angle(head_d, d))
 
 
-def spots(c: int, head: Note, d: int) -> list[tuple[int, int]]:
-    """Places to try for the landing cube of hand c cutting d: the head's lane, then the hand's own lanes."""
+def spots(c: int, head: Note, d: int, diff: str | None = None) -> list[tuple[int, int]]:
+    """Places to try for the landing cube of hand c cutting d: the head's lane, then the hand's own
+    lanes, on spots the difficulty allows (no top row on Easy and Normal, nothing at eye height in
+    the two middle lanes below Expert)."""
     home = [0, 1] if c == 0 else [3, 2]
     rows = [0, 1] if d in (0, 4, 5) else ([1, 2, 0] if d in (1, 6, 7) else [1, 0])
     out = []
     for x in [head.x] + home:
         for y in rows:
-            if (x, y) not in out:
-                out.append((x, y))
+            if (x, y) in out or (y == 2 and diff in ("Easy", "Normal")) \
+                    or (x in (1, 2) and y == 1 and diff in ("Easy", "Normal", "Hard")):
+                continue
+            out.append((x, y))
     return out
 
 
@@ -163,7 +167,7 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             lv.notes.remove(n)
         placed = None
         for d in cuts_for(x.d, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0):
-            for sx, sy in spots(c, x, d):
+            for sx, sy in spots(c, x, d, lv.difficulty):
                 if any(abs(o.t - tt) < 0.03 and (o.x, o.y) == (sx, sy) for o in lv.notes):
                     continue
                 # crossed hands with the other hand's cube there, in any rows (the preview marks a

@@ -45,7 +45,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, arc_ends, blocked_entry, default_njs,  # noqa: E402
-                   entry_window, half_jump_beats, load_song, wall_covers)
+                   half_jump_beats, load_song, mode_entry_window, wall_covers)
 import elements as E  # noqa: E402
 from elements import arc_path_clear  # noqa: E402
 from difficulty import score  # noqa: E402
@@ -193,12 +193,13 @@ def find_problems(lvl, timing: dict | None = None, blades=None) -> list[dict]:
             seen[(n.x, n.y)] = n
         for r in (n for n in grp if n.c == 0):
             for b in (n for n in grp if n.c == 1):
-                if (r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or (r.d in (3, 5, 7) and b.d in (2, 4, 6)):
+                if (r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or \
+                        (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2):   # (two rows apart: an arm cross)
                     add("clash", r, "Both hands swing into each other", [b])
                 elif r.x > b.x and r.y == b.y:
                     add("crossed", r, "Hands crossed (red right of blue)", [b])
-    # a cube on the side another cube's swing comes in from
-    for a, b in blocked_entry(notes, entry_window(lvl.njs)):
+    # a cube on the side another cube's swing comes in from (with one saber only one arriving with it)
+    for a, b in blocked_entry(notes, mode_entry_window(lvl.characteristic, lvl.njs)):
         add("blocked", a, "Another cube is in the way of this swing", [b])
     # bombs on a cube's spot
     for o in lvl.bombs:

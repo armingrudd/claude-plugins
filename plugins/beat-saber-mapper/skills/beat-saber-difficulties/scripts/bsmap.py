@@ -20,8 +20,8 @@ The formats in short:
       Tempo lives in AudioData.dat: bpmData regions {si, ei (sample range), sb, eb (beat
       range)}, shared by all levels.
   A v2 song may have the same tempo regions in BPMInfo.dat (_regions: _startSampleIndex,
-  _endSampleIndex, _startBeat, _endBeat), written by the official editor; the game times every
-  level of the song by them.
+  _endSampleIndex, _startBeat, _endBeat), written by the official editor, which also writes them
+  into every level as its BPM events; a level without events of its own is timed by them here.
   Official files (v3/v4) leave out every field whose value is 0.
 """
 from __future__ import annotations
@@ -73,12 +73,24 @@ def entry_cells(x: int, y: int, d: int) -> set[tuple[int, int]]:
     return {(cx, cy) for cx, cy in cells if 0 <= cx <= 3 and 0 <= cy <= 2}
 
 
+ENTRY_EPS = 0.001   # (s) a cube exactly a window behind counts the same as built and as read back from the file
+
+
 def entry_window(njs: float) -> float:
     """How long after a cube another cube still counts as being in the way of its swing (s).
     Cubes that arrive together always count; a cube that follows counts while it is within
-    about 2.4 m (0.2 s at the easy levels' speed, less on fast levels). Cubes that came
+    about 2.4 m (0.2 s at the easy levels' speed, less on fast levels), that far behind
+    included (a builder's times and the file's rounded beats differ by a hair). Cubes that came
     earlier never count: they have been cut already."""
-    return 0.2 if not njs or njs <= 12 else max(0.1, 2.4 / njs)
+    return (0.2 if not njs or njs <= 12 else max(0.1, 2.4 / njs)) + ENTRY_EPS
+
+
+def mode_entry_window(characteristic: str, njs: float) -> float:
+    """entry_window for a level of this mode. With one saber only a cube arriving with it counts:
+    the cube after it is the one the saber cuts next, and swinging on from a cube to one beside or
+    above it, 1/8 beat later, is how One Saber levels move (a human One Saber Expert does it about
+    once every eight cubes)."""
+    return 0.02 if characteristic == "OneSaber" else entry_window(njs)
 
 
 def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
@@ -375,20 +387,21 @@ def read_tempo_regions(folder: Path, info: dict) -> list[tuple[float, float, flo
     return sorted(out)
 
 
-def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: float, label: str, like: str | None = None) -> None:
-    """Add (or replace) a Standard level in the song's Info.dat data, v2 or v4. Colours,
-    environment and lightshow are copied from the existing level `like` (a difficulty name),
-    else from any existing level. Nothing is written to disk here."""
+def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: float, label: str, like: str | None = None,
+                    characteristic: str = "Standard") -> None:
+    """Add (or replace) a level of the given mode (Standard, OneSaber) in the song's Info.dat data,
+    v2 or v4. Colours, environment and lightshow are copied from the existing Standard level `like`
+    (a difficulty name), else from any existing level. Nothing is written to disk here."""
     info = song.info
     if song.info_version.startswith("4"):
         ents = info.setdefault("difficultyBeatmaps", [])
         std = [e for e in ents if e.get("characteristic") == "Standard"]
         src = next((e for e in std if e.get("difficulty") == like), None) or (std[-1] if std else (ents[0] if ents else {}))
         e = json.loads(json.dumps(src))
-        e.update({"characteristic": "Standard", "difficulty": diff, "noteJumpMovementSpeed": njs,
+        e.update({"characteristic": characteristic, "difficulty": diff, "noteJumpMovementSpeed": njs,
                   "noteJumpStartBeatOffset": offset, "beatmapDataFilename": filename})
         e["beatmapAuthors"] = {"mappers": [label], "lighters": list(src.get("beatmapAuthors", {}).get("lighters", []))}
-        ents[:] = [x for x in ents if not (x.get("characteristic") == "Standard" and x.get("difficulty") == diff)]
+        ents[:] = [x for x in ents if not (x.get("characteristic") == characteristic and x.get("difficulty") == diff)]
         ents.append(e)
         modes = []
         for x in ents:
@@ -398,12 +411,18 @@ def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: fl
         return
     sets = info.setdefault("_difficultyBeatmapSets", [])
     std_set = next((s for s in sets if s.get("_beatmapCharacteristicName") == "Standard"), None)
-    if std_set is None:                                     # the song only has other modes (e.g. One Saber)
-        std_set = {"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": []}
-        sets.insert(0, std_set)
-    ents = std_set["_difficultyBeatmaps"]
+    the_set = next((s for s in sets if s.get("_beatmapCharacteristicName") == characteristic), None)
+    if the_set is None:                                     # (a mode the song has no level of yet)
+        the_set = {"_beatmapCharacteristicName": characteristic, "_difficultyBeatmaps": []}
+        if characteristic == "Standard":
+            sets.insert(0, the_set)
+        else:
+            sets.append(the_set)
+    ents = the_set["_difficultyBeatmaps"]
     anyone = [e for s in sets for e in s.get("_difficultyBeatmaps", [])]
-    src = next((e for e in ents if e.get("_difficulty") == like), None) or (ents[-1] if ents else (anyone[0] if anyone else {}))
+    std_ents = std_set["_difficultyBeatmaps"] if std_set is not None else []
+    src = (next((e for e in std_ents if e.get("_difficulty") == like), None) or (ents[-1] if ents else None)
+           or (std_ents[-1] if std_ents else (anyone[0] if anyone else {})))
     e = json.loads(json.dumps(src))
     e.update({"_difficulty": diff, "_difficultyRank": DIFF_RANK[diff], "_beatmapFilename": filename,
               "_noteJumpMovementSpeed": njs, "_noteJumpStartBeatOffset": offset})

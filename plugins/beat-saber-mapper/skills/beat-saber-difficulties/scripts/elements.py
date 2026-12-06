@@ -121,12 +121,15 @@ def arc_blocked(head: Note, tail: Note, notes: list[Note], window: float = 0.3) 
     return False
 
 
-def _clear_arc_way(head: Note, tail: Note, notes: list[Note], used: set, free_s: float = 0.3) -> bool:
+def _clear_arc_way(head: Note, tail: Note, notes: list[Note], used: set, free_s: float = 0.3,
+                   diff: str | None = None) -> bool:
     """While one saber follows a held note on an arc, the other keeps the beat; where its cubes
     are in the arc's way, they step a lane or two outward (to their own side, a spot free for
-    free_s). True when that clears the way; otherwise nothing moves."""
+    free_s, and one the difficulty allows: no top row on Easy and Normal, nothing at eye height
+    in the two middle lanes below Expert). True when that clears the way; otherwise nothing moves."""
     moved = []
     ok = True
+    top = 1 if diff in ("Easy", "Normal") else 2
     for n in notes:
         if n.c == head.c or id(n) in used or not head.t + 0.05 < n.t < tail.t + 0.15:
             continue
@@ -135,7 +138,8 @@ def _clear_arc_way(head: Note, tail: Note, notes: list[Note], used: set, free_s:
         step = -1 if n.c == 0 else 1
         # (a lane or two outward; else a row up, there or a lane out)
         for x, y in ((n.x + step, n.y), (n.x + 2 * step, n.y), (n.x, n.y + 1), (n.x + step, n.y + 1)):
-            if not 0 <= x <= 3 or not 0 <= y <= 1 + (n.y >= 1) \
+            if not 0 <= x <= 3 or not 0 <= y <= min(top, 1 + (n.y >= 1)) \
+                    or (x in (1, 2) and y == 1 and diff in ("Easy", "Normal", "Hard")) \
                     or any(o is not n and abs(o.t - n.t) <= free_s and (o.x, o.y) == (x, y) for o in notes):
                 continue
             moved.append((n, n.x, n.y))
@@ -288,7 +292,7 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
         mine = {id(n) for n in cubes}
         for x, y in zip(cubes, cubes[1:]):
             others = [n for n in notes if id(n) not in mine or n is x or n is y]    # (its own cubes never block it)
-            if id(x) in heads or (not arc_path_clear(x, y, others) and not _clear_arc_way(x, y, others, used, free_s)):
+            if id(x) in heads or (not arc_path_clear(x, y, others) and not _clear_arc_way(x, y, others, used, free_s, diff)):
                 continue
             heads.add(id(x))                                # one arc's last cube starts the next one
             used.add(id(x))
@@ -317,7 +321,7 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
         nxt = [u for u in (va if va is not None else []) if u >= sp["t1"] - 0.05]
         if nxt and y.t > min(nxt) + 0.15:
             continue
-        if not arc_path_clear(x, y, notes) and not _clear_arc_way(x, y, notes, used, {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3)):
+        if not arc_path_clear(x, y, notes) and not _clear_arc_way(x, y, notes, used, {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3), diff):
             continue
         heads.add(id(x))
         used.add(id(x))
@@ -881,8 +885,10 @@ def make_walls(notes: list[Note], bombs: list[Bomb], a, bpm: float, diff: str, b
     walls, used = [], 0.0
 
     def free(t0, t1, x):
+        # (a hundredth over the hiding time: the file's beats are rounded, and a cube exactly
+        # WALL_HIDE_S after the wall must still count as hidden once the level is read back)
         for (t, ox, _) in objs:
-            if t0 - 0.3 <= t <= t1 + WALL_HIDE_S and ox == x:
+            if t0 - 0.3 <= t <= t1 + WALL_HIDE_S + 0.01 and ox == x:
                 return False
         return all(not (t0 < wl.t_end + 0.3 and wl.t < t1 + 0.3) or wl.x != x for wl in walls)
     # where: the beats (and halves on the harder levels) the music hits hardest
@@ -1020,9 +1026,10 @@ def beatmap_v2(notes, walls, bombs, events_v2) -> dict:
     objs.sort(key=lambda o: (o["_time"], o["_type"]))
     return {"_version": "2.0.0",
             "_notes": objs,
-            # v2 walls are full height (type 0) or a crouch wall (type 1)
+            # v2 walls are full height (type 0) or a crouch wall (type 1), in the four lanes (the
+            # walls beside the track, outside them, are left out)
             "_obstacles": [{"_time": round(w.b, 4), "_lineIndex": w.x, "_type": 1 if w.y >= 2 else 0,
-                            "_duration": round(w.d, 4), "_width": w.w} for w in walls],
+                            "_duration": round(w.d, 4), "_width": w.w} for w in walls if 0 <= w.x and w.x + w.w <= 4],
             "_events": [{"_time": e["_time"], "_type": e["_type"], "_value": e["_value"]} for e in events_v2]}
 
 

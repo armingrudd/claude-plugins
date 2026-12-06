@@ -18,24 +18,82 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - Finds the tempo, every beat (follows tempo drift in live recordings) and where the
   bars start, then builds **each level on its own** from the audio (`placement.py`) with
   that difficulty's own targets, moves and random seed. Nothing is copied between levels.
-  (`--derived` instead builds Expert+ and thins it.)
+  (`--derived` instead builds Expert+ and thins it; the cubes kept then move where a cube the
+  faster level could put close behind or across another would break a rule of the slower one,
+  with the same passes as `fix_cubes.py`.) A song that has levels (`--into`) is built on the
+  tracked beat too, the beat check.py judges timing by, and every cube is judged on it whatever
+  grid a level is built on. Its mapper's grid is used only where it lands on clearly more of the
+  song's hits (a song whose tempo changes): of 39 human maps with their own audio, none does,
+  11 trail the tracked beat clearly (a BPM typed a hair off, a whole beat adrift by the end, or a
+  grid set for another edit), and the rest sit where the mapper's cubes sit, often 10-25 ms
+  after the hits.
 
 - **Rhythm**: hits are chosen bar by bar, strong places first (beat 1, then 3, then 2 and
   4, then half and quarter beats). Easy keeps a steady pulse (mostly every two beats, like
   official Easy maps), harder levels add the music's own syncopation; loud sections get
-  more hits, quiet ones fewer.
+  more hits, quiet ones fewer. A song in a triplet feel (a shuffle, a 6/8 or 12/8 song: its
+  sounds between the beats fall on the thirds of the beat, at least 15% of them there and three
+  times as many as on its halves and quarters) gets its cubes between the beats on those thirds,
+  as human maps of such songs have them; the report's `feel` says which.
 
-- **Moves**: every bar plays a short move: one of the song's own (its moves file: SKILL.md, section
-  A), or an
-  **idiom**, a 4-hit pattern that many human maps share (learned by `analyze_corpus.py`,
-  stored in `corpus-stats.json`). `--style standard` uses idioms only. Bars that sound
-  like an earlier bar may replay its moves (at most half of the bars on Easy, down to 30% on
-  Expert+).
+- **Moves**: with the song's own moves file (SKILL.md, section A; `song-moves.md`), every bar
+  dances one of its **figures**: poses on the counts of the music, read count by count from the
+  video, played as written (a cube where the dancer's arm arrives, cut the way it travels). Each
+  part of the song plays the figures its section lists, in turn (a one-bar figure twice in a row;
+  a long part with few figures mixes in the song's others); the rhythm takes the counts a pose is
+  on first, and every cube still sits on a sound. A two-hand pose (both arms moving) is a two-hand
+  hit, kept as two hands Easy 30%, Normal 60%, Hard 85%, on Expert and Expert+ always (else one
+  hand plays it: the one set up for its cut, or the one that did not hit last), so a song danced
+  with both arms has the two-hand hits its dance has: a human map that dances its song's video
+  has half its Expert hits two-handed (58% on its easier level), other human maps 20-23%. A
+  danced bar plays a pose on each of its counts, before anything but the song's most important
+  hits, its two-hand poses taking the place of hits so the level keeps its number of swings.
+  Between the counts come only the hits the singing needs (a hook, a line's sung ending, a word
+  sung twice, an arced burst) and, on Expert two fifths as many as the bar has counts (a quarter
+  left a song danced all through below the lighter human Expert maps' pace), on the music's
+  strongest sounds there; Expert+ takes as many as its pace needs (up to two between two
+  counts), so a song danced all through still plays faster than Expert (a human Expert+ of a
+  danced song: 4.5 swings a second). A beat the dance leaves without a pose, or whose count has
+  no sound under it (the music rests there), is played as in any bar, and a stretch left 2 s
+  without a hit while the music plays on (danced or not) gets its strongest sound near the middle,
+  where that sound is a strong one (a quiet stretch rests; looked for again once a part played
+  again has taken its first rhythm and the hits next to a hook have given way to it, which can
+  empty a stretch anew). Two hits
+  in a row between the counts are one hand's swing there and back, so the next pose still comes
+  as written; a single one turns that hand's next cubes over (the same spots, the other way) until
+  a later swing between the counts (given to it first) or a pose it sits out sets it back. Easy
+  to Hard leave a single one out, unless that would leave 2 s with nothing to cut (before a pose
+  of both hands cutting the same way, the hand set up for it then plays that pose alone). A pose
+  of both hands cutting the same sideways way is stacked in the outer lane the swing goes to, that
+  side's hand on top (49 human maps stack four in five of their same-way sideways pairs, 94% of
+  those in that lane); when both hands come into it on the same swing, a sway (more such pairs
+  after it) begins with the hand that is set up, playing alone, a single such pair becomes a
+  diagonal pair, and on Normal both hands touch dots there, as a human Normal of a danced song
+  dances its sway. The stack is for both hands swinging over together: a hand that plays such a
+  pose alone, from the far side, cuts in its own inner lane, no higher than the middle row (left
+  in the far lane, the other hand's cubes next to it would cross it or hide behind it). On an
+  accent a count keeps its pose:
+  only the song's biggest hits (the strongest drums, a hook, the ending's figure) make a one-hand
+  pose two-handed or a weak pair stronger. Easier levels keep the figures' cubes to the spots and cuts they allow (of
+  a pose's diagonals Easy keeps none, Normal 30%, Hard 85%, as custom maps that dance a song have
+  9% and 26% of their cuts diagonal there; a pose always the same way, both hands alike; other
+  cubes keep fewer, as official maps do), and no level puts one at eye height in the two middle
+  lanes, where it hides what comes next (human maps keep 2-4% of their cubes there; arms in front
+  of the body would put a seventh): a diagonal goes a lane outward, any other cut to the row human
+  maps of the difficulty use for it there, nearly always the bottom one. A hand that
+  would cut the same way twice in a row is turned over (the report's `move_notes` names the
+  figure; it also says when a moves file's figures cut straight up or down more than a third of the
+  time they are danced: human dance maps keep that to a tenth to a third). Without a moves file every bar plays a short move from the general moves of the song's
+  kind of music, or an **idiom**, a 4-hit pattern that many human maps share (learned by
+  `analyze_corpus.py`, stored in `corpus-stats.json`).
+  `--style standard` uses idioms only. An older moves file of steps plays them hit by hit, its
+  two-hand steps on the song's strong beats.
 
 - **Two hands on the strong beats** (about 14% of hit moments on Easy up to 23% on Expert+: official
   maps 11-18%, popular custom maps 25-28%, mostly on sung syllables; a singer coming in strong on
   the beat, or just before it and landing on it, always gets one in place of a weaker beat, so a
-  shouted hook is a powerful double hit): on the very strongest both hands swing the same way; the
+  shouted hook is a powerful double hit; inside a sung line of the lyrics only a very strong
+  entrance, below): on the very strongest both hands swing the same way; the
   rest use the other two-hand shapes human maps use, more of them on harder levels (same-way share:
   Easy 92%, Normal 85%, Hard 68%, Expert 57%, Expert+ 44%, as in official maps). A song move's own
   two-hand step is used on an accent when it fits. Two-hand hits sit on whole beats as in the
@@ -44,14 +102,39 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   hit on a groove's offbeat, then the ending figure's stabs) become single cubes. Hooks, the finale
   and a word sung twice stay doubles wherever they are sung.
 
+- **Two hands where the singing lands** (built in, with timed lyrics). Measured on the sung lines
+  of 26 songs with timed lyrics and human levels:
+  - **The chorus gets the doubles**: each kind of part gets its own share of the level's two-hand
+    hits, the strongest of its hits. Human maps (doubles among the hits, median per level): lines
+    sung again (the chorus) Easy 0.26, Normal 0.32, Hard 0.27, Expert 0.25, Expert+ 0.28; lines
+    sung once (verses) 0.06, 0.15, 0.17, 0.18, 0.20; no line (intro, solo, the dance break) 0.15,
+    0.22, 0.15, 0.19, 0.25. So the chorus is marked, the verses stay lighter and an instrumental
+    part keeps its accents.
+  - **A line lands on a two-hand hit**: a sung line's last hit before a breath (no hit for 0.5 s
+    after it) is a double about half the time in human maps (Normal 0.37-0.54, Hard 0.43-0.55,
+    Expert 0.55-0.59, Expert+ 0.49-0.76; a line running straight on into more hits 0.14-0.32).
+    Normal makes 70% of them doubles, Hard 50%, Expert and Expert+ every one a hand can play (both
+    hands free); a chorus line first. For each, the weakest ordinary double inside a run of hits
+    becomes a single cube: inside a line the hands take turns, as in human maps.
+  - **Not every line opens with one**: the voice is strongest where a line starts, but human maps
+    double a line's first hit no more often than the rest of its part (chorus 0.14-0.39, verse
+    0.04-0.23). So a line's first hit is a double at most as often as its part's share (a verse
+    line half that, Easy less), and inside a line only a very strong entrance (a shout) is always
+    one; the hook stays a powerful double wherever it is.
+  - Following the melody up and down the rows: human maps show no such habit, so the levels do
+    not either.
+
 - **Sweeps** (built in, Hard and up): on an accent both hands may cut the same diagonal way side
   by side (on Expert and Expert+ also the same sideways way): one body move, as in a dance.
   Official Expert+ maps make about a sixth of their doubles sweeps, dance-like custom maps a
-  quarter to two fifths. Hard 30%, Expert and Expert+ 40% of the accents that are not a hook or
-  the finale (more on a sung note, fewer elsewhere), in the spots those maps use (down-left: the
-  left hand in the outer left lane, middle row, the right hand next to it in the bottom row;
-  down-right, up-left, up-right and the sideways ones likewise), alternating sides within a few
-  seconds and never where a hand would have to turn too fast.
+  quarter to two fifths. A sweep is one of the same-way doubles (both hands the same way): of
+  those, human custom maps (49 songs) make a quarter sweeps on Hard, a third on Expert and two
+  fifths on Expert+, the rest both down or both up. So Hard 30%, Expert 40% and Expert+ 45% of the
+  same-way doubles that are not a hook, the finale or a word sung twice (more on a sung note,
+  fewer elsewhere; a sweep the hands cannot reach stays both down or both up), in the spots those
+  maps use (down-left: the left hand in the outer left lane, middle row, the right hand next to it
+  in the bottom row; down-right, up-left, up-right and the sideways ones likewise), alternating
+  sides within a few seconds and never where a hand would have to turn too fast.
 
 - **Spots**: every cube goes on a spot human mappers use for that hand and swing at that
   difficulty, the nearest one to what the move asks for: down cuts in the bottom row (as
@@ -85,11 +168,16 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 
 - **No quick crossovers** (built in): right after one hand's cube, the other hand's cube is never in
   its lane or beyond (the arms would cross): within 0.6 s on Easy down to 0.15 s on Expert+ (human
-  maps: none on Easy/Normal, a few slower ones on harder levels). The check and preview mark any.
+  maps: none on Easy/Normal, a few slower ones on harder levels). Both hands moving over together
+  is no crossover (a sway: both left, then both right, each pair stacked on its own side). The
+  check and preview mark any.
 
 - **No sabers swinging into each other** (built in): a cube side by side with the other hand's
   cube and swinging toward it steps a lane outward when the spot is free, else turns away; this
-  is checked again after the last pass that turns cubes.
+  is checked again after the last pass that turns cubes. Both hands swinging inward at once (a
+  handclap) never, except one high and one low, two rows apart: there the arms pass each other,
+  an arm cross human dance maps use (4% of the Expert two-hand hits of 49 human custom maps,
+  nearly all two rows apart).
 
 - **No vision blocks** (built in): a cube never comes right behind a cube of the other colour on
   the same spot (it would hide its arrow until late); the check and the preview mark any.
@@ -99,7 +187,14 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   lighter double each time it comes.
 
 - **No empty stretches while the music plays** (built in): each two beats where the music plays
-  get at least their best hit, so a quieter verse never goes silent for two seconds.
+  get at least their best hit, so a quieter verse never goes silent for two seconds. The steps
+  after the rhythm keep to it too: a hit between a dance's counts, the rest before a powerful
+  double and a bar played again never leave two seconds without cubes while the music plays on.
+  What is left are the stretches in which the music sounds but nothing in it can carry a cube (a
+  held chord, a breath before the last hit). Human maps leave such stretches too: half of 116
+  human levels (49 custom maps) have one or more on Easy and Normal, a third on Expert and
+  Expert+. check.py notes a level only when it leaves more of them a minute than 9 in 10 human
+  levels of its difficulty do (Easy 0.88, Normal 1.33, Hard 0.82, Expert 0.58, Expert+ 0.52).
 
 - **Every cube exactly on a sound, and in time** (built in): a cube's moment is a hit in the mix or
   a syllable the voice attacks within 50 ms of a beat-grid place, and the cube goes exactly on that
@@ -124,17 +219,35 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   it a chorus comes out sparser than its verses. The check counts these syllables as sounds
   too when the voice was separated for the song already (it never separates anything itself).
 
+- **Saved lyrics in the recording's timing** (built in, `--into` with the song's saved lyrics and
+  the voice separated): a song's saved lyrics are on its audio (the build moves them by the
+  silence it adds before the music, or the start it cuts). Lyrics saved by other tools can be
+  left in the recording's timing, a lead-in early, and every sung entrance, hook and arc with
+  them. When moved by the audio's lead-in at least 80% of the lines start on a sung note, 12
+  points more than where they are, the build uses them moved; the saved file is left as it is,
+  and the report's `lyrics_moved` says so (tell the user: the song's `.bsmapper/lyrics.lrc` can
+  be corrected).
+
 - **Repeats keep their rhythm** (built in): a part played again takes as many hits as its first
   time and the same places, even a place whose sound is faint this time (on the beat: a faint
   sound off the beat, or a place where nothing sounds at all, still gets no cube). Before a
   powerful double the hands may rest to arrive set up for it; when that rest would leave two
   seconds or more without cubes (Easy, a slow song), one hand cuts there anyway (a hand whose
-  swing keeps it set up, or one that swings back on a heard sound in between).
+  swing keeps it set up, or one that swings back on a heard sound in between), or, before a hook
+  or the ending, touches a dot: a dot needs no swing back, so the hand still comes down on the
+  big hit. Expert and Expert+ play on into it where they can: one hand cuts the hit and swings
+  back on a sound in between (human Expert and Expert+ maps play half their same-way doubles
+  half a beat or less after the cube before; Hard a quarter, as the generated Hard does).
 
 - **No stretch busier than human maps** (built in): a double is two swings, so a run of doubles
   on every beat (an ending's figure, a chorus of stabs) can make the busiest 4 s busier than
   the busiest human maps of the difficulty (their 90th percentile; Easy 3.5 swings/s). There the
-  lightest doubles become single cubes; the hook, the finale and the last hit go last.
+  lightest doubles become single cubes; the hook, the finale and the final hit go last. The
+  doubles that set the hands up for a run of powerful ones, and a bar played again, come after
+  that: a last pass counts the finished level's busiest 4 s as check.py does, and where they are
+  still too busy one hand leaves out two of its cubes in a row, each half of a double (its cuts
+  still alternate, the other hand plays on), the lightest first and the hands in turn, the
+  finale's and the ending's figure's last, the last hit, a hook and a word sung twice never.
 
 - **Note speed** (built in): climbs a step a level from Easy to Hard, 10, 11 and 12 (the official
   maps keep 10 on all three and step up at Expert; a gentle climb reads as one ladder), then the
@@ -143,15 +256,21 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   match the level above, never pass it): Normal 12, Hard 14, Expert 17, Expert+ 20 (the 90th
   percentile of human maps); Easy stays at 10, like every official Easy map. Each level's
   reaction time stays as human maps of its difficulty have it.
-- **Density catch-up** (built in): breaths before powerful doubles and a saber resting through
-  an arced burst thin a level out; a level left lighter than the lighter human maps of its
-  difficulty is built a step or two busier, unless that would make it as busy as the next
-  level up (or an Easy rate above Easy). The report's `density_catch_up` says which.
+- **Density catch-up** (built in): the rhythm is picked again, asking as much more, when its
+  windows could not take their share of the hits (too few sounds in some, room kept around a
+  hook, a part played again with fewer places), so the windows with room take them. Breaths
+  before powerful doubles and a saber resting through an arced burst still thin a level out; a
+  level left under 95% of the human maps' median density of its difficulty (below it a level
+  plays like the difficulty under it, and check.py warns of it) is built up to three
+  steps busier (each about 10% more hits), unless that would make it as busy as the next level
+  up (or an Easy rate above Easy). The report's `density_catch_up` says which.
 - **Pace** (`--pace N`): N steps on top of the level the song would get without it (after its
   density catch-up). Where those steps land on the same hits (a level near what its rules allow
   on that song), up to two more are tried, and the first level busier (calmer) than without the
-  pace is kept. Where none is, every sound the level may use is taken: it keeps the pace's own
-  steps, which differ by note speed only, and the report's `pace_no_room` lists it.
+  pace is kept: more swings, or as many swings on more hits. Where none is, every sound the level
+  may use is taken: it keeps the cubes it has without the pace, at the pace's note speed, and the
+  report's `pace_no_room` lists it. (Near that limit a paced build can trade two-hand hits for
+  single ones and end up with fewer swings; it is never kept.)
 
 - **An even ladder** (built in): a song with few sounds between the beats can leave one level
   much nearer the level below than the one above (cubes between beats need a sound under them,
@@ -169,9 +288,22 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   hits of the bar after it, which the music plays lighter, get lighter doubles (split or
   diagonal shapes, not both coming down).
 
-- **Repeats** (built in): a part that comes back (the chorus again) gets the rhythm it had and
-  replays its cubes: the same on Easy and Normal, mirrored or turned to other angles on harder
-  levels, so it reads as the same part but plays fresh.
+- **Repeats** (built in): human levels of pop and dance songs play 40-80% of their bars as a bar
+  that came before (the same or mirrored; Easy most, Expert least): a level that never repeats
+  plays as a stream of random patterns, however good each one is. The generator finds the bars
+  that play an earlier bar again by their sound, harmony, groove and voice, with the bars around
+  them (a part comes back as a whole). Such a part gets the rhythm it had and replays its cubes
+  (Easy and Normal every time, Hard 95%, Expert 90%, Expert+ 85%): the same on Easy and Normal,
+  the same, mirrored (the other hand, the opposite side) or turned to other angles on harder levels,
+  so it reads as the same part but plays fresh; the variant is the one the hands arrive set up
+  for. A hand arriving on the other swing has its cubes before the part turned over (or, where
+  those belong to another repeat, its first cube in the part left out), so the part comes back
+  exactly as it was; it may come in on the same swing again only after the rest it needs for that
+  anywhere in the level (Easy 0.8 s, Normal 0.9 s, Hard 1.2 s, Expert 1.6 s, Expert+ 2 s; a hook
+  or the final hit after 0.9 s). A bar whose copy, with the cubes it leaves out, would leave two
+  seconds without cubes where the bar has them (the earlier bar rested where this one plays) stays
+  as it was. A part with the song's figures dances its earlier figures again and replays their
+  cubes the same way.
 
 - **Chains and arcs follow the voice and the melody** (built in): chains go where the voice or a
   melody runs on quickly from a hit, arcs where it holds a note started on the arc's first cube.
@@ -375,10 +507,69 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     both sides at the very hardest, while the cubes go on in the middle. Only in lanes with no cube,
     bomb or arc path while the wall passes and for a second after. How much: around the human maps'
     wall time per minute, times rock 1.3, four-on-the-floor 1.2, hip-hop 1, pop 0.8, ballad 0.3.
+  - **No beat, walls instead of cubes** (`music_walls.py`): a stretch of 4 s or more with no beat
+    to play (a sound-effect or spoken intro, a quiet break: weak and uneven beats or hardly any
+    sound, no drums, no singing and no line of the lyrics) gets no cubes but the song's most
+    important hits, as human maps leave such intros to their walls, and the rest of the level
+    keeps its pace. Walls follow its sounds instead: a thin wall on each clear sound, as tall as it
+    is loud, on the outer lanes in turn, like the bars of a spectrum display (Easy at most one
+    every 0.9 s, Expert+ every 0.3 s); from Normal a wall in a middle lane to lean away from on the
+    strongest sounds (every 4 s at most, Expert+ every 2 s), on Expert every third and on Expert+
+    every second of them one to duck under. Nothing in the song's first 2.5 s, and 1.5 s clear
+    before and after every cube.
+  - **The beat beside the track** (`music_walls.py`, format v3 and v4; v2 walls are full height
+    or duck walls only, so a v2 level leaves them out): in the song's loudest eight bars with
+    cubes, a thin wall outside the grid on both sides on each beat, as tall as the beat is strong.
+    Outside the four lanes they are never in the way; once a song, so they stay something to notice.
+  - **A long stretch still empty** (`idle_walls.py`'s walls, built in): 8 s or more left with no
+    cubes while the music sounds (a held chord, a riser: no beat for cubes and no clear sounds for
+    the walls above) gets walls on its bars as that tool gives human maps (SKILL.md, section I):
+    Easy a side wall every other bar up to Expert+ side, centre and duck walls. A stretch the walls
+    above already fill a quarter of is left alone; 1 s (2 beats at least) stays clear before the
+    cube that ends it.
   - **Bombs**: on free beats (half beats too from Hard), bottom row first, away from the cubes,
     the arcs and the blades' paths (below). Per minute Normal 0.3, Hard 1, Expert 2, Expert+ 2.5,
     times four-on-the-floor 1.5, hip-hop 0.8, pop 0.6, rock 0.5, ballad 0.2 (a song with no singing
     1.3 times that).
+
+## One Saber levels (`--one-saber`)
+
+Built only when the user asks for them (`--one-saber`); without it a song gets Standard levels only.
+Every cube for one saber, the right hand's (blue), built from the audio as the two-hand levels
+are (the same rhythm: the music's strong beats, the voice, the parts that come back; in a triplet
+feel on the thirds of the beat), and placed as human One Saber levels place them (`one_saber.py`
+has every number):
+
+- **One saber cuts every cube**: its pace is a share of the two-hand level's swings (Easy 85%,
+  Normal 72%, Hard 68%, Expert 75%, Expert+ 70%), its shortest gap a little shorter than one hand's
+  on the two-hand level (the player watches only the one saber).
+- **It swings back and forth**: every cut the other way from the one before (down, up, down...),
+  through rests too; only after 2.5 s or more does it start again with a downswing.
+- **It flows**: from cut to cut it swings straight back or turns 135 degrees, rolling on
+  round the way it last turned or back (a cut within 0.3 s turns at least 135 degrees, a slower
+  one may turn 90), in the mix human levels use at that pace; human One Saber levels turn 135
+  degrees about as often as straight back, which is what makes them flow.
+- **Each cube on the side its cut points to** (a left cut at the left, a down cut low in the
+  middle, a diagonal in its corner), near where the last swing left the saber, rarely in the
+  grid's middle (it hides what comes behind it).
+- **It travels with the song**: its dance where it has one (the song's figures: on a pose's count
+  it heads for one arm's side, then the other's, and cuts that arm's way more often than any other),
+  else its melody (the voice going up takes the saber to the right, going down to the left), else a
+  sweep across the grid, two bars each way. One saber cannot dance both arms: it ends within a lane
+  of the arm's cube nine times in ten and cuts its way or 45 degrees off it four times in five, so
+  it stays low and near the middle and seldom jumps across the grid on a fast hit, as human One
+  Saber levels do (the arms' own spots and cuts would keep it in the corners).
+- **Every kind of cut**: down and up, sideways (about a fifth) and diagonal, whatever cuts the dance
+  has; harder levels cut more diagonally (Easy 20% up to Expert+ 46%); Easy and Normal have a dot
+  now and then on a slow hit; a strong hit is a big downswing (or upswing).
+- **Repeats**: a part that comes back plays the cubes it had (human One Saber levels repeat about
+  40% of their bars), turned over when the saber arrives on the other swing, or on Expert and
+  Expert+ with the saber resetting (cutting the same way twice) after a rest of 0.75 s or more
+  (human One Saber levels reset after as little as half a second; the preview marks a reset that
+  quick as a flow break, so a generated level waits longer).
+- A sung note held out: the saber follows it on an arc to its next cube (the hits under it go).
+- Arcs, chains, walls and bombs come as on the two-hand levels; the report's `one_saber` lists
+  each level (`moves` says what it travels with).
 
 ## How the hook is found (with timed lyrics)
 
@@ -426,11 +617,14 @@ is not worth two empty seconds: there the hands play on and it may come up.
 
 ## In short
 
-Steady bar-based rhythm, moves and idioms, two-hand hits on strong beats (both the same way on
-the strongest, more often on easy levels), strict forehand/backhand flow, comfortable turns (a
-hand turns at least 90° between cuts within a second, two-hand hits included, except a hand
-that has rested 0.8 s on Easy or 0.9 s on Normal joining a strong two-hand hit, and rarely on a
-very busy Expert+ where no direction that turns far enough is free: `placement.smooth_turns`
-checks the finished level), no handclaps or crossed hands, never a cube
-on the side another cube's swing enters from, spots that human maps use, nothing hidden behind
-walls.
+Steady bar-based rhythm (on the thirds of the beat in a triplet feel), the song's own dance from
+its video as figures on the counts (else general moves and idioms), parts that come back played
+as before, two-hand hits on strong beats (both the same way on the strongest, more often on easy
+levels; the chorus marked, sung lines landing on them), strict forehand/backhand flow,
+comfortable turns (a hand turns at least 90° between cuts less than a second apart, two-hand
+hits included, except a hand that has rested 0.8 s on Easy or 0.9 s on Normal joining a strong
+two-hand hit, and rarely on a very busy Expert+ where no direction that turns far enough is
+free; at least 135° between cuts under 0.3 s apart wherever a direction that far is free, as
+human maps do: `placement.smooth_turns` checks the finished level), no handclaps or crossed
+hands, never a cube on the side another cube's swing enters from, spots that human maps use,
+nothing hidden behind walls.

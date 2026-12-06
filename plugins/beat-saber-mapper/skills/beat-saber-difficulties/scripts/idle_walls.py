@@ -1,5 +1,5 @@
-"""Give long stretches without cubes (a spoken intro, a quiet break) something to do: walls on
-the beat, so the player dodges and leans instead of waiting.
+"""Fill long stretches without cubes (a spoken intro, a quiet break) with walls on the beat, so
+the player dodges and leans instead of waiting.
 
 Usage:
     python idle_walls.py "<song folder>" [--min-gap 8] [--levels Easy,Hard] [--dry-run]
@@ -9,7 +9,8 @@ What it does, per Standard level (v2 and v3 files):
   1. Finds stretches of at least --min-gap seconds with no cubes or bombs: the start of the
      song before the first cube, and breaks between cubes (not the end of the song).
   2. Counts the bars back from the cube that ends the stretch, so the walls fall on the bars
-     the level's own beat grid sets, and leaves the last ~2 beats before that cube clear.
+     the level's own beat grid sets, and leaves the last 2 beats before that cube clear (at
+     least 1 s: a wall hides the cubes in its lanes that long after it passes, as check.py says).
   3. Places walls bar by bar, as the difficulty allows: Easy a side wall every other bar;
      Normal one every bar (sometimes both sides, a corridor); Hard a side wall and a centre
      wall (lean) per bar; Expert and Expert+ also a duck wall every fourth bar. Bars where the
@@ -32,7 +33,8 @@ from bsmap import load_song  # noqa: E402
 
 SUFFIX = ".before-idle_walls"   # the level file as it was before this tool (restore.py, --undo)
 LEAD_S = 2.5        # no walls in the first seconds of the song
-CLEAR_BEATS = 2.0   # beats kept clear before the cube that ends the stretch
+CLEAR_BEATS = 2.0   # beats kept clear before the cube that ends the stretch ...
+CLEAR_S = 1.05      # ... and at least this long (check.py: a wall hides the cubes in its lanes for 1 s after it)
 
 # per bar: (beat in the bar, kind, lane side, length in beats); "alt" = left/right in turn,
 # "opp" = the other side than this bar's side wall
@@ -75,7 +77,7 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
         if covered >= 0.25 * (t_end - g0):
             continue
         start_t = max(LEAD_S, g0 + 1.5 if prev else LEAD_S)
-        last_b = b_end - CLEAR_BEATS                          # walls end by here
+        last_b = b_end - max(CLEAR_BEATS, CLEAR_S / spb)      # walls end by here
         bars = []
         k = 1
         while True:
@@ -107,6 +109,21 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
         if added:
             filled.append([round(g0, 1), round(t_end, 1)])
     return out, filled
+
+
+def level_walls(lvl, bpm: float, a, min_gap: float = 8.0) -> list:
+    """For the song builder (create_song.add_elements): the walls plan() gives a level it built, as
+    Wall objects (the level is on a plain grid from 0 s). A stretch of min_gap seconds that a new
+    level leaves without cubes while the music still sounds (a held chord or a riser, nothing to
+    cut) gets walls too."""
+    from types import SimpleNamespace as NS
+    from bsmap import Wall
+    spb = 60.0 / bpm
+    lv = NS(version="3.3.0", difficulty=lvl.difficulty,          # times from the beats (whatever .t holds yet)
+            notes=[NS(b=n.b, t=n.b * spb) for n in lvl.notes], bombs=[NS(b=o.b, t=o.b * spb) for o in lvl.bombs],
+            walls=[NS(t=w.b * spb, t_end=(w.b + max(w.d, 0.0)) * spb) for w in lvl.walls])
+    walls, _ = plan(NS(bpm=bpm, song_offset=0.0), lv, a, min_gap)
+    return [Wall(w["b"], w["x"], w["y"], w["d"], w["w"], w["h"], w["b"] * spb, (w["b"] + w["d"]) * spb) for w in walls]
 
 
 def main(argv=None):

@@ -25,8 +25,9 @@ and [Road to VR on Beat Saber's motion design](https://roadtovr.com/beat-saber-i
   (a bottom bomb reset about 2/3-3/4 of the way to the next note), never ambiguous.
 - **Turns:** a hand's next cut should turn about 135-180°; 90° needs time; 0-45° is a reset.
   (The official maps bend this more than the guides say, see below.)
-- **Never:** handclaps (both hands swinging inward at each other), a note in the other
-  hand's swing path, notes hidden by walls, bomb spam.
+- **Never:** handclaps (both hands swinging inward toward the middle at one height; one high and
+  one low, two rows apart, the arms pass each other: human dance maps use that arm cross), a
+  note in the other hand's swing path, notes hidden by walls, bomb spam.
 - **Readability:** face-height notes in the middle lanes block the view; top-row notes
   are rare on Easy/Normal; walls must not hide notes. NJS about 10 (Easy/Normal) to
   16-18 (Expert+); reaction 750-1200 ms on lower levels, 500-600 ms on Expert+.
