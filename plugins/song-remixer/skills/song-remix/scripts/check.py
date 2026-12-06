@@ -341,6 +341,9 @@ def main(argv=None):
     short = [p["name"] for p in M["passages"] if not p["lines"] and lines]
     rules.append(("no lone fragments of the voice", not short, f"passages with no whole line: {short}" if short else ""))
     rules.append(("no short sound at the voice's edges", not edges, "; ".join(edges)))
+    legato_echo = [f"{c['what']} ({c['dip_db']:+.0f} dB)" for c in M.get("echo_cuts", []) if c["dip_db"] > C.BREATH_DB]
+    rules.append(("echoes on words that follow a breath", not legato_echo,
+                  "sung on out of the word before: " + ", ".join(legato_echo) if legato_echo else ""))
     res["rules"] = [dict(rule=r, ok=ok, note=nt) for r, ok, nt in rules]
     print("7. rules: " + "; ".join(f"{r} {'ok' if ok else 'NO'}" + (f" ({nt})" if nt and not ok else "") for r, ok, nt in rules))
     if partial or ov:

@@ -463,6 +463,18 @@ def main(argv=None):
     def whole(ln):                                  # a line a passage holds whole (an echo needs its last word)
         return any(snap_k(v["from"], "start") - 0.05 <= ln["k_on"] and ln["k_end"] <= snap_k(v["to"], "end") + 0.05
                    for v in voice)
+    # an echo repeats a line's last word alone: only one that follows a breath (sung on out of the word before
+    # it, the cut ahead of it starts in the end of that word, and every repeat starts with a bit of the line)
+    vstem = P.stem("vocals") if lines else None
+    venv = C.envelope(C.load_audio(vstem), 0.03) if vstem else None
+
+    def echo_on(ln, where):
+        dip = C.last_word(venv, grid, ln["k_end"])[1] if venv is not None else -99.0
+        if dip <= C.BREATH_DB:
+            return dict(type="echo", line=ln["i"])
+        notes.append(f"no echo {where}: line {ln['i']}'s last word is sung on out of the word before it (the voice only "
+                     f"{-dip:.0f} dB down ahead of it), so an echo would repeat a cut-off bit of the line")
+        return None
     if lines:
         for i, s in enumerate(secs):
             if s["role"] in ("breakdown", "peak") and i:
@@ -470,8 +482,8 @@ def main(argv=None):
                 prev_s = secs[i - 1]
                 cand = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and whole(ln)
                         and prev_s["start"] - 1 <= placed_beat(ln["k_on"]) < prev_s["end"] + 1]
-                if cand:
-                    events.append(dict(type="echo", line=cand[-1]["i"]))
+                if cand and (ev_ := echo_on(cand[-1], f"before the {s['role']} \"{s['name']}\"")):
+                    events.append(ev_)
                 first = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and s["start"] - 1 <= placed_beat(ln["k_on"]) < s["end"]]
                 if first and s["role"] == "breakdown":
                     bk = placed_beat(first[0]["k_on"])
@@ -479,12 +491,12 @@ def main(argv=None):
         # the remix's last sung line (in the final or after it) echoes out
         fin0 = next((x["start"] for x in secs if x["role"] == "final"), secs[-1]["start"] - 2 * bpb)
         last = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and whole(ln) and placed_beat(ln["k_on"]) >= fin0]
-        if last:
-            events.append(dict(type="echo", line=max(last, key=lambda ln: placed_beat(ln["k_on"]))["i"]))
+        if last and (ev_ := echo_on(max(last, key=lambda ln: placed_beat(ln["k_on"])), "on the remix's last line")):
+            events.append(ev_)
         if a.cold_open:
             co = [ln for ln in lines if co_start - 0.05 <= ln["k_on"] and ln["k_end"] <= co_end + 0.05]
-            if co:
-                events.append(dict(type="echo", line=co[-1]["i"], at=None))
+            if co and (ev_ := echo_on(co[-1], "on the cold open's last line")):
+                events.append(dict(ev_, at=None))
                 bk = secs[0]["start"] + (co[0]["k_on"] - ca) * q
                 events.append(dict(type="reverse_swell", bus="voice", src=round(bk, 3), beats=0.8, into=round(bk, 3), level=0.3))
 

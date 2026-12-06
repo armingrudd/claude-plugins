@@ -323,16 +323,18 @@ class Remix:
         return float(10 * np.log10(np.mean(self.venv[a:b] ** 2) + 1e-18) - self.vref)
 
     def word_onset(self, k_end, back=3.5):
-        """Original beat where a line's last word starts: after the deepest dip in its last beats, the
-        first point over half the line's level."""
+        """Original beat where a line's last word starts, and the voice's dip ahead of it in dB against the
+        line (common.last_word)."""
+        return C.last_word(self.venv, self.grid, k_end, back)
+
+    def dip_ahead(self, k_on, k_end) -> float:
+        """The voice's quietest 30 ms level in the 0.12 s before original beat k_on, in dB against the 90th
+        percentile of its level from k_on to k_end: how far it falls ahead of a word given by hand."""
         n = len(self.venv)
-        a, b = max(0, int(self.K(k_end - back) * SR)), min(n, int(self.K(k_end - 0.6) * SR))
-        if b - a < 2:                              # (a line's end outside the voice: its last beat)
-            return float(k_end) - 1.0
-        i = a + int(np.argmin(self.venv[a:b]))
-        lvl = np.percentile(self.venv[a:min(n, max(b, int(self.K(k_end) * SR)))], 90)
-        j = i + int(np.argmax(self.venv[i:b] > 0.5 * lvl))
-        return float(self.grid.beat(j / SR))
+        i = int(float(self.K(k_on)) * SR)
+        pre = self.venv[max(0, i - int(0.12 * SR)):max(1, i)]
+        word = self.venv[min(i, n - 1):max(min(i, n - 1) + 1, min(n, int(float(self.K(k_end)) * SR)))]
+        return float(20 * np.log10((pre.min() + 1e-12) / (np.percentile(word, 90) + 1e-12)))
 
     def remix_beat_of(self, t_orig):
         for p in self.passages:
@@ -467,12 +469,24 @@ class Remix:
             else:
                 self.warn.append(f"echo event needs line, phrase or word: {ev}")
                 continue
-            on = float(ev["word"][0]) if "word" in ev else self.word_onset(k_end)
+            if "word" in ev:
+                on = float(ev["word"][0])
+                dip = self.dip_ahead(on, k_end)
+            else:
+                on, dip = self.word_onset(k_end)
             s, e = float(self.K(on)), float(self.K(k_end + 0.4))
             b = ev.get("at") if ev.get("at") is not None else self.remix_beat_of(s + 0.02)
             if b is None:
                 self.warn.append(f"echo on {ev}: that word is in no voice passage (give \"at\")")
                 continue
+            what = (f"line {ev['line']}" if "line" in ev else f"phrase {ev['phrase']}" if "phrase" in ev
+                    else f"the word at beat {on:g}")
+            if dip > C.BREATH_DB:              # sung on out of the word before: the echo would repeat its end too
+                self.warn.append(f"echo on {what}: its word is sung on out of the one before it (the voice only "
+                                 f"{-dip:.0f} dB down ahead of it, at {C.mmss(s)} in the original), so every repeat "
+                                 "starts with a cut-off bit of the line; echo a line whose last word follows a breath, "
+                                 "or give \"word\": [k_on, k_end] with the voice quiet before k_on")
+            self.echo_cuts.append(dict(at=round(float(b), 2), what=what, dip_db=round(dip, 1)))
             x = self.cut(s - 0.01, e, 0.005, 0.12).mean(1)
             beats = frac(ev.get("beats", 0.75 if self.sub == 4 else 2 / 3))   # (a dotted 8th; two triplets)
             fb, taps = ev.get("fb", 0.48), int(ev.get("taps", 5))
@@ -886,6 +900,7 @@ class Remix:
         self.hall = KT.ir(2.6)
         self.room = KT.ir(0.9, pre=0.008, lp=9000, seed=6)
         self.echoes = []
+        self.echo_cuts = []                       # each echo's word and the dip ahead of it (check.py's rules)
         self.render_beat()
         self.events()
         self.echo_throws()
@@ -906,7 +921,8 @@ class Remix:
         meta = dict(version=1, bpm=self.bpm, beat=self.beat, g0=self.g0, lead_in=self.lead, q=self.q, end=self.end,
                     tail=self.tail, beats_per_bar=self.bpb, key=C.key_name(self.key_pc, self.key_minor),
                     sections=self.sections, passages=self.passages, maps={k: self.AR.get(k, []) for k in ("band", "drums", "bass")},
-                    echoes=self.echoes, kicks=len(self.kicks), voice_hp=self.lv["voice_hp"], voice_comp=self.voice_comp,
+                    echoes=self.echoes, echo_cuts=self.echo_cuts, kicks=len(self.kicks), voice_hp=self.lv["voice_hp"],
+                    voice_comp=self.voice_comp,
                     balance=self.balance, master=self.master_stats, length_s=round(n / SR, 2), warnings=self.warn,
                     title=self.AR.get("title"))
         C.write_json(P.meta, meta)

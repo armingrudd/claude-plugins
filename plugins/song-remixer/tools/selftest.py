@@ -26,7 +26,9 @@ kick taken from them whole); the same song in 12/8 at 96 BPM, each beat divided 
 breath of the band in its voice after its last line (the tuning found and the key and the chords read on
 it; the triplet feel found; that line ending where its singing stops, not at the breath; the kit, the
 repeats and the fills in triplets and no open hats; the last line echoed; the beat found on its grid;
-the rules, the shaker in triplets and the low breakdown among them); a voice singing legato for four
+the rules, the shaker in triplets and the low breakdown among them); the word an echo repeats (a line's
+last word after a breath found where the voice comes back, one sung on out of the word before found to
+have no breath, and the plan's echoes all on words after a breath); a voice singing legato for four
 minutes, its lines running into each other with a breath between them (some after a long dying tail
 or a low plateau), its lyrics timed a quarter of a second early (the lyrics' shift not a line's length,
 every line found where it starts to the end of the song, every cut in its breath); plan's notes on a
@@ -266,6 +268,7 @@ def steps(tmp: Path):
     got = {k: C.parse_key(k) for k in keys}
     ok(got == keys, f"key names read: {got}")
     voice_edges()
+    echo_words()
     damaged = tmp / "damaged.mp3"
     frames = T._frame("TIT2", b"\x03Test Song") + T._frame("APIC", b"\x00image/jpeg")   # (no terminator: damaged)
     damaged.write_bytes(b"ID3\x03\x00\x00" + T._ss(len(frames)) + frames + b"\x00" * 64)
@@ -382,6 +385,10 @@ def steps(tmp: Path):
     run("render.py", proj)
     M = C.read_json(proj / "work" / "remix_meta.json")
     ok((proj / "out" / "remix.wav").exists() and not M["warnings"], f"render: the remix, warnings {M['warnings']}")
+    n_echo = sum(e["type"] == "echo" for e in AR["events"])
+    ok(n_echo and len(M["echo_cuts"]) == n_echo and all(c["dip_db"] <= C.BREATH_DB for c in M["echo_cuts"]),
+       "plan and render: every echo on a word after a breath ("
+       + ", ".join(f"{c['what']} {c['dip_db']:+.0f} dB" for c in M["echo_cuts"]) + ")")
     import render as RD
     gA = C.read_json(proj / "work" / "analysis.json")["grid"]
     ok(RD.grid_note(AR["grid"], gA) is None and RD.grid_note({**AR["grid"], "t0": AR["grid"]["t0"] + 0.019}, gA),
@@ -757,6 +764,35 @@ def voice_edges() -> None:
     v, at_ = voice((0, 0.1, -30), (0.2, 1.5, 0))
     s, e = C.trim_edges(v, 0.25, len(v) / SR, ref)
     ok(at_[1] - 0.06 < s < at_[1], f"with no line's onset known, a quiet breath ahead of it goes (start {s:.3f})")
+
+
+def echo_words() -> None:
+    """common.last_word, the word an echo repeats: a line's last word after a breath is found where the
+    voice comes back, the dip ahead of it deep; one sung on out of the word before it (the voice 3 dB down
+    for 40 ms where the note changes) is found to have no breath: plan.py echoes only the first kind, and
+    render.py warns about the second."""
+    print("an echo's word: one after a breath, one sung on out of the word before")
+    g = C.Grid(dict(bpm=120.0, t0=0.0))
+
+    def sung(*pieces):                     # (seconds, dB, Hz) back to back as one tone; returns it and each start
+        amp, f, at_, t = [np.zeros(int(0.3 * SR))], [np.full(int(0.3 * SR), 330.0)], [], 0.3
+        for sec, db, fq in pieces:
+            amp.append(np.full(int(sec * SR), 10 ** (db / 20)))
+            f.append(np.full(int(sec * SR), float(fq)))
+            at_.append(t)
+            t += sec
+        amp.append(np.zeros(int(0.3 * SR)))
+        f.append(np.full(int(0.3 * SR), 330.0))
+        a = np.convolve(np.concatenate(amp), np.ones(int(0.01 * SR)) / int(0.01 * SR), mode="same")   # (no clicks)
+        return C.st(0.5 * a * np.sin(2 * np.pi * np.cumsum(np.concatenate(f)) / SR)), at_, t
+
+    v, at_, end = sung((2.5, 0, 330), (0.15, -60, 330), (0.6, 0, 392))
+    k_on, dip = C.last_word(C.envelope(v, 0.03), g, float(g.beat(end)))
+    ok(abs(float(g.time(k_on)) - at_[2]) < 0.03 and dip <= C.BREATH_DB,
+       f"a last word after a breath: found at {float(g.time(k_on)):.3f} s (it starts at {at_[2]:.2f}), {dip:+.0f} dB ahead of it")
+    v, at_, end = sung((2.5, 0, 330), (0.04, -3, 360), (0.6, 0, 392))
+    k_on, dip = C.last_word(C.envelope(v, 0.03), g, float(g.beat(end)))
+    ok(dip > C.BREATH_DB, f"a last word sung on out of the one before: {dip:+.0f} dB ahead of it, no breath")
 
 
 def legato_voice(blocks: int = 12, per_block: int = 4, line_s: float = 3.0, gap_s: float = 7.0, lead_s: float = 5.0):

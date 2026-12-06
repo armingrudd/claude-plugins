@@ -242,6 +242,27 @@ def trim_edges(v, s: float, e: float, ref: float, first_on: float | None = None,
     return s, e
 
 
+BREATH_DB = -20.0     # a word follows a breath when the voice is this far (or more) under the line ahead of it
+
+
+def last_word(venv, grid, k_end: float, back: float = 3.5, sr: int = SR) -> tuple[float, float]:
+    """Where a sung line ending at original beat k_end starts its last word, as an original beat: after the
+    deepest dip in its last beats (from back beats before its end to 0.6 beat before it), the first point
+    over half the line's level (the 90th percentile there). And that dip's level, in dB against the line's
+    level: a word that follows a breath has a dip of BREATH_DB or deeper; a word sung on out of the one
+    before it (legato) has none, and a cut ahead of it starts in the end of that word, which an echo then
+    repeats as a fragment. venv: the voice's level (RMS over 30 ms), one value per sample of the original;
+    grid: the original's Grid."""
+    n = len(venv)
+    a, b = max(0, int(float(grid.time(k_end - back)) * sr)), min(n, int(float(grid.time(k_end - 0.6)) * sr))
+    if b - a < 2:                              # (a line's end outside the voice: its last beat)
+        return float(k_end) - 1.0, 0.0
+    i = a + int(np.argmin(venv[a:b]))
+    lvl = float(np.percentile(venv[a:min(n, max(b, int(float(grid.time(k_end)) * sr)))], 90))
+    j = i + int(np.argmax(venv[i:b] > 0.5 * lvl))
+    return float(grid.beat(j / sr)), float(20 * np.log10((venv[i] + 1e-12) / (lvl + 1e-12)))
+
+
 # ================================================================ loudness (BS.1770 K-weighting, ungated)
 def _kw(sr: int):
     Gs, Q, fc = 3.999843853973347, 0.7071752369554196, 1681.974450955533

@@ -14,7 +14,9 @@ it; read it to explain a remix or to change an arrangement in its spirit.
    for dancing: a steady kick on every beat in the drops, a back-beat, sixteenths that drive, and a beat
    that a beat finder finds on the beat, not half a beat off.
 3. **The voice stays whole.** The original's own samples: lines end whole, no lone syllables or
-   fragments, no stutter chops, no re-pitching. A line's last word may echo.
+   fragments, no stutter chops, no re-pitching. A line's last word may echo, when a breath comes
+   before it: a word sung on out of the one before has no edge of its own, and its echo would start
+   every repeat with the end of that word.
 4. **It has a shape.** Builds into drops; a peak in the second half that the song itself never had; a
    low, peaceful breakdown before the final; the final the longest and fullest stretch. No tape stops.
 5. **It plays well in Beat Saber.** Remixes play best at 110-155 BPM. A slow song remixed at its own
@@ -202,7 +204,11 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
 - **Into the peak from a drop**: a tom fill.
 - **Echo throws**: the last word of the last line before the peak (where the voice leaves) and before
   the breakdown (where the beat leaves), of the remix's last sung line, and of the cold open's last
-  line. Only a line that a passage holds whole: its last word must be there to echo.
+  line. Only a line that a passage holds whole: its last word must be there to echo. And only a last
+  word that follows a breath, the voice 20 dB or more under the line just ahead of it: in a line sung
+  legato into its last word there is no point to cut it out without a bit of the word before, and
+  every repeat would start with that bit. `plan.py` leaves such an echo out and says so; `render.py`
+  warns about one in the arrangement.
 - **Reverse swells**: into the breakdown's first line and into the cold open.
 
 ## Naming and tags

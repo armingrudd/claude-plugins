@@ -136,7 +136,7 @@ Each is `{ "type": ..., ... }`, in remix beats:
 | `kick`, `heartbeat` | `at`, `level` | one hit |
 | `gap` | `from`, `to` | the music stops (the voice and the effects go on): half a beat before a drop (a third in a triplet feel) |
 | `beat_repeat` | `from`, `to`, `slice` (beats: 0.5, `"1/3"` in a triplet feel), `buses` | the first `slice` of the span repeated over it (default: the drum buses) |
-| `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75; `"2/3"` in a triplet feel), `fb` (0.48), `taps` (5), `level` | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed. The line must be one a passage holds whole |
+| `echo` | `line` (index in `work/lines.json`) or `phrase` (the analysis') or `word: [k_on, k_end]`; `at`, `beats` (0.75; `"2/3"` in a triplet feel), `fb` (0.48), `taps` (5), `level` | the last word of a line thrown into a ping-pong echo, band-passed; `at` defaults to where that word is placed. The line must be one a passage holds whole, and its last word one that follows a breath: render warns about a word sung on out of the one before (every repeat would start with a cut-off bit of the line) and records each echo's dip ahead of its word (`echo_cuts`) |
 | `reverse_swell` | `bus` (`band`, `voice`, or another bus), `src`, `beats`, `into`, `level`, `lp` | the reverb of `beats` beats of a bus from `src`, reversed, swelling into `into` |
 
 ## filters: sweeps

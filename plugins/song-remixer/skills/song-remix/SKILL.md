@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Song remix
@@ -186,7 +186,8 @@ an echo on a line's last word, a filter sweep, a crash. Keep to the method's rul
   the beat by a beat finder (Beat Saber maps are built on it): `check.py` measures that. In a triplet
   feel, no open hats: one on each beat's last third pulls a beat finder a third early.
 - **The voice whole**: sung lines end whole; no lone syllables or fragments, no stutter chops, no
-  re-pitching; a line may be echoed on its last word.
+  re-pitching; a line may be echoed on its last word, when a breath comes before that word (one sung
+  on out of the word before would be echoed with a bit of the line: render warns).
 - **The shape**: a peak in the second half, a low breakdown before the final, the final the
   longest and loudest stretch, no tape stops (a slowing to a stop of the whole mix).
 

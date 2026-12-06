@@ -29,7 +29,9 @@ has cubes there too, on what the beat finder hears there, the original's band an
   of a beat, negative): open hats on the beats' last thirds, just before each beat. Take the `ohats`
   out of the `beat` (`plan.py` writes none in a triplet feel); the triplet hats and the shaker carry it.
 - **Low shares in a quiet section** (an intro's first half, a breakdown with the heartbeat): usual,
-  there is little beat to find there.
+  there is little beat to find there. Where an echo plays with no kick under it (a cold open, an
+  outro's last bars), its repeats are what the beat finder hears: on a dotted 8th they pull it off the
+  beat. Give that echo `"beats": 1` (its repeats on the beat).
 - **A section without the kick found off the grid** (under 50 %, the found beats over 25 ms away; a
   note, not a failure): the beat finder follows the original's band there, and the band is off the
   remix's grid: the original played freely (a rubato opening) or drifts away from its mean tempo (a
@@ -107,6 +109,7 @@ under the loudest (within 6 dB is harsh).
 | a low breakdown rising into the final | add a breakdown before the final, or take its drums and bass out |
 | a shaker in 16ths (triplets) in the grooves | add `{"inst": "shaker", "step": 0.25}` (`"1/3"` in a triplet feel) to that section's `beat` |
 | no lone fragments of the voice | a passage holds no whole line: widen it to whole lines, or take it out |
+| echoes on words that follow a breath | an echo's word is sung on out of the one before it: the voice falls less than 20 dB under the line ahead of it (`echo_cuts` in `work/remix_meta.json`, `dip_db`), so every repeat starts with a cut-off bit of the line. Echo the last word of another line, one that follows a breath (`plan.py` picks only those), give `"word": [k_on, k_end]` where the voice is quiet before `k_on`, or take the echo out |
 | no short sound at the voice's edges | heard in the voice as it is heard (after its compressor): a sound under 0.25 s at a passage's start, before its first line, or a quiet one at its end, with a gap after (before) it: a breath after the last word, the end of the line before. `render.py` cuts these off (`trim`, on by default, `trimmed` in `work/remix_meta.json`); one left means a sound the trim could not tell from singing: move that end to another line's end |
 
 ## The overview picture

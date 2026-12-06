@@ -1,7 +1,7 @@
 {
   "name": "song-remixer",
   "displayName": "Song Remixer",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Turn a song into a remix with heavy beats for Beat Saber and dancing, built from the song's own voice, band, drums and bass: at its own tempo and in its own key, with a new form (a cold open, drops, a peak, a breakdown, a final), a heavier kick made from the original's own, and the original's balance and depth kept. Checks the result (the beat on its grid, the voice the original's own samples, the harmony, loudness and the arrangement's rules) and delivers one tagged file with a cover, in the song's own format (MP3, WAV, FLAC or Ogg).",
   "author": {
     "name": "Armin Ghassemi Rudd",
