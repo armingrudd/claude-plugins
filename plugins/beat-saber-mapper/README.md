@@ -127,8 +127,10 @@ the start of the song, ready to play.
    bombs away from the sabers. Rock and dance songs get more chains, walls and bombs, a ballad
    hardly any.
 6. **Safety.** Strict forehand/backhand flow (a hand turns at least 90° between cuts within a
-   second; on Easy and Normal a hand that has rested 0.8-0.9 s may join a two-hand hit on a
-   strong beat any way, as in the official maps), never crossed hands or hands swinging into
+   second; a dot counts as the swing the flow needs; on Easy and Normal a hand that has rested
+   0.8-0.9 s may join a two-hand hit on a strong beat any way, as in the official maps, and a
+   level comes in on the same swing after a rest no more often than human maps of its
+   difficulty do), never crossed hands or hands swinging into
    each other, never a cube on the side another cube's swing enters from, nothing hidden
    behind a wall or, in front of the eyes, behind a cube of either colour; in One Saber levels
    no cube hidden on screen behind a nearer one (the preview's own camera).

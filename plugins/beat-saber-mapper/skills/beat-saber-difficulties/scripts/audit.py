@@ -217,6 +217,12 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
         # single where the level was too busy for two)
         dbl_at = len(by_t.get(round(th, 3), [])) == 2 or any(abs(t - th) < 0.02 and len(g) == 2 for t, g in by_t.items())
         hw = P.hook_word_spans(a, [th]) if at_hook and (dbl_at or h is None) else []
+        # (a hook word's arc reaches the word: one that ends before the word is sung, a burst's
+        # link over an instrument's run left in the voice stem right before the first word, or an
+        # arc over the silence before it, is no hook word's arc)
+        att = P.word_attack(a, th) if at_hook and (dbl_at or h is None) else None
+        if hw and att is not None and att > tt:
+            hw = []
         if hw:
             if not (hw[0]["t1"] - 0.32 <= tt <= hw[0]["t1"] + P.ARC_TAIL_SLACK_S + 0.02):
                 misfit(th, c, tt, f"hook word sung to {mmss(hw[0]['t1'])}", end=hw[0]["t1"], kind="hook")
@@ -229,7 +235,8 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
                 issues["arcs that do not fit the voice"].append(_item(f"{mmss(th)}-{mmss(tt)} burst link over silence", th, tt, c=c))
             continue
         if h is None:
-            misfit(th, c, tt, "no held note there")
+            misfit(th, c, tt, f"{'over silence, ' if sung_share(voice, th, tt) < 0.3 else ''}ends before the hook word "
+                              f"is sung ({mmss(att)})" if att is not None and att > tt else "no held note there")
             continue
         why = []
         if h["t"] - th > ARC_START_S and sung_share(voice, th, h["t"]) < ARC_SUNG:

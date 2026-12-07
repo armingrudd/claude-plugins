@@ -10,7 +10,10 @@ ending audit.py lists with no arc gets one, as the song builder makes them (voic
 follows the voice, its cubes there taken out, a landing cube where the singing stops; the other keeps
 the beat), and a hook word's arc that lands before the word stops is made again to where it stops.
 A level is changed only if the audit's items drop, the preview's marks, arcs whose two cubes swing
-the same way and cubes out of time do not grow, and the song's ladder stays in order.
+the same way and cubes out of time do not grow, and the song's ladder stays in order. Each item it
+leaves as it was is printed, one line each, with each hand's reason (its nearest cube too early or
+too late for the singing, no sound to land on, no landing cut that turns far enough and swings the
+other way, how many landings a preview mark or the audit refused).
 
 An arc that ends with no cube reads as broken. (One that runs on into another arc of its colour,
 a ribbon of arcs, is fine: the ribbon's last arc needs the cube.) For each one, whichever suits:
@@ -234,7 +237,8 @@ def _beat_of(song, lvl):
 
 def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
     """The level with arcs over the singing it leaves without one (voice_arcs.py), and hook-word
-    arcs that land before the word stops made again; (new JSON or None, stats)."""
+    arcs that land before the word stops made again; (new JSON or None, stats). stats["missed"]:
+    the audit's items left as they were, each with each hand's reason (voice_arcs.try_span)."""
     import voice_arcs as VA
     from bsmap import Level
     raw = copy.deepcopy(lvl.raw)
@@ -248,6 +252,7 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
     voice_on = [float(u) for u in ctx.voice.a.onsets]
     refit = 0
     off = VA.off_count(lv, arcs, music, grid, sec_of)
+    missed: list = []
     for it in before.get("arcs that do not fit the voice", []):
         if it.get("kind") != "hook" or it.get("end") is None:
             continue
@@ -255,7 +260,8 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
         if old is None:
             continue
         arcs.remove(old)
-        e = VA.try_span(lv, arcs, chains, "hook", it["t0"], it["end"], music, grid, beat_of, voice_on)
+        why: list = []
+        e = VA.try_span(lv, arcs, chains, "hook", it["t0"], it["end"], music, grid, beat_of, voice_on, why=why)
         if e is not None and VA.no_worse(VA.off_count(lv, arcs, music, grid, sec_of), off):
             refit += 1
             continue
@@ -264,18 +270,33 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
             lv.notes.extend(e["gone"])
             lv.notes.sort(key=lambda o: o.t)
             arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
+            why.append("the new arc would leave a cube out of time")
         arcs.append(old)
         arcs.sort(key=lambda s: s["b"])
-    kept = VA.complete(lv, arcs, chains, ctx, music, grid, beat_of, sec_of)
+        missed.append({"kind": "refit", "t0": it["t0"], "t1": it["end"], "why": why})
+    kept = VA.complete(lv, arcs, chains, ctx, music, grid, beat_of, sec_of, missed)
     after = VA.level_audit(ctx, lv, arcs, sec_of)
+    still = set(VA.missing(after))                         # (a stretch a later arc covered is no miss)
+    missed = [m for m in missed if m["kind"] == "refit" or (m["kind"], m["t0"], m["t1"]) in still]
     stats = {"audit_before": VA.count(before), "audit_after": VA.count(after), "arcs_added": len(kept),
-             "hook_arcs_refit": refit, "cubes_removed": sum(e["removed"] for e in kept)}
+             "hook_arcs_refit": refit, "cubes_removed": sum(e["removed"] for e in kept), "missed": missed}
     if not kept and not refit:
         return None, stats
     # the file: the cubes as they are now, the arcs normalised
     raw["colorNotes"] = cube_entries(raw.get("colorNotes", []), lv.notes)
     raw["sliders"] = sorted(arcs, key=lambda s: s["b"])
     return raw, stats
+
+
+def miss_line(m: dict) -> str:
+    """One audit item --follow-voice left as it was, and why, in words."""
+    from voice_arcs import _clock
+    what = {"held": "the held note", "hook": "the hook word", "ending": "the sung line ending"}
+    reason = "; ".join(sorted(m["why"], key=lambda w: not w.startswith("left"))) or "no reason found"
+    if m["kind"] == "refit":
+        return (f"the hook word's arc from {_clock(m['t0'])} still lands before the word stops ({_clock(m['t1'])}), "
+                f"no new one fits: {reason}")
+    return f"no arc over {what.get(m['kind'], m['kind'])} at {_clock(m['t0'])}-{_clock(m['t1'])}: {reason}"
 
 
 def cube_entries(entries: list[dict], notes: list) -> list[dict]:
@@ -370,6 +391,8 @@ def main(argv=None):
                     print(f"{folder.name} {lvl.difficulty}: --follow-voice takes v3 files (this one is v{lvl.version})")
                 else:
                     new, st = follow_voice(song, lvl, ctx, music, grid)
+                    for m in st["missed"]:                  # (each item it leaves, and why)
+                        print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {miss_line(m)}")
                     if new is not None:
                         nl = _reparse(song, lvl, new)
                         trial = dict(followed)

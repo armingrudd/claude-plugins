@@ -206,12 +206,18 @@ def _turns(notes: list, c: int, rest_for, after=None, stop=None) -> list[list]:
     another ([[cube, ...], ...]; a stack's cubes with the cube they are cut with). after: (time,
     swing) the hand swings on from, and then only its cubes after that time, up to where it rests
     (rest_for(t) before t) or stop(cube); without it the whole level, a cube after a rest starting
-    afresh."""
+    afresh. A dot is a swing too, the one the flow needs (the other way from the hand's swing
+    before it), as check.py counts the flow: the cut after it swings the other way from it."""
     from bsmap import FLIP, swing_parity
     runs, cur, prev, turned = [], None, after, False
     for n in sorted((n for n in notes if n.c == c and (after is None or n.t > after[0] + 0.01)), key=lambda n: n.t):
         p = swing_parity(c, n.d)
         if p is None:
+            if prev is None or n.t - prev[0] < 0.02:
+                continue                                    # (a dot the hand starts with, or one in a stack)
+            if after is not None and (n.t - prev[0] >= rest_for(n.t) or (stop is not None and stop(n))):
+                break
+            prev, turned = (n.t, "back" if prev[1] == "fore" else "fore"), False
             continue
         if prev is not None and n.t - prev[0] < 0.02:      # (a stack: cut in the same swing)
             if turned:
@@ -258,6 +264,16 @@ def _tearing(runs: list, notes: list, ignore=frozenset()):
     return None
 
 
+def _swing_before(notes: list, n) -> list:
+    """The cubes of the swing hand n.c cuts just before cube n (a stack's cubes together; a dot is
+    a swing too), or [] when the hand cuts nothing before it."""
+    mine = [x for x in notes if x.c == n.c and x.t < n.t - 0.02]
+    if not mine:
+        return []
+    t = max(x.t for x in mine)
+    return [x for x in mine if x.t > t - 0.02]
+
+
 def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: float, rng, bpm: float,
                 at: dict, honor: float = 1.0, pos_of: dict | None = None, angle_turn: dict | None = None,
                 spans: list | None = None, keep_times=(), rest_s: float = 0.9, min_any: float = 0.0,
@@ -273,8 +289,9 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
     cubes after a copy are turned to follow it right away, so a later copy of those bars plays them
     as the level will. No hand turns its cube of a two-hand pose the hands cut moving together
     while the other hand's stays (the hands would cut it opposite ways): its cubes before the copy
-    stay and the last of them goes, the first of its cubes after the copy that would turn goes, and
-    a copy that would turn one hand's poses stays as it was. A bar whose hook or last hit the
+    stay and the last of them goes, the first of its cubes after the copy that would turn goes (a
+    hook's: the copy's last cube of that hand goes instead), and a copy that would turn one hand's
+    poses stays as it was. A bar whose hook or last hit the
     earlier bar did not have, a copy that would make a hand hit too fast, or one that would leave
     hole_s or more without cubes where this bar has them (the earlier bar rests where this one
     plays), stays as it was. Changes
@@ -452,10 +469,12 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
         # hand's turned cubes would have the hands cut a two-hand pose they move together the other
         # way, the first of them goes instead, so the hand comes in on the swing it has (a hook's,
         # the last hit's or one a voice arc starts from stays: then the pose's own cube goes, the
-        # hand sitting it out)
-        lasts = {c: max((n for n in new if n.c == c and n.d != 8), key=lambda n: n.t, default=None) for c in (0, 1)}
-
+        # hand sitting it out; both of them a hook's: the hand's swing just before them goes, the
+        # copy's last cube of that hand, so it arrives on the swing they need and none turns)
         def follow():
+            alive = {id(x) for x in notes}
+            lasts = {c: max((n for n in new if n.c == c and n.d != 8 and id(n) in alive), key=lambda n: n.t, default=None)
+                     for c in (0, 1)}
             return [r for c in (0, 1) if lasts[c] is not None
                     for r in _turns(notes, c, rest_for, (lasts[c].t, swing_parity(c, lasts[c].d)),
                                     lambda n: id(n) in copied)]
@@ -468,14 +487,19 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
             if hit is None:
                 break
             run, n = hit
-            drop = next((x for x in (run[0], n) if droppable(x)), None)
+            drop = next(([x] for x in (run[0], n) if droppable(x)), None)
+            if drop is None:
+                before_ = _swing_before(notes, run[0])
+                drop = before_ if before_ and all(droppable(x) for x in before_) else None
             if drop is None:
                 kept_torn.add(id(n))
                 continue
-            notes[:] = [x for x in notes if x is not drop]
+            gone_ = {id(x) for x in drop}
+            notes[:] = [x for x in notes if id(x) not in gone_]
+            copied.difference_update(gone_)
             for kk, lst in by_bar.items():
-                if any(x is drop for x in lst):
-                    by_bar[kk] = [x for x in lst if x is not drop]
+                if any(id(x) in gone_ for x in lst):
+                    by_bar[kk] = [x for x in lst if id(x) not in gone_]
         for run in follow():
             for n in run:
                 n.d = FLIP[n.d]
@@ -493,10 +517,12 @@ def mend_flow(notes: list, rest_s: float, keep_times=(), must_rest_s: float | No
     """Each hand swings down, up, down...: a cube on the same swing as the hand's cube before it
     (less than rest_s apart: a hand that rested longer may reset; a hook or the final hit,
     `keep_times`, after must_rest_s when given) is turned over, and so on until the hand rests (a
-    stack's cubes with the cube they are cut with). Where a turn would have the hands cut a two-hand
-    pose they move together the other way (the other hand's cube there not turned with it), the
-    first cube of the hand's turned run goes instead, so the hand comes in on the swing it has (a
-    hook's or the final hit's stays: then the pose's own cube goes, the hand sitting it out).
+    stack's cubes with the cube they are cut with; a dot is a swing too, the one the flow needs, as
+    check.py counts it). Where a turn would have the hands cut a two-hand pose they move together
+    the other way (the other hand's cube there not turned with it), the first cube of the hand's
+    turned run goes instead, so the hand comes in on the swing it has (a hook's or the final hit's
+    stays: then the pose's own cube goes, the hand sitting it out; both of them a hook's: the hand's
+    swing just before the run goes, so it arrives on the swing the run has and none turns).
     Returns how many cubes were turned or went."""
     from bsmap import FLIP
     keep = {round(float(t), 2) for t in keep_times}
@@ -513,14 +539,78 @@ def mend_flow(notes: list, rest_s: float, keep_times=(), must_rest_s: float | No
         if hit is None:
             break
         run, n = hit
-        drop = next((x for x in (run[0], n) if round(x.t, 2) not in keep), None)
+        drop = next(([x] for x in (run[0], n) if round(x.t, 2) not in keep), None)
+        if drop is None:
+            before_ = _swing_before(notes, run[0])
+            drop = before_ if before_ and all(round(x.t, 2) not in keep for x in before_) else None
         if drop is None:
             kept_torn.add(id(n))
             continue
-        notes[:] = [x for x in notes if x is not drop]
-        fixed += 1
+        gone_ = {id(x) for x in drop}
+        notes[:] = [x for x in notes if id(x) not in gone_]
+        fixed += len(drop)
     for r in runs():
         for n in r:
             n.d = FLIP[n.d]
             fixed += 1
     return fixed
+
+
+FLOW_WINDOW_S = 2.0      # check.py's flow break: the same hand swinging the same way again sooner than this
+
+
+def limit_resets(notes: list, rest_s: float, cap: float, keep_times=()) -> int:
+    """A hand that rested rest_s may come in on either swing (placement.RESET_S), and human maps of
+    the easier levels do that now and then; a level that does it so often that its flow breaks (as
+    check.py counts them: the same swing again within FLOW_WINDOW_S, a dot taken as the swing the
+    flow needs) come to more than `cap` per 100 swings turns some of those resets back: a lone
+    cube's (a two-hand hit coming down together on a strong beat stays, as human Easy maps play it;
+    a hook's and the final hit's stay), each time the one that takes away the most breaks (a hand
+    chopping the same way bar after bar first), with the cubes after it that would then swing the
+    same way too soon, until the level is under the cap or no turn helps. Never turns a two-hand
+    pose's cube against the other hand's. Changes `notes` in place; returns how many cubes turned."""
+    from bsmap import FLIP, swing_parity
+    from metrics import parity_breaks, swing_dir, swings
+    keep = {round(float(t), 2) for t in keep_times}
+    turned = 0
+    for _ in range(len(notes)):
+        sws = swings(notes)
+        if not sws:
+            break
+        total = parity_breaks(sws)
+        if 100.0 * total / len(sws) <= cap:
+            break
+        hands_at: dict = {}
+        for s in sws:
+            hands_at.setdefault(round(s[0].t, 2), set()).add(s[0].c)
+        best = None
+        for c in (0, 1):
+            prev_p, prev_t = None, None
+            for sw in (s for s in sws if s[0].c == c):
+                p = swing_parity(c, swing_dir(sw))
+                if p is None:
+                    prev_p = None if prev_p is None else ("back" if prev_p == "fore" else "fore")
+                    prev_t = sw[0].t
+                    continue
+                if prev_p is not None and p == prev_p and rest_s <= sw[0].t - prev_t < FLOW_WINDOW_S \
+                        and len(hands_at[round(sw[0].t, 2)]) == 1 and round(sw[0].t, 2) not in keep:
+                    t_ = sw[0].t
+                    run = [x for r in _turns(notes, c, lambda t: FLOW_WINDOW_S if abs(t - t_) < 0.01 else rest_s,
+                                             (prev_t, prev_p)) for x in r]
+                    ids = {id(x) for x in run}
+                    if run and run[0].t < t_ + 0.01 and all(id(x) in ids for x in sw) \
+                            and not any(round(x.t, 2) in keep for x in run) and _tearing([run], notes) is None:
+                        for x in run:
+                            x.d = FLIP[x.d]
+                        gain = total - parity_breaks(swings(notes))
+                        for x in run:
+                            x.d = FLIP[x.d]
+                        if gain > 0 and (best is None or gain > best[0]):
+                            best = (gain, run)
+                prev_p, prev_t = p, sw[0].t
+        if best is None:
+            break
+        for x in best[1]:
+            x.d = FLIP[x.d]
+        turned += len(best[1])
+    return turned

@@ -50,6 +50,10 @@ RUN_PITCH = 0.8                # ... on one pitch (semitones between neighbours)
 RUN_MAX_S = 1.0                # a longer run is cut into pieces this long at most
 ORNAMENT_S = 0.16              # a shorter note on another pitch between two of them is an ornament: skipped
 NOTE_DIP = 0.25                # a syllable sung again: the voice dips at least this much between the two
+SINGER_TOP_P = 99              # the singer's highest pitch: this percentile of the clearly sung frames in the lines,
+SINGER_TOP_ABOVE = 9.0         # ... at least this many semitones over their median,
+SINGER_TOP_SLACK = 1.0         # ... and this many more: the voice stem higher is an instrument left in it
+SINGER_TOP_MIN_S = 10.0        # (measured from at least this much singing)
 
 
 ROFORMER = "vocals_mel_band_roformer.ckpt"    # audio-separator's MelBand-RoFormer vocal model
@@ -643,6 +647,20 @@ class Voice:
         if len(cur) >= RUN_MIN:
             runs.append(cur)
         return runs
+
+    def top_pitch(self, lines) -> float | None:
+        """The singer's highest pitch (MIDI): the voice stem above it is an instrument the separator
+        left in (a flute's or a synth lead's run between the lines), not the singer. From the
+        clearly sung frames inside the sung lines [(t0, t1)]: their SINGER_TOP_P percentile, at
+        least SINGER_TOP_ABOVE semitones over their median, and SINGER_TOP_SLACK more. None with
+        less than SINGER_TOP_MIN_S of them."""
+        got = [self.midi[int(t0 / self.hop_s):int(max(t1, t0 + 0.5) / self.hop_s)] for t0, t1 in lines]
+        ps = np.concatenate(got) if got else np.zeros(0)
+        ps = ps[np.isfinite(ps)]
+        if len(ps) * self.hop_s < SINGER_TOP_MIN_S:
+            return None
+        med, top = np.percentile(ps, [50, SINGER_TOP_P])
+        return float(max(top, med + SINGER_TOP_ABOVE) + SINGER_TOP_SLACK)
 
     def onset_strength(self) -> np.ndarray:
         """Per frame, 0..1: a sung note starting (the voice's own onsets where it is voiced)."""

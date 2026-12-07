@@ -316,10 +316,25 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   cube stays (both arms coming down would become one up and one down): that hand's last cube before
   the part goes instead of its cubes being turned, its first cube that would turn after the part
   goes (it comes in on the swing it has; a hook's or the final hit's stays, and then it sits the
-  pose out), and a part that would turn one hand's poses stays as it was. A bar whose copy, with
-  the cubes it leaves out, would leave two seconds without cubes where the bar has them (the
-  earlier bar rested where this one plays) stays as it was. A part with the song's figures dances
-  its earlier figures again and replays their cubes the same way.
+  pose out; where the pose's cube is a hook's too, the hand's swing just before goes, so it
+  arrives on the swing the pose needs and none of its cubes turns), and a part that would turn
+  one hand's poses stays as it was. The flow mend after the copies does the same. A bar whose
+  copy, with the cubes it leaves out, would leave two seconds without cubes where the bar has
+  them (the earlier bar rested where this one plays) stays as it was. A part with the song's
+  figures dances its earlier figures again and replays their cubes the same way.
+
+- **A dot is a swing, and resets come as often as in human maps** (built in): a dot is cut with
+  a swing too, the one the flow needs (the other way from the hand's cut before it), as the game
+  is played and check.py counts the flow: the cut after a dot swings the other way from the dot,
+  in the moves, the figures, the replayed parts and the flow mend alike. A hand that has rested
+  (the times above) may come in on either swing, and human Easy and Normal maps do that now and
+  then; a level that does it so often that its flow breaks (check.py's count: the same swing
+  again within 2 s) come to more than 90% of the human maps' upper quartile for its difficulty
+  (per 100 swings: Easy 10.7, Normal 10.1, Hard 3.8, Expert 2.9, Expert+ 3.3) turns some of
+  those resets back. Each time it turns the lone cube that takes away the most breaks (a
+  two-hand hit coming down together on a strong beat stays, as human Easy maps play it, and so
+  do a hook's and the final hit's), with the cubes after it until the hand rests, never one
+  hand's cube of a two-hand pose without the other's.
 
 - **Chains and arcs follow the voice and the melody** (built in): chains go where the voice or a
   melody runs on quickly from a hit, arcs where it holds a note started on the arc's first cube.
@@ -373,8 +388,17 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   a hook hit the voice sings on from ("Go!" shouted out, the held "to-mor-rooow") gets an
   arc from its double to where the singing stops or the next clear syllable starts (0.5 to
   1.2 s), and the hit there is always taken so the arc lands on it. Each repeat of the hook
-  gets the same, whether or not the voice tracker found a clean held note there. A short hook
-  word (under 0.5 s) and one inside a run of powerful doubles (both hands busy) get none, and
+  gets the same, whether or not the voice tracker found a clean held note there. The word
+  must start within 0.6 s of the hit: where the voice stays silent longer after it (the word
+  sung later), no arc spans that silence. And the arc is sung, not waited for: the word from
+  its start, with any syllables sung softer before it ("to-mor-" before "rooow"), makes at
+  least 0.5 s and 60% of the arc, so a hit that waits over silence for a word sung briefly (a
+  backing vocal's first syllable) gets none. A run the separator left in the voice stem that is
+  pitched above the singer's range (a lead instrument's run right before the first word; the
+  range is read from the sung lines: their top 1%, at least 9 semitones over their middle,
+  plus one) and lies mostly outside the lines is no word either; a high note sung in a line
+  still is. A short hook
+  word (under 0.5 s sung) and one inside a run of powerful doubles (both hands busy) get none, and
   so does a hook word sung inside a line's sung ending or straight on into it ("ve-la mi-ra
   to-saaa"): the ending's one arc follows that singing, the hook keeps its powerful double
   (two arcs over one stretch of singing read as a stray). No two of these arcs ever overlap.
@@ -477,13 +501,20 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   most, never an arc's end or a chain's first cube), and a landing cube goes on a sound near where
   the singing stops (on the beat where one is, before the next syllable is sung on). Its cut turns
   at least 135 degrees from the arc's first cube and at least 90 from the hand's next cube when
-  that comes within 0.75 s, so the flow goes on; a next cube that leaves no such cut makes way too.
-  A spot that would bring a new mark in the preview, an arc over another arc of the same hand, an
-  arc whose two cubes swing the same way, or one that leaves a cube out of time is not used, and
-  an arc is kept only if the audit's items drop with it: one that does not is taken back and the
-  next spot, cut or hand is tried. `fix_arcs.py --follow-voice` gives levels made earlier the same
-  arcs: on 76 songs made before these rules (380 levels) it found arcs for a third of the items
-  their audit listed (535 to 359), taking out under two of that hand's cubes for each.
+  that comes within 0.75 s, and swings the other way from both (from the next cube when that
+  comes before the hand has rested, the difficulty's reset time above): 135 degrees from a side
+  cut can be the same swing (for the right hand, left and then down-right are both forehands),
+  and an arc whose two cubes swing the same way is refused. So the flow goes on; a next cube that
+  leaves no such cut makes way too. A spot that would bring a new mark in the preview, an arc
+  over another arc of the same hand, an arc whose two cubes swing the same way, or one that
+  leaves a cube out of time is not used, and an arc is kept only if the audit's items drop with
+  it: one that does not is taken back and the next spot, cut or hand is tried.
+  `fix_arcs.py --follow-voice` gives levels made earlier the same arcs: on 76 songs made before
+  these rules (380 levels) it found arcs for a third of the items their audit listed (535 to
+  359), taking out under two of that hand's cubes for each. Each item it leaves is printed with
+  each hand's reason: its nearest cube and how far it is from where the singing starts, no
+  sound to land on, no landing cut that turns far enough and swings the other way, how many
+  landings a preview mark or the audit refused.
 
 - **Arced bursts only on a syllable sung again** (built in): a voice running on one note is
   a burst only where it holds a syllable out ("o-o-o", "oh-ooh", a last word sung on:

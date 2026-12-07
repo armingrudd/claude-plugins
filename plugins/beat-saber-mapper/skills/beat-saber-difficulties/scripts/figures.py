@@ -26,6 +26,7 @@ MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
 FLIP = {0: 1, 1: 0, 2: 3, 3: 2, 4: 6, 6: 4, 5: 7, 7: 5, 8: 8}       # the other swing (down for up)
 UPSIDE = {0: 1, 1: 0, 2: 2, 3: 3, 4: 6, 6: 4, 5: 7, 7: 5, 8: 8}     # the same move upside down
 FORE = {0: {1, 3, 6, 7}, 1: {1, 2, 6, 7}}                         # forehand swings per hand
+FLIP_PAR = {"fore": "back", "back": "fore"}
 POSE_RE = re.compile(r"^[udlrqezcoUDLRQEZCO.]{4}\|[udlrqezcoUDLRQEZCO.]{4}\|[udlrqezcoUDLRQEZCO.]{4}$")
 
 
@@ -242,13 +243,29 @@ def check_moves(choreo: dict) -> list[str]:
             errs.append(str(e))
             continue
         cuts[name] = [d for _, p in f.poses for (_, _, d) in p.values()]
-        # each hand alternates its swing within the figure (a repeat is a reset: say so)
+        # each hand alternates its swing within the figure (a repeat is a reset: say so). A dot is a
+        # swing too, the one the flow needs (the other way from the hand's cut before it), as the
+        # game is played and check.py counts the flow: the cut after it swings the other way again
         for c in (0, 1):
-            seq = [(at, parity(c, p[c][2])) for at, p in f.poses if c in p and parity(c, p[c][2])]
-            for (a0, p0), (a1, p1) in zip(seq, seq[1:]):
-                if p0 == p1:
-                    errs.append(f"figure {name}: the {'left' if c == 0 else 'right'} hand cuts the same way twice "
-                                f"(beats {a0:g} and {a1:g}); it will be turned over to keep the flow")
+            prev, dot_at = None, None                       # (beat, the swing the hand is on); its last dot's beat
+            for at, p in f.poses:
+                if c not in p:
+                    continue
+                q = parity(c, p[c][2])
+                if q is None:
+                    if prev is not None:
+                        prev, dot_at = (prev[0], FLIP_PAR[prev[1]]), at
+                    continue
+                if prev is not None and q == prev[1]:
+                    hand = "left" if c == 0 else "right"
+                    if dot_at is None:
+                        errs.append(f"figure {name}: the {hand} hand cuts the same way twice "
+                                    f"(beats {prev[0]:g} and {at:g}); it will be turned over to keep the flow")
+                    else:
+                        errs.append(f"figure {name}: the {hand} hand cuts the same way twice (its dot at beat "
+                                    f"{dot_at:g} is a swing, the other way from its cut at beat {prev[0]:g}, so the cut at "
+                                    f"beat {at:g} must swing back); it will be turned over to keep the flow")
+                prev, dot_at = (at, q), None
     # a dance's arms travel up and out, down and across, out to the side: the 49 human maps' most
     # danced levels (dance-pop songs mapped as dances) cut straight up or down on a tenth to a third
     # of their cubes (the 49 maps' median on Expert: 58%). Each figure counts for the time the

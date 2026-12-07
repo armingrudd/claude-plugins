@@ -15,13 +15,16 @@ For each such stretch (t0..t1, where the singing starts and stops), in time orde
     MIN_ARC_S after the first cube (over three quarters of a sung ending), MIN_SWING_S before the
     hand's next cube, and before the next syllable is sung on;
   - its cut turns at least 135 degrees from the first cube's, and at least 90 from the hand's next
-    cube when that comes within FLOW_RESET_S (no flow break); where that next cube leaves no such
-    cut, it is taken out too (within MAX_REMOVE);
+    cube when that comes within FLOW_RESET_S (no flow break); it swings the other way from the
+    first cube (135 degrees from a side cut can be the same swing) and from the next cube when that
+    comes before the hand has rested (placement.RESET_S); where that next cube leaves no such cut,
+    it is taken out too (within MAX_REMOVE);
   - its spot: a few natural places for that hand; one that brings any new preview mark near it (a
     hidden cube, crossed or clashing hands, a blocked swing, a shared spot, a cube in the arc's way),
     or crosses the other hand's cube at that moment in another row, is not used. An arc the audit
     would not count (its items do not drop) is taken back and the next spot, cut or hand is tried.
-    With none that fits, the stretch stays as it was.
+    With none that fits, the stretch stays as it was, and each hand's reason is given in words
+    (try_span's `why`, complete's `missed`: fix_arcs.py prints them).
 The hand with fewer cubes to take out goes first. Levels thinned from a human map are not changed.
 """
 from __future__ import annotations
@@ -31,7 +34,7 @@ import math
 import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import elements as E
 import timing as TM
-from bsmap import DIR_VEC, Level, Note
+from bsmap import DIR_VEC, Level, Note, swing_parity
 from metrics import DOUBLE_S
 
 MAX_REMOVE = 6         # cubes of the following hand taken out for one arc, at most
@@ -65,15 +68,24 @@ def landing_time(music: TM.Music, grid: TM.Grid, t1: float, early: float, after:
     return min(on_grid or cand, key=lambda s: abs(s - t1))
 
 
-def cuts_for(head_d: int, next_d: int | None, gap_next: float) -> list[int]:
+def cuts_for(head_d: int, next_d: int | None, gap_next: float, c: int | None = None,
+             rest_s: float = FLOW_RESET_S) -> list[int]:
     """Landing cuts: 135 degrees or more from the head's, and 90 or more from the hand's next cube's
-    when that one is soon; the most turned first."""
+    when that one is soon; for hand c, also the other swing from the head's (a forehand after a
+    backhand: 135 degrees from a side cut can be the same swing, and an arc whose two cubes swing the
+    same way is refused) and from the next cube's when that comes before the hand has rested
+    (rest_s: the difficulty's RESET_S); the most turned first."""
     out = []
     for d in range(8):
         if angle(head_d, d) < 135:
             continue
         if next_d is not None and next_d != 8 and gap_next < FLOW_RESET_S and angle(d, next_d) < 90:
             continue
+        if c is not None:
+            p = swing_parity(c, d)
+            if p == swing_parity(c, head_d) or (next_d is not None and next_d != 8 and gap_next < rest_s
+                                                and p == swing_parity(c, next_d)):
+                continue
         out.append(d)
     return sorted(out, key=lambda d: -angle(head_d, d))
 
@@ -114,19 +126,58 @@ def taken(arcs: list[dict], chains: list[dict]) -> set:
     return out
 
 
+def _clock(t: float) -> str:
+    return f"{int(t // 60)}:{t % 60:05.2f}"
+
+
+def head_miss(hand: list, ends: set, c: int, kind: str, t0: float, t1: float, sung=None) -> str:
+    """Why hand c has no cube to start the arc over t0..t1 on (try_span's rule for the first cube),
+    in words: its nearest cube, and what keeps it out."""
+    lead, late_head, _ = HEAD[kind]
+    near = [n for n in hand if -VOICE_LEAD_S - 0.4 <= n.t - t0 <= max(late_head, 0.25 * (t1 - t0)) + 0.6]
+    if not near:
+        return f"no cube of its own near where the singing starts ({_clock(t0)})"
+    n = min(near, key=lambda o: abs(o.t - t0))
+    dt = n.t - t0
+    at = (f"its cube where the singing starts ({_clock(n.t)})" if abs(dt) < 0.005 else
+          f"its nearest cube ({_clock(n.t)}, {abs(dt):.2f} s {'after' if dt > 0 else 'before'} the singing starts)")
+    if n.d == 8:
+        return f"{at} is a dot (an arc starts on a cut)"
+    if (round(n.b, 3), c) in ends:
+        return f"{at} already starts or ends an arc or a chain"
+    if dt > late_head:
+        return f"{at} comes too late: an arc may start at most {late_head:.2f} s after it"
+    if kind == "ending" and dt > 0.25 * (t1 - t0):
+        return f"{at} comes too late to arc over three quarters of the sung ending"
+    if dt < -lead:
+        if kind == "held" and dt >= -VOICE_LEAD_S and sung is not None:
+            return (f"{at} comes early, and the voice sings only {sung(n.t, t0):.0%} of the time from it into the note "
+                    f"(an arc may start up to {VOICE_LEAD_S:.1f} s early where it sings {SUNG_SHARE:.0%})")
+        return f"{at} comes too early: an arc may start at most {lead:.2f} s before it"
+    return f"{at} cannot start an arc"
+
+
 def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: float, t1: float,
-             music: TM.Music, grid: TM.Grid, beat_of, voice_onsets, sung=None, accept=None) -> dict | None:
+             music: TM.Music, grid: TM.Grid, beat_of, voice_onsets, sung=None, accept=None,
+             why: list | None = None) -> dict | None:
     """One arc over t0..t1: lv.notes and arcs changed in place and the edit returned, or None
     (nothing changed). beat_of(t): the level's beat at time t. sung(a, b): the share of a..b the
     voice sings (audit.sung_share; without it a held note's arc starts only where the note does).
     accept(): whether the level with the arc just placed is kept (complete(): the audit's items
-    drop); refused, it is taken back and the next spot, cut or hand is tried."""
+    drop); refused, it is taken back and the next spot, cut or hand is tried. why: given a list,
+    each hand's reason for no arc is added to it, in words ("left hand: ...")."""
     lead, late_head, early = HEAD[kind]
     notes = sorted(lv.notes, key=lambda n: n.t)
     ends = taken(arcs, chains)
     va = [u for u in voice_onsets if u >= t1 - 0.05]
     syllable_limit = (min(va) + 0.15) if va else 1e9      # (not over the next syllable sung on)
     spb = 1.0 / max(1e-6, beat_of(t1 + 1.0) - beat_of(t1))  # (seconds per beat here)
+    from placement import RESET_S
+    rest = RESET_S.get(lv.difficulty, FLOW_RESET_S)       # (a hand rested this long may come in on either swing)
+
+    def no(c, text):
+        if why is not None:
+            why.append(f"{'left' if c == 0 else 'right'} hand: {text}")
     options = []
     for c in (0, 1):
         hand = [n for n in notes if n.c == c]
@@ -138,6 +189,7 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             # (the hand's cube a little before the note, the voice singing on from it into the note)
             heads = [n for n in free if -VOICE_LEAD_S <= n.t - t0 < -lead and sung(n.t, t0) >= SUNG_SHARE]
         if not heads:
+            no(c, head_miss(hand, ends, c, kind, t0, t1, sung))
             continue
         x = min(heads, key=lambda n: abs(n.t - t0))
         first = x.t + MIN_ARC_S
@@ -145,17 +197,24 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             first = max(first, max(x.t, t0) + 0.75 * (t1 - t0))
         tt = landing_time(music, grid, t1, early, first, syllable_limit)
         if tt is None:
+            lo, hi = max(t1 - early, first), min(t1 + 0.65, syllable_limit)
+            no(c, f"the next syllable ({_clock(syllable_limit - 0.15)}) comes before an arc from its cube at {_clock(x.t)} "
+                  f"could land" if hi < lo else
+                  f"no sound in time to land on where the singing stops ({_clock(lo)}-{_clock(hi)})")
             continue
         gone = [n for n in hand if x.t < n.t < tt + MIN_SWING_S]
         if len(gone) > MAX_REMOVE or any((round(n.b, 3), c) in ends for n in gone):
+            no(c, f"the arc would take out {len(gone)} of its cubes (at most {MAX_REMOVE})" if len(gone) > MAX_REMOVE
+               else "a cube of its under the arc starts or ends another arc or a chain")
             continue
         tb = beat_of(tt)
         if any(int(s.get("c", 0)) == c and float(s["b"]) < tb and float(s["tb"]) > x.b for s in arcs):
+            no(c, "it follows another arc there already")
             continue                                       # (one saber follows one arc at a time)
         nxt = [n for n in hand if n.t >= tt + MIN_SWING_S and n not in gone]
         y = nxt[0] if nxt else None
         # (the hand's next cube leaves no landing cut a turn from both: it gives way too, when it may)
-        if y is not None and not cuts_for(x.d, y.d, y.t - tt) and len(gone) < MAX_REMOVE and (round(y.b, 3), c) not in ends:
+        if y is not None and not cuts_for(x.d, y.d, y.t - tt, c, rest) and len(gone) < MAX_REMOVE and (round(y.b, 3), c) not in ends:
             gone = gone + [y]
             y = nxt[1] if len(nxt) > 1 else None
         other_busy = sum(1 for n in notes if n.c != c and x.t < n.t < tt)
@@ -166,13 +225,17 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
         for n in gone:
             lv.notes.remove(n)
         placed = None
-        for d in cuts_for(x.d, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0):
+        cuts = cuts_for(x.d, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0, c, rest)
+        miss = {"spot": 0, "path": 0, "marks": {}, "audit": {}}     # (what kept each landing out, how often)
+        for d in cuts:
             for sx, sy in spots(c, x, d, lv.difficulty):
                 if any(abs(o.t - tt) < 0.03 and (o.x, o.y) == (sx, sy) for o in lv.notes):
+                    miss["spot"] += 1
                     continue
                 # crossed hands with the other hand's cube there, in any rows (the preview marks a
                 # crossing in one row only; check.py, any crossing in a generated level)
                 if any(abs(o.t - tt) <= DOUBLE_S and o.c != c and (sx > o.x if c == 0 else sx < o.x) for o in lv.notes):
+                    miss["spot"] += 1
                     continue
                 land = Note(round(beat_of(tt), 4), sx, sy, c, d, 0, tt)
                 lv.notes.append(land)
@@ -181,16 +244,36 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
                     arc = {"b": round(x.b, 4), "c": c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
                            "tb": land.b, "tx": sx, "ty": sy, "tc": d, "tmu": 1, "m": 0}
                     arcs.append(arc)
-                    if local_marks(lv, arcs, x.t, tt, spb) <= before and (accept is None or accept()):
+                    new_marks = local_marks(lv, arcs, x.t, tt, spb) - before
+                    ok = (accept() if accept is not None else True) if not new_marks else False
+                    if ok and not isinstance(ok, str):
                         placed = land
                         break
+                    if new_marks:
+                        for k in {k for k, _ in new_marks}:
+                            miss["marks"][k] = miss["marks"].get(k, 0) + 1
+                    else:
+                        r = ok if isinstance(ok, str) and ok else "the caller's check"
+                        miss["audit"][r] = miss["audit"].get(r, 0) + 1
                     arcs.remove(arc)
+                else:
+                    miss["path"] += 1
                 lv.notes.remove(land)
             if placed:
                 break
         if placed is None:
             lv.notes.extend(gone)
             lv.notes.sort(key=lambda o: o.t)
+            arc_at = f"an arc from its cube at {_clock(x.t)} to {_clock(tt)}"
+            if not cuts:
+                no(c, f"{arc_at}: no landing cut turns far enough from that cube's and from its next cube's")
+                continue
+            told = [f"refused at {k} landing{'s' if k > 1 else ''} ({r})" for r, k in miss["audit"].items()]
+            told += [f"a new preview mark ({m}) at {k}" for m, k in miss["marks"].items()]
+            told += [f"a cube in its way at {miss['path']}"] if miss["path"] else []
+            told += [f"{miss['spot']} landing spot{'s' if miss['spot'] > 1 else ''} taken or across the other hand's cube"] \
+                if miss["spot"] else []
+            no(c, f"{arc_at}, {len(cuts)} landing cut{'s' if len(cuts) > 1 else ''} tried: " + "; ".join(told))
             continue
         arcs.sort(key=lambda s: s["b"])
         return {"kind": kind, "t0": round(t0, 2), "t1": round(t1, 2), "hand": "LR"[c], "head": round(x.t, 3),
@@ -227,12 +310,30 @@ def no_worse(new: tuple, old: tuple) -> bool:
     return all(b <= a for a, b in zip(old, new))
 
 
+def refusal(cur: dict, new: dict, off: tuple, new_off: tuple) -> str:
+    """Why complete() takes an arc back, in words: what the audit would list with it that it does
+    not now, or what off_count would add."""
+    added = [f"{k} {it.get('text', '')}".strip() for k in new for it in new[k]
+             if it.get("text") not in {o.get("text") for o in cur.get(k, [])}]
+    out = []
+    if added:
+        out.append("the audit would list " + "; ".join(added[:2]))
+    elif count(new) >= count(cur):
+        out.append("the audit's items would not drop")
+    if new_off[0] > off[0]:
+        out.append("a cube would be left out of time")
+    if new_off[1] > off[1]:
+        out.append("its two cubes would swing the same way")
+    return ", and ".join(out) or "refused"
+
+
 def complete(lv: Level, arcs: list[dict], chains: list[dict], ctx, music: TM.Music, grid: TM.Grid,
-             beat_of, sec_of) -> list[dict]:
+             beat_of, sec_of, missed: list | None = None) -> list[dict]:
     """Arcs over every stretch the audit (ctx: audit.Context) lists for this level as needing one,
     each kept only if the audit's items drop with it and no cube is left out of time. lv.notes and
     arcs change in place; returns the edits kept. beat_of(t) / sec_of(b): the level's beat at a time,
-    and the time of a beat."""
+    and the time of a beat. missed: given a list, each stretch left with no arc is added to it,
+    {"kind", "t0", "t1", "why": [each hand's reason, in words]}."""
     import audit
     voice_on = [float(u) for u in ctx.voice.a.onsets] if ctx.voice is not None else []
     sung = (lambda a, b: audit.sung_share(ctx.voice, a, b)) if ctx.voice is not None else None  # noqa: E731
@@ -243,18 +344,22 @@ def complete(lv: Level, arcs: list[dict], chains: list[dict], ctx, music: TM.Mus
         if (kind, t0, t1) not in missing(cur):             # (an arc made for an earlier stretch covers this one too)
             continue
         got = {}
+        why: list = []
 
         def accept():
             # (kept only if the audit's items drop and no cube is left out of time: an arc that
-            # takes more than it gives is taken back, and try_span tries the next place)
+            # takes more than it gives is taken back, and try_span tries the next place; refused,
+            # the reason in words)
             new = level_audit(ctx, lv, arcs, sec_of)
             new_off = off_count(lv, arcs, music, grid, sec_of)
             if count(new) < count(cur) and no_worse(new_off, off):
                 got.update(new=new, off=new_off)
                 return True
-            return False
-        e = try_span(lv, arcs, chains, kind, t0, t1, music, grid, beat_of, voice_on, sung=sung, accept=accept)
+            return refusal(cur, new, off, new_off)
+        e = try_span(lv, arcs, chains, kind, t0, t1, music, grid, beat_of, voice_on, sung=sung, accept=accept, why=why)
         if e is not None:
             cur, off = got["new"], got["off"]
             kept.append(e)
+        elif missed is not None:
+            missed.append({"kind": kind, "t0": t0, "t1": t1, "why": why})
     return kept

@@ -153,6 +153,10 @@ POPULAR_PULL = {"Easy": 0.35, "Normal": 0.3, "Hard": 0.22, "Expert": 0.3, "Exper
 # A hand that has rested this long can start a swing either way (human Easy maps do this all
 # the time: both hands come down together on the strong beat whatever they did before).
 RESET_S = {"Easy": 0.8, "Normal": 0.9, "Hard": 1.2, "Expert": 1.6, "ExpertPlus": 2.0}
+# ... but not so often that the level's flow breaks (check.py's count: the same swing again within
+# 2 s) go past this share of what check.py lets the difficulty have (the human maps' upper quartile):
+# a level built past it turns back its lone cubes' resets (choreo.limit_resets)
+RESET_CAP_SHARE = 0.9
 # when a move's swing does not fit the hand's flow: how often it is simply reversed (keeps the
 # move's line); otherwise the swing human maps most often make after the hand's last one
 FLIP_SHARE = {"Easy": 0.1, "Normal": 0.1, "Hard": 0.4, "Expert": 0.5, "ExpertPlus": 0.5}
@@ -278,6 +282,19 @@ def lone_spot(pose: dict, c: int, x: int, y: int) -> tuple[int, int]:
     if da == db and da in (2, 3) and xa == xb and (x >= 2 if c == 0 else x <= 1):
         return (1 if c == 0 else 2), min(y, 1)
     return x, y
+
+
+def flow_parity(c: int, cubes) -> str | None:
+    """The swing hand c's cubes (in time order) leave it on: its last cut's, a dot being the swing the
+    flow needs (the other way from the swing before it), as check.py counts the flow; None before
+    its first cut. A stack's cubes are one swing."""
+    p, t0 = None, None
+    for n in cubes:
+        if t0 is not None and n.t - t0 < 0.02:
+            continue
+        q = swing_parity(c, n.d)
+        p, t0 = (q if q is not None else (None if p is None else FLIP_PAR[p])), n.t
+    return p
 
 
 def in_step_pose(pose: dict) -> bool:
@@ -1610,6 +1627,7 @@ PHRASE_LOUD = 0.25         # a line's sung ending: the voice this loud (share of
 HOOK_ARC_MIN_S = 0.5       # a hook hit the voice sings on from this long gets an arc (the short first "tomorrow": none)
 HOOK_ARC_MAX_S = 1.2       # ... at most this long
 HOOK_ARC_GAP_S = 0.1       # ... over gaps between syllables this short
+HOOK_ARC_SUNG = 0.6        # ... sung (not waited for) this share of it at least: no arc waits over silence for a short word
 OH_STEP = 0.8              # (semitones: the voice stepping to the exclamation's note)
 OH_REATTACK_BEATS = 1.15   # an exclamation's note sung again later than this many beats after it starts: its arc starts with it
 HELD_END_MIN_S = 1.4       # ... a line's last word held out this long (any line) ...
@@ -1743,32 +1761,107 @@ def hook_in_ending(t0: float, t1: float, endings) -> bool:
     return any(p0 - 0.15 <= t0 <= p1 or (t0 < p0 < t1 - 0.05) for p0, p1 in endings)
 
 
+def singer_top(a: A.Audio) -> float | None:
+    """The singer's highest pitch (vocals.Voice.top_pitch, from the sung lines; kept on `a`): the
+    voice stem above it is an instrument the separator left in. None without lyrics."""
+    v, lyr = getattr(a, "voice", None), getattr(a, "lyrics", None) or []
+    key = (id(v), len(lyr), lyr[0][0] if lyr else None)
+    got = getattr(a, "_singer_top", None)
+    if got is None or got[0] != key:
+        top_of = getattr(v, "top_pitch", None)
+        got = (key, top_of([(t0, t1) for t0, _, t1 in lyr]) if top_of is not None and lyr else None)
+        a._singer_top = got
+    return got[1]
+
+
+def _voice_env(v) -> np.ndarray:
+    """The voice's loudness, smoothed over 40 ms, as a share of its loud level (95th percentile)."""
+    loud = float(np.percentile(v.a.rms, 95)) or 1.0
+    k = max(1, int(0.04 / v.a.hop_s))
+    return np.convolve(v.a.rms, np.ones(k) / k, mode="same") / loud
+
+
+def _instrument_runs(a: A.Audio, t0: float, t1: float) -> list[tuple[float, float]]:
+    """The voice stem's notes between t0 and t1 pitched above the singer's range (singer_top) that
+    lie mostly outside the sung lines, as (start, end): an instrument's run the separator left in
+    the voice stem (a high note sung in a line is singing). None ([]) without the singer's range."""
+    v, top = getattr(a, "voice", None), singer_top(a)
+    if v is None or top is None:
+        return []
+    lyr = getattr(a, "lyrics", None) or []
+
+    def outside(n):
+        return sum(max(0.0, min(n["end"], l1) - max(n["t"], l0)) for l0, _, l1 in lyr) < 0.5 * (n["end"] - n["t"])
+    return [(n["t"], n["end"]) for n in (getattr(v, "notes", None) or [])
+            if n["pitch"] > top and n["end"] >= t0 and n["t"] <= t1 and outside(n)]
+
+
+def _sung_time(a: A.Audio, t0: float, t1: float) -> float:
+    """How long the voice sings between t0 and t1: its notes, rasp included (vocals.Voice.rough,
+    so a syllable sung softer counts), less an instrument's run in the voice stem (_instrument_runs)."""
+    v = getattr(a, "voice", None)
+    if v is None or t1 <= t0:
+        return 0.0
+    runs = _instrument_runs(a, t0, t1)
+    out = 0.0
+    for n in (getattr(v, "rough", None) or getattr(v, "notes", None) or []):
+        s, e = max(t0, n["t"]), min(t1, n["end"])
+        if e > s:
+            out += (e - s) - sum(max(0.0, min(e, r1) - max(s, r0)) for r0, r1 in runs)
+    return max(0.0, out)
+
+
+def word_attack(a: A.Audio, t: float, env: np.ndarray | None = None) -> float | None:
+    """Where the voice next starts singing at or after t (within HOOK_ARC_MAX_S): its first frame
+    PHRASE_LOUD loud, leaving out an instrument's run in the voice stem (_instrument_runs: notes
+    pitched above the singer's range, mostly outside the sung lines): a lead instrument's run right
+    before the first word is no word (a high note sung in a line still is). None where it does
+    not."""
+    v = getattr(a, "voice", None)
+    if v is None:
+        return None
+    env = _voice_env(v) if env is None else env
+    high = _instrument_runs(a, t, t + HOOK_ARC_MAX_S)
+    f, f1 = v.a.frame(t), min(v.a.frame(t + HOOK_ARC_MAX_S), len(env) - 1)
+    while f < f1:
+        tf = f * v.a.hop_s
+        if env[f] >= PHRASE_LOUD and not any(h0 - 0.02 <= tf < h1 for h0, h1 in high):
+            return tf
+        f += 1
+    return None
+
+
 def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
     """Every hook hit the voice sings on from ("Go!" shouted out, "to-mor-rooow" held): an arc
     from the hit to where the singing stops or the next clear syllable starts (HOOK_ARC_MAX_S at
-    most), when that is HOOK_ARC_MIN_S or more. The same on each repeat of the hook."""
+    most). The same on each repeat of the hook. The word starts (word_attack, its "attack") at
+    most VOICE_WORD_LEAD_S after the hit: a hit with the voice silent longer after it (the word
+    sung later) has no arc over that silence. And the arc is sung, not waited for: the word from
+    its attack and the syllables before it sung softer ("to-mor-" before "rooow"; _sung_time) make
+    HOOK_ARC_MIN_S of it at least, and HOOK_ARC_SUNG of it. A hit that waits over silence for a
+    word sung briefly (a backing vocal's first syllable) has no arc."""
     v = getattr(a, "voice", None)
     if v is None:
         return []
-    loud = float(np.percentile(v.a.rms, 95)) or 1.0
-    k = max(1, int(0.04 / v.a.hop_s))
-    env = np.convolve(v.a.rms, np.ones(k) / k, mode="same") / loud
+    env = _voice_env(v)
     strong = _strong_attacks(v)
     out = []
     for t in sorted(hits):
-        f, f1 = v.a.frame(t), v.a.frame(t + HOOK_ARC_MAX_S)
-        while f < f1 and env[f] < PHRASE_LOUD:
-            f += 1                                          # (the word's attack)
+        att = word_attack(a, t, env)
+        if att is None or att - t > VOICE_WORD_LEAD_S:
+            continue
+        f, f1 = v.a.frame(att), min(v.a.frame(t + HOOK_ARC_MAX_S), len(env) - 1)
         # (sung on through a short gap between syllables: a title of two words sung as one, "go
         # hooome", is one phrase from the hook's hit)
         gap_f = max(2, int(HOOK_ARC_GAP_S / v.a.hop_s))
         while f < f1 and any(env[min(f + j, f1)] >= PHRASE_LOUD for j in range(gap_f + 1)):
             f += 1
         end = f * v.a.hop_s
-        nxt = [x for x in strong if t + 0.6 <= x < end]
+        nxt = [x for x in strong if max(t + 0.6, att + 0.1) <= x < end]     # (a syllable after the word's own attack)
         end = min(nxt) if nxt else end
-        if end - t >= HOOK_ARC_MIN_S:
-            out.append({"kind": "arc", "t0": t, "t1": end, "n": 1, "tail": True, "hookword": True})
+        sung = (end - att) + _sung_time(a, t, att)         # (the word from its attack; softer syllables before it)
+        if sung >= HOOK_ARC_MIN_S and sung >= HOOK_ARC_SUNG * (end - t):
+            out.append({"kind": "arc", "t0": t, "t1": end, "n": 1, "tail": True, "hookword": True, "attack": att})
     return out
 
 
@@ -2895,7 +2988,10 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             lane = (last_xy[1 - c] or ((1, 0) if c == 1 else (2, 0)))[0]     # (the arc's hand's lane)
             xy = (max(0, min(xy[0], 1, lane - 1)), xy[1]) if c == 0 else (min(3, max(xy[0], 2, lane + 1)), xy[1])
         n = Note(m["t"] * bpm / 60.0, xy[0], xy[1], c, d, 0, m["t"])
-        last_t[c], last_d[c], last_xy[c], last_par[c] = m["t"], d, xy, swing_parity(c, d)
+        par = swing_parity(c, d)
+        if par is None and last_par[c] is not None:
+            par = FLIP_PAR[last_par[c]]                     # (a dot: the swing the flow needs, as check.py counts it)
+        last_t[c], last_d[c], last_xy[c], last_par[c] = m["t"], d, xy, par
         notes.append(n)
         pos_of[id(n)] = m["pos"]
         sp = span_at.pop(id(m), None)
@@ -3601,7 +3697,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             last_t[c] = prev.t if prev else -9.0
             last_d[c] = prev.d if prev else None
             last_xy[c] = (prev.x, prev.y) if prev else None
-            last_par[c] = swing_parity(c, prev.d) if prev else None
+            last_par[c] = flow_parity(c, mine[:-1]) if prev else None
             ok[c] = t - last_t[c] >= tg["min_hand_gap"] and t >= busy_until[c]
         need = [c for c, w in want.items() if parity_for(c, T) != w and ok[c] and T - t >= tg["min_hand_gap"]]
         placed = []
@@ -4145,8 +4241,14 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                                        cand_at, REPEAT_HONOR[diff], pos_of, ANGLE_TURN if diff != "Easy" else None,
                                        followed, must_times, RESET_S[diff], tg["min_any_gap"], sound_at,
                                        min(RESET_S[diff], MUST_RESET_S), EMPTY_REST_S)
-    if replayed_bars:
-        choreo.mend_flow(notes, RESET_S[diff], must_times, min(RESET_S[diff], MUST_RESET_S))
+    # the flow is mended (where the copies meet the bars around them, and where a dot, the swing
+    # the flow needs as check.py counts it, left the cut after it the same way); a level that still
+    # comes in on the same swing after a rest more often than human maps of its difficulty do turns
+    # some of its lone cubes back; then the safety passes once more
+    mended = choreo.mend_flow(notes, RESET_S[diff], must_times, min(RESET_S[diff], MUST_RESET_S))
+    usual = (stats.get("difficulty", {}).get(diff, {}).get("parity_breaks_per100") or {}).get("p75")
+    eased = choreo.limit_resets(notes, RESET_S[diff], RESET_CAP_SHARE * max(usual, 2.0), must_times) if usual is not None else 0
+    if replayed_bars or mended or eased:
         safety()
     # the busiest 4 s no busier than the busiest human maps of this difficulty (the doubles that set
     # the hands up and the bars played again come after the rhythm's own check of it): as there, the

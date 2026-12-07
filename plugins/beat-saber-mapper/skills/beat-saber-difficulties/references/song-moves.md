@@ -145,9 +145,12 @@ A figure is a few poses, one per count:
 **Make them play well:**
 
 - **Each hand swings back and forth** through a figure (forehand, backhand, forehand), and from
-  its last pose into its first, since a figure is played several times in a row. A hand cutting
+  its last pose into its first, since a figure is played several times in a row. A dot (`o`) is
+  a swing too, the one the flow needs (the other way from the hand's cut before it), so the cut
+  after a dot swings the other way from the dot: `d o d` flows, `d o u` does not. A hand cutting
   the same way twice in a row is turned over by the generator (the same spot, cut the other way);
-  the report's `move_notes` lists them: redesign those where the dance allows it.
+  the report's `move_notes` lists them (naming the dot in between): redesign those where the
+  dance allows it.
 - **Two hands on a count** where the dance moves both arms (thrown up, dropped, a wide sweep, a
   clap, one arm up while the other drops): they become two-hand hits, and a danced part of a
   human map has as many of them as single cubes. Both hands cutting the same way are laid out side by side

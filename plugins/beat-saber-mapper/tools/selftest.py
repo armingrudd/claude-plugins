@@ -803,8 +803,25 @@ def voice_arc_more_checks(song) -> list[str]:
     e = span(level([(40.0, 1), (42.5, 0), (44.5, 1)]), "held", 40.0, 42.0)
     if e is None or not any(abs(n.t - 42.5) < 1e-3 for n in e["gone"]):
         fails.append("voice arcs: a next cube that leaves no landing cut did not give way")
+    # a landing cut 135 degrees from the first cube's can be the same swing (the right hand's up-left
+    # cut, then a right cut: both backhands): never offered; with the hand's next cube (down) 0.31 s
+    # on, no cut is left, so that cube gives way
+    if VA.cuts_for(4, 1, 0.31) != [3] or VA.cuts_for(4, 1, 0.31, 1, 2.0) != []:
+        fails.append(f"voice arcs: a landing cut on the first cube's swing offered: {VA.cuts_for(4, 1, 0.31, 1, 2.0)}")
+    # no arc: each hand's reason, in words (the left hand's cube 0.15 s after the note starts, the
+    # right hand's 0.5 s before it)
+    why: list = []
+    e = span(level([(40.15, 1), (44.0, 1)]), "held", 40.0, 42.0, why=why)
+    if e is not None or len(why) != 2 or not any(w.startswith("left hand") and "too late" in w for w in why) \
+            or not any(w.startswith("right hand") and "too early" in w for w in why):
+        fails.append(f"voice arcs: no arc and no reason for each hand: {why}")
+    import fix_arcs as FA
+    line = FA.miss_line({"kind": "held", "t0": 94.6, "t1": 95.21, "why": ["right hand: b", "left hand: a"]})
+    if line != "no arc over the held note at 1:34.60-1:35.21: left hand: a; right hand: b":
+        fails.append(f"voice arcs: fix_arcs' line for an item left as it was: {line}")
     print("voice arcs: a held note's arc from 0.4 s before over singing; a sung ending's arc only where the audit "
-          "counts it; another landing after a refused one; a next cube in the way gives way" if not fails
+          "counts it; another landing after a refused one; a next cube in the way gives way; no landing on the "
+          "first cube's swing; each hand's reason for no arc" if not fails
           else "voice arcs (more): FAILED")
     return fails
 
@@ -2181,6 +2198,161 @@ def replay_pose_checks() -> list[str]:
     return fails
 
 
+def flow_dot_reset_checks() -> list[str]:
+    """The hand flow as check.py counts it: a dot is a swing, the one the flow needs (mend_flow
+    leaves down, dot, down as it is, and turns down, dot, up); a pose the hands cut together on a
+    hook (a keep) is never torn, the hand's swing before it goes instead (mend_flow, and the cubes
+    after a bar played again, replay_bars); a level whose resets break the flow too often has some
+    lone cubes turned back, under the cap, a keep's cube never (limit_resets); a figure whose cut
+    after a dot swings the same way as the dot gets a note (figures.check_moves), one cut the
+    other way none."""
+    import random
+    import choreo
+    import figures as FG
+    from bsmap import Note
+    from metrics import parity_breaks, swings
+    fails = []
+    let = "udlrqezco"
+
+    def cube(t, c, d, y=0):
+        return Note(t * 2.0, 1 if c == 0 else 2, y, c, d, 0, t)
+
+    def shown(ns):
+        return " ".join(f"{n.t:.1f}{'rb'[n.c]}{let[n.d]}" for n in sorted(ns, key=lambda n: (n.t, n.c, n.y)))
+    for spec, want in (([(0.0, 1), (0.3, 8), (0.6, 1)], "0.0rd 0.3ro 0.6rd"),
+                       ([(0.0, 1), (0.3, 8), (0.6, 0), (0.9, 1)], "0.0rd 0.3ro 0.6rd 0.9ru")):
+        ns = [cube(t, 0, d) for t, d in spec]
+        choreo.mend_flow(ns, 0.9)
+        if shown(ns) != want:
+            fails.append(f"flow: a dot not taken as the swing the flow needs: {shown(ns)} (want {want})")
+    # red down at 0.0, then down again at 0.5 in a top-row pose with blue down, a hook's: red's 0.0 goes
+    ns = [cube(0.0, 0, 1), cube(0.5, 0, 1, 2), cube(0.5, 1, 1, 2), cube(1.0, 0, 0), cube(1.0, 1, 0)]
+    choreo.mend_flow(ns, 0.9, keep_times=[0.5])
+    if shown(ns) != "0.5rd 0.5bd 1.0ru 1.0bu":
+        fails.append(f"flow: mend_flow tore a hook's pose (or turned a keep): {shown(ns)}")
+    # bar 3 plays bar 1 again and leaves red on a down cut (7.0) before bar 4's pose, a hook's: the
+    # copy's last red cube goes and the pose stays as both hands cut it
+    spec = [(2.0, 0, 1), (2.5, 0, 0), (3.0, 0, 1), (2.0, 1, 1), (2.5, 1, 0),
+            (6.0, 0, 1), (6.5, 0, 0), (6.0, 1, 1), (6.5, 1, 0), (7.0, 1, 1),
+            (8.0, 0, 1), (8.0, 1, 1), (8.5, 0, 0), (8.5, 1, 0), (9.0, 0, 1)]
+    ns = [cube(t, c, d, 2 if t == 8.0 else 0) for t, c, d in spec]
+    done = choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.2,
+                              random.Random(1), 120.0, {3: {2.0: 7.0}}, keep_times=(8.0,), rest_s=1.2)
+    after = shown([n for n in ns if n.t > 5.9])
+    if done != 1 or after != "6.0rd 6.0bd 6.5ru 6.5bu 8.0rd 8.0bd 8.5ru 8.5bu 9.0rd":
+        fails.append(f"flow: a bar played again before a hook's pose tore it ({done} bars): {after}")
+    # red chops down every second (each a reset after a rest), blue alternates: 47.5 breaks per 100
+    # swings; capped at 10, lone red cubes turn back, red's cube at 5.0 (a keep) stays down
+    ns = [cube(float(k), 0, 1) for k in range(20)] + [cube(k + 0.5, 1, 1 if k % 2 == 0 else 0) for k in range(20)]
+    turned = choreo.limit_resets(ns, 0.8, 10.0, keep_times=[5.0])
+    sws = swings(ns)
+    rate = 100.0 * parity_breaks(sws) / len(sws)
+    if not turned or rate > 10.0 or next(n for n in ns if n.c == 0 and n.t == 5.0).d != 1 \
+            or any(n.c == 1 and n.d != (1 if int(n.t) % 2 == 0 else 0) for n in ns):
+        fails.append(f"flow: limit_resets left {rate:.1f} breaks per 100 swings (cap 10), turned {turned}, or turned a keep "
+                     f"or the other hand: {shown(ns)}")
+    errs = FG.check_moves({"figures": {"dot_then_up": {"poses": ["....|....|.d..", "....|....|.o..", "....|....|.u.."]},
+                                       "dot_then_down": {"poses": ["....|....|.d..", "....|....|.o..", "....|....|.d.."]}}})
+    if len(errs) != 1 or "dot_then_up" not in errs[0] or "dot" not in errs[0] or not FG.is_note(errs[0]):
+        fails.append(f"flow: a figure's cut after a dot not checked as the dot's swing: {errs}")
+    print("flow: a dot is a swing, hooks' poses kept whole, Easy's resets capped, a figure's dot noted" if not fails
+          else "flow: FAILED")
+    return fails
+
+
+def hook_attack_checks() -> list[str]:
+    """Where a hook word starts (placement.word_attack) and its arc (hook_word_spans), on a made-up
+    voice: an instrument's run high above the singer, outside the lines, straight on into the first
+    word, is no word (the word starts after it; without the singer's range, the run counts); a hit
+    with the voice silent more than VOICE_WORD_LEAD_S after it gets no arc over that silence; an
+    arc is sung, not waited for (a word sung briefly, or late, after a silent wait: none; syllables
+    sung softer before the word count); the singer's range is measured from the sung lines
+    (vocals.Voice.top_pitch)."""
+    import placement as P
+    import vocals
+    fails = []
+
+    class _Ana:
+        hop_s = 0.01
+
+        def __init__(self, rms, onsets):
+            self.rms, self.onsets = rms, np.asarray(onsets)
+
+        def frame(self, t):
+            return int(round(t / self.hop_s))
+
+    class _Voice:
+        def __init__(self, top):
+            rms = np.zeros(600)
+            for t0, t1 in ((1.0, 2.6), (3.5, 4.3)):
+                rms[int(t0 / 0.01):int(t1 / 0.01)] = 1.0
+            self.a = _Ana(rms, [1.0, 3.5])
+            self.notes = [{"t": t0, "end": t1, "pitch": p}
+                          for t0, t1, p in ((1.0, 1.3, 80.0), (1.3, 1.6, 80.0), (1.6, 1.9, 80.0), (1.9, 2.6, 60.0), (3.5, 4.3, 61.0))]
+            self.top = top
+
+        def top_pitch(self, lines):
+            return self.top
+
+    class _Song:
+        pass
+
+    def song(top):
+        a = _Song()
+        a.voice = _Voice(top)
+        a.lyrics = [(1.85, "made up words", 3.0), (3.4, "more made up words", 5.0)]
+        return a
+    got = (P.word_attack(song(73.0), 1.5), P.word_attack(song(None), 1.5))
+    if got[0] is None or abs(got[0] - 1.9) > 0.02 or got[1] is None or abs(got[1] - 1.5) > 0.02:
+        fails.append(f"hook words: the word's start not found after an instrument's run above the singer (or the run "
+                     f"skipped with no singer's range): {got}")
+    spans = (P.hook_word_spans(song(73.0), [1.5]), P.hook_word_spans(song(73.0), [1.0]), P.hook_word_spans(song(73.0), [2.7]))
+    if len(spans[0]) != 1 or spans[1] or spans[2]:
+        fails.append(f"hook words: an arc from a hit the voice sings on from only after {P.VOICE_WORD_LEAD_S} s or more: {spans}")
+
+    # (sung, not waited for: a hit at 1.0 s, the voice silent until its word, or singing softer
+    # before it)
+    def lead(word, soft=None):
+        rms = np.zeros(800)
+        rms[500:700] = 1.0                                  # (another line: the voice's loud level)
+        rms[int(round(word[0] / 0.01)):int(round(word[1] / 0.01))] = 1.0
+        notes = [{"t": word[0], "end": word[1], "pitch": 62.0}, {"t": 5.0, "end": 7.0, "pitch": 60.0}]
+        rough = list(notes)
+        if soft:
+            rms[int(round(soft[0] / 0.01)):int(round(soft[1] / 0.01))] = 0.1
+            rough.append({"t": soft[0], "end": soft[1], "pitch": 60.0})
+        v = _Voice(None)
+        v.a = _Ana(rms, [word[0]] + ([soft[0]] if soft else []))
+        v.notes, v.rough = notes, sorted(rough, key=lambda n: n["t"])
+        a = _Song()
+        a.voice = v
+        a.lyrics = [(0.9, "made up words", 2.5), (4.9, "more made up words", 7.1)]
+        return a
+    cases = {"a word sung briefly after a wait": (((1.5, 1.57),), False),
+             "a short word after a wait": (((1.5, 1.8),), False),
+             "a word after a long wait": (((1.5, 2.1),), False),
+             "a word after a short wait": (((1.3, 1.9),), True),
+             "syllables sung softer, then the word": (((1.5, 1.8), (1.0, 1.5)), True)}
+    got = {k: bool(P.hook_word_spans(lead(*w), [1.0])) for k, (w, _) in cases.items()}
+    if got != {k: want for k, (_, want) in cases.items()}:
+        fails.append(f"hook words: an arc that waits over silence for its word, or none where the voice sings on: {got}")
+    # (the range: the sung lines' clearly sung frames, their 99th percentile at least 9 semitones over
+    # their median, a semitone more; too little singing: none)
+    v = vocals.Voice.__new__(vocals.Voice)
+    v.hop_s = 0.01
+    v.midi = np.full(3000, np.nan)
+    v.midi[:2000] = 60.0 + (np.arange(2000) % 5)
+    top = v.top_pitch([(0.0, 20.0)])
+    want = max(64.0, 62.0 + vocals.SINGER_TOP_ABOVE) + vocals.SINGER_TOP_SLACK
+    if top is None or abs(top - want) > 0.01:
+        fails.append(f"hook words: the singer's range not measured from the sung lines: {top} (want {want})")
+    if v.top_pitch([(0.0, 5.0)]) is not None:
+        fails.append("hook words: a singer's range measured from too little singing")
+    print("hook words: an instrument's run before the word and silence after the hit carry no hook arc; the arc is sung"
+          if not fails else "hook words: FAILED")
+    return fails
+
+
 def one_saber_dance_checks() -> list[str]:
     """One Saber on a dance of only down and up cuts, its arms at the far left and right: the saber
     still mixes in sideways and diagonal cuts and seldom crosses the grid from hit to hit, yet goes
@@ -3338,6 +3510,8 @@ def main() -> int:
         fails += moves_one_saber_checks(wav, song, Path(tmp))
         fails += figure_in_step_checks(wav)
         fails += replay_pose_checks()
+        fails += flow_dot_reset_checks()
+        fails += hook_attack_checks()
         fails += one_saber_dance_checks()
         fails += one_saber_blocked_rule_checks()
         fails += level_rule_checks(wav)

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.5.4"
+  version: "1.5.5"
 ---
 
 # Beat Saber difficulties
@@ -478,7 +478,9 @@ human-made level needs the user's OK, like any change to their levels.
 against the music and the separated voice (within 50 ms of a hit or a syllable attack; a steady run
 of cubes and an arc's landing cube need none, as in check.py), every arc against the voice (it
 starts where a held note starts or on the hook's hit the word is sung on from, the voice sings under
-it, it lands as the note ends on a cube; a flow arc, from a cube to that hand's next cube cut the
+it, it lands as the note ends on a cube; one on a hook's hit that ends before the word is sung, over
+silence or over an instrument's run left in the voice stem, is listed with when the word starts; a
+flow arc, from a cube to that hand's next cube cut the
 other way, passes where the voice sings through it or, outside the sung lines, a lead instrument
 holds its note), every held note the level should follow (one that ends where no sound is in time to
 land on gets no arc, by design), and every shouted one-word line (a down double on the shout, also
@@ -556,8 +558,11 @@ line ending the audit lists with no arc the arc a new build gives it (`voice_arc
 hand's cubes there make way, at most six, and a landing cube goes on a sound where the singing
 stops; the other hand keeps the beat), and makes a hook word's arc that lands before the word
 stops again to where it stops. A level is changed only if the audit's items drop and nothing
-gets worse (preview marks, same-way arcs, cubes out of time, the ladder). It takes cubes out of
-an approved song: ask first.
+gets worse (preview marks, same-way arcs, cubes out of time, the ladder). Each item it leaves
+without an arc is printed with each hand's reason (its cube too early or too late for the
+singing, no landing cut that turns far enough and swings the other way, the audit's items not
+dropping...): tell the user which stay and why. It takes cubes out of an approved song: ask
+first.
 ```
 python scripts/fix_arcs.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_arcs.py "<song folder>" --follow-voice --dry-run   # arcs over the singing, older generated songs
