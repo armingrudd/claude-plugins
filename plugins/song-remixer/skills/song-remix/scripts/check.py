@@ -216,24 +216,21 @@ def main(argv=None):
     res["voice"] = dict(passages=[dict(name=nm, how=h, residual_db=None if d != d else round(d, 1)) for nm, h, d in vrows],
                         chain_residual_db=round(chain_db, 1))
     # short sounds at the passages' edges, in the voice as it is heard (after its compressor): heard alone, a
-    # breath after the last word or a bit of the line before ahead of the first word is a fragment of voice
+    # breath after the last word or a bit of the line before ahead of the first word is a fragment of voice. Told
+    # apart where the trim tells them (common.edge_sounds: a word's fading end is the word's), counted when heard
     lv_ = 20 * np.log10(C.envelope(vox, 0.03)[::220] + 1e-9)
     vref_ = 10 ** (float(np.percentile(lv_[lv_ > -70], 95)) / 20) if np.any(lv_ > -70) else 0.1
     ons_ = {ln["i"]: ln["on"] for ln in lines}
     edges = []
     for p in M["passages"]:
         i0 = max(0, p.get("i_t0", int(round(p["t0"] * SR))))
-        isl = C.sound_islands(vox[i0:i0 + int(p["len"])], vref_, -38.0)
-        if len(isl) < 2:
-            continue
         first_on = min((ons_[i] for i in p["lines"] if i in ons_), default=None)
         t_first = None if first_on is None else (first_on - p["s"]) * p["r"]
-        a0, b0, pk0 = isl[0]
-        if b0 - a0 < 0.25 and (pk0 < -20 if t_first is None else b0 <= t_first - 0.02):
-            edges.append(f"\"{p['name']}\" starts with a {1000 * (b0 - a0):.0f} ms sound")
-        a1, b1, pk1 = isl[-1]
-        if b1 - a1 < 0.25 and pk1 < -20:
-            edges.append(f"\"{p['name']}\" ends with a {1000 * (b1 - a1):.0f} ms sound")
+        op, cl = C.edge_sounds(vox[i0:i0 + int(p["len"])], vref_, t_first)
+        if op:
+            edges.append(f"\"{p['name']}\" starts with a {1000 * (op[1] - op[0]):.0f} ms sound")
+        if cl:
+            edges.append(f"\"{p['name']}\" ends with a {1000 * (cl[1] - cl[0]):.0f} ms sound")
     res["voice"]["short_edges"] = edges
     print(f"2. voice: {len(vrows)} passages; worst residual against the original's samples {worst_db:.0f} dB; "
           f"bus = high-pass x gain within {chain_db:.0f} dB")

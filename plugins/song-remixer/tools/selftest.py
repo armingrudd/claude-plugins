@@ -777,14 +777,17 @@ def triplets(tmp: Path) -> None:
     ok(abs(R["beat_lock"]["bpm_found"] / (1.5 * BPM3) - 1) < 0.002,
        f"beat lock at {1.5 * BPM3:g} (the original's beats 1.5 of the remix's): {R['beat_lock']['bpm_found']} BPM found")
     rules = {r["rule"]: r for r in R["rules"]}
-    for name in ("sung lines end whole", "no voice passages overlap", "the voice cut where it is quiet"):
+    for name in ("sung lines end whole", "no voice passages overlap", "the voice cut where it is quiet",
+                 "no short sound at the voice's edges"):
         ok(name in rules and rules[name]["ok"], f"at {1.5 * BPM3:g}, rule: {name} {rules.get(name, {}).get('note', '')}")
 
 
 def voice_edges() -> None:
     """common.trim_edges, a passage's cut points: a breath after the last word and the previous line's tail
     ahead of the first word are cut off (heard alone, each is a fragment of voice); a short sung word closing
-    the passage stays (the line ends whole); with no first line's onset only a quiet opening sound goes."""
+    the passage stays (the line ends whole); with no first line's onset only a quiet opening sound goes. And
+    common.edge_sounds, check.py's rule: the same sounds when heard (over -38 dB), but a flicker in a word's
+    fading end is the word's, as the trim has it."""
     print("a passage's edges: no breath after the last word, no bit of the line before")
 
     def tone(sec, db):
@@ -815,6 +818,31 @@ def voice_edges() -> None:
     v, at_ = voice((0, 0.1, -30), (0.2, 1.5, 0))
     s, e = C.trim_edges(v, 0.25, len(v) / SR, ref)
     ok(at_[1] - 0.06 < s < at_[1], f"with no line's onset known, a quiet breath ahead of it goes (start {s:.3f})")
+
+    # check.py's rule finds the short sounds in the voice as heard, told apart where the trim tells them
+    def shaped(*pts):                      # a voice at 330 Hz, its level through (seconds, dB) points
+        t = np.arange(int(pts[-1][0] * SR)) / SR
+        return C.st(10 ** (np.interp(t, [x for x, _ in pts], [d for _, d in pts]) / 20) * np.sin(2 * np.pi * 330 * t))
+    # a word's fading end at -42 dB, a 40 ms flicker in it at -33 dB 0.25 s after the word: under -38 dB between
+    # them (a listener's threshold), over the trim's -44 dB
+    v = shaped((0, -120), (0.3, -120), (0.31, 0), (1.8, 0), (1.85, -42), (2.05, -42), (2.06, -33), (2.1, -33),
+               (2.11, -42), (2.2, -42), (2.35, -120), (2.65, -120))
+    at38 = C.sound_islands(v, ref, -38.0)
+    op, cl = C.edge_sounds(v, ref)
+    ok(len(at38) == 2 and at38[-1][1] - at38[-1][0] < 0.25 and cl is None and op is None
+       and C.trim_edges(v, 0.0, len(v) / SR, ref)[1] == len(v) / SR,
+       f"a flicker in a word's fading end is the word's: no closing sound (told apart at -38 dB it was one of "
+       f"{1000 * (at38[-1][1] - at38[-1][0]):.0f} ms), and the trim keeps it")
+    v, at_ = voice((0, 1.5, 0), (0.2, 0.12, -30))
+    op, cl = C.edge_sounds(v, ref)
+    ok(cl is not None and abs(cl[0] - at_[1]) < 0.03 and op is None,
+       f"a breath 0.2 s after the last word, heard: a closing sound at {cl[0] if cl else 0:.2f} s (the breath at {at_[1]:.2f})")
+    v, at_ = voice((0, 1.5, 0), (0.2, 0.12, -41))
+    ok(C.edge_sounds(v, ref) == (None, None), "a breath under -38 dB after the last word is not heard: none")
+    v, at_ = voice((0, 0.1, -8), (0.2, 1.5, 0))
+    op, cl = C.edge_sounds(v, ref, at_[1])
+    ok(op is not None and op[1] < at_[1] and C.edge_sounds(v, ref)[0] is None,
+       "the tail of the line before, ahead of the first word: an opening sound; with no line's onset known, a loud one stays")
 
 
 def tuned_added() -> None:

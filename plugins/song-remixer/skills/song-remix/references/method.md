@@ -127,7 +127,9 @@ it; read it to explain a remix or to change an arrangement in its spirit.
     under 0.25 s with a gap of 0.12 s or more between it and the singing (over -44 dB against the
     singing, a 20 ms level: lower than a listener's -38 dB, because the remix's voice compressor brings
     quiet sounds up). At the start, any such sound before the first line's onset; at the end only a quiet
-    one (its peak 20 dB or more under the singing): a short sung word ends its line and stays.
+    one (its peak 20 dB or more under the singing): a short sung word ends its line and stays. `check.py`
+    looks for them the same way in the voice as heard, and counts those over -38 dB: a word's fading end
+    that flickers over -38 dB but never falls under -44 dB is the word's, not a sound of its own.
 
 ## The form
 

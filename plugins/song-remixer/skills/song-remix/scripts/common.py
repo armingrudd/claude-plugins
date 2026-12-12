@@ -243,6 +243,25 @@ def trim_edges(v, s: float, e: float, ref: float, first_on: float | None = None,
     return s, e
 
 
+def edge_sounds(x, ref: float, t_first: float | None = None, min_len: float = 0.25, thr_db: float = -44.0,
+                heard_db: float = -38.0, quiet_db: float = -20.0, sr: int = SR) -> tuple:
+    """The short sounds at a voice passage's edges that a listener hears alone, for check.py's rule: (opening,
+    closing), each (start, end, peak dB against ref) in seconds of x, or None. A short sound is one trim_edges cuts
+    off: a sound of its own where the voice falls under thr_db for 0.12 s or more, shorter than min_len; closing, a
+    quiet one (its peak under quiet_db); opening, one that ends before t_first (the first line's onset, seconds in
+    x), or with none a quiet one. Heard: its peak over heard_db, a listener's threshold. A word's fading end that
+    dips under heard_db and flickers over it again, but stays over thr_db, is the word's: the trim keeps it, and
+    sounds told apart at heard_db took the flicker for one of its own."""
+    isl = sound_islands(x, ref, thr_db, sr=sr)
+    if len(isl) < 2:
+        return None, None
+    (a0, b0, pk0), (a1, b1, pk1) = isl[0], isl[-1]
+    opening = isl[0] if b0 - a0 < min_len and pk0 >= heard_db and (
+        pk0 < quiet_db if t_first is None else b0 <= t_first - 0.02) else None
+    closing = isl[-1] if b1 - a1 < min_len and heard_db <= pk1 < quiet_db else None
+    return opening, closing
+
+
 BREATH_DB = -20.0     # a word follows a breath when the voice is this far (or more) under the line ahead of it
 
 
