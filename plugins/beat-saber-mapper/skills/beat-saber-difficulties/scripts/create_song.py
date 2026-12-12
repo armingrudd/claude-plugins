@@ -46,7 +46,8 @@ import soundfile as sf
 
 import audio as A  # noqa: E402
 import look as LK  # noqa: E402
-from bsmap import DIFF_RANK, DIFF_SHOWN, DIFFS, GENERATED_LABEL, Level, Note, Song, offset_for_reaction  # noqa: E402
+from bsmap import (DIFF_RANK, DIFF_SHOWN, DIFFS, GENERATED_LABEL, Level, Note, Song, offset_for_reaction,  # noqa: E402
+                   reaction_in_range)
 from generate import choose_swings, load_stats, njs_of_next_harder, plan_notes, q, targets_for, tidy_notes  # noqa: E402
 from metrics import level_metrics  # noqa: E402
 from placement import bar_phase, beat_division, build_level, load_library  # noqa: E402
@@ -630,13 +631,18 @@ def level_json(lv: Level, beats, a, bpm: float, env: str | None = None) -> dict:
 # ---------------------------------------------------------------------------
 def write_song_cover(folder: Path, src: Path, title: str) -> str:
     """The song's cover: the art embedded in its audio file (cover_art.py: mp3, flac, m4a) when it
-    has some, else a gradient made from the title. Returns the file name written."""
+    has some, made square and 256-512 px as the mapping wiki wants (cover_art.fit_cover, with Pillow),
+    else a 256 px gradient made from the title. Returns the file name written."""
     try:
         import cover_art
         got = cover_art.embedded_cover(src)
     except Exception:
         got = None
     if got:
+        try:
+            got = cover_art.fit_cover(*got)
+        except Exception:  # noqa: BLE001  (the art as it is: check.py's note says what it lacks)
+            pass
         img, ext = got
         (folder / ("cover" + ext)).write_bytes(img)
         return "cover" + ext
@@ -1207,6 +1213,7 @@ def level_targets(stats: dict, d: str, push: float = 0.0, njs_max: float | None 
         tg["reaction_ms"] = min(1500.0, max(450.0, tg["reaction_ms"] * 0.97 ** push))
     if njs_max:                                             # (never faster than the song's level above)
         tg["njs"] = min(tg["njs"], njs_max)
+    tg["reaction_ms"] = reaction_in_range(tg["njs"], tg["reaction_ms"])      # (the wiki's jump: bsmap)
     return tg
 
 

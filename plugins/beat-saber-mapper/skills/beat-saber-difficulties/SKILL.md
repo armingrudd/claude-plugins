@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.6.2"
+  version: "1.6.3"
 ---
 
 # Beat Saber difficulties
@@ -42,7 +42,7 @@ What it does, built on that base and on what human mappers do: measured from 826
 | A song that starts at once (a block in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
 | A song whose levels are too alike ("Easy feels like Hard", "Hard and Expert are the same", a squeezed ladder) | `ladder.py` (section H; undo: `--undo`) |
 | A long stretch with nothing to do (a spoken intro, a quiet break) | `idle_walls.py` (section I; undo: `--undo`) |
-| Custom songs quieter or louder than the game's own, no length in the song list, a long quiet ending after the music (waiting for the song to end), or a custom song they cannot tell from the game's own copy of it | `upgrade_song.py` (section J; undo: `--undo`) |
+| Custom songs quieter or louder than the game's own, no length in the song list, a long quiet ending after the music (waiting for the song to end), a custom song they cannot tell from the game's own copy of it, or covers check.py notes (not square, too small or too large) | `upgrade_song.py` (section J; undo: `--undo`) |
 
 ## First, once per task
 
@@ -367,8 +367,9 @@ speed (NJS): say so rather than filling it with blocks on no sound.
 - Writes the newest format the user's game reads (`--format`: Limits), walls, a lightshow made for the song's
   environment with the lights it has, following the music by the BSMG wiki's lighting guides (the report's
   `lights`: what they follow, the drops with a dark beat before them; a v2 song is put in an older environment,
-  as only v3 and v4 can light the newer ones: `references/song-look.md`, "Lights"), a cover (the art embedded
-  in the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
+  as only v3 and v4 can light the newer ones: `references/song-look.md`, "Lights"; never Glass Desert, the
+  360° environment), a cover (the art embedded in the audio file: mp3, flac, m4a, made square and 256-512 px
+  as the mapping wiki wants, with Pillow; else a gradient; `cover_art.py <audio> <song folder>` gives an
   existing song its art) and Info.dat; converts mp3/wav/flac to the Ogg that Beat Saber needs.
 
 ## B. Fill in the missing levels of a song (easier AND harder)
@@ -494,7 +495,10 @@ view, no quick rises), walls (negative sizes, under 15 ms, over both middle lane
 under), arrows turned off their direction, bombs on one spot under 20 ms apart, more than five arcs at
 once for a hand, red blocks in a One Saber level, objects outside the song, a hot start (under 1.5 s)
 and a short outro (2 s or less after the last thing to hit: a note), and, for the whole song, a long
-intro (a note). Generated levels must pass them; in a human level they are notes. It also reports: a block
+intro (a note), Glass Desert (the 360° environment) set for a Standard or One Saber level, and the
+cover (missing, not square, under 256 or over 512 px: a note; `upgrade_song.py --cover` fits it).
+Generated levels must pass them; in a human level they are notes (Glass Desert is a PROBLEM only in a
+song whose levels that have it are all generated: the plugin chose it). It also reports: a block
 drawn twice (the same moment, spot, colour and direction: a copy in the file, which the player sees
 as one block) as a PROBLEM in any level, a mapper's too (`fix_cubes.py` takes the copies out); a block
 right behind another on the same spot, of the other colour, or of its own colour straight in front
@@ -829,12 +833,13 @@ blocks, the song's loudest eight bars show the beat with walls beside the track,
 8 s or more still left without blocks while the music sounds (a held chord) gets this tool's walls
 (`how-levels-are-built.md`, walls). This tool is for human maps and for songs built before that.
 
-## J. Older custom songs: loudness, length, quiet endings, and a mark for songs the game has too
+## J. Older custom songs: loudness, length, quiet endings, covers, and a mark for songs the game has too
 
 ```
 python scripts/upgrade_song.py "<song folder or CustomLevels>" --dry-run   # what it would do, per song
 python scripts/upgrade_song.py "<song folder or CustomLevels>"             # --loudness, --length and --tail
 python scripts/upgrade_song.py "<song folder>" --mark-custom               # or --unmark-custom
+python scripts/upgrade_song.py "<song folder or CustomLevels>" --cover     # a cover square and 256-512 px
 python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the latest run, put back
 ```
 - **`--loudness`**: the game plays its own songs at -11 LUFS and turns every custom song down 5 dB,
@@ -860,6 +865,10 @@ python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the
   closer than 2 s after the last object of any of its levels, and only when that takes 1 s or more
   off. Its length (v4), tempo files and preview follow; the levels stay as they are. `check.py` notes a
   song that ends more than 3 s after its music and its last object.
+- **`--cover`**: the mapping wiki wants a cover square, at least 256 px and best no more than 512 px
+  (check.py notes one that is not). This makes it so: the middle square of a wider or taller picture,
+  scaled into that range, in the cover's own file and format. Needs Pillow (`pip install pillow`):
+  without it the cover stays as it is and the report says so. Not part of the default run.
 - **`--mark-custom`**: the game has no mark of its own for custom songs, so a custom copy of one of
   its own songs looks the same in the list and in a search. This ends the custom song's subtitle
   (the small text after the title) with "[Custom]". Offer it for such songs; mark only the ones the

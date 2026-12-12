@@ -430,6 +430,62 @@ def tail_notes(song) -> list[str]:
             + ": a quiet tail to wait through (upgrade_song.py --tail cuts it, as the game's own songs end)"]
 
 
+ROTATING_MODES = ("360Degree", "90Degree")
+ROTATING_ONLY_ENVS = {"GlassDesertEnvironment": "Glass Desert"}   # the mapping wiki: the 360° environment, for these modes only
+
+
+def level_environments(info: dict) -> list[tuple[str, str, str | None]]:
+    """(characteristic, difficulty, environment name) of every level an Info.dat (v2 or v4) lists: a
+    level's own environment index, else the song's environment (for 360° and 90° levels the song's
+    all-directions one)."""
+    out = []
+    if str(info.get("version", "")).startswith("4"):
+        names = info.get("environmentNames") or []
+        for e in info.get("difficultyBeatmaps", []):
+            i = e.get("environmentNameIdx", 0)
+            out.append((e.get("characteristic", ""), e.get("difficulty", ""),
+                        names[i] if isinstance(i, int) and 0 <= i < len(names) else None))
+        return out
+    names = info.get("_environmentNames") or []
+    for s in info.get("_difficultyBeatmapSets", []):
+        ch = s.get("_beatmapCharacteristicName", "")
+        song_env = info.get("_allDirectionsEnvironmentName") if ch in ROTATING_MODES else info.get("_environmentName")
+        for b in s.get("_difficultyBeatmaps", []):
+            i = b.get("_environmentNameIdx")
+            out.append((ch, b.get("_difficulty", ""), names[i] if isinstance(i, int) and 0 <= i < len(names) else song_env))
+    return out
+
+
+def look_findings(song) -> tuple[list[str], list[str]]:
+    """(problems, notes) about the song's look by the mapping wiki: Glass Desert, the one 360°
+    environment, is for 360° and 90° levels only (on any other level a problem where every level
+    that has it is generated, the plugin's own choice; in a mapper's song a note); the cover is a
+    PNG or JPEG, square, at least 256 px and best no more than 512 px (a note)."""
+    import cover_art
+    problems, notes = [], []
+    generated = {(lv.characteristic, lv.difficulty): lv.generated for lv in song.levels}
+    wrong: dict[str, list[tuple[str, str]]] = {}
+    for ch, diff, env in level_environments(song.info):
+        if env in ROTATING_ONLY_ENVS and ch not in ROTATING_MODES:
+            wrong.setdefault(env, []).append((ch, diff))
+    for env, levels in wrong.items():
+        shown = ", ".join(d if c == "Standard" else f"{c} {d}" for c, d in levels)
+        (problems if all(generated.get(k, False) for k in levels) else notes).append(
+            f"{ROTATING_ONLY_ENVS[env]} ({env}) is set for {shown}: it is the 360° environment, for 360° and 90° "
+            "levels only (mapping wiki); these levels want another environment and lights made for it")
+    name = song.info.get("_coverImageFilename") or song.info.get("coverImageFilename")
+    path = song.folder / name if name else None
+    if path is None or not path.is_file():
+        notes.append(f"the cover image {name or '(none named in Info.dat)'} is missing: a map has a cover (mapping wiki)")
+    else:
+        size = cover_art.image_size(path.read_bytes())
+        lacks = cover_art.cover_notes(size) if size else ["not a PNG or JPEG"]
+        if lacks:
+            notes.append(f"the cover is {' and '.join(lacks)}: the mapping wiki wants a square cover of "
+                         f"{cover_art.COVER_MIN}-{cover_art.COVER_MAX} px (upgrade_song.py --cover fits it, with Pillow)")
+    return problems, notes
+
+
 LONG_INTRO_S = 10.0   # an intro this long with nothing to do: the mapping wiki recommends trimming it
 
 
@@ -483,7 +539,11 @@ def main(argv=None):
         for b in s.get("_difficultyBeatmaps", []):
             if not (song.folder / b.get("_beatmapFilename", "")).exists():
                 info_problems.append(f"missing level file {b.get('_beatmapFilename')}")
+    look_problems, song_notes = look_findings(song)
+    info_problems += look_problems
     wanted = {x.strip() for x in args.levels.split(",")} if args.levels else None
+    if wanted:
+        song_notes = []                                     # (all levels only, as the audio notes)
     audio_notes = tail_notes(song) if audio is not None and not wanted else []
     long_intro = intro_note([lv for lv in song.levels if lv.characteristic == "Standard"]) if not wanted else None
     if long_intro:
@@ -522,13 +582,13 @@ def main(argv=None):
     bad = bool(info_problems) or any(r["problems"] for r in results)
     if args.json:
         print(json.dumps({"song": song.folder.name, "info_problems": info_problems, "ladder_notes": ladder_notes,
-                          "audio_notes": audio_notes, "levels": results}, indent=1, default=str))
+                          "audio_notes": audio_notes, "song_notes": song_notes, "levels": results}, indent=1, default=str))
     else:
         print(f"{song.folder.name}  (audio {'used' if audio else 'not used'}"
               + (", voice separated" if music is not None and music.voice is not None else "") + ")")
         for p in info_problems:
             print(f"  PROBLEM: {p}")
-        for p in ladder_notes + audio_notes:
+        for p in ladder_notes + audio_notes + song_notes:
             print(f"  note: {p}")
         for r in results:
             m = r["metrics"]

@@ -52,12 +52,15 @@ marks the newer environments, lit by light groups: see "Lights" below):
 | Lasers over open space | `BigMirrorEnvironment`, `OriginsEnvironment`, `TheSecondEnvironment`*, `LatticeEnvironment`*, `GridEnvironment`* (Cube), `TheRollingStonesEnvironment`*, `LinkinParkEnvironment`, `LinkinPark2Environment`*, `SkrillexEnvironment`, `InterscopeEnvironment`, `RocketEnvironment` | big pop, rock, dubstep, anthems |
 | Spiral stairs, gothic windows | `PanicEnvironment`, `Panic2Environment`* | theatrical, dark pop, emo |
 | Rays and sunbursts | `FitBeatEnvironment`, `EDMEnvironment`*, `LizzoEnvironment`*, `GreenDayEnvironment`, `GreenDayGrenadeEnvironment`, `ColdplayEnvironment`* | upbeat, euphoric, sunny, festival |
-| Open sky and landscape | `BTSEnvironment` (clouds, towers), `BillieEnvironment` (calm water, moon), `GlassDesertEnvironment` (desert), `TheWeekndEnvironment`* (night city) | dreamy, calm, cinematic, night drives |
+| Open sky and landscape | `BTSEnvironment` (clouds, towers), `BillieEnvironment` (calm water, moon), `TheWeekndEnvironment`* (night city) | dreamy, calm, cinematic, night drives |
 | Spooky | `HalloweenEnvironment` (Spooky: graveyard, dead trees, church), `Halloween2Environment`, `Halloween2026Environment`* | horror, dark fun, Halloween |
 | Concert stage | `GagaEnvironment`, `MetallicaEnvironment`*, `QueenEnvironment`*, `BritneyEnvironment`*, `HipHopEnvironment`*, `HipHopMixtape2Environment`*, `ProdigyEnvironment`*, `PyroEnvironment`* (Fall Out Boy), `RockMixtapeEnvironment`*, `RockMixtape2Environment`* (a skull and a pipe organ over the stage), `DaftPunkEnvironment`*, `WeaveEnvironment`* | live feel, rock, hip-hop, divas |
 
-The full list with each environment's own palette is `environment-colors.json`. The preview
-shows a level in any of them: `preview.environment("NiceEnvironment")`.
+Never `GlassDesertEnvironment` (the desert): it is the game's 360° environment, and the mapping wiki
+keeps it for 360° and 90° levels, so not for Standard or One Saber (check.py reports it);
+`OriginsEnvironment` has nearly its colours, and a look file that names Glass Desert gets Origins.
+The full list with each environment's own palette is `environment-colors.json`. The preview shows a
+level in any of them: `preview.environment("NiceEnvironment")`.
 
 **Lights.** The tool lights every environment with the lights it has (`environment-lights.json`,
 read from the game: each environment's light events and light groups, what each one does). The

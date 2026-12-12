@@ -33,6 +33,11 @@ A **swing** is one hit with one hand. Notes of the same hand that are less than 
 | Wall-seconds per minute | 5.8 | 5.5 | 4.9 | 4.7 | 4.1 |
 | Notes inside walls | never | never | never | never | never |
 
+Generated levels take these note speeds and reaction times as their start, then hold the reaction
+time to 1200 ms at most and the jump distance (2 × note speed × reaction time) to 24-30 m, as the
+mapping wiki wants (`mapping-wiki.md`, jump settings): Easy to Hard get 1200 ms at most, Expert+ about
+0.6-0.7 s.
+
 ## Where blocks go (official maps)
 
 - **Down cuts sit in the bottom row**: 99% on Easy, Normal and Hard, 97% Expert, 92% Expert+.

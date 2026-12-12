@@ -33,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFF_RANK, DIFF_SHOWN, DIFFS, FLIP, GENERATED_LABEL, Level, Note, Song, Wall,  # noqa: E402
-                   load_song, offset_for_reaction, swing_parity)
+                   load_song, offset_for_reaction, reaction_in_range, swing_parity)
 from metrics import grid_phase, level_metrics, metrical_weight, swing_dir, swings  # noqa: E402
 import restore  # noqa: E402
 
@@ -85,7 +85,7 @@ def targets_for(stats: dict, diff: str, src_sps: float, src_diff: str) -> dict:
         ratio = q(stats, diff, "sps") / max(q(stats, src_diff, "sps", default=src_sps), 0.1)
     sps = src_sps * ratio
     sps = min(max(sps, q(stats, diff, "sps", "p10")), q(stats, diff, "sps", "p90"))
-    return {
+    tg = {
         "sps": sps,
         "min_hand_gap": q(stats, diff, "hand_gap_p5_s"),           # seconds between swings of one hand
         "min_any_gap": q(stats, diff, "any_gap_p10_s", "p25"),     # seconds between any two swings (not doubles)
@@ -98,6 +98,8 @@ def targets_for(stats: dict, diff: str, src_sps: float, src_diff: str) -> dict:
         "lane_cross": q(stats, diff, "lane_cross_frac", "median"),
         "wall_sec_per_min": q(stats, diff, "wall_seconds_per_min", "median"),
     }
+    tg["reaction_ms"] = reaction_in_range(tg["njs"], tg["reaction_ms"])      # (the wiki's jump: bsmap)
+    return tg
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +520,7 @@ def main(argv=None):
             n.t = song.beat_to_sec(n.b, src.bpm_changes)
         notes = tidy_notes(notes, diff, njs)
         walls = choose_walls(src, notes, diff, tg)
-        offset = offset_for_reaction(song.bpm, njs, tg["reaction_ms"])
+        offset = offset_for_reaction(song.bpm, njs, reaction_in_range(njs, tg["reaction_ms"]))
         lvl = Level(diff, "Standard", f"{diff}Standard.generated.dat", src.version, njs, offset, notes, [], walls,
                     bpm_changes=src.bpm_changes)   # the new file copies the source's bpmEvents
         song.timeline(lvl)

@@ -297,7 +297,11 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   even ladder, `--pace`) also gets faster notes, at most up to the next level's speed (it may
   match the level above, never pass it): Normal 12, Hard 14, Expert 17, Expert+ 20 (the 90th
   percentile of human maps); Easy stays at 10, like every official Easy map. Each level's
-  reaction time stays as human maps of its difficulty have it.
+  reaction time starts as human maps of its difficulty have it, held as the mapping wiki wants:
+  1200 ms at most (its table puts Easy and Normal at 750-1200 ms) and a jump distance (2 × note
+  speed × reaction time) of 24-30 m on every level (its downmapping guide). At note speed 10 both
+  hold only at 1200 ms and 24 m, so Easy to Hard get 1200 ms at most where the official maps use
+  1.28-1.33 s; Expert+ about 0.6-0.7 s (`bsmap.reaction_in_range`).
 - **Density catch-up** (built in): the rhythm is picked again, asking as much more, when its
   windows could not take their share of the hits (too few sounds in some, room kept around a
   hook, a part played again with fewer places), so the windows with room take them. Breaths

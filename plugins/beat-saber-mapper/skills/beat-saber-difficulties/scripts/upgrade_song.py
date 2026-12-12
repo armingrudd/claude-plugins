@@ -20,13 +20,16 @@
               "[Custom]" at the end of the song's subtitle (the small text after its title in the
               song list), for a custom song that is also one of the game's own songs: the two are told
               apart in the list and in a search. The game marks custom songs in no way of its own.
+  --cover     the song's cover made as the mapping wiki wants it: square (the middle of a wider or
+              taller picture) and 256-512 px, in its own format and file (cover_art.fit_cover). Needs
+              Pillow (pip install pillow); without it the cover stays and the report says so.
 With none of these: --loudness, --length and --tail.
 
     python upgrade_song.py "<song folder or CustomLevels>" [...] [--loudness] [--length] [--tail]
-                           [--mark-custom | --unmark-custom] [--dry-run] [--undo]
+                           [--mark-custom | --unmark-custom] [--cover] [--dry-run] [--undo]
 
 Each run keeps what it changes in the song's .bsmapper/upgrade-<time>/ (Info.dat, the audio file, a
-tempo file it shortens) and
+tempo file it shortens, the cover) and
 --undo puts back the latest run's, taking away the files it added. A custom song's ID is its folder
 name, so its scores, play counts and favourite stay. restore.py puts back the Info.dat a song had
 before its first generated levels: run this again after it. Close Beat Saber first.
@@ -282,8 +285,31 @@ def info_v4(folder: Path, info: dict, frames: int, sr: int, info_version: str, l
 # ---------------------------------------------------------------------------
 # one song
 # ---------------------------------------------------------------------------
+def fitted_cover(folder: Path, info: dict) -> tuple[str | None, bytes | None, str]:
+    """(file name, new bytes, what was found) for the song's cover made square and 256-512 px
+    (cover_art.fit_cover); the bytes are None when it fits already or cannot be fitted here."""
+    import cover_art as CA
+    name = info.get("coverImageFilename") or info.get("_coverImageFilename") or ""
+    path = folder / name if name else None
+    if path is None or not path.is_file():
+        return None, None, "no cover file" + (f" ({name})" if name else "")
+    data = path.read_bytes()
+    kind = CA._kind(data)
+    size = CA.image_size(data)
+    if not kind or not size:
+        return name, None, "left as it is: not a PNG or JPEG"
+    lacks = CA.cover_notes(size)
+    if not lacks:
+        return name, None, f"fits already ({size[0]}×{size[1]})"
+    new, _ = CA.fit_cover(data, kind)
+    got = CA.image_size(new)
+    if new == data or not got or CA.cover_notes(got):
+        return name, None, f"left as it is ({' and '.join(lacks)}): fitting it needs Pillow (pip install pillow)"
+    return name, new, f"{size[0]}×{size[1]} → {got[0]}×{got[1]}"
+
+
 def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: dict | None, dry_run: bool,
-            tail: bool = False) -> dict:
+            tail: bool = False, cover: bool = False) -> dict:
     import soundfile as sf
     ip = _info_path(folder)
     info = _read(ip)
@@ -369,7 +395,12 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
             rep["subtitle"] = [old, new]
         else:
             rep["subtitle"] = "as it was"
-    if not changed_info and audio_new is None and not rewritten:
+    cover_new = None                                        # (the cover's file name and its new bytes)
+    if cover:
+        cname, cbytes, rep["cover"] = fitted_cover(folder, new_info)
+        if cbytes is not None:
+            cover_new = (cname, cbytes)
+    if not changed_info and audio_new is None and not rewritten and cover_new is None:
         rep["changed"] = "nothing"
         return rep
     if dry_run:
@@ -399,6 +430,11 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
             shutil.copy2(folder / name, bdir / name)
             manifest["changed"].append(name)
             (folder / name).write_text(json.dumps(content, separators=(",", ":")), encoding="utf-8")
+        if cover_new is not None:
+            name, content = cover_new
+            shutil.copy2(folder / name, bdir / name)
+            manifest["changed"].append(name)
+            (folder / name).write_bytes(content)
         if added:
             for name in added:
                 (folder / name).write_text(json.dumps(files[name], separators=(",", ":")), encoding="utf-8")
@@ -490,6 +526,7 @@ def main(argv=None) -> int:
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--mark-custom", action="store_true", help=f"add {CUSTOM_MARK} to the subtitle")
     g.add_argument("--unmark-custom", action="store_true", help=f"take {CUSTOM_MARK} off the subtitle")
+    ap.add_argument("--cover", action="store_true", help="the cover square and 256-512 px, as the mapping wiki wants (Pillow)")
     ap.add_argument("--game", help="the Beat Saber folder, when it is not found by itself")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--undo", action="store_true", help="put back what the latest run changed")
@@ -506,12 +543,12 @@ def main(argv=None) -> int:
         return 0
     mark = "mark" if args.mark_custom else ("unmark" if args.unmark_custom else None)
     loud, length, tail = args.loudness, args.length, args.tail
-    if not (loud or length or mark or tail):
+    if not (loud or length or mark or tail or args.cover):
         loud = length = tail = True
     game_fmt = G.choose_format(None, near=folders[0], given=args.game) if length else None   # (stops: ask the user)
     for f in folders:
         try:
-            rep = upgrade(f, loud, length, mark, game_fmt, args.dry_run, tail)
+            rep = upgrade(f, loud, length, mark, game_fmt, args.dry_run, tail, args.cover)
         except Exception as e:  # noqa: BLE001  (one song's trouble does not stop the rest)
             rep = {"song": f.name, "error": f"{e.__class__.__name__}: {e}"}
         print(json.dumps(rep, ensure_ascii=False))

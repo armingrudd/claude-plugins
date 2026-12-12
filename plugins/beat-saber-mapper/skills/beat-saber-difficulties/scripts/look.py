@@ -125,10 +125,15 @@ def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
 # ---------------------------------------------------------------------------
 # the song's look file
 # ---------------------------------------------------------------------------
+# the mapping wiki: Glass Desert, the 360° environment, is for 360° and 90° levels only; the levels
+# this tool makes (Standard, One Saber) are played in Origins instead, which has nearly its colours
+ROTATING_ONLY = {"GlassDesertEnvironment": "OriginsEnvironment"}
+
+
 def load_look(folder: Path | None, path: str | None = None) -> dict | None:
     """The song's look: the file given with --look, else the one saved with the song. None = pick
-    it from the audio. The environment must be one of the game's; colours are optional (without
-    them the environment's own palette is used)."""
+    it from the audio. The environment must be one of the game's (Glass Desert becomes Origins:
+    ROTATING_ONLY); colours are optional (without them the environment's own palette is used)."""
     p = Path(path) if path else (Path(folder) / ".bsmapper" / LOOK_FILE if folder else None)
     if p is None or not p.exists():
         if path:
@@ -138,8 +143,13 @@ def load_look(folder: Path | None, path: str | None = None) -> dict | None:
         lk = json.loads(p.read_text(encoding="utf-8"))
         env = env_name(lk.get("environment", ""))
         assert env, f"unknown environment {lk.get('environment')!r} (the names are in references/environment-colors.json)"
+        why = lk.get("why", "")
+        if env in ROTATING_ONLY:
+            why = (why + "; " if why else "") + (f"{env} is the 360° environment, for 360° and 90° levels only "
+                                                 f"(mapping wiki): {ROTATING_ONLY[env]} instead, with nearly its colours")
+            env = ROTATING_ONLY[env]
         out = {"environment": env, "from": "this song's look file", "file": str(p),
-               "source": lk.get("source", ""), "why": lk.get("why", "")}
+               "source": lk.get("source", ""), "why": why}
         if lk.get("colors"):
             out["colors"], out["color_notes"] = tidy_colors(lk["colors"])
         return out
@@ -217,9 +227,10 @@ def song_vibe(path: str | Path, profile: dict) -> dict:
 
 # an environment for each type of music and mood: bright and calm, bright and lively, dark and calm,
 # dark and lively (lightshow.py lights each with the lights it has: the older environments with basic
-# light events, the newer ones with light groups too)
+# light events, the newer ones with light groups too). Never Glass Desert: the mapping wiki keeps the
+# 360° environment for 360° and 90° levels (Origins has nearly its colours)
 _ENV_BY_MOOD = {
-    "ballad": ("GlassDesertEnvironment", "WeaveEnvironment", "BillieEnvironment", "LatticeEnvironment"),
+    "ballad": ("OriginsEnvironment", "WeaveEnvironment", "BillieEnvironment", "LatticeEnvironment"),
     "hiphop": ("HipHopEnvironment", "LizzoEnvironment", "TheWeekndEnvironment", "HipHopMixtape2Environment"),
     "four_on_floor": ("EDMEnvironment", "ColliderEnvironment", "MonstercatEnvironment", "GridEnvironment"),
     "rock": ("RockMixtapeEnvironment", "RockMixtape2Environment", "LinkinParkEnvironment", "MetallicaEnvironment"),
@@ -228,7 +239,7 @@ _ENV_BY_MOOD = {
 # ... and an older environment for each type of music, bright and dark, for the v2 format: it has no
 # light groups, so it cannot light a newer environment
 _OLDER_BY_MOOD = {
-    "ballad": ("GlassDesertEnvironment", "BillieEnvironment"),
+    "ballad": ("OriginsEnvironment", "BillieEnvironment"),
     "hiphop": ("KDAEnvironment", "TimbalandEnvironment"),
     "four_on_floor": ("FitBeatEnvironment", "MonstercatEnvironment"),
     "rock": ("GreenDayEnvironment", "LinkinParkEnvironment"),

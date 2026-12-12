@@ -4,7 +4,10 @@
 
 The song's Info.dat is pointed at the new cover (an older cover file stays in the folder).
 embedded_cover() returns the image bytes and their extension (".jpg" or ".png"), or None when the
-file has none.
+file has none. The mapping wiki wants a cover square, at least 256 px and best no more than 512 px
+(COVER_MIN, COVER_MAX): image_size() reads a PNG's or JPEG's size from its header, cover_notes() says
+what a cover of that size lacks, and fit_cover() makes it so (the middle square of a wider or taller
+picture, scaled into the range), with Pillow when it is installed; without it the art stays as it is.
 """
 from __future__ import annotations
 
@@ -12,6 +15,79 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))     # (python -I leaves the script's own folder out: bsmap)
+
+COVER_MIN, COVER_MAX = 256, 512     # the mapping wiki's cover: square, at least 256 px, best no more than 512 px
+_SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}    # (JPEG frame headers)
+
+
+def image_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) of a PNG or JPEG image from its header, or None for anything else."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 9 <= len(data):
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        m = data[i + 1]
+        if m in _SOF:                                       # (length, precision, height, width)
+            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+        if m == 0xFF:                                       # (a fill byte)
+            i += 1
+        elif m in (0x01, 0xD8) or 0xD0 <= m <= 0xD7:        # (markers with no length)
+            i += 2
+        else:
+            i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+    return None
+
+
+def cover_notes(size: tuple[int, int]) -> list[str]:
+    """What a cover of this size lacks by the mapping wiki (none when it is fine)."""
+    w, h = size
+    out = []
+    if w != h:
+        out.append(f"not square ({w}×{h})")
+    if min(w, h) < COVER_MIN:
+        out.append(f"smaller than {COVER_MIN} px ({w}×{h})")
+    if max(w, h) > COVER_MAX:
+        out.append(f"larger than {COVER_MAX} px ({w}×{h})")
+    return out
+
+
+def fit_cover(img: bytes, ext: str) -> tuple[bytes, str]:
+    """The cover as the mapping wiki wants it: the middle square of a wider or taller picture, scaled
+    to COVER_MIN-COVER_MAX px, in its own format. Needs Pillow: without it, or for a picture it cannot
+    read, the image comes back as it is (fit or not: check.py's note says so)."""
+    size = image_size(img)
+    if size and not cover_notes(size):
+        return img, ext
+    try:
+        from PIL import Image
+    except ImportError:
+        return img, ext
+    import io
+    try:
+        im = Image.open(io.BytesIO(img))
+        im.load()
+    except Exception:  # noqa: BLE001  (not a picture Pillow reads: left as it is)
+        return img, ext
+    if im.mode not in ("RGB", "RGBA", "L", "LA"):           # (a palette or 16-bit picture scales badly as it is)
+        im = im.convert("RGBA" if ext == ".png" else "RGB")
+    w, h = im.size
+    s = min(w, h)
+    if w != h:
+        im = im.crop(((w - s) // 2, (h - s) // 2, (w - s) // 2 + s, (h - s) // 2 + s))
+    side = min(COVER_MAX, max(COVER_MIN, s))
+    if side != s:
+        im = im.resize((side, side), getattr(Image, "Resampling", Image).LANCZOS)
+    out = io.BytesIO()
+    if ext == ".png":
+        im.save(out, "PNG", optimize=True)
+    else:
+        im.convert("RGB").save(out, "JPEG", quality=92)
+    return out.getvalue(), ext
 
 
 def _kind(data: bytes) -> str | None:
@@ -155,7 +231,7 @@ def main(argv=None):
     got = embedded_cover(args[0])
     if not got:
         sys.exit(f"no cover art in {args[0]}")
-    img, ext = got
+    img, ext = fit_cover(*got)
     out = Path(args[1]) / ("cover" + ext)
     out.write_bytes(img)
     print(out)

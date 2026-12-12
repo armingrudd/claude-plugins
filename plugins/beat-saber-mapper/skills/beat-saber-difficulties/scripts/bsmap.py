@@ -753,6 +753,24 @@ def jump_distance(bpm: float, njs: float, offset: float) -> float:
     return njs * (60.0 / bpm) * half_jump_beats(bpm, njs, offset) * 2.0
 
 
+# a generated level's jump, by the mapping wiki: its reaction time table puts Easy and Normal at
+# 750-1200 ms ("over 1200 only for looks"), and its downmapping guide keeps the jump distance (2 x
+# NJS x the reaction time) at 24-30 m for every level of a spread; at note speed 10 both hold only
+# at 1200 ms and 24 m (the official maps' Easy to Hard use about 1.3 s: not followed)
+REACTION_MAX_MS = 1200.0
+JUMP_DISTANCE_M = (24.0, 30.0)
+
+
+def reaction_in_range(njs: float, target_ms: float) -> float:
+    """The reaction time (ms) nearest `target_ms` that is at most REACTION_MAX_MS and gives a jump
+    distance in JUMP_DISTANCE_M at note speed `njs` (under note speed 10 the two cannot both hold:
+    the jump distance wins)."""
+    if njs <= 0:
+        return target_ms
+    lo, hi = (m / (2.0 * njs) * 1000.0 for m in JUMP_DISTANCE_M)
+    return min(max(min(target_ms, REACTION_MAX_MS), lo), hi)
+
+
 def offset_for_reaction(bpm: float, njs: float, target_ms: float) -> float:
     """Pick the note offset that gives roughly the wanted reaction time."""
     base = half_jump_beats(bpm, njs, 0.0)

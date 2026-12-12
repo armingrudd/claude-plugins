@@ -364,7 +364,7 @@ So you know exactly what installing it means:
   between songs in the game's `PlayerData.dat`, after backing it up, and moves the merged originals
   to a folder next to `CustomLevels`; `unmerge.py` moves them back, after backing it up again. With
   `game.py` reads the game's version from `BeatSaberVersion.txt` in its folder (which file format it
-  reads; nothing else). `upgrade_song.py` (loudness, song length in the list, a quiet tail cut, a "[Custom]" mark)
+  reads; nothing else). `upgrade_song.py` (loudness, song length in the list, a quiet tail cut, a "[Custom]" mark, a cover fitted)
   keeps what it changes in the song's `.bsmapper` folder too (`--undo`). With
   the voice separators, separated voices, parts and word times are cached in
   `%LOCALAPPDATA%\beat-saber-mapper` (Windows) or `~/.cache/beat-saber-mapper`, the RoFormer model
@@ -465,7 +465,7 @@ skills/beat-saber-difficulties/
                          lead.py (a lead instrument's line), music_walls.py (walls on the
                          music, lean and crouch walls), loudness.py (the game's loudness),
                          game.py (the installed game's version: the file format),
-                         upgrade_song.py (loudness, song length, quiet tails, [Custom] for older songs),
+                         upgrade_song.py (loudness, song length, quiet tails, [Custom], covers for older songs),
                          userpkgs.py, plugin_version.py (is this the newest version;
                          the update on your yes),
                          preview.py + preview_page.html + preview_gl.js (3D preview and review),

@@ -30,7 +30,9 @@ no game is found), the game's loudness, upgrade_song.py (length, [Custom], loudn
 instrument's line on made-up parts, the top row's caps, crossed arms (a dance's crossed wrists
 too), no blocks after a fade-out, walls to lean away from or crouch under, and the lights by the
 BSMG wiki's lighting guides (the music, not the cuts; the kick and the snare; a drop's wind-up and dark
-beat, dim with bombs; laser speeds by the notes; each environment's care). Not covered: merging itself
+beat, dim with bombs; laser speeds by the notes; each environment's care), and the wiki's jump settings
+(reaction time at most 1200 ms, jump distance 24-30 m), environment (never Glass Desert outside 360° and
+90° levels) and cover (square, 256-512 px; upgrade_song.py --cover). Not covered: merging itself
 (it needs two recordings of one song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
@@ -2974,6 +2976,143 @@ def file_rule_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def wiki_look_checks(song, tmp: Path) -> list[str]:
+    """The mapping wiki's jump, environment and cover rules: a generated level's reaction time at most
+    1200 ms and its jump distance 24-30 m (bsmap.reaction_in_range, and the self-test song's levels);
+    no environment the look picks is Glass Desert (360° and 90° levels only), a look file naming it
+    gets Origins, and check.py reports it (a problem in a song the plugin made, a note in a mapper's);
+    covers: PNG and JPEG sizes read from their headers, check.py's notes (missing, not square, under
+    256 or over 512 px), cover_art.fit_cover (with Pillow square and 256-512 px, without it the art as
+    it is) and upgrade_song.py --cover, put back byte for byte by --undo."""
+    import contextlib
+    import io
+    import cover_art as CA
+    import look as LK
+    import upgrade_song as U
+    from bsmap import JUMP_DISTANCE_M, REACTION_MAX_MS, jump_distance, reaction_in_range, reaction_time_ms
+    fails = []
+    lo, hi = JUMP_DISTANCE_M
+    # the jump: any note speed from 10 and any reaction time asked for comes out in range, one in range as it is
+    for njs in (10, 11, 12, 14, 16, 17, 18, 20, 22):
+        for want in (400, 600, 700, 900, 1250, 1333, 1600):
+            got = reaction_in_range(njs, want)
+            jd = 2 * njs * got / 1000
+            if got > REACTION_MAX_MS + 1e-6 or not lo - 1e-6 <= jd <= hi + 1e-6:
+                fails.append(f"jump: NJS {njs}, {want} ms asked for: {got:.0f} ms, JD {jd:.1f} m")
+            elif want <= REACTION_MAX_MS and lo <= 2 * njs * want / 1000 <= hi and abs(got - want) > 1e-9:
+                fails.append(f"jump: NJS {njs}, {want} ms is in range but became {got:.0f} ms")
+    if abs(2 * 8 * reaction_in_range(8, 1333) / 1000 - lo) > 1e-6:
+        fails.append("jump: under note speed 10 the jump distance does not come first")
+    for lv in song.levels:
+        rt, jd = reaction_time_ms(song.bpm, lv.njs, lv.offset), jump_distance(song.bpm, lv.njs, lv.offset)
+        if rt > REACTION_MAX_MS + 2 or not lo - 0.1 <= jd <= hi + 0.1:
+            fails.append(f"jump: {lv.characteristic} {lv.difficulty}: {rt:.0f} ms at NJS {lv.njs:g}, JD {jd:.1f} m")
+    # the environment: never Glass Desert from the mood tables or a look file
+    for table in (LK._ENV_BY_MOOD, LK._OLDER_BY_MOOD):
+        bad = sorted({e for envs in table.values() for e in envs if e in LK.ROTATING_ONLY})
+        if bad:
+            fails.append(f"look: the mood tables pick {bad}, for 360° and 90° levels only")
+    lf = tmp / "glass-look.json"
+    lf.write_text(json.dumps({"environment": "Glass Desert"}), encoding="utf-8")
+    if LK.load_look(None, str(lf))["environment"] != "OriginsEnvironment":
+        fails.append("look: a look file naming Glass Desert is not played in Origins")
+    g = _copy_song(song, tmp, "glass-desert")
+    info = json.loads((g / "Info.dat").read_text(encoding="utf-8"))
+    info["_environmentName"] = "GlassDesertEnvironment"
+    if info.get("_environmentNames"):
+        info["_environmentNames"] = ["GlassDesertEnvironment"] * len(info["_environmentNames"])
+    (g / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = check.main([str(g), "--json", "--levels", "Easy"])
+    t_ = buf.getvalue()
+    if rc != 1 or not any("Glass Desert" in p_ for p_ in json.loads(t_[t_.index("{"):])["info_problems"]):
+        fails.append(f"check.py: Glass Desert on the generated song's Standard levels is no problem (exit {rc})")
+    gs = load_song(g)
+    for lv in gs.levels:                                    # (as a mapper's song: their choice, a note)
+        lv.filename = lv.filename.replace(".generated.dat", ".dat")
+    probs, notes = check.look_findings(gs)
+    if any("Glass Desert" in p_ for p_ in probs) or not any("Glass Desert" in n_ for n_ in notes):
+        fails.append("check.py: Glass Desert in a mapper's song is not a note")
+    # covers: sizes from the headers, check.py's notes
+
+    def png(w, h):
+        return (b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR" + w.to_bytes(4, "big") + h.to_bytes(4, "big")
+                + b"\x08\x02\x00\x00\x00" + b"\x00" * 4)
+
+    def jpg(w, h):
+        app0 = b"\xff\xe0" + (16).to_bytes(2, "big") + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+        sof = (b"\xff\xc0" + (17).to_bytes(2, "big") + b"\x08" + h.to_bytes(2, "big") + w.to_bytes(2, "big")
+               + b"\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01")
+        return b"\xff\xd8" + app0 + sof + b"\xff\xd9"
+    if CA.image_size(png(600, 594)) != (600, 594) or CA.image_size(jpg(1280, 720)) != (1280, 720) \
+            or CA.image_size(b"GIF89a" + b"\x00" * 20) is not None:
+        fails.append("cover: sizes not read from PNG and JPEG headers")
+    if [n_ for n_ in check.look_findings(load_song(song.folder))[1] if "cover" in n_]:
+        fails.append("cover: the generated song's own cover gets a note")
+    for data, want in ((png(600, 600), "larger than 512"), (jpg(300, 200), "not square"),
+                       (png(128, 128), "smaller than 256"), (png(400, 400), None)):
+        (g / "cover-test.bin").write_bytes(data)
+        gs.info["_coverImageFilename"] = "cover-test.bin"
+        got = [n_ for n_ in check.look_findings(gs)[1] if "cover" in n_]
+        if (want is None and got) or (want is not None and not any(want in n_ for n_ in got)):
+            fails.append(f"cover: check.py's note on a {CA.image_size(data)} cover: {got}")
+    gs.info["_coverImageFilename"] = "no-such-cover.png"
+    if not any("missing" in n_ for n_ in check.look_findings(gs)[1]):
+        fails.append("cover: a missing cover gets no note")
+    # fit_cover: without Pillow the picture as it is; with it square and 256-512 px
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
+    saved = sys.modules.get("PIL", False)
+    sys.modules["PIL"] = None                               # (as on a computer without Pillow)
+    try:
+        if CA.fit_cover(png(600, 600), ".png") != (png(600, 600), ".png"):
+            fails.append("cover: without Pillow fit_cover changed the picture")
+    finally:
+        if saved is False:
+            del sys.modules["PIL"]
+        else:
+            sys.modules["PIL"] = saved
+
+    def pic(w, h, fmt):
+        b_ = io.BytesIO()
+        Image.new("RGB", (w, h), (200, 40, 90)).save(b_, fmt)
+        return b_.getvalue()
+    if Image is not None:
+        for (w, h), fmt, ext, side in (((1000, 1000), "PNG", ".png", 512), ((600, 400), "JPEG", ".jpg", 400),
+                                       ((100, 60), "JPEG", ".jpg", 256)):
+            out_, e_ = CA.fit_cover(pic(w, h, fmt), ext)
+            if CA.image_size(out_) != (side, side) or e_ != ext:
+                fails.append(f"cover: fit_cover made a {w}×{h} {fmt} {CA.image_size(out_)} {e_}")
+        fit = pic(400, 400, "PNG")
+        if CA.fit_cover(fit, ".png")[0] != fit:
+            fails.append("cover: fit_cover changed a cover that fits")
+    # upgrade_song.py --cover, and --undo
+    u = _copy_song(song, tmp, "cover-upgrade")
+    cn = json.loads((u / "Info.dat").read_text(encoding="utf-8")).get("_coverImageFilename") or "cover.png"
+    big = pic(600, 600, "PNG") if Image is not None else png(600, 600)
+    (u / cn).write_bytes(big)
+    files0 = {p_.name: p_.read_bytes() for p_ in u.iterdir() if p_.is_file()}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        U.main([str(u), "--cover"])
+    rep = json.loads(buf.getvalue().strip().splitlines()[-1])
+    now = (u / cn).read_bytes()
+    if (Image is not None and CA.image_size(now) != (512, 512)) \
+            or (Image is None and (now != big or "Pillow" not in str(rep.get("cover")))):
+        fails.append(f"upgrade --cover: the cover is {CA.image_size(now)} ({rep.get('cover')})")
+    with contextlib.redirect_stdout(io.StringIO()):
+        U.main([str(u), "--undo"])
+    if {p_.name: p_.read_bytes() for p_ in u.iterdir() if p_.is_file()} != files0:
+        fails.append("upgrade --cover: --undo did not put the song back byte for byte")
+    print("the wiki's jump, environment and cover: reaction time, jump distance, Glass Desert, cover sizes, "
+          + ("fit_cover with Pillow, " if Image is not None else "fit_cover without Pillow, ") + "upgrade --cover and --undo"
+          if not fails else "the wiki's jump, environment and cover: FAILED")
+    return fails
+
+
 def fix_cubes_more_checks(tmp: Path) -> list[str]:
     """fix_cubes.py on made-up levels: a bomb on an arc's path goes (the arc and its blocks stay); a
     block drawn twice loses its copy in a mapper's level too (--undo puts it back), and check.py
@@ -3108,6 +3247,14 @@ def one_saber_ladder_checks(song, tmp: Path) -> list[str]:
         create_song.main(["--into", str(f), "--one-saber", "--difficulties", "Normal,Expert"])
     one = {lv.difficulty: lv for lv in load_song(f).levels if lv.characteristic == "OneSaber"}
     shutil.copy2(f / one["Normal"].filename, f / one["Expert"].filename)
+    # (its note speed and offset too: a whole copy, rated the same whatever the model makes of them)
+    info_ = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    for st_ in info_["_difficultyBeatmapSets"]:
+        if st_["_beatmapCharacteristicName"] == "OneSaber":
+            by_ = {e_["_difficulty"]: e_ for e_ in st_["_difficultyBeatmaps"]}
+            for k_ in ("_noteJumpMovementSpeed", "_noteJumpStartBeatOffset"):
+                by_["Expert"][k_] = by_["Normal"][k_]
+    (f / "Info.dat").write_text(json.dumps(info_), encoding="utf-8")
     before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -4527,6 +4674,7 @@ def main() -> int:
         fails += wall_rule_checks()
         fails += one_saber_view_checks()
         fails += file_rule_checks(song, Path(tmp))
+        fails += wiki_look_checks(song, Path(tmp))
         fails += fix_cubes_more_checks(Path(tmp))
         fails += torn_pose_fix_checks()
         fails += one_saber_ladder_checks(song, Path(tmp))
