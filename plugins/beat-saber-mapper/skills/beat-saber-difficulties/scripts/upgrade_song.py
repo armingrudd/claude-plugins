@@ -26,11 +26,15 @@
 With none of these: --loudness, --length and --tail.
 
     python upgrade_song.py "<song folder or CustomLevels>" [...] [--loudness] [--length] [--tail]
-                           [--mark-custom | --unmark-custom] [--cover] [--dry-run] [--undo]
+                           [--mark-custom | --unmark-custom] [--cover] [--dry-run] [--undo [--force]]
 
 Each run keeps what it changes in the song's .bsmapper/upgrade-<time>/ (Info.dat, the audio file, a
 tempo file it shortens, the cover) and
---undo puts back the latest run's, taking away the files it added. A custom song's ID is its folder
+--undo puts back the latest run's, taking away the files it added; Info.dat only when that run changed
+it. It does so only while every file the run changed is still as the run left it: when another tool
+changed one since, the song is left as it is and the report names the files (undo that change first,
+or --undo --force, which loses it). Nothing is upgraded or undone while an audio swap or lead-in waits
+(swap_audio.py). A custom song's ID is its folder
 name, so its scores, play counts and favourite stay. restore.py puts back the Info.dat a song had
 before its first generated levels: run this again after it. Close Beat Saber first.
 """
@@ -47,6 +51,8 @@ from pathlib import Path
 CUSTOM_MARK = "[Custom]"
 TAIL_MIN_CUT_S = 1.0     # --tail cuts a song's end only when that takes this much off (the audio is encoded again)
 UPGRADE_DIR = "upgrade-"
+SWAP_WAITING = ("an audio swap or lead-in is waiting (swap_audio.py): check it, then --finish it "
+                "(or --undo it) first")
 GENERATED_MAPPER = "beat-saber-mapper (generated)"
 
 
@@ -317,6 +323,8 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
     audio_name = (info.get("audio", {}).get("songFilename") if v4 else info.get("_songFilename")) or "song.egg"
     audio = folder / audio_name
     rep: dict = {"song": folder.name}
+    if (folder / ".bsmapper" / "audio-swap-pending").exists():     # (its --undo would take this run away)
+        return {**rep, "skipped": SWAP_WAITING}
     if not audio.is_file():
         return {**rep, "skipped": f"no audio file ({audio_name})"}
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")     # (to the microsecond: two runs never share a folder)
@@ -447,7 +455,11 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
     finally:
         if work:
             shutil.rmtree(work, ignore_errors=True)
-    (bdir / "upgrade.json").write_text(json.dumps({**manifest, "report": rep}, indent=1, ensure_ascii=False), encoding="utf-8")
+    import restore as R
+    left = [ip.name] if changed_info else []                # (each file as the run left it: --undo checks them)
+    left += ([audio.name] if audio_new is not None else []) + manifest["changed"] + manifest["added"]
+    record = {**manifest, "info_changed": changed_info, "left": {n: R.fingerprint(folder / n) for n in left}}
+    (bdir / "upgrade.json").write_text(json.dumps({**record, "report": rep}, indent=1, ensure_ascii=False), encoding="utf-8")
     return rep
 
 
@@ -485,7 +497,9 @@ def _carry_caches(old: Path, new: Path, gain_db: float, sr: int, frames: int) ->
         pass
 
 
-def _put_back(folder: Path, bdir: Path, manifest: dict) -> None:
+def _put_back(folder: Path, bdir: Path, manifest: dict, info: bool = True) -> None:
+    """The files a run changed, as they were before it; its Info.dat with `info` (a run that failed
+    half way: always)."""
     import timing as TM
     for name in manifest.get("added", []):
         (folder / name).unlink(missing_ok=True)
@@ -499,22 +513,56 @@ def _put_back(folder: Path, bdir: Path, manifest: dict) -> None:
     for name in manifest.get("changed", []):
         if (bdir / name).exists():
             shutil.copy2(bdir / name, folder / name)
-    if (bdir / manifest["info"]).exists():
+    if info and (bdir / manifest["info"]).exists():
         shutil.copy2(bdir / manifest["info"], folder / manifest["info"])
 
 
-def undo(folder: Path) -> dict:
+def run_changed_info(man: dict, bdir: Path) -> bool:
+    """Whether a run changed the song's Info.dat (its --undo puts Info.dat back only then). A run's
+    record says so; one made before records did (1.6.3 and older) is read from its report: a new
+    subtitle, length or preview, or the loudness or end of a song with an Info.dat v4 (a run that only
+    fitted the cover never changed it)."""
+    if "info_changed" in man:
+        return bool(man["info_changed"])
+    rep = man.get("report") or {}
+    if isinstance(rep.get("subtitle"), list) or "preview" in rep \
+            or str(rep.get("length", "")).startswith(("Info.dat v4", "added to its Info.dat v4")):
+        return True
+    if "loudness" not in rep and "tail" not in rep:
+        return False
+    try:
+        return str(_read(bdir / man["info"]).get("version", "")).startswith("4")
+    except (OSError, ValueError):
+        return True                                         # (not known: put back, as such runs always were)
+
+
+def undo(folder: Path, force: bool = False) -> dict:
+    """Put back what the latest run changed, when every file it changed is still as it left it; with
+    `force` also over another tool's later change (which is then lost)."""
+    import restore as R
+    if (folder / ".bsmapper" / "audio-swap-pending").exists():
+        return {"song": folder.name, "undo": f"left as it is: {SWAP_WAITING}"}
     runs = sorted((folder / ".bsmapper").glob(UPGRADE_DIR + "*")) if (folder / ".bsmapper").is_dir() else []
     runs = [r for r in runs if (r / "upgrade.json").exists()]
     if not runs:
         return {"song": folder.name, "undo": "nothing to undo"}
     last = runs[-1]
     man = json.loads((last / "upgrade.json").read_text(encoding="utf-8"))
-    _put_back(folder, last, man)
+    info = run_changed_info(man, last)
+    names = ([man["info"]] if info else []) + ([man["audio"]] if man.get("audio") else []) \
+        + list(man.get("changed", [])) + list(man.get("added", []))
+    since = R.changed_since(folder, man.get("left"), names, last / "upgrade.json")
+    if since and not force:
+        return {"song": folder.name, "undo": f"left as it is: changed after the run of {man.get('when')}",
+                "changed_since": since, "kept": f".bsmapper/{last.name}",
+                "next": "undo what changed them first, or --undo --force (that later change is lost)"}
+    _put_back(folder, last, man, info)
     shutil.rmtree(last)
     return {"song": folder.name, "undo": f"put back as before {man.get('when')}",
             "removed": man.get("added", []), "audio": "put back" if man.get("audio") else "unchanged",
-            **({"files_put_back": man["changed"]} if man.get("changed") else {})}
+            "info": "put back" if info else "unchanged (the run did not change it)",
+            **({"files_put_back": man["changed"]} if man.get("changed") else {}),
+            **({"over_later_changes": since} if since else {})}
 
 
 def main(argv=None) -> int:
@@ -530,6 +578,8 @@ def main(argv=None) -> int:
     ap.add_argument("--game", help="the Beat Saber folder, when it is not found by itself")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--undo", action="store_true", help="put back what the latest run changed")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: also over files another tool changed since (that change is lost)")
     args = ap.parse_args(argv)
     folders = song_folders(args.folders)
     if not folders:
@@ -539,8 +589,10 @@ def main(argv=None) -> int:
         sys.exit("Close Beat Saber first.")
     if args.undo:
         for f in folders:
-            print(json.dumps(undo(f), ensure_ascii=False))
+            print(json.dumps(undo(f, args.force), ensure_ascii=False))
         return 0
+    if args.force:
+        sys.exit("--force goes with --undo only.")
     mark = "mark" if args.mark_custom else ("unmark" if args.unmark_custom else None)
     loud, length, tail = args.loudness, args.length, args.tail
     if not (loud or length or mark or tail or args.cover):

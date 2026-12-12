@@ -3,7 +3,7 @@
 Usage:
     python ladder.py "<song folder>"                 # the plan, changes nothing
     python ladder.py "<song folder>" --apply [--keep Hard,Expert] [--rebuild Easy]
-    python ladder.py "<song folder>" --undo
+    python ladder.py "<song folder>" --undo [--force]
 
 Songs from BeatSaver often have a squeezed or flat ladder: an "Easy" that plays like a Hard,
 Hard and Expert the same level, a top level labelled Expert. Every Standard level is rated
@@ -26,7 +26,11 @@ plugin made (the higher one when both are) is made again from the audio (create_
 --one-saber --replace), built between the One Saber levels that stay, a step or two busier or
 calmer; a mapper's or an official One Saber level is never changed.
 
-Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat; --undo puts them back.
+Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat; --undo puts them back, only
+while the files the ladder left (Info.dat, the levels it made) are still as it left them: when another
+tool changed one since, the song is left as it is and the files are named (undo that change first, or
+--undo --force, which loses it). Neither --apply nor --undo runs while an audio swap or lead-in waits
+(swap_audio.py).
 """
 from __future__ import annotations
 
@@ -257,7 +261,10 @@ def apply(folder: Path, p: dict) -> dict:
         with contextlib.redirect_stdout(io.StringIO()):
             add_one_saber_into(folder, args, one)
         created += sorted({x.name for x in folder.iterdir()} - before)
-    (bdir / "ladder.json").write_text(json.dumps({"plan": p, "moved": moved, "created": created, "info": song.info_path.name},
+    import restore as R
+    left = [song.info_path.name, *created, *(m for m in moved if (folder / m).is_file())]   # (as it leaves them)
+    (bdir / "ladder.json").write_text(json.dumps({"plan": p, "moved": moved, "created": created, "info": song.info_path.name,
+                                                  "left": {n: R.fingerprint(folder / n) for n in dict.fromkeys(left)}},
                                                  indent=1), encoding="utf-8")
     after = load_song(folder)
     import preview
@@ -273,12 +280,32 @@ def apply(folder: Path, p: dict) -> dict:
     return res
 
 
-def undo(folder: Path) -> dict:
+def changed_since(folder: Path, bdir: Path, man: dict) -> list[str]:
+    """The files the ladder left that another tool changed after it, and level files it set aside
+    that are in the song again: its --undo would take those away. A ladder evened before ladders kept
+    fingerprints (1.6.3 and older) is judged by the files' times."""
+    import restore as R
+    left = man.get("left")
+    out = R.changed_since(folder, left, [man["info"], *man.get("created", []), *man.get("moved", [])],
+                          bdir / "ladder.json")
+    if left is not None:
+        out += [m for m in man.get("moved", []) if m not in left and (folder / m).exists()]
+    return out
+
+
+def undo(folder: Path, force: bool = False) -> dict:
+    """Put back the latest evened ladder, when the files it left are still as it left them; with
+    `force` also over another tool's later change (which is then lost)."""
     bdirs = sorted((folder / ".bsmapper").glob("ladder-*"))
     if not bdirs:
         return {"song": folder.name, "undo": "nothing to undo"}
     bdir = bdirs[-1]
     man = json.loads((bdir / "ladder.json").read_text(encoding="utf-8"))
+    since = changed_since(folder, bdir, man)
+    if since and not force:
+        return {"song": folder.name, "undo": f"left as it is: changed after the ladder of {bdir.name[len('ladder-'):]}",
+                "changed_since": since, "kept": f".bsmapper/{bdir.name}",
+                "next": "undo what changed them first, or --undo --force (that later change is lost)"}
     for name in man["created"]:
         f = folder / name
         if f.is_file():
@@ -287,7 +314,8 @@ def undo(folder: Path) -> dict:
         shutil.move(str(bdir / name), str(folder / name))
     shutil.copy2(bdir / man["info"], folder / man["info"])
     shutil.rmtree(bdir)
-    return {"song": folder.name, "undo": f"put back the ladder from before {bdir.name}"}
+    return {"song": folder.name, "undo": f"put back the ladder from before {bdir.name}",
+            **({"over_later_changes": since} if since else {})}
 
 
 def main(argv=None):
@@ -297,10 +325,17 @@ def main(argv=None):
     ap.add_argument("--keep", default="", help="levels to keep as they are, e.g. Hard,Expert")
     ap.add_argument("--rebuild", default="", help="levels to make again anyway")
     ap.add_argument("--undo", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: also over files another tool changed since (that change is lost)")
     args = ap.parse_args(argv)
     folder = Path(args.song)
+    if args.force and not args.undo:
+        sys.exit("--force goes with --undo only.")
+    if (args.undo or args.apply) and (folder / ".bsmapper" / "audio-swap-pending").exists():
+        sys.exit(f"{folder.name}: an audio swap or lead-in is waiting (swap_audio.py): check it, then --finish it "
+                 "(or --undo it) first.")
     if args.undo:
-        print(json.dumps(undo(folder), indent=1))
+        print(json.dumps(undo(folder, args.force), indent=1))
         return 0
     keep = {x for x in args.keep.split(",") if x}
     rebuild = {x for x in args.rebuild.split(",") if x}

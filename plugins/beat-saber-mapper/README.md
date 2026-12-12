@@ -264,7 +264,8 @@ puts blocks where nothing sounds and moves a stretch of a level 50 ms late, and 
 are found and put right (and undone byte for byte), cuts a wall across a lane twice (the second
 run finds nothing), makes an arc over a held note, evens a ladder, swaps in a longer recording
 and gives a song a lead-in (each undone too), runs fixers in turns and checks that `--undo` and
-`restore.py` keep their order and the song's own records, moves made-up scores through a merge
+`restore.py` keep their order and the song's own records (and that an evened ladder's or an
+upgrade's `--undo` leaves another tool's later change alone), moves made-up scores through a merge
 and back, and checks the preview server (ranges, other host names refused, the page's security
 policy) and the footprint check (it refuses a folder with no songs, finds a title, a remixer and a
 quoted piece of a lyric line, and passes the game's own name, a docstring's prose and everyday
@@ -335,7 +336,10 @@ python preview.py     "<CustomLevels>/<song>" --serve --open             # watch
 Close Beat Saber first. Adding levels never overwrites a human-made one. The tools that change
 levels in place (`fix_*.py`, `idle_walls.py`, `ladder.py`, `swap_audio.py`) keep a copy of each
 file first and put it back with `--undo`; `restore.py` takes out the added levels and puts back
-every original; `unmerge.py` undoes a merge.
+every original; `unmerge.py` undoes a merge. The fixers', `ladder.py`'s and `upgrade_song.py`'s
+`--undo` never go over a change another tool made later: they say what to undo first (`ladder.py`
+and `upgrade_song.py` then change nothing, and take `--force` to put their run back anyway, losing
+that change).
 
 ## What it runs and touches
 

@@ -13,6 +13,7 @@ undo themselves: a merge (merge.json and the player data backup, for unmerge.py)
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
@@ -20,6 +21,31 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 BACKUP_DIR = ".bsmapper"
+
+
+# ---------------------------------------------------------------------------
+# a run a tool undoes as a whole (ladder.py, upgrade_song.py): its --undo goes only over files still
+# as the run left them, else a later change by another tool would be lost without a word
+
+def fingerprint(p: Path) -> str | None:
+    """The SHA-256 of a file (None when it is not there). A run keeps one for each file it leaves."""
+    try:
+        return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def changed_since(folder: Path, left: dict | None, names, record: Path) -> list[str]:
+    """The files a run left that were changed after it. By the fingerprints it kept (`left`, file name
+    -> fingerprint: each file not as the run left it, or gone); a run made before runs kept them
+    (`left` None) by time: each of `names` written after the run's own record file `record` (2 s
+    allowed for a coarse clock; a copy put back keeps its old time, as it should: it is the file as
+    it was)."""
+    folder = Path(folder)
+    if left is not None:
+        return [n for n, fp in left.items() if fingerprint(folder / n) != fp]
+    t = Path(record).stat().st_mtime + 2.0
+    return [n for n in dict.fromkeys(names) if (folder / n).is_file() and (folder / n).stat().st_mtime > t]
 
 
 # ---------------------------------------------------------------------------

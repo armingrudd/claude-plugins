@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.6.3"
+  version: "1.6.4"
 ---
 
 # Beat Saber difficulties
@@ -810,6 +810,10 @@ python scripts/ladder.py "<song folder>" --undo
   lists the ratings and what is made again and why, the result's `one_saber_now` the new ratings.
 - Show the plan and ask before `--apply` when human levels would be set aside: they are the
   mapper's work (kept in `.bsmapper/ladder-<time>/`, `--undo` puts them back).
+- `--undo` puts the latest ladder back only while the files it left (Info.dat, the levels it made)
+  are still as it left them. When another tool changed one since (a fixer, levels added with
+  `--into`, `upgrade_song.py`), it changes nothing and names the files: undo that change first, or
+  `--undo --force`, which loses it (say so and ask first). Neither runs while an audio swap waits.
 - Check every swapped or new song's ladder; mention flat spots and offer this.
 
 ## I. Walls for idle stretches
@@ -874,7 +878,10 @@ python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the
   (the small text after the title) with "[Custom]". Offer it for such songs; mark only the ones the
   user names.
 - A custom song's ID is its folder name: scores, play counts and favourites stay. Each run keeps what
-  it changes in the song's `.bsmapper/upgrade-<time>/`; `--undo` puts back the latest run's.
+  it changes in the song's `.bsmapper/upgrade-<time>/`; `--undo` puts back the latest run's (Info.dat
+  only when that run changed it), only while every file the run changed is still as it left it: when
+  another tool changed one since, it changes nothing and names the files (undo that change first, or
+  `--undo --force`, which loses it: ask first). Nothing is upgraded or undone while an audio swap waits.
   `restore.py` puts back the Info.dat a song had before its first generated levels: run this again
   after it. Close Beat Saber first (it refuses while the game runs) and ask the user before changing
   their library.

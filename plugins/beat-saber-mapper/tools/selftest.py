@@ -26,7 +26,9 @@ forms, the levels' labels, cover_art.py under python -I, bombs on an arc's path,
 level, two hands cutting opposite ways in the top row turned back (fix_cubes.py, its arc with them),
 and One Saber levels' own ladder (built calmer under a level too close, check.py's note,
 ladder.py making one again and --undo); the format each game version gets (and a stop to ask when
-no game is found), the game's loudness, upgrade_song.py (length, [Custom], loudness, --undo), a lead
+no game is found), the game's loudness, upgrade_song.py (length, [Custom], loudness, --undo; its
+--undo and ladder.py's never over another tool's later change, Info.dat only when the run changed
+it, --force, a run of 1.6.3 or older by its report and time, nothing while a swap waits), a lead
 instrument's line on made-up parts, the top row's caps, crossed arms (a dance's crossed wrists
 too), no blocks after a fade-out, walls to lean away from or crouch under, and the lights by the
 BSMG wiki's lighting guides (the music, not the cuts; the kick and the snare; a drop's wind-up and dark
@@ -410,7 +412,38 @@ def ladder_checks(song, tmp: Path) -> list[str]:
         fails.append(f"ladder: not an even ladder after --apply: {r['now']}")
     if any(r["problems"].values()):
         fails.append(f"ladder: problems after --apply: {r['problems']}")
-    ladder.undo(f)
+    # --undo only over files as the ladder left them: another tool's later change of Info.dat is named
+    # and kept (by the fingerprints the ladder kept; one evened by 1.6.3 or older, by the files' times)
+    import os
+    ip = s.info_path
+    led = sorted((f / ".bsmapper").glob("ladder-*"))[-1]
+    rec = json.loads((led / "ladder.json").read_text(encoding="utf-8"))
+    as_left, t = ip.read_bytes(), (led / "ladder.json").stat().st_mtime
+    inf = json.loads(as_left.decode("utf-8-sig"))
+    inf["_songAuthorName"] = "another tool"
+    ip.write_text(json.dumps(inf, indent=2), encoding="utf-8")
+    later = ip.read_bytes()
+    u = ladder.undo(f)
+    if u.get("changed_since") != [ip.name] or ip.read_bytes() != later or not led.is_dir():
+        fails.append(f"ladder --undo over a later change of Info.dat: {u}")
+    old = {k: v for k, v in rec.items() if k != "left"}
+    os.utime(ip, (t + 10, t + 10))
+    if ladder.changed_since(f, led, old) != [ip.name]:
+        fails.append(f"ladder --undo of an older ladder: a later change of Info.dat not seen: {ladder.changed_since(f, led, old)}")
+    ip.write_bytes(as_left)
+    os.utime(ip, (t - 1, t - 1))
+    if ladder.changed_since(f, led, old):
+        fails.append(f"ladder --undo of an older ladder: files as it left them seen as changed: {ladder.changed_since(f, led, old)}")
+    pend = f / ".bsmapper" / "audio-swap-pending"
+    pend.mkdir()
+    try:
+        ladder.main([str(f), "--undo"])
+        fails.append("ladder --undo ran while an audio swap was waiting")
+    except SystemExit:
+        pass
+    pend.rmdir()
+    with contextlib.redirect_stdout(io.StringIO()):
+        ladder.main([str(f), "--undo"])
     if {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()} != before:
         fails.append("ladder --undo: the song is not back as it was")
     print("ladder: " + ", ".join(f"{d} {v:.2f}" for d, v in r["now"].items()) if not fails else "ladder: FAILED")
@@ -3513,6 +3546,96 @@ def upgrade_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def upgrade_undo_checks(song, tmp: Path) -> list[str]:
+    """upgrade_song.py --undo puts back only what its run changed, and only over files still as the run
+    left them: after a run that left Info.dat alone (--loudness under an Info.dat v2) another tool's later
+    change of Info.dat stays; a run that changed Info.dat (--mark-custom) is left as it is when Info.dat
+    changed again since (the report names it), and --undo --force puts it back anyway; a run made by 1.6.3
+    or older is judged by its report (a fitted cover never changed Info.dat) and by time; while an audio
+    swap waits, nothing is upgraded or undone."""
+    import contextlib
+    import io
+    import os
+    import upgrade_song as U
+    fails = []
+    f = _copy_song(song, tmp, "upgrade-undo")
+    egg = f / song.song_file
+    y, sr = sf.read(str(egg), dtype="float32", always_2d=True)
+    egg.unlink()
+    create_song.encode_ogg(y * np.float32(10 ** (-8 / 20)), sr, egg)    # (8 dB quieter: --loudness changes it)
+    ip = f / "Info.dat"
+
+    def run(*args) -> dict:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            U.main([str(f), *args])
+        lines = [x for x in buf.getvalue().splitlines() if x.startswith("{")]
+        return json.loads(lines[-1]) if lines else {}
+
+    def later_change(who: str) -> bytes:
+        inf = json.loads(ip.read_text(encoding="utf-8-sig"))
+        inf["_songAuthorName"] = who                                    # (another tool's later change)
+        ip.write_text(json.dumps(inf, indent=2), encoding="utf-8")
+        return ip.read_bytes()
+
+    def latest() -> Path:
+        return sorted((f / ".bsmapper").glob(U.UPGRADE_DIR + "*"))[-1]
+
+    audio0 = egg.read_bytes()
+    run("--loudness")
+    rec = json.loads((latest() / "upgrade.json").read_text(encoding="utf-8"))
+    if rec.get("info_changed") is not False or sorted(rec.get("left", {})) != [egg.name]:
+        fails.append(f"upgrade: a run's record of the files it left: {rec.get('info_changed')}, {sorted(rec.get('left', {}))}")
+    info1 = later_change("another tool")
+    u = run("--undo")
+    if egg.read_bytes() != audio0 or ip.read_bytes() != info1 or not str(u.get("info", "")).startswith("unchanged"):
+        fails.append(f"upgrade --undo of a run that left Info.dat alone took another tool's later change: {u}")
+    run("--mark-custom")
+    rd = latest()
+    info2 = later_change("a third tool")
+    u = run("--undo")
+    if u.get("changed_since") != [ip.name] or ip.read_bytes() != info2 or not rd.is_dir():
+        fails.append(f"upgrade --undo over a later change of Info.dat: {u}")
+    u = run("--undo", "--force")
+    if ip.read_bytes() != info1 or rd.exists():
+        fails.append(f"upgrade --undo --force did not put back Info.dat as before the run: {u}")
+    # a run made by 1.6.3 or older kept no record of the files it left
+    run("--mark-custom")
+    rd = latest()
+    rec = json.loads((rd / "upgrade.json").read_text(encoding="utf-8"))
+    (rd / "upgrade.json").write_text(json.dumps({k: v for k, v in rec.items() if k not in ("info_changed", "left")},
+                                                indent=1, ensure_ascii=False), encoding="utf-8")
+    t = (rd / "upgrade.json").stat().st_mtime
+    as_left = ip.read_bytes()
+    later_change("a fourth tool")
+    os.utime(ip, (t + 10, t + 10))
+    u = run("--undo")
+    if u.get("changed_since") != [ip.name]:
+        fails.append(f"upgrade --undo of an older run: a later change of Info.dat (by its time) not seen: {u}")
+    ip.write_bytes(as_left)
+    os.utime(ip, (t - 1, t - 1))
+    u = run("--undo")
+    if ip.read_bytes() != info1 or rd.exists():
+        fails.append(f"upgrade --undo of an older run that changed Info.dat did not put it back: {u}")
+    for report, want in (({"cover": "600×600 → 512×512"}, False), ({"subtitle": ["", "[Custom]"]}, True),
+                         ({"length": "Info.dat v4: the song list shows 3:20"}, True),
+                         ({"loudness": {"lufs": -6.0}}, False)):        # (the copy's Info.dat is v2)
+        if U.run_changed_info({"info": ip.name, "report": {"song": f.name, **report}}, f) is not want:
+            fails.append(f"upgrade: an older run's report {report} read as {'not ' if want else ''}changing Info.dat")
+    # an audio swap waiting: nothing upgraded, nothing undone
+    pend = f / ".bsmapper" / "audio-swap-pending"
+    pend.mkdir()
+    files = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    r1, u = run("--mark-custom"), run("--undo")
+    pend.rmdir()
+    if {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()} != files or "waiting" not in str(r1.get("skipped")) \
+            or "waiting" not in str(u.get("undo")):
+        fails.append(f"upgrade while an audio swap waits: {r1}, {u}")
+    print("upgrade --undo: only what its run changed, only over files as it left them (else named; --force), "
+          "older runs by report and time, nothing while a swap waits" if not fails else "upgrade --undo: FAILED")
+    return fails
+
+
 def lead_checks() -> list[str]:
     """lead.py on made-up parts: a lead instrument playing a tune where nobody sings is found (its
     phrases and held notes, the spans an arc may follow, where it plays), but not where a timed lyric
@@ -4681,6 +4804,7 @@ def main() -> int:
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()
         fails += upgrade_checks(song, Path(tmp))
+        fails += upgrade_undo_checks(song, Path(tmp))
         fails += lead_checks()
         fails += crossed_figure_checks(wav)
         fails += fade_end_checks(wav, Path(tmp))
