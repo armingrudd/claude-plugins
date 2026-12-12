@@ -26,7 +26,11 @@ kick taken from them whole); the same song in 12/8 at 96 BPM, each beat divided 
 breath of the band in its voice after its last line (the tuning found and the key and the chords read on
 it; the triplet feel found; that line ending where its singing stops, not at the breath; the kit, the
 repeats and the fills in triplets and no open hats; the last line echoed; the beat found on its grid;
-the rules, the shaker in triplets and the low breakdown among them); the word an echo repeats (a line's
+the rules, the shaker in triplets and the low breakdown among them; and drafted at a beat and a half for
+each of its beats, from its sung phrases: a straight kit, no original drums, whole bars of the remix, no
+warnings, the beat found at that tempo); the phrases from sung lines (a chorus on its downbeat after its
+pickup, a verse sung again half a bar off the analysis' bars where its chords repeat, a refrain sung over
+and over in short runs giving none); the word an echo repeats (a line's
 last word after a breath found where the voice comes back, one sung on out of the word before found to
 have no breath, and the plan's echoes all on words after a breath); the added sounds in tune with the
 chords under them (an impact's sub on a note every chord its tail rings over has, sounding there; a tom
@@ -278,6 +282,7 @@ def steps(tmp: Path):
     echo_words()
     tuned_added()
     seams_and_passages()
+    phrases()
     damaged = tmp / "damaged.mp3"
     frames = T._frame("TIT2", b"\x03Test Song") + T._frame("APIC", b"\x00image/jpeg")   # (no terminator: damaged)
     damaged.write_bytes(b"ID3\x03\x00\x00" + T._ss(len(frames)) + frames + b"\x00" * 64)
@@ -751,6 +756,29 @@ def triplets(tmp: Path) -> None:
        "12/8 beat lock in the drops, peak and final: " + ", ".join(f"{r['section']} {r['on_grid']:.0%}" for r in loud))
     for r in R["rules"]:
         ok(r["ok"], f"12/8 rule: {r['rule']} {r['note']}")
+    # the same song with its triplet eighth as the remix's eighth: each of its beats a beat and a half of the remix's
+    out = run("plan.py", proj, "--force", "--bpm", str(1.5 * BPM3))
+    AR = C.read_json(proj / "arrangement.json")
+    kit = [e for E in AR["beat"].values() for e in E]
+    steps = {str(e["step"]) for e in kit if e["inst"] in ("shaker", "hats") and "step" in e}
+    bars = [(s["end"] - s["start"]) / 4 for s in AR["sections"]]
+    ok(AR["remix"]["q"] == 1.5 and AR["remix"]["subdivision"] == 4 and "0.25" in steps and steps <= {"0.25", "0.5"}
+       and "triplet eighth" in out,
+       f"plan --bpm {1.5 * BPM3:g}: a beat and a half of the remix's each of the original's (q {AR['remix']['q']}), "
+       f"straight 16ths and the intro's 8ths ({sorted(steps)})")
+    ok(not AR["drums"] and all(abs(x - round(x)) < 1e-6 for x in bars) and "sung phrases" in out,
+       f"plan --bpm {1.5 * BPM3:g}: no original drums ({len(AR['drums'])} blocks), whole bars of the remix ({bars}), the "
+       "sections from the sung phrases")
+    run("render.py", proj)
+    M = C.read_json(proj / "work" / "remix_meta.json")
+    ok(not M["warnings"], f"render at {1.5 * BPM3:g}: warnings {M['warnings']}")
+    run("check.py", proj, "--no-png")
+    R = C.read_json(proj / "work" / "check.json")
+    ok(abs(R["beat_lock"]["bpm_found"] / (1.5 * BPM3) - 1) < 0.002,
+       f"beat lock at {1.5 * BPM3:g} (the original's beats 1.5 of the remix's): {R['beat_lock']['bpm_found']} BPM found")
+    rules = {r["rule"]: r for r in R["rules"]}
+    for name in ("sung lines end whole", "no voice passages overlap", "the voice cut where it is quiet"):
+        ok(name in rules and rules[name]["ok"], f"at {1.5 * BPM3:g}, rule: {name} {rules.get(name, {}).get('note', '')}")
 
 
 def voice_edges() -> None:
@@ -818,7 +846,8 @@ def tuned_added() -> None:
          C.harmony_gate(cb, ["C"]), C.harmony_gate(cb, ["G"])]
     ok(g == [1.0, 1.0, 0.15, 0.15, 1.0, 0.15],
        f"an echo's repeat: A over Am, F kept, over E turned down (a semitone above G#); C over C kept, over G down: {g}")
-    per = {j: c for j, c in enumerate(["Am"] * 4 + ["F"] * 4 + ["C"] * 4 + ["G"] * 4)} |         {48 + j: c for j, c in enumerate(["F"] * 4 + ["G"] * 4)}
+    per = ({j: c for j, c in enumerate(["Am"] * 4 + ["F"] * 4 + ["C"] * 4 + ["G"] * 4)}
+           | {48 + j: c for j, c in enumerate(["F"] * 4 + ["G"] * 4)})
     fit = [PL.cold_open_fit(per, 48, 56, 0, 8, 4), PL.cold_open_fit(per, 48, 56, 0, 0, 4)]
     ok(fit == [(0.5, 4), (0.0, 0)], f"a cold open sung over F-G, over an intro of Am F C G: a bar in ({fit})")
 
@@ -857,6 +886,44 @@ def seams_and_passages() -> None:
     rep = C.free_repeats(rs, band, [(16, 48)], 1.0)
     ok(rep == [([48.0, 80.0], ["intro", "peak", "break"])] and not C.free_repeats(rs, band, [(16, 48), (80, 96)], 1.0),
        f"a band passage in three sections without voice found ({rep}); with a voice in one of them, none")
+
+
+def phrases() -> None:
+    """common.phrase_sections, the song's sections from its sung lines: a verse; a chorus whose first line comes in
+    three beats before its downbeat (a pickup); an interlude whose last bar has two beats (the song's bars half a bar
+    off the analysis' from there on); the verse sung again (placed where its chords repeat the first time's, half a
+    bar off the analysis' bars); the chorus again; a second verse of other words (on the shifted bars); the chorus a
+    third time; the interlude and the outro from the analysis' sections. A refrain sung over and over in short runs
+    gives no sections (the analysis' stand)."""
+    print("the song's phrases from its sung lines")
+
+    def verse(v, names):                 # four lines a bar apart, the last one shorter (room for the chorus' pickup)
+        return [dict(text=f"{n}1 {n}2 {n}3", k_on=v + o, k_end=v + e) for n, o, e in zip(names, (0.1, 8, 16, 24), (6, 14, 22, 28))]
+
+    def chorus(d):
+        return [dict(text=f"{n}1 {n}2 {n}3", k_on=d + o, k_end=d + e) for n, o, e in zip("xyzw", (-3, 8, 16, 24), (3, 14, 22, 30))]
+    lines = verse(16, "abcd") + chorus(48) + verse(110, "abcd") + chorus(142) + verse(174, "efgh") + chorus(206)
+    per = {}
+    for a, b, loop in ((0, 16, ["Am"]), (16, 48, ["Am", "F", "C", "G"]), (48, 80, ["F", "G", "Em", "Am"]), (80, 110, ["Dm"]),
+                       (110, 142, ["Am", "F", "C", "G"]), (142, 174, ["F", "G", "Em", "Am"]), (174, 206, ["Am", "F", "C", "G"]),
+                       (206, 238, ["F", "G", "Em", "Am"]), (238, 254, ["Am"])):
+        for k in range(a, b):
+            per[k] = loop[(k - a) // 2 % len(loop)]   # (a chord every two beats)
+    secs = [dict(k=[a, b], label=lab, role_guess=r, voice=v) for a, b, lab, r, v in (
+        (0, 16, "A", "intro", False), (16, 48, "B", "verse", True), (48, 80, "C", "chorus", True),
+        (80, 108, "D", "instrumental", False), (108, 140, "B", "verse", True), (140, 172, "C", "chorus", True),
+        (172, 204, "E", "verse", True), (204, 236, "C", "chorus", True), (236, 254, "F", "outro", False))]
+    A = dict(grid=dict(beats_per_bar=4), chords=dict(per_beat=sorted(per.items())), sections=secs)
+    got = [(s["k"], s["label"], s["role_guess"], s["pickup"], s["repeats"], s["shifted"]) for s in C.phrase_sections(A, lines) or []]
+    want = [([0, 16], "A", "intro", 0, None, False), ([16, 48], "B", "verse", 0, None, False), ([48, 80], "C", "chorus", 3, None, False),
+            ([80, 110], "D", "instrumental", 0, None, False), ([110, 142], "B", "verse", 0, 16, True),
+            ([142, 174], "C", "chorus", 3, 48, True), ([174, 206], "E", "verse", 0, None, True),
+            ([206, 238], "C", "chorus", 3, 48, True), ([238, 254], "F", "outro", 0, None, True)]
+    ok(got == want, "phrases: the chorus on its downbeat after its pickup, the verse sung again where its chords repeat (half "
+       "a bar off the analysis' bars), the second verse on the shifted bars: "
+       + " ".join(f"{lab}{k[0]:g}-{k[1]:g}" + (f"(pickup {p:g})" if p else "") + ("'" if sh else "") for k, lab, _, p, _, sh in got))
+    refrain = [dict(text="la la la" if i % 2 == 0 else "na na na", k_on=16 + 4 * i, k_end=19 + 4 * i) for i in range(16)]
+    ok(C.phrase_sections(A, refrain) is None, "phrases: a refrain sung over and over in short runs gives none")
 
 
 def echo_words() -> None:

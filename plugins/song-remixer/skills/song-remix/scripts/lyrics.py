@@ -349,6 +349,22 @@ def main(argv=None):
     if any(not ln["found"] for ln in out_lines):
         print("  (? = no start found in the voice near the line's time: it is silent there (a wrong time, or a line "
               "not sung), or it sings on without a breath; the line's time is used)")
+    # the song's phrases: the sections plan.py drafts the remix from, each starting where its phrase does
+    phr = C.phrase_sections(A, out_lines) if source.get("file") else None
+    if phr:
+        bpb = int(A["grid"]["beats_per_bar"])
+        print("phrases (plan.py's sections: each starts on the downbeat its phrase does, its lines sung again where "
+              "its chords repeat; k = the original's beats)")
+        for s in phr:
+            a, b = s["k"]
+            more = ([f"lines {s['lines'][0]}-{s['lines'][1]}"] if s["lines"] else ["no voice"]) \
+                + ([f"its first line {s['pickup']:g} beats before it (a pickup)"] if s["pickup"] >= 0.5 else []) \
+                + ([f"sung again from {s['repeats']:g}"] if s["repeats"] is not None else []) \
+                + (["half a bar off the analysis' bars"] if s["shifted"] else [])
+            print(f"  {s['label']:<2} {s['role_guess']:<12} {a:7g}-{b:<7g} {(b - a) / bpb:5.1f} bars  " + ", ".join(more))
+    elif out_lines and source.get("file"):
+        print("phrases: no run of lines sung twice (or the lines come again and again in short runs): plan.py drafts "
+              "from the analysis' sections")
 
 
 if __name__ == "__main__":

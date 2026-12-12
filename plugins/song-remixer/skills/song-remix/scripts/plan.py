@@ -7,9 +7,10 @@ follows the method (references/method.md); the creative changes are then made in
 --form       the remix's sections in order, each a stretch of the original's beats (A-B, from the
              analysis' table; A is negative for the bar before the first beat, "-4-16:intro") and a
              role: intro, verse, build, drop, peak, breakdown, final, outro. A peak has no voice, named
-             here or added by --peak. Without it, the analysis' sections and role guesses are used
-             (choruses become drops, the last one the final, the bridge the breakdown, a pre-chorus a
-             build).
+             here or added by --peak. Without it, the song's phrases (common.phrase_sections: its
+             sections starting where its sung phrases do) or else the analysis' sections are used, with
+             their role guesses (choruses become drops, the last one the final, the bridge the
+             breakdown, a pre-chorus a build).
 --cold-open  original beats A-B of the voice (e.g. the outro's hook lines) open the song over the
              intro's band, low-passed, before the beat comes in; a bar or more into the intro when
              its chords there agree clearly better with the ones the line was sung over.
@@ -20,10 +21,14 @@ follows the method (references/method.md); the creative changes are then made in
              passage without voice that no other section plays, a solo or an interlude: its own melody;
              else the last chorus's first 8 bars).
 --bpm        the remix's tempo (default: the original's; another tempo stretches everything with WSOLA,
-             the voice keeping its pitch; twice the original's plays it in double time, unstretched).
+             the voice keeping its pitch; twice the original's plays it in double time, unstretched; a
+             song in a triplet feel at 1.5 times its tempo plays its triplet eighth as the remix's
+             eighth, with a straight kit and without its own drums).
              Beat Saber remixes play best at 110-155 BPM: the Beat Saber mapper hears a tempo over 155 at
              half speed, and a slow song stays slow in the game.
-Section by section it writes: which original beats the band, drums and bass play (drums and bass
+Every section fills whole bars of the remix (at 1.5 an even number of the original's: one without voice
+is cut to that, a sung one plays its last bar once more). Section by section it writes: which original
+beats the band, drums and bass play (drums and bass
 carried in from the most alike section where the original has none: drums into intros, verses,
 builds, drops and the outro, bass only into drops, the peak, the final and the intro's second half,
 and only where the chords agree; a breakdown keeps the band and the voice only), the voice passages,
@@ -81,21 +86,7 @@ class Orig:
         return out
 
 
-def agree(x: list[str], y: list[str]) -> float:
-    pairs = [(a, b) for a, b in zip(x, y) if a != "N" and b != "N"]
-    if not pairs:
-        return 1.0
-    ok = 0.0
-    for a, b in pairs:
-        if a == b:
-            ok += 1
-        else:
-            try:
-                ta, tb = set(C.chord_tones(a)), set(C.chord_tones(b))
-                ok += 0.75 if C.parse_chord(a)[0] == C.parse_chord(b)[0] and len(ta & tb) >= 3 else 0
-            except ValueError:
-                pass
-    return ok / len(pairs)
+agree = C.chords_agree
 
 
 def cold_open_fit(per_beat: dict, ca: float, cb: float, ia: float, room: float, bpb: int) -> tuple[float, int]:
@@ -182,9 +173,11 @@ def parse_form(spec: str, A: dict) -> list[dict]:
     return out
 
 
-def form_from_analysis(A: dict) -> list[dict]:
+def form_from_analysis(A: dict, phr: list | None = None) -> list[dict]:
+    """The analysis' sections as a form, or the song's phrases (common.phrase_sections: its sections from the sung
+    lines, each starting where its phrase does) when the lyrics give them."""
     rows = [dict(a=float(s["k"][0]), b=float(s["k"][1]), role=GUESS.get(s["role_guess"], "verse"), name="", label=s["label"])
-            for s in A["sections"]]
+            for s in (phr or A["sections"])]
     drops = [i for i, r in enumerate(rows) if r["role"] == "drop"]
     if drops:
         rows[drops[-1]]["role"] = "final"
@@ -235,11 +228,31 @@ def main(argv=None):
     obpm = grid.bpm
     bpm = a.bpm or obpm
     ratio = bpm / obpm
-    q = float(round(ratio)) if round(ratio) >= 1 and abs(ratio / round(ratio) - 1) < 0.08 else 1.0
+    # how many of the remix's beats one of the original's takes: 1 (its own tempo), 2 (double time), or in a triplet
+    # feel 1.5: its triplet eighth becomes the remix's eighth (three of them a beat and a half), a 12/8 song at 85-103
+    # BPM played at 128-155 with its voice stretched a few percent, its swing a straight groove
+    tri0 = grid.subdivision == 3
+    cands = {1.0, float(max(1, round(ratio)))} | ({1.5} if tri0 else set())
+    near = min(cands, key=lambda c: abs(math.log(ratio / c)))
+    q = near if abs(ratio / near - 1) < 0.08 else 1.0
+    tri = tri0 and abs(q / 1.5 - round(q / 1.5)) > 1e-6    # the remix's own feel: still in three, or straight
     notes = []
     if abs(bpm / (q * obpm) - 1) > 2e-4:
         notes.append(f"the remix plays at {bpm:g} BPM, the original at {obpm:.3f}: everything is stretched by "
                      f"x{q * obpm / bpm:.4f} with WSOLA (the voice keeps its pitch); the original's own tempo keeps its character best")
+    if q == 1.5:
+        notes.append(f"the original's triplet eighth is the remix's eighth: each of its beats is a beat and a half of the "
+                     f"remix's, a bar of it {bpb * 1.5:g} of the remix's beats, two of its bars three of the remix's; its "
+                     "swing becomes a straight groove, a chord held for half a bar or a bar lasts three or six of the "
+                     "remix's beats")
+    st = q * obpm / bpm
+    if abs(st - 1) > 0.1:
+        opts = [(c * obpm, c) for c in sorted({1.0, 2.0, 3.0} | ({1.5} if tri0 else set())) if 110 <= c * obpm <= 155]
+        what = {1.0: "its own tempo", 1.5: "its triplet eighth as the remix's eighth", 2.0: "double time", 3.0: "triple time"}
+        notes.append(f"the voice is sung {abs(1 / st - 1):.0%} {'faster' if st < 1 else 'slower'} than in the original: a "
+                     "stretch that large sounds rushed or dragging"
+                     + ("; tempos that keep it within a few percent: " + ", ".join(f"{t:.0f} BPM ({what[c]})" for t, c in opts)
+                        if opts else ""))
     if bpm > 155.0:
         notes.append(f"{bpm:g} BPM is over 155: the Beat Saber mapper hears it at half speed ({bpm / 2:g}) and maps it as "
                      "a slow song under 80; keep the remix at 155 BPM or under (--bpm)")
@@ -247,10 +260,25 @@ def main(argv=None):
         notes.append(f"{bpm:g} BPM is slow for Beat Saber (remixes play best at 110-155): ask the user whether they "
                      "want the song at its own tempo or faster (--bpm; twice its tempo plays it in double time)")
 
-    form = parse_form(a.form, A) if a.form else form_from_analysis(A)
-    for f in form:
-        if f["a"] % bpb or f["b"] % bpb:
-            notes.append(f"{f['a']:g}-{f['b']:g} does not start and end on bar lines ({bpb} beats): its bars will be shifted")
+    phr = C.phrase_sections(A, lines)
+    form = parse_form(a.form, A) if a.form else form_from_analysis(A, phr)
+    bounds = {float(x) for s in A["sections"] for x in s["k"]}
+    if phr and not a.form:
+        moved = [", ".join([f"{s['k'][0]:g}"] + ([f"the first line {s['pickup']:g} beats before it (a pickup)"] if s["pickup"] >= 0.5 else [])
+                           + ([f"half a bar off the analysis' bars (its chords repeat {s['repeats']:g}'s from there)"]
+                              if s["shifted"] and s["repeats"] is not None else []))
+                 for s in phr if s["voice"] and float(s["k"][0]) not in bounds]
+        notes.append("the sections start where the sung phrases do"
+                     + (" (the analysis' table has its sections by bars): " + "; ".join(moved) if moved else ""))
+    elif phr:
+        for f in form:
+            near_ = [s for s in phr if s["voice"] and 0 < abs(s["k"][0] - f["a"]) <= 2 * bpb]
+            if near_ and not any(abs(s["k"][0] - f["a"]) < 1e-6 for s in phr):
+                s0 = min(near_, key=lambda s: abs(s["k"][0] - f["a"]))
+                notes.append(f"{f['a']:g}-{f['b']:g}: its phrase starts at {s0['k'][0]:g}"
+                             + (f" (lines {s0['lines'][0]}-{s0['lines'][1]}, the first {s0['pickup']:g} beats before it: a pickup)"
+                                if s0["pickup"] >= 0.5 else f" (lines {s0['lines'][0]}-{s0['lines'][1]})")
+                             + ": start it there in --form")
     # the peak: after the second-to-last drop, from the original's own passage without voice that no section plays
     # (a solo, an interlude: a melody the remix would otherwise leave out), else the last chorus's first 8 bars
     if not a.no_peak and not any(f["role"] == "peak" for f in form):
@@ -280,23 +308,80 @@ def main(argv=None):
         count[base] = count.get(base, 0) + 1
         f["name"] = base if seen[base] == 1 else f"{base} {count[base]}"
 
+    # ---- where each sung line belongs: where it starts, but a phrase's first line sung before its downbeat (a
+    # pickup) belongs to the phrase (common.phrase_sections; without them a line begun in the bar before a section
+    # and sung a beat or more into it)
+    sung = lines if lines else A.get("phrases", [])
+    pick = {}
+    if phr and sung is lines:
+        for p in phr:
+            j = p["lines"][0] if p["voice"] and p["lines"] else None
+            if j is not None and float(p["k"][0]) > sung[j]["k_on"]:
+                pick[j] = float(p["k"][0])
+    else:
+        vstarts = sorted({f["a"] for f in form if not f.get("novoice")})
+        for j, ln in enumerate(sung):
+            for x in vstarts:
+                if x - bpb <= ln["k_on"] < x - 1 and ln["k_end"] >= x + 1:
+                    pick[j] = x
+    ak = [pick.get(j, ln["k_on"]) for j, ln in enumerate(sung)]
+
+    # ---- whole bars of the remix: render lays the beat's patterns on the remix's own bars, so every section fills
+    # whole ones; at q 1.5 (two of the original's bars are three of the remix's) an even number of the original's bars.
+    # A section without voice is cut to that (the first keeps its end, the run into the first lines; the others their
+    # start); a sung one plays its last bar once more after it (the band, under the next phrase's pickup)
+    unit = bpb if abs(q - round(q)) < 1e-9 else 2 * bpb
+    cut, tails = [], []
+    for i, f in enumerate(form):
+        n = f["b"] - f["a"]
+        if n <= 0 or abs(n / unit - round(n / unit)) < 1e-6:
+            continue
+        if f.get("novoice") or not any(f["a"] - 1 <= x < f["b"] - 1 for x in ak):
+            m = max(unit, math.floor(n / unit + 1e-6) * unit)
+            was = f"{f['a']:g}-{f['b']:g}"
+            if i == 0 and m <= n:
+                f["a"] = f["b"] - m
+            else:
+                f["b"] = f["a"] + m
+            cut.append(f"{f['name']} {was} to {f['a']:g}-{f['b']:g}")
+        elif abs(n / bpb - round(n / bpb)) < 1e-6:
+            f["tail"] = [f["b"] - bpb, f["b"]]
+            tails.append(f"{f['name']} ({round(n / bpb)} bars)")
+    if cut:
+        notes.append(f"sections without voice cut to whole bars of the remix ({unit // bpb} of the original's bars each"
+                     + (", three of the remix's" if unit != bpb else "") + "): " + "; ".join(cut))
+    if tails:
+        notes.append("an odd number of the original's bars is no whole number of the remix's: " + "; ".join(tails)
+                     + " play their last bar once more after it (the band, under the next phrase's pickup); a gap or a "
+                     "fill there instead in arrangement.json, or even bars in --form")
+
     # ---- sections on the remix's beats
     secs, b = [], 0.0
     for f in form:
-        L = (f["b"] - f["a"]) * q
+        L = (f["b"] - f["a"] + (f["tail"][1] - f["tail"][0] if f.get("tail") else 0.0)) * q
         secs.append(dict(name=f["name"], role=f["role"], start=b, end=b + L, src=[f["a"], f["b"]]))
         b += L
     END = secs[-1]["end"]
 
-    # ---- the original's parts
+    def blocks(s, f):
+        """The original's beats under a whole section: from its start, then its tail (its last bar once more)."""
+        mid = s["start"] + (f["b"] - f["a"]) * q
+        return [[s["start"], mid, f["a"]]] + ([[mid, s["end"], f["tail"][0]]] if f.get("tail") else [])
+
+    # ---- the original's parts (its drums only where its beat is one of the remix's: at q 1.5 it falls every beat and
+    # a half of the remix's, and a beat finder follows it there, at 2/3 of the tempo; the kit carries the beat alone)
     band, drums, bass, carried = [], [], [], []
+    odrums = abs(q - round(q)) < 1e-9
+    if not odrums:
+        notes.append("the original's drums are left out: their beat falls every beat and a half of the remix's, and a beat "
+                     "finder follows it (2/3 of the tempo); the kit carries the beat alone, its kick made from the original's own")
     for s, f in zip(secs, form):
-        band.append([s["start"], s["end"], f["a"]])
+        band += blocks(s, f)
         for part, into, out in (("drums", DRUMS_INTO, drums), ("bass", BASS_INTO, bass)):
-            if s["role"] == "breakdown":                   # low and peaceful: the band and the voice only
+            if s["role"] == "breakdown" or (part == "drums" and not odrums):   # (a breakdown: the band and the voice only)
                 continue
             if O.has(part, f["a"], f["b"]):
-                out.append([s["start"], s["end"], f["a"]])
+                out += blocks(s, f)
                 continue
             if s["role"] not in into:
                 continue
@@ -316,35 +401,46 @@ def main(argv=None):
             carried.append(f"{s['name']}: the original's {part} from beats {k0:g}.. (section {ds['label']} at "
                            f"{ds['k'][0]}-{ds['k'][1]}; chords agree {ag:.0%})")
 
-    # ---- the voice: one passage per run of sections that follow each other in the original too
-    voice = []
-    run = None
+    # ---- the voice: one passage per run of sections that follow each other in the original too (one that plays its
+    # last bar once more ends its run). A run holds the lines that belong to it (a phrase's pickup too, its passage
+    # then starting before the section, over the end of the one before); one that reaches into the next phrase by a
+    # bar or less (two phrases overlapping where the song's bars shift back) ends where that phrase starts
+    runs, run = [], None
     for s, f in zip(secs, form):
         if f.get("novoice"):
             run = None
             continue
-        if run and abs(run["to"] - f["a"]) < 1e-6:
-            run["to"] = f["b"]
-            run["name"] += f", {s['name']}"
+        if run and not run[1] and abs(run[0]["to"] - f["a"]) < 1e-6:
+            run[0]["to"] = f["b"]
+            run[0]["name"] += f", {s['name']}"
+            run[1], run[2] = bool(f.get("tail")), f["a"]
         else:
-            run = dict(name=s["name"], **{"from": f["a"], "to": f["b"], "at": s["start"]})
-            voice.append(run)
+            run = [dict(name=s["name"], **{"from": f["a"], "to": f["b"], "at": s["start"]}), bool(f.get("tail")), f["a"]]
+            runs.append(run)
+    starts_all = sorted({float(p["k"][0]) for p in (phr or []) if p["voice"]} | {f["a"] for f in form if not f.get("novoice")})
     # each passage starts a beat before its first line and ends a beat after its last (the cut points then
     # snap to the quiet points between lines); passages with no singing are dropped
-    sung = lines if lines else A.get("phrases", [])
-    kept = []
-    for v in voice:
-        inside = [ln for ln in sung if v["from"] - 1 <= ln["k_on"] < v["to"]]
+    voice, pickups, held = [], [], []
+    for v, _, last_a in runs:
+        hi = min([v["to"]] + [x for x in starts_all if v["to"] - bpb <= x < v["to"] and x > last_a])
+        js = [j for j, x in enumerate(ak) if v["from"] - 1 <= x < hi]
+        inside = [sung[j] for j in js]
         if not inside:
             continue
+        held.append((v, js))
         first_on, last_end = min(ln["k_on"] for ln in inside), max(ln["k_end"] for ln in inside)
-        new_from = max(v["from"], math.floor(first_on) - 1.0)
+        new_from = math.floor(first_on) - 1.0
+        if first_on >= v["from"] - 1:
+            new_from = max(v["from"], new_from)
+        else:
+            pickups.append((v, first_on))
         v["at"] += (new_from - v["from"]) * q
         v["from"] = new_from
-        if last_end + 1 < v["to"]:
+        if hi < v["to"]:
+            v["to"] = min(v["to"], max(hi, last_end + 0.5))
+        elif last_end + 1 < v["to"]:
             v["to"] = float(math.ceil(last_end) + 1.0)
-        kept.append(v)
-    voice = kept
+        voice.append(v)
     def snap_k(k, side):
         """Where render will cut a passage given as beat k: the quiet point between two lines nearest k
         (within 2 beats), else the edge of the line k falls in."""
@@ -382,12 +478,21 @@ def main(argv=None):
         if ag < 0.75:
             notes.append(f"the cold open's line is sung over other chords than its own ({ag:.0%} agree): take another line "
                          "(--cold-open), or put the band of its own bars under it (arrangement.json)")
+    for v, on in pickups:
+        x = v["at"] + (on - v["from"]) * q
+        lead = max(lead, math.ceil(-x + 1.5)) if x < 0 else lead
+        prev = [w for w in voice if w is not v and w["at"] < v["at"]]
+        if prev:
+            w = max(prev, key=lambda w: w["at"])
+            ends = [ln["k_end"] for ln in sung if w["from"] - 1 <= ln["k_on"] < w["to"]]
+            if ends and w["at"] + (min(max(ends), w["to"]) - w["from"]) * q > x:
+                notes.append(f"{v['name']}: its first line comes in before its downbeat (a pickup) and is sung over the end "
+                             f"of \"{w['name']}\": end that passage a line earlier, or start this one at its section (arrangement.json)")
     if a.lead_in is not None:
         lead = a.lead_in
 
     # ---- the beat, on the beat's own division: 16ths, or triplets when the beats divide in three (a song
-    # in 6/8 or 12/8: straight 16ths would run four against its three)
-    tri = grid.subdivision == 3
+    # in 6/8 or 12/8: straight 16ths would run four against its three; at q 1.5 its triplets are the remix's 8ths)
     S16 = "1/3" if tri else 0.25                 # the shaker and the hats
     S8 = S16 if tri else 0.5                     # the intro's lighter shaker
     GAP = 0.3333 if tri else 0.5                 # the silence before a drop
@@ -494,10 +599,13 @@ def main(argv=None):
             events.append(dict(type="heartbeat", at=bb, level=g))
 
     # ---- the voice's effects: echo throws on the last word before a breakdown and at the very end
-    def placed_beat(k):
-        for v in voice:
-            if v["from"] - 2 <= k < v["to"] + 2:
-                return v["at"] + (k - v["from"]) * q
+    def placed(ln, lo=-math.inf, hi=math.inf):
+        """Where a line starts in the remix (remix beats), in a passage that holds it, between lo and hi; else None."""
+        for v, js in held:
+            if ln["i"] in js:
+                x = v["at"] + (ln["k_on"] - v["from"]) * q
+                if lo <= x < hi:
+                    return x
         return None
 
     def whole(ln):                                  # a line a passage holds whole (an echo needs its last word)
@@ -520,18 +628,17 @@ def main(argv=None):
             if s["role"] in ("breakdown", "peak") and i:
                 # the last line before the voice leaves (a peak) or the beat does (a breakdown) echoes out
                 prev_s = secs[i - 1]
-                cand = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and whole(ln)
-                        and prev_s["start"] - 1 <= placed_beat(ln["k_on"]) < prev_s["end"] + 1]
+                cand = [ln for ln in lines if whole(ln) and placed(ln, prev_s["start"] - 1, prev_s["end"] + 1) is not None]
                 if cand and (ev_ := echo_on(cand[-1], f"before the {s['role']} \"{s['name']}\"")):
                     events.append(ev_)
-                first = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and s["start"] - 1 <= placed_beat(ln["k_on"]) < s["end"]]
+                first = [ln for ln in lines if placed(ln, s["start"] - 1, s["end"]) is not None]
                 if first and s["role"] == "breakdown":
-                    bk = placed_beat(first[0]["k_on"])
+                    bk = placed(first[0], s["start"] - 1, s["end"])
                     events.append(dict(type="reverse_swell", bus="voice", src=round(bk, 3), beats=0.8, into=round(bk, 3), level=0.35))
         # the remix's last sung line (in the final or after it) echoes out
         fin0 = next((x["start"] for x in secs if x["role"] == "final"), secs[-1]["start"] - 2 * bpb)
-        last = [ln for ln in lines if placed_beat(ln["k_on"]) is not None and whole(ln) and placed_beat(ln["k_on"]) >= fin0]
-        if last and (ev_ := echo_on(max(last, key=lambda ln: placed_beat(ln["k_on"])), "on the remix's last line")):
+        last = [ln for ln in lines if whole(ln) and placed(ln, fin0) is not None]
+        if last and (ev_ := echo_on(max(last, key=lambda ln: placed(ln, fin0)), "on the remix's last line")):
             events.append(ev_)
         if a.cold_open:
             co = [ln for ln in lines if co_start - 0.05 <= ln["k_on"] and ln["k_end"] <= co_end + 0.05]
@@ -553,7 +660,8 @@ def main(argv=None):
     # ---- the added sounds between the parts at a few transitions only (common.SEAM_FX): the same sound at every
     # seam is heard as a noise of its own between the parts; the final's and the first drop's keep theirs
     starts = [s["start"] for s in secs]
-    first = [s["start"] for s in secs if s["role"] == "final"][:1] + [s["start"] for s in secs if s["role"] in LOUD][:1]         + [s["start"] for s in secs if s["role"] == "peak"][:1] + [s["start"] for s in secs if s["role"] == "breakdown"][:1]
+    first = ([s["start"] for s in secs if s["role"] == "final"][:1] + [s["start"] for s in secs if s["role"] in LOUD][:1]
+             + [s["start"] for s in secs if s["role"] == "peak"][:1] + [s["start"] for s in secs if s["role"] == "breakdown"][:1])
     events, left = C.seam_budget(events, starts, first)
     if left:
         notes.append("added sounds at a few transitions only (the same one at every seam is heard as a noise between the "
@@ -564,7 +672,7 @@ def main(argv=None):
     AR = dict(
         version=1, title=title, grid=A["grid"],
         remix=dict(bpm=round(bpm, 4), q=q, lead_in=lead, end=END, tail=END + (12 if a.heartbeat else 6),
-                   key=A["key"]["name"], beats_per_bar=bpb, subdivision=grid.subdivision, seed=11),
+                   key=A["key"]["name"], beats_per_bar=bpb, subdivision=3 if tri else 4, seed=11),
         sections=[dict(name=s["name"], role=s["role"], start=s["start"], end=s["end"], source=s["src"]) for s in secs],
         band=band, drums=drums, bass=bass, voice=voice, beat=beat,
         events=sorted(events, key=lambda e: e.get("at", e.get("from", e.get("into", 0))) or 0),

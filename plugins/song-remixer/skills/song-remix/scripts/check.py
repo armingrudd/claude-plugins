@@ -107,7 +107,7 @@ def main(argv=None):
     except Exception as e:  # noqa: BLE001
         if mp is not None:
             how = f"this plugin's grid fit (the mapper's find_beats failed: {type(e).__name__})"
-        o = BT.onset_env(mix)
+        o = BT.flux_env(mix)                 # (the onsets weighed as the mapper weighs them)
         env, env_t = np.asarray(o, dtype=np.float64), BT.frame_time(np.arange(len(o)))
         g = BT.fit_grid(o)
         bpm_f = g["bpm"]

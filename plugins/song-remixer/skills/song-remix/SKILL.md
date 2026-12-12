@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy, scipy, soundfile and Pillow, and the song file on the user's computer (Claude Code or the Claude desktop app). Separating a song needs Demucs, and MelBand-RoFormer for a clean voice (optional installs with PyTorch, asked for first).
 metadata:
   author: armingrudd
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # Song remix
@@ -59,7 +59,9 @@ and no installs; say what was skipped.
 - **A slow song** (under about 110 BPM) remixed at its own tempo plays slow in Beat Saber. Once the
   analysis gives its tempo, ask the user which they want: the song's own tempo and character (this
   method), or faster (`plan.py --bpm`, up to 155; a song of 55-77 BPM can play in double time,
-  nothing stretched). Users have turned down both a faithful remix of slow songs ("just the original,
+  nothing stretched, and one in a triplet feel (6/8, 12/8) of 85-103 BPM at a beat and a half for
+  each of its beats, its triplet eighth the remix's eighth: plan's note names the tempos that keep
+  the voice's stretch small). Users have turned down both a faithful remix of slow songs ("just the original,
   too slow for the game") and a fast synth party over a modern song ("toy music"), so ask. A remix
   freer than this method (new synth parts, chopped vocal hooks) is beyond this plugin: say so.
 - **Over 155 BPM** the Beat Saber mapper hears a remix at half its tempo and maps it as a slow song:
@@ -141,6 +143,11 @@ pauses for a second or more (what follows such a pause, a breath of the band lef
 voice, is not the line's). In legato singing, where each line runs into the next, a line starts where
 the voice rises out of the breath before it, and is cut in that breath. The report lists the lines
 with their beats and sections; don't quote lyrics back to the user beyond a few words to name a line.
+Under them come the song's phrases, the sections `plan.py` drafts from: each starts on the downbeat its
+phrase does. A chorus whose first line comes in before its downbeat (a pickup) starts on that downbeat;
+a phrase sung again starts where its chords repeat the first time's, which can be half a bar off the
+analysis' bars where the song has a bar of two beats. With no run of lines sung twice there are none,
+and the analysis' sections stand.
 
 ### 5. hits
 
@@ -153,9 +160,15 @@ one of its own, tuned to the key; say so.
 `plan.py` drafts a complete remix from the analysis: the sections in a dance form, the original's
 parts placed in each, drums and bass carried into sections that lack them (only where the chords
 agree), the voice passages, the beat for each section's role, the transitions, the filters, the
-levels. Read its table, then make it this song's remix: the draft is a start, not the remix.
+levels. Its sections are the song's phrases (lyrics.py's list) when it has them, else the analysis'
+table. Each fills whole bars of the remix: at a beat and a half for each of the original's beats, an
+even number of the original's bars, so a section without voice is cut to that and a sung one plays its
+last bar once more. A phrase's pickup is sung before its section, over the end of the one before; plan
+notes where that falls over another line. Read its table, then make it this song's remix: the draft is
+a start, not the remix.
 
-- **The form**: `--form "A-B:role[:name] ..."` with the analysis' beat ranges and the roles intro,
+- **The form**: `--form "A-B:role[:name] ..."` with the beat ranges of the phrases (or the analysis'
+  table; plan notes a section that starts near a phrase but not on it) and the roles intro,
   verse, build, drop, peak, breakdown, final, outro. The usual shape: intro (the band, the beat
   coming in halfway), verse, build (the pre-chorus), drop (the chorus with the full beat), a shorter
   second verse, build, drop, **peak** (no voice, the heaviest beat, in the second half), **breakdown**
@@ -172,7 +185,10 @@ levels. Read its table, then make it this song's remix: the draft is a start, no
   plays (a solo, an interlude: its own melody; plan's note says which), else the last chorus's first 8
   bars.
 - **The tempo** (`--bpm`): the original's unless the user chose faster (Limits: a slow song, and the
-  155 BPM ceiling). `plan.py` notes a tempo over 155 or under 110.
+  155 BPM ceiling). `plan.py` notes a tempo over 155 or under 110, and a voice stretched more than 10 %
+  with the tempos that keep it near its own. A song in a triplet feel at a beat and a half for each of
+  its beats (`q` 1.5, e.g. 144 BPM for one at 96) gets a straight kit, and its own drums are left out:
+  their beat would fall every beat and a half of the remix's, and a beat finder follows it there.
 
 Then edit `arrangement.json` itself for what the options don't cover (`references/arrangement.md`
 has every field): move a passage of the voice, give a section other bars, add a gap before a drop,

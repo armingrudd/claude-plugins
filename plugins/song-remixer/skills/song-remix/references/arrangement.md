@@ -12,7 +12,8 @@ examples are made up (a song at 104 BPM in A minor, 4 beats a bar).
   37.333 and 37.667 are its thirds).
 - **remix beats `b`**: the remix's own. Beat 0 is the first beat of the first section; negative beats
   are the lead-in (a cold open sings there). `q` remix beats pass for each original beat (1; 2 makes
-  a double-time remix).
+  a double-time remix; 1.5 plays a song in a triplet feel with its triplet eighth as the remix's
+  eighth, two of its bars three of the remix's).
 
 Sections, the beat and the events use remix beats; the original's parts say which original beats
 they play.
@@ -37,12 +38,12 @@ they play.
 | `title` | the remix's title (`export.py` names and tags the files by it) |
 | `grid` | the original's beat grid, from the analysis (leave it; render.py warns when it is not the analysis' grid: analyze.py ran again after plan.py) |
 | `remix.bpm` | the remix's tempo; another than `grid.bpm × q` stretches every part (WSOLA; the voice keeps its pitch) |
-| `remix.q` | remix beats per original beat |
+| `remix.q` | remix beats per original beat: 1, 2 (double time) or 1.5 (a triplet feel's triplet eighth as the remix's eighth) |
 | `remix.lead_in` | beats before remix beat 0 (the file starts 0.05 s before them): room for a cold open's pickup |
 | `remix.end` | the last section's end (remix beats) |
 | `remix.tail` | where the music has rung out (remix beats): the file ends 2.5 s after it, its last 2 s fading |
 | `remix.key` | the key the kick and toms are tuned to |
-| `remix.subdivision` | how the beats divide (from the analysis' feel): 4, straight (8ths and 16ths), or 3, a triplet feel (a song in 6/8 or 12/8). The fills, the rolls, the repeats, the gap before a drop and the echo's delay follow it |
+| `remix.subdivision` | how the remix's beats divide (from the analysis' feel): 4, straight (8ths and 16ths), or 3, a triplet feel (a song in 6/8 or 12/8 at its own tempo or in double time; at `q` 1.5 its triplets are the remix's 8ths: 4). The fills, the rolls, the repeats, the gap before a drop and the echo's delay follow it |
 | `remix.seed` | the random seed of the hits' small variations |
 | `kit.kick` | `"original"`: the kick built from the original's own (`hits.py`); anything else: a kick of its own |
 | `kit.beater` | the kick's 3 ms beater click against the kick's peak (default 0.126, -18 dB): its top, the beat in the high bands for a beat finder. Where the original's drums play under the kit, their hits give the beat its top already, and a louder click changes the margin little (`check.py`) |
@@ -55,7 +56,9 @@ they play.
 In order, end to end. `role` is one of intro, verse, build, drop, peak, breakdown, final, outro: the
 beat patterns, the reverb on the voice, the original drums' boost and the sidechain depths follow it.
 `name` is how `beat` and the levels' tables refer to the section. `source` (original beats) is a note
-of where it came from; what plays is in `band`, `drums`, `bass` and `voice`.
+of where it came from; what plays is in `band`, `drums`, `bass` and `voice`. Each section fills whole
+bars of the remix: the beat's patterns (`on`) lie on the remix's own bars, counted from its beat 0, so a
+section of a bar and a half moves every pattern after it by half a bar.
 
 ## band, drums, bass: the original's parts
 
@@ -64,7 +67,10 @@ of where it came from; what plays is in `band`, `drums`, `bass` and `voice`.
 "drums": [[48.0, 80.0, 48.0], [88.0, 96.0, 112.0]],
 "bass":  [[16.0, 48.0, 16.0]]
 ```
-Each block `[b0, b1, k0]`: remix beats b0 to b1 play the original's part from original beat k0 on.
+Each block `[b0, b1, k0]`: remix beats b0 to b1 play the original's part from original beat k0 on. A
+sung section whose bars fill no whole bars of the remix (an odd number of them at `q` 1.5) plays its last
+bar once more: a second block from that bar's k0 (`plan.py` does that). At `q` 1.5 `plan.py` gives no
+`drums` blocks: the original's beat would fall every beat and a half of the remix's.
 Blocks next to each other cross-fade just before their shared bar line (the downbeat's attack stays
 whole). A part with no block somewhere is silent there. To carry the drums of a chorus under a verse
 that has none, give a block with the chorus's k0 at a bar offset where the chords agree (`plan.py`
@@ -77,7 +83,9 @@ does that, and says from where and how well the chords agree); the bass only whe
 { "name": "verse 1, drop 1", "from": 15.0, "to": 79.0, "at": 15.0 }
 { "name": "cold open", "from": 232.0, "to": 248.0, "at": -2.0, "fade_out": 0.5, "gain_db": -1.0 }
 ```
-Original beats `from` to `to` sung at remix beat `at` (the original's beat `from` lands on `at`).
+Original beats `from` to `to` sung at remix beat `at` (the original's beat `from` lands on `at`). A
+passage may start before its section: a phrase's first line sung before its downbeat (a pickup) comes in
+over the end of the section before, as in the original.
 The cut points snap to the quiet points between lines (within 2 beats; `"snap": false` cuts exactly
 on the beats), so a passage never starts or ends inside a word; `render.py` lists the lines each
 passage holds and warns when one is cut. Then a short sound at either edge is cut off (`"trim"`,

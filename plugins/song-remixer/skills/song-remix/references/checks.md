@@ -8,7 +8,10 @@ listens. The rest are measurements to read against what is usual, and to tell th
 
 The remix's beats are found the way a Beat Saber map generator finds them: with the Beat Saber
 mapper plugin's own beat finder when that plugin is installed (the line says which), else with this
-plugin's grid fit. For each section the kick plays through: the share of the remix's beats with a
+plugin's grid fit, on the onsets weighed as that beat finder weighs them: every frequency bin alike,
+so a broadband hit (a kick's click, a snare) counts more than a bass note's attack. (Weighed as the
+analysis weighs them, the lows most, a band and a bass that pulse across the remix's beat, at a beat
+and a half of it, outweighed the kick where the mapper heard the kick.) For each section the kick plays through: the share of the remix's beats with a
 found beat within 25 ms, the median offset of the found beats, and **the margin**: the onset strength
 on the beat against the strongest other position of the beat's division (the "and", a 16th; a third
 in a triplet feel), as the beat finder sees it. The sections without the kit's kick (an intro before

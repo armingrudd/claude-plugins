@@ -31,7 +31,10 @@ it; read it to explain a remix or to change an arrangement in its spirit.
    into a fast synth party loses its class (1). Which one the user wants differs from song to song, so
    for a slow song ask them before planning. Faster is `plan.py --bpm` (WSOLA: the voice keeps its
    pitch; keep the stretch within about 15 %, more sounds hurried), or double time for a song of
-   55-77 BPM (its beat split in two, nothing stretched). Over 155 BPM the Beat Saber mapper hears half
+   55-77 BPM (its beat split in two, nothing stretched). A song in a triplet feel (6/8, 12/8) of
+   85-103 BPM plays at a beat and a half for each of its beats (128-155), its triplet eighth the
+   remix's eighth and its voice stretched a few percent at most: its swing becomes a straight groove,
+   two of its bars three of the remix's. Over 155 BPM the Beat Saber mapper hears half
    the tempo, and it maps a song under 80 BPM as a slow one, with few elements.
 
 ## The original's parts
@@ -79,6 +82,22 @@ it; read it to explain a remix or to change an arrangement in its spirit.
   melody, the parts' levels), so a change in one is not hidden by what the others hold steady, plus
   the bars where the voice, drums or bass come in or stop. Alike sections share a letter by their
   chords and melody first (a chorus without its drums is still the chorus); each gets a guessed role.
+- **Phrases**: where the sections really start, from the sung lines (common.phrase_sections). Lines
+  alike in 60 % of their words are one line sung again; a phrase starts after a pause of two bars, where
+  a run of two different lines or more that is sung again elsewhere begins (the line before it not the
+  one before its repeat: a chorus coming in), and where such a run's repeat goes on with other lines.
+  A phrase sung twice or more over is one; the one sung most often is the chorus. Each starts on a
+  downbeat: the first time, the bar line at or after its first line (a pickup, up to a bar minus half a
+  beat before it) or the one before it (a line up to two beats late), whichever gives the phrase an even
+  number of bars; each time again, where its chords repeat the first time's best within a bar of where
+  its lines say. Another phase than the bars before it only when the chords say so clearly (0.8 or more
+  agreeing, 0.15 over the best on the same phase): there the song has a bar of two beats, and its bars
+  are half a bar off the analysis' one grid of bars from then on. Between the phrases, the analysis'
+  sections there (an intro, an interlude, the outro); a stretch under four bars is the tail of the
+  phrase before it (the band's answer to its lines). Lyrics whose lines come again and again in short
+  runs (a quarter of the phrases under three bars: a refrain line sung over and over) give none. A
+  section placed by bars starts on a downbeat that can be a pickup's length after its first line, or
+  two beats off its phrase: its passage then starts in a word, its drop hits mid-phrase.
 - **The voice's lines**: the song's synced lyrics (lrclib.net), each line found in the separated voice
   where it is really sung, with the quietest point after it: where a passage can be cut.
   - **One shift for the whole song**: lyrics are often timed a little early or late throughout. A
@@ -169,7 +188,15 @@ In a triplet feel the table's sixteenths are triplets, and there are no open hat
   beat early in every loud section (the triplet hats and the shaker carry the lift instead).
 - **The original's drums** stay under the new kit, raised by role (+2 dB in the drops, the peak, the
   final, the intro and the outro; +1 dB in verses and builds), and the drum bus (the original's
-  drums, kick, snare, toms) saturates together, so the two sound as one kit.
+  drums, kick, snare, toms) saturates together, so the two sound as one kit. At a beat and a half for
+  each of the original's beats they are left out: their beat falls every beat and a half of the
+  remix's, their back-beat between the remix's beats, and a beat finder follows it (two thirds of the
+  remix's tempo found, every beat on the grid once they were out). The kit, its kick the original's
+  own, carries the beat; the bass stays.
+- **Whole bars**: the kit's patterns lie on the remix's own bars, so every section fills whole ones. At
+  a beat and a half for each of the original's beats that is an even number of its bars: a section
+  without voice is cut to that, a sung one plays its last bar once more (the band, under the next
+  phrase's pickup, as in the original).
 - **Sidechain**: the kick ducks the bass (half its level in the loud roles) and the band (8-20 %),
   releasing over about half a beat: the kick comes through without being louder.
 

@@ -57,6 +57,24 @@ def onset_env(x, sr: int = C.SR, weights=(1.0, 0.8, 0.4)) -> np.ndarray:
     return (o / (o.std() + 1e-9)).astype(np.float64)
 
 
+def flux_env(x, sr: int = C.SR) -> np.ndarray:
+    """The onsets weighed as the Beat Saber mapper's beat finder weighs them, for check.py's beat lock where that
+    plugin is not installed: the rise of every frequency bin's log magnitude, summed over the bins. A broadband hit
+    (a kick's click, a snare) rises in many bins and counts most; a bass note's attack, in a few low ones, little.
+    onset_env weighs every band alike and the lows most, which finds an original's beat in its drums; in a remix
+    whose band and bass pulse across its beat (the original's beat a beat and a half of the remix's) it can hear that
+    pulse over the kick where the mapper hears the kick (the self-test's 12/8 song remixed at 144: 96 found, the
+    mapper's 144; with this one 144). The local mean taken off and unit standard deviation, as onset_env (fit_grid's
+    thresholds are in those units)."""
+    m = C.mono(x).astype(np.float32)
+    y = ss.resample_poly(m, RATE, sr).astype(np.float32) if sr != RATE else m
+    _, _, S = ss.stft(y, fs=RATE, nperseg=NFFT, noverlap=NFFT - HOP, boundary=None, padded=False)
+    L = np.log1p(100.0 * np.abs(S).astype(np.float32))
+    o = np.maximum(0, np.diff(L, axis=1)).sum(0).astype(np.float64)
+    o = np.maximum(0, o - uniform_filter1d(o, int(0.4 * FPS)))
+    return o / (o.std() + 1e-9)
+
+
 def prior(bpm, centre: float = 120.0, width: float = 0.7):
     return np.exp(-0.5 * (np.log2(np.asarray(bpm, dtype=np.float64) / centre) / width) ** 2)
 

@@ -17,7 +17,11 @@ voice, band, drums and bass.
   key's root, saturated), four on the floor with a back-beat, sixteenths accented on the beat (so a
   beat finder, and a Beat Saber map, find the beat and not the offbeat), saturated together with the
   original's drums as one kit; sidechain on the bass and the band. A song in 6/8 or 12/8 is found to
-  divide its beats in three, and its kit, fills and rolls play triplets.
+  divide its beats in three, and its kit, fills and rolls play triplets; or it plays at a beat and a
+  half for each of its beats, its triplet eighth the remix's eighth, with a straight kit.
+- **Sections where the song's phrases start**: from its sung lines (the lines sung again, the chorus
+  that comes in on a pickup, a verse sung again where its chords repeat, also half a bar off the bars
+  where the song has a bar of two beats), each a whole number of the remix's bars.
 - **The original's balance and depth kept**: the kit and the bass set against the voice as in the
   original, a little heavier; mastered loud (about -5 LUFS in the drops) with a soft clipper and a
   limiter.
@@ -112,7 +116,9 @@ original in each format (WAV, MP3, FLAC, Ogg Vorbis, Opus, and one export does n
 and cover, nothing private copied, the tags read from originals in each format, the title helpers, an
 instrumental that starts before its first bar, the same song in 12/8 tuned 45 cents flat (the tuning,
 the key and the chords found, the triplet feel, the kit in triplets, a line's end not run on to a stray
-sound after it), a voice singing legato for four minutes with its lyrics timed early (the lyrics' shift,
+sound after it; and played at a beat and a half for each of its beats: a straight kit without its drums,
+whole bars, the beat found at that tempo), the phrases found from sung lines (a pickup, a verse sung
+again half a bar off the bars, a refrain that gives none), a voice singing legato for four minutes with its lyrics timed early (the lyrics' shift,
 every line found where it starts, every cut in a breath), plan's notes on the tempo, the footprint check
 and the version check. About two minutes; it runs on every push in GitHub Actions (Python 3.10 and 3.13), with
 `claude plugin validate --strict` on the plugin and the marketplace.

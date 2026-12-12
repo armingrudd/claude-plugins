@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -682,3 +683,223 @@ def free_repeats(sections: list, band: list, voiced: list, q: float, most: int =
         else:
             groups.append([[k0, k1], [name]])
     return [(g[0], g[1]) for g in groups if len(g[1]) > most]
+
+
+# ================================================================ the song's phrases, from its sung lines
+PHRASE_SAME = 0.6         # two lines this alike (the share of their words in common) are one line sung again
+
+
+def chords_agree(x: list, y: list) -> float:
+    """How alike two chord sequences are, chord by chord: the same chord counts 1, the same root with three tones in
+    common (Am and Am7) 0.75; places without a chord ("N") left out (1.0 when none are left)."""
+    pairs = [(a, b) for a, b in zip(x, y) if a and b and a != "N" and b != "N"]
+    if not pairs:
+        return 1.0
+    ok = 0.0
+    for a, b in pairs:
+        if a == b:
+            ok += 1
+            continue
+        try:
+            if parse_chord(a)[0] == parse_chord(b)[0] and len(set(chord_tones(a)) & set(chord_tones(b))) >= 3:
+                ok += 0.75
+        except ValueError:
+            pass
+    return ok / len(pairs)
+
+
+def line_kinds(lines: list) -> list[int]:
+    """A number per sung line: lines with (nearly) the same words share it (a chorus sung again, a line repeated)."""
+    words = [set(re.findall(r"\w+", (ln.get("text") or "").lower())) for ln in lines]
+    kinds, n = [], 0
+    for i, w in enumerate(words):
+        k = next((kinds[j] for j in range(i) if w and words[j]
+                  and len(w & words[j]) >= PHRASE_SAME * len(w | words[j])), None)
+        if k is None:
+            k, n = n, n + 1
+        kinds.append(k)
+    return kinds
+
+
+def phrase_breaks(lines: list, kinds: list, bpb: int) -> list[int]:
+    """The lines phrases start with: the first; one after a pause of two bars or more (an interlude); one where a run
+    of lines sung again elsewhere starts (the line before it is not the one before its repeat: a chorus coming in);
+    and the line after such a run where its repeat goes on with other lines (the verse after a chorus). A run holds
+    two different lines at least: one line sung again and again (a refrain line, "la la la") starts no phrases."""
+    n = len(lines)
+    out = {0} if n else set()
+    for i in range(1, n):
+        if lines[i]["k_on"] - max(ln["k_end"] for ln in lines[:i]) >= 2 * bpb:
+            out.add(i)
+    for i in range(n - 1):
+        longest = None
+        for j in range(n - 1):
+            if j == i or kinds[i] != kinds[j] or kinds[i + 1] != kinds[j + 1] or (i and j and kinds[i - 1] == kinds[j - 1]):
+                continue
+            m = 2
+            while i + m < n and j + m < n and kinds[i + m] == kinds[j + m]:
+                m += 1
+            if len(set(kinds[i:i + m])) < 2:
+                continue
+            out.add(i)
+            # (a repeat that runs into the song's end says nothing of where this run ends when the two overlap: a
+            # couplet sung three times over is one phrase)
+            end = i + m if i + m < n and (j + m < n or j >= i + m) else None
+            if longest is None or m > longest[0]:
+                longest = (m, end)
+        if longest and longest[1] is not None:
+            out.add(longest[1])                  # (where its longest repeat ends: a shorter one may end inside it)
+    return sorted(out)
+
+
+def phrase_sections(A: dict, lines: list) -> list[dict] | None:
+    """The song's sections where its phrases start, from its sung lines and its chords. None for a song with no words,
+    whose lyrics sing no run of lines twice, or whose lines come again and again in short runs (a quarter of its
+    phrases under three bars: a refrain line sung over and over): then the analysis' sections stand.
+
+    The lines are cut into phrases (phrase_breaks; one sung twice or more over is one); the phrase sung most often
+    (then the longest) is the chorus. Each phrase starts on a downbeat. The first time it is sung: the bar line at or
+    after its first line (a pickup, up to a bar minus half a beat before it) or the one before it (a line coming in up
+    to two beats late), whichever gives the phrase an even number of bars (to the next phrase's start, or to the bar
+    line its last line ends by when an interlude follows), else the late one when it is a beat late at most, else the
+    pickup. Each time it is sung again: where its chords repeat the first time's best, within a bar of where its lines
+    say; another phase than the bars before it only when its chords say so clearly (0.8 of them agreeing, 0.15 over
+    the best on that phase: the song's bars shift there by half a bar, after a bar of two beats, which the analysis'
+    one grid of bars cannot show); where its chords agree under 0.6 on that phase, its first line where the first
+    time's was against its downbeat. The bar lines after a phrase follow its phase. Between the phrases, the
+    analysis' sections there (an intro, an interlude, the outro), clipped to the stretch; a stretch under four bars is
+    the tail of the phrase before it (the band's answer to its lines). Each section: k [start, end] in the original's
+    beats (two phrases may overlap by a beat or two where the song's bars shift back: both whole bars), label (the
+    analysis' letter where its first time is, another where that one is taken), role_guess ("chorus" or "verse" for a
+    phrase, the analysis' for a stretch without voice), voice, lines [first, last], pickup (beats its first line
+    starts before its downbeat), repeats (the k of its first time, when its chords placed it), shifted (half a bar
+    off the analysis' bars)."""
+    if not lines or not any((ln.get("text") or "").strip() for ln in lines):
+        return None
+    secs = A.get("sections") or []
+    if not secs:
+        return None
+    bpb = int(A["grid"]["beats_per_bar"])
+    per = {int(k): c for k, c in A.get("chords", {}).get("per_beat", [])}
+    kinds = line_kinds(lines)
+    blocks, units = [], []
+    br = phrase_breaks(lines, kinds, bpb)
+    for a, b in zip(br, br[1:] + [len(lines)]):
+        bl = list(range(a, b))
+        if blocks and units[-1] == [kinds[i] for i in bl] and lines[a]["k_on"] - lines[blocks[-1][-1]]["k_end"] < 2 * bpb:
+            blocks[-1] += bl                         # (a phrase sung twice or more over: one)
+        else:
+            blocks.append(bl)
+            units.append([kinds[i] for i in bl])
+    keys = [tuple(kinds[i] for i in bl[:2]) for bl in blocks]
+    count = {k: keys.count(k) for k in keys}
+    if max(count.values()) < 2:
+        return None
+    # lyrics whose lines come again and again in short runs (a refrain line sung over and over through the verses)
+    # cut the song into phrases of a few bars: no sections; the analysis' stand
+    spans = [lines[bl[-1]]["k_end"] - lines[bl[0]]["k_on"] for bl in blocks]
+    if sum(x < 3 * bpb for x in spans) > 0.25 * len(spans):
+        return None
+    chorus = max(count, key=lambda k: (count[k], max(len(bl) for bl, kk in zip(blocks, keys) if kk == k)))
+    ons = [float(lines[bl[0]]["k_on"]) for bl in blocks]
+    ends = [float(lines[bl[-1]]["k_end"]) for bl in blocks]
+
+    def after(x, t):                                 # the first bar line of x's phase at or after t
+        return x + max(1, math.ceil((t - x) / bpb)) * bpb
+
+    def place(nxt):
+        """Each phrase's downbeat, given where the phrases after them start (None: not known yet)."""
+        anchors, reps, first, phase = [], [], {}, 0
+        for i, (on, end, key) in enumerate(zip(ons, ends, keys)):
+            anchor, rep = None, None
+            if key in first:                         # sung again: where its chords repeat the first time's
+                a0, on0, n0 = first[key]
+                guess = int(round(a0 + on - on0))
+                n = int(min(n0, 8 * bpb))
+                want = [per.get(int(a0) + x, "N") for x in range(n)]
+                sc = {c: chords_agree(want, [per.get(c + x, "N") for x in range(n)]) for c in range(guess - bpb, guess + bpb + 1)}
+                same = max((c for c in sc if (c - a0) % bpb == 0), key=lambda c: (sc[c], -abs(c - guess)))
+                best = max(sc, key=lambda c: (sc[c], -abs(c - guess)))
+                if sc[best] >= 0.8 and sc[best] >= sc[same] + 0.15:
+                    anchor, rep = float(best), float(a0)       # (the bars shift: only on a clear repeat)
+                elif sc[same] >= 0.6:
+                    anchor, rep = float(same), float(a0)
+                else:                                # (its first line where the first time's was against its downbeat)
+                    anchor = float(phase + round((on - (on0 - a0) - phase) / bpb) * bpb)
+            if anchor is None:
+                late = phase + math.floor((on - phase) / bpb) * bpb
+                pick = late + bpb
+                cands = [x for x in (late, pick) if (x <= on and on - x <= 2.0) or (x > on and x - on <= bpb - 0.5)]
+                if not cands:
+                    cands = [late if on - late <= bpb / 2 else pick]
+
+                def bars(x):
+                    stop = after(x, end - 0.25)
+                    if nxt and nxt[i] is not None and nxt[i] < stop:
+                        stop = nxt[i]
+                    return (stop - x) / bpb
+                even = [x for x in cands if abs(bars(x) - round(bars(x))) < 1e-6 and round(bars(x)) % 2 == 0]
+                anchor = float(even[0] if len(even) == 1 else late if late in cands and on - late <= 1.0 else max(cands))
+            anchors.append(anchor)
+            reps.append(rep)
+            phase = int(round(anchor)) % bpb
+            if key not in first:
+                first[key] = (anchor, on, after(anchor, end - 0.25) - anchor)
+        return anchors, reps
+    anchors, reps = place(None)
+    for _ in range(3):                               # the phrases' ends from where the next ones start, until it holds
+        nxt = [anchors[i + 1] if i + 1 < len(anchors) and anchors[i + 1] - ends[i] < bpb else None
+               for i in range(len(anchors))]
+        new = place(nxt)
+        if new[0] == anchors:
+            break
+        anchors, reps = new
+
+    def overlap(a, b, s):
+        return min(b, float(s["k"][1])) - max(a, float(s["k"][0]))
+    out, lab = [], {}
+    spare = (chr(c) for c in range(ord(max(str(s.get("label", "A"))[:1] or "A" for s in secs)) + 1, ord("Z") + 1))
+    for i, (bl, key, anchor, rep) in enumerate(zip(blocks, keys, anchors, reps)):
+        stop = after(anchor, ends[i] - 0.25)
+        if i + 1 < len(anchors) and anchors[i] < anchors[i + 1] < stop:
+            stop = max(anchors[i + 1], stop - bpb) if anchors[i + 1] % bpb == anchor % bpb else stop
+        if key not in lab:                           # (the analysis' letter where it is first sung, unless another has it)
+            home = max(secs, key=lambda s: overlap(anchor, stop, s)).get("label", "?")
+            lab[key] = home if home not in lab.values() else next(spare, "?")
+        out.append(dict(k=[anchor, stop], label=lab[key],
+                        role_guess="chorus" if key == chorus else "verse", voice=True, lines=[bl[0], bl[-1]],
+                        pickup=round(max(0.0, anchor - ons[i]), 2), repeats=rep, shifted=bool(anchor % bpb)))
+
+    def stretch(a, b, where):
+        pieces = []
+        for s in secs:
+            x0, x1 = max(a, float(s["k"][0])), min(b, float(s["k"][1]))
+            if x1 - x0 <= 0:
+                continue
+            role = s.get("role_guess", "instrumental") if not s.get("voice") else "intro" if where == 0 else \
+                "outro" if where == 2 else "instrumental"
+            if pieces and pieces[-1]["k"][1] - pieces[-1]["k"][0] < bpb:
+                x0 = pieces.pop()["k"][0]            # (less than a bar: part of its neighbour)
+            elif pieces and x1 - x0 < bpb:
+                pieces[-1]["k"][1] = x1
+                continue
+            pieces.append(dict(k=[x0, x1], label=s.get("label", "?"), role_guess=role, voice=False, lines=None,
+                               pickup=0.0, repeats=None, shifted=bool(x0 % bpb)))
+        return pieces
+    res, t = [], float(secs[0]["k"][0])
+    for s in out:
+        a = s["k"][0]
+        if a - t >= 4 * bpb or (not res and a - t >= bpb):
+            res += stretch(t, a, 0 if not res else 1)
+        elif res and a > t:
+            res[-1]["k"][1] = a                      # (under four bars between two phrases: the tail of the one before)
+        elif not res and a > t:
+            s["k"][0] = t
+        res.append(s)
+        t = max(t, s["k"][1])
+    k_end = float(secs[-1]["k"][1])
+    if k_end - t >= 4 * bpb:
+        res += stretch(t, k_end, 2)
+    elif k_end > t:
+        res[-1]["k"][1] = k_end
+    return res
