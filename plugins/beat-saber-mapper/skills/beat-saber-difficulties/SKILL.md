@@ -31,7 +31,7 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | A song that starts at once (a cube in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
 | A song whose levels are too alike ("Easy feels like Hard", "Hard and Expert are the same", a squeezed ladder) | `ladder.py` (section H; undo: `--undo`) |
 | A long stretch with nothing to do (a spoken intro, a quiet break) | `idle_walls.py` (section I; undo: `--undo`) |
-| Custom songs quieter or louder than the game's own, no length in the song list, or a custom song they cannot tell from the game's own copy of it | `upgrade_song.py` (section J; undo: `--undo`) |
+| Custom songs quieter or louder than the game's own, no length in the song list, a long quiet ending after the music (waiting for the song to end), or a custom song they cannot tell from the game's own copy of it | `upgrade_song.py` (section J; undo: `--undo`) |
 
 ## First, once per task
 
@@ -167,12 +167,15 @@ the user to close it.
    them), look at the levels yourself, then show them to the user and ask them to play one.
 
 **The audio is prepared first** (built in): official songs start their first cube about 2 s in
-and end soon after the music. So the silence at the song's start is cut down to 2 s, a song
-whose music starts at once gets a short silent lead-in (no cube in the player's face the moment
-the song starts), and the silence at its end is cut to 1.5 s. A recording that starts or stops
-mid-sound (cut from a longer one) fades in over 2 ms there (no click after the lead-in) or out over
-its last 1.5 s (0.5 s when it stops quietly), and one that stops at once gets 1.5 s of silence
-after it (`fade_in_s`, `fade_out_s`, `tail_added_s`). The game's `song.egg` is this
+and end about a second after the music is last heard. So the silence at the song's start is cut
+down to 2 s, a song whose music starts at once gets a short silent lead-in (no cube in the player's
+face the moment the song starts), and the song ends 1.5 s after its music is last heard (30 dB
+under the level it mostly plays at): the silence after that is cut, and a quiet tail (a fade-out
+going on past hearing, a long ring or a noise after the last note) is cut and faded out over those
+1.5 s (`quiet_tail_s`: how long the song went on after its music was last heard; `cut_end_s`). A
+recording that starts or stops mid-sound (cut from a longer one) fades in over 2 ms there (no click
+after the lead-in) or out over its last 1.5 s (0.5 s when it stops quietly), and one that stops at
+once gets 1.5 s of silence after it (`fade_in_s`, `fade_out_s`, `tail_added_s`). The game's `song.egg` is this
 prepared audio; the timed lyrics move with it (pass the `.lrc` timed to the recording as it is).
 The report's `audio_prep` says what was done (`shift_s`: how much later everything sounds than in
 the recording). The audio is also brought to the loudness of the game's own songs (`loudness.py`:
@@ -339,7 +342,9 @@ speed (NJS): say so rather than filling it with cubes on no sound.
 - `--force` builds again over a song folder this tool made earlier (any other folder of that
   name is refused). The whole folder goes, its `.bsmapper` too: pass the same moves, look and
   lyrics files again. Ask the user first when they approved that song.
-- Writes the newest format the user's game reads (`--format`: Limits), walls, a light show, a cover (the art embedded
+- Writes the newest format the user's game reads (`--format`: Limits), walls, a lightshow made for the song's
+  environment with the lights it has (the report's `lights`; a v2 song is put in an older environment, as only
+  v3 and v4 can light the newer ones: `references/song-look.md`, "Lights"), a cover (the art embedded
   in the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
   existing song its art) and Info.dat; converts mp3/wav/flac to the Ogg that Beat Saber needs.
 
@@ -515,7 +520,7 @@ reviewing. Mention problems in the user's human-made levels; fix them only when 
 "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall art
 (Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts walls a cube
 passes through or is hidden behind, walls right beside a cube on the side its swing comes from, and
-walls that keep the player from a cube (a duck wall over a middle- or top-row cube, a one-lane wall in
+walls that keep the player from a cube (a crouch wall over a middle- or top-row cube, a one-lane wall in
 a middle lane with the cube in its lane or beyond it), each just around that cube, so check.py and
 the preview find none of these left (a wall one row high hides only the cubes in its row). It never
 touches cubes, and it backs each file up first. Levels this plugin generated are left alone unless
@@ -669,7 +674,7 @@ in one picture) and the **loop** (play a stretch again and again):
 - `window.preview` in the page: `levels()` (ratings, problem and style-note counts, stats),
   `problems()` (index, time, beat, `sev` error/style, kind, text), `gotoProblem(i)`,
   `nextProblem()`, `level(name)`, `compare(name)`, `seek(t)`, `seekBeat(b)`, `strip(n)`,
-  `sabers(on)`, `dodge(on)`, `head(t)` (the lean/duck at a time), `paths(on)`, `styleNotes(on)`,
+  `sabers(on)`, `dodge(on)`, `head(t)` (the lean/crouch at a time), `paths(on)`, `styleNotes(on)`,
   `effects(on)`, `loop(a, b)` (`loop(null)` ends it), `play()`, `pause()`, `state()` (includes a
   `link` to the current view).
 - Loop: read `levels()` and `problems()`, look at the contact sheet around each problem
@@ -746,7 +751,7 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
   checks the song in the preview first) or `--undo`. Earlier restore points belong to the old
   timing, so they wait there too and go with `--finish`.
 
-## H. Even out a song's ladder
+## H. Even out a song's ladder (its difficulty spread)
 
 ```
 python scripts/ladder.py "<song folder>"            # the plan
@@ -781,7 +786,7 @@ python scripts/idle_walls.py "<song folder>"            # --undo puts the files 
 Stretches of 8+ seconds with no cubes (a spoken intro, a break; not the song's end) get walls
 on the bars of the level's own grid, leaving the last two beats before the cubes clear: a side
 wall every other bar on Easy, one per bar on Normal (now and then a corridor), side and centre
-walls on Hard, plus a duck wall every fourth bar on Expert and Expert+. Silent bars stay empty;
+walls on Hard, plus a crouch wall every fourth bar on Expert and Expert+. Silent bars stay empty;
 stretches the mapper already filled with walls (a quarter of the time or more) are left alone, and
 new walls keep clear of the mapper's own. v2, v3 and v4 levels without tempo changes.
 
@@ -791,11 +796,11 @@ cubes, the song's loudest eight bars show the beat with walls beside the track, 
 8 s or more still left without cubes while the music sounds (a held chord) gets this tool's walls
 (`how-levels-are-built.md`, walls). This tool is for human maps and for songs built before that.
 
-## J. Older custom songs: loudness, length, and a mark for songs the game has too
+## J. Older custom songs: loudness, length, quiet endings, and a mark for songs the game has too
 
 ```
 python scripts/upgrade_song.py "<song folder or CustomLevels>" --dry-run   # what it would do, per song
-python scripts/upgrade_song.py "<song folder or CustomLevels>"             # --loudness and --length
+python scripts/upgrade_song.py "<song folder or CustomLevels>"             # --loudness, --length and --tail
 python scripts/upgrade_song.py "<song folder>" --mark-custom               # or --unmark-custom
 python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the latest run, put back
 ```
@@ -815,6 +820,13 @@ python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the
   leaves every level file as it is: the game reads v2 and v3 level files under a v4 Info.dat as
   before (their own lights and tempo). Needs Beat Saber 1.34.5 or later (`game.py`); when the
   version cannot be found it stops with exit code 3: ask the user which version they play.
+- **`--tail`**: the game's own songs end about a second after their music is last heard (at most
+  2.6 s); many custom songs go on for several seconds of a fade-out nobody hears any more, a long
+  ring or noise, with nothing to play. This ends the song 1.5 s after its music is last heard (30 dB
+  under the level it mostly plays at), faded out over those 1.5 s, as a new song is made, but never
+  closer than 2 s after the last object of any of its levels, and only when that takes 1 s or more
+  off. Its length (v4), tempo files and preview follow; the levels stay as they are. `check.py` notes a
+  song that ends more than 3 s after its music and its last object.
 - **`--mark-custom`**: the game has no mark of its own for custom songs, so a custom copy of one of
   its own songs looks the same in the list and in a search. This ends the custom song's subtitle
   (the small text after the title) with "[Custom]". Offer it for such songs; mark only the ones the

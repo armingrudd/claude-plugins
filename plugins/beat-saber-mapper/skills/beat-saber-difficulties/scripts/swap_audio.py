@@ -279,7 +279,8 @@ def _span(o: dict, bpm: float) -> tuple[float, float]:
     return b * k, end * k
 
 
-LIGHT_KEYS = {"_events", "basicBeatmapEvents", "colorBoostBeatmapEvents"}
+LIGHT_KEYS = {"_events", "basicBeatmapEvents", "colorBoostBeatmapEvents", "lightColorEventBoxGroups",
+              "lightRotationEventBoxGroups"}
 LIGHTSHOW_KEYS = ("basicEvents", "colorBoostEvents")       # (a v4 lightshow file's simple lights)
 
 
@@ -335,6 +336,7 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     """Fill the gaps (seconds on the new recording) of every level in `files` (raw level JSON by
     file name) from the audio-only generator; returns {file: notes added}. `f` maps the song's
     own times onto the new recording (identity when the levels are on it already)."""
+    import preview
     from create_song import build_levels, human_grid, level_data, song_instrumental, song_moves, song_music_type
     filled = {}
     # the beat grid and moves the song already has, moved onto the new recording
@@ -409,7 +411,7 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
         if lv.characteristic == "Standard" and lv.notes:
             report.setdefault("fill_from", {})[lv.filename] = {"generated": pick, "own_nps": round(dens or 0, 2),
                                                                "fill_nps": round(gen_nps[pick], 2)}
-        gdata = level_data(src_lv, fmt, beats, new_a, gbpm)
+        gdata = level_data(src_lv, fmt, beats, new_a, gbpm, env=preview.environment_of(song, lv))
         n = fill_gaps(raw, gdata, gaps, song.bpm, with_notes=lv.characteristic == "Standard" and bool(lv.notes),
                       arcs_ok=major != "2" or lv.version >= "2.6")
         if v4_file is not None:
@@ -1035,7 +1037,8 @@ def fill_openings(folder: Path) -> dict:
             span = lambda o: (o.get("b", o.get("hb", 0)) * beat_s, o.get("tb", o.get("b", o.get("hb", 0))) * beat_s)  # noqa: E731
             keys = ("colorNotes", "arcs", "chains")
         else:
-            data = CS.level_data(new, "v2" if lv.version.startswith("2") else "v3", beats, a, bpm)
+            data = CS.level_data(new, "v2" if lv.version.startswith("2") else "v3", beats, a, bpm,
+                                 env=preview.environment_of(song, lv))
             span = lambda o: _span(o, bpm)  # noqa: E731
             keys = OPENING_KEYS
         take = {k: [o for o in data.get(k, []) if isinstance(o, dict) and (k != "_notes" or o.get("_type") in (0, 1))
@@ -1221,7 +1224,8 @@ def _lined_up_copy(src: Path, offset_s: float, workdir: Path) -> Path:
 def lead_in(folder: Path, dry_run: bool = False, fill: bool = True, src: Path | None = None) -> dict:
     """Give a song that already has levels the lead-in a new song gets (create_song.prepare_audio):
     silence added at its start so the music begins about LEAD_IN_S in, a too long silence at its
-    start or end cut (never into the levels), and every object of every level (lights, the lyrics,
+    start cut and its end cut to TAIL_KEEP_S after the music is last heard (a quiet tail, a fade past
+    hearing, faded out over it; never into the levels), and every object of every level (lights, the lyrics,
     a Cinema video's offset) moved by exactly as much: a whole number of beats, so each level keeps
     its beat grid. The generated levels then get their opening from the audio (fill_openings; not
     with fill=False). The old audio and files wait in the pending folder, as after a swap.

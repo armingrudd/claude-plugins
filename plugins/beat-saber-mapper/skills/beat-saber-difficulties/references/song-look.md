@@ -7,7 +7,7 @@ of you, and it is saved with that song, like its moves (`references/song-moves.m
 
 A look is two things:
 
-- **The environment**: one of the game's environments (the scene around the track): the 50 in
+- **The environment**: one of the game's environments (the scene around the track): the 51 in
   the table below (the game's other two, Multiplayer and Tutorial, are left out).
 - **The colours**: each hand's cubes, the two light colours (and their brighter "boost"
   versions), and the walls. Optional: without them the environment's own palette is used.
@@ -42,21 +42,32 @@ Do this in the same pass as the moves (`song-moves.md`): one look through the vi
 
 ## 2. Choose the environment
 
-Pick the one whose scene matches what you found. They fall into groups by how they look:
+Pick the one whose scene matches what you found. They fall into groups by how they look (a *
+marks the newer environments, lit by light groups: see "Lights" below):
 
 | Look | Environments (map names) | Suits |
 |---|---|---|
-| Square frame tunnel | `DefaultEnvironment` (The First), `NiceEnvironment`, `CrabRaveEnvironment`, `MonstercatEnvironment`, `Monstercat2Environment`, `KDAEnvironment`, `TimbalandEnvironment`, `DragonsEnvironment`, `Dragons2Environment`, `ColliderEnvironment` | electronic, pop, anything (The First is the neutral default) |
-| Triangle tunnel | `TriangleEnvironment`, `PrismEnvironment`, `KaleidoscopeEnvironment` | electronic, trance, dramatic pop |
-| Lasers over open space | `BigMirrorEnvironment`, `OriginsEnvironment`, `TheSecondEnvironment`, `LatticeEnvironment`, `GridEnvironment` (Cube), `TheRollingStonesEnvironment`, `LinkinParkEnvironment`, `LinkinPark2Environment`, `SkrillexEnvironment`, `InterscopeEnvironment`, `RocketEnvironment` | big pop, rock, dubstep, anthems |
-| Spiral stairs, gothic windows | `PanicEnvironment`, `Panic2Environment` | theatrical, dark pop, emo |
-| Rays and sunbursts | `FitBeatEnvironment`, `EDMEnvironment`, `LizzoEnvironment`, `GreenDayEnvironment`, `GreenDayGrenadeEnvironment`, `ColdplayEnvironment` | upbeat, euphoric, sunny, festival |
-| Open sky and landscape | `BTSEnvironment` (clouds, towers), `BillieEnvironment` (calm water, moon), `GlassDesertEnvironment` (desert), `TheWeekndEnvironment` (night city) | dreamy, calm, cinematic, night drives |
-| Spooky | `HalloweenEnvironment` (Spooky: graveyard, dead trees, church), `Halloween2Environment`, `Halloween2026Environment` | horror, dark fun, Halloween |
-| Concert stage | `GagaEnvironment`, `MetallicaEnvironment`, `QueenEnvironment`, `BritneyEnvironment`, `HipHopEnvironment`, `HipHopMixtape2Environment`, `ProdigyEnvironment`, `PyroEnvironment` (Fall Out Boy), `RockMixtapeEnvironment`, `DaftPunkEnvironment`, `WeaveEnvironment` | live feel, rock, hip-hop, divas |
+| Square frame tunnel | `DefaultEnvironment` (The First), `NiceEnvironment`, `CrabRaveEnvironment`, `MonstercatEnvironment`, `Monstercat2Environment`*, `KDAEnvironment`, `TimbalandEnvironment`, `DragonsEnvironment`, `Dragons2Environment`*, `ColliderEnvironment`* | electronic, pop, anything (The First is the neutral default) |
+| Triangle tunnel | `TriangleEnvironment`, `PrismEnvironment`*, `KaleidoscopeEnvironment` | electronic, trance, dramatic pop |
+| Lasers over open space | `BigMirrorEnvironment`, `OriginsEnvironment`, `TheSecondEnvironment`*, `LatticeEnvironment`*, `GridEnvironment`* (Cube), `TheRollingStonesEnvironment`*, `LinkinParkEnvironment`, `LinkinPark2Environment`*, `SkrillexEnvironment`, `InterscopeEnvironment`, `RocketEnvironment` | big pop, rock, dubstep, anthems |
+| Spiral stairs, gothic windows | `PanicEnvironment`, `Panic2Environment`* | theatrical, dark pop, emo |
+| Rays and sunbursts | `FitBeatEnvironment`, `EDMEnvironment`*, `LizzoEnvironment`*, `GreenDayEnvironment`, `GreenDayGrenadeEnvironment`, `ColdplayEnvironment`* | upbeat, euphoric, sunny, festival |
+| Open sky and landscape | `BTSEnvironment` (clouds, towers), `BillieEnvironment` (calm water, moon), `GlassDesertEnvironment` (desert), `TheWeekndEnvironment`* (night city) | dreamy, calm, cinematic, night drives |
+| Spooky | `HalloweenEnvironment` (Spooky: graveyard, dead trees, church), `Halloween2Environment`, `Halloween2026Environment`* | horror, dark fun, Halloween |
+| Concert stage | `GagaEnvironment`, `MetallicaEnvironment`*, `QueenEnvironment`*, `BritneyEnvironment`*, `HipHopEnvironment`*, `HipHopMixtape2Environment`*, `ProdigyEnvironment`*, `PyroEnvironment`* (Fall Out Boy), `RockMixtapeEnvironment`*, `RockMixtape2Environment`* (a skull and a pipe organ over the stage), `DaftPunkEnvironment`*, `WeaveEnvironment`* | live feel, rock, hip-hop, divas |
 
 The full list with each environment's own palette is `environment-colors.json`. The preview
 shows a level in any of them: `preview.environment("NiceEnvironment")`.
+
+**Lights.** The tool lights every environment with the lights it has (`environment-lights.json`,
+read from the game: each environment's light events and light groups, what each one does). The
+older environments are lit by light events alone (the back lasers, the rings, the side lasers,
+the centre lights...); the newer ones (*) mostly by light groups, which only the v3 and v4 formats
+have. So a song written as v2 is played in an older environment: when its look names a newer one,
+the tool takes the older one for its type of music and mood instead, and the report's `look`
+(`why`) says so. With no look file the tool picks from both kinds (`look.py`, `_ENV_BY_MOOD`: a
+bright and a dark, a calm and a lively one for each type of music). How the lights follow the
+music: `how-levels-are-built.md`, "Lights".
 
 ## 3. Choose the colours
 
@@ -66,7 +77,7 @@ shows a level in any of them: `preview.environment("NiceEnvironment")`.
   player must see each cube at a glance. Tradition is warm on the left and cool on the right;
   break it only when the song's colours ask for it.
 - **Lights** (`lightsLeft`, `lightsRight`): the scene's two light colours; often the hands'
-  colours or a step brighter. `boostLeft` / `boostRight` are the second pair the light show
+  colours or a step brighter. `boostLeft` / `boostRight` are the second pair the lightshow
   switches to (boost); left out, they are the lights' colours with the hue turned 25°, as bright.
 - **Walls** (`walls`): something that reads as "danger" without looking like a cube: a darker
   shade of a warm colour usually works.
@@ -99,7 +110,10 @@ changed.
 
 Only `environment` is required. `colors` needs `left` and `right` if given; the rest are made
 from those when left out. Colours are `#rrggbb`. `source`, `observed` and `why` are for the
-user: they show where the look came from.
+user: they show where the look came from. The colours go into the song's Info.dat as its colour
+scheme (a v4 Info.dat marks it for the cubes and walls and for the lights, `overrideNotes` and
+`overrideLights`: from Info.dat 4.0.1 on the game uses a scheme's colours only with those). The
+game's white light stays pure white with any scheme.
 
 ## 5. Use it
 

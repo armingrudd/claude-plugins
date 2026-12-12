@@ -5,8 +5,9 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
 - The page: the levels flying at you in real 3D (WebGL, with the three.js library that ships with
   the plugin; without WebGL it falls back to a 2D drawing) with the song, in the colours the game
   would use (the environment's palette from `references/environment-colors.json`, then the map's own
-  colours) and lit by its own light show (lasers, platform lights and the scene's structure; a level
-  without one gets lights that pulse with the hits), with the game's glow (bloom). The scene follows
+  colours) and lit by its own lightshow (lasers, platform lights and the scene's structure; a level
+  without one gets lights that pulse with the hits, and so do the lights a level in a newer
+  environment leaves to its light groups, which the page does not draw), with the game's glow (bloom). The scene follows
   the map's environment: environments that look alike share one of eight scene families (square or
   triangle frame tunnels, crossing lasers over open space, spiral stairs, ray fans, open sky, a
   spooky graveyard, a concert stage). These are the plugin's own shapes after the game's look, not
@@ -45,7 +46,7 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   fills the window: a song card (cover, artist, mapper, BPM) and the level picker float on top, the
   player dock (scrubber with time on hover) at the bottom, and both fade while the song plays
   untouched.
-  Dodge: the view leans and ducks out of the walls' way, and the sabers ease aside around bombs:
+  Dodge: the view leans and crouches out of the walls' way, and the sabers ease aside around bombs:
   where a blade's own path would come nearer than 0.4 m to a bomb's centre as it passes (its spikes
   reach 0.3 m), the hand moves the blade aside in the cutting plane the smallest way that keeps all
   of it 0.4 m off (16 ways round, the way away from the bomb first), easing in and out over a

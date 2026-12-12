@@ -239,10 +239,10 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         high = sum(n.y == 2 for n in lvl.notes) / len(lvl.notes)
         if high > (0.0 if d == "Easy" else 0.1):
             warnings.append(f"{high:.0%} of notes in the top row (hard to see past on {d})")
-    # notes the player can't reach because of a wall: beyond a middle-lane wall, or above a duck wall
+    # notes the player can't reach because of a wall: beyond a middle-lane wall, or above a crouch wall
     unreachable = sum(1 for n in lvl.notes if any(wall_keeps_out(w, n) for w in lvl.walls))
     if unreachable:
-        strict.append(f"{unreachable} notes behind a middle wall or above a duck wall (hard or impossible to reach)")
+        strict.append(f"{unreachable} notes behind a middle wall or above a crouch wall (hard or impossible to reach)")
     if m.get("notes_in_walls", 0):
         problems.append(f"{m['notes_in_walls']} notes inside walls")
     # crossed arms: official maps cross them on Hard and up in a few shapes (bsmap.arm_cross), next to
@@ -303,6 +303,30 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     return out
 
 
+QUIET_TAIL_NOTE_S = 3.0  # a song that ends this long after its music is last heard and its last object: a note
+
+
+def tail_notes(song) -> list[str]:
+    """A note when the song's audio goes on long after its music is last heard (create_song.heard_end)
+    and its last object ends: a quiet tail the player waits through (upgrade_song.py --tail cuts it)."""
+    import soundfile as sf
+    from bsmap import object_end
+    from create_song import heard_end
+    try:
+        y, sr = sf.read(str(song.folder / song.song_file), dtype="float32", always_2d=True)
+    except Exception:  # noqa: BLE001  (an audio file soundfile cannot read: the other checks say so)
+        return []
+    heard = heard_end(y, sr)
+    if heard is None or song.song_offset:           # (a song with a time offset: upgrade_song.py leaves its tail too)
+        return []
+    last = object_end(song)
+    after = len(y) / sr - max(heard, last or 0.0)
+    if after <= QUIET_TAIL_NOTE_S:
+        return []
+    return [f"the song ends {after:.1f} s after its music is last heard" + ("" if last is None else " and its last object ends")
+            + ": a quiet tail to wait through (upgrade_song.py --tail cuts it, as the game's own songs end)"]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("song")
@@ -340,6 +364,7 @@ def main(argv=None):
             if not (song.folder / b.get("_beatmapFilename", "")).exists():
                 info_problems.append(f"missing level file {b.get('_beatmapFilename')}")
     wanted = {x.strip() for x in args.levels.split(",")} if args.levels else None
+    audio_notes = tail_notes(song) if audio is not None and not wanted else []
     grid = TM.grid_of(music, song.bpm) if music is not None else None
     ht = TM.human_timed(song.levels) if music is not None else set()
     import sabers as SB
@@ -367,13 +392,13 @@ def main(argv=None):
     bad = bool(info_problems) or any(r["problems"] for r in results)
     if args.json:
         print(json.dumps({"song": song.folder.name, "info_problems": info_problems, "ladder_notes": ladder_notes,
-                          "levels": results}, indent=1, default=str))
+                          "audio_notes": audio_notes, "levels": results}, indent=1, default=str))
     else:
         print(f"{song.folder.name}  (audio {'used' if audio else 'not used'}"
               + (", voice separated" if music is not None and music.voice is not None else "") + ")")
         for p in info_problems:
             print(f"  PROBLEM: {p}")
-        for p in ladder_notes:
+        for p in ladder_notes + audio_notes:
             print(f"  note: {p}")
         for r in results:
             m = r["metrics"]

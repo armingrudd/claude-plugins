@@ -5,7 +5,7 @@ Usage:
     python preview.py "<song folder>" [--out <file.html>] [--open] [--no-audio]
 
 The page plays every level of the song (Standard, One Saber, No Arrows, Lawless) in 3D with its audio (cubes, arcs, chains,
-bombs, walls), in the level's own colours and lit by its own light show, and is made for reviewing, not just watching: problems (flow breaks, cubes in
+bombs, walls), in the level's own colours and lit by its own lightshow, and is made for reviewing, not just watching: problems (flow breaks, cubes in
 walls, hands swinging into each other, swings blocked by another cube, crossed hands, cubes
 hidden or out of reach behind walls, arcs through cubes) are marked on the cube and on the
 timeline, as errors or, in human-made levels, as style notes; two sabers can swing through
@@ -216,7 +216,7 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     for n in notes:
         if any(wall_hides(w, n) for w in lvl.walls):
             add("hidden", n, "Cube hidden behind a wall until just before it arrives")
-    # cubes a wall keeps the player from reaching: past a middle-lane wall, above a duck wall
+    # cubes a wall keeps the player from reaching: past a middle-lane wall, above a crouch wall
     for n in notes:
         if any(wall_keeps_out(w, n) for w in lvl.walls):
             add("reach", n, "A wall keeps the player from reaching this cube")
@@ -349,6 +349,14 @@ def level_mappers(song, lvl) -> str:
     return str(song.info.get("_levelAuthorName") or "")
 
 
+def _version_tuple(v) -> tuple:
+    """"4.0.1" -> (4, 0, 1); anything unreadable -> (0,)."""
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
 def level_colors(song, lvl) -> dict:
     """The colours this level is played in: its environment's palette (the game's standard one if
     unknown), then the song's colour scheme for this level, then the level's own custom colours
@@ -364,13 +372,21 @@ def level_colors(song, lvl) -> dict:
     idx = entry.get("_beatmapColorSchemeIdx", entry.get("beatmapColorSchemeIdx"))
     if isinstance(idx, int) and 0 <= idx < len(schemes):
         sc = schemes[idx]
-        if sc.get("useOverride", True):
-            cs = sc.get("colorScheme", sc)
-            for key, name in (("left", "saberAColor"), ("right", "saberBColor"), ("envLeft", "environmentColor0"),
-                              ("envRight", "environmentColor1"), ("walls", "obstaclesColor")):
-                c = _rgb(cs.get(name))
-                if c:
-                    out[key] = c
+        cs = sc.get("colorScheme", sc)
+        if "colorScheme" in sc or not str(song.info.get("version", "")).startswith("4"):
+            notes = lights = bool(sc.get("useOverride", True))
+        elif _version_tuple(song.info.get("version")) >= (4, 0, 1):
+            # (from Info.dat 4.0.1 on the game uses a scheme's cube and wall colours only with
+            # overrideNotes and its light colours only with overrideLights; older v4 files get both)
+            notes, lights = bool(sc.get("overrideNotes")), bool(sc.get("overrideLights"))
+        else:
+            notes = lights = True
+        for key, name, use in (("left", "saberAColor", notes), ("right", "saberBColor", notes),
+                               ("envLeft", "environmentColor0", lights), ("envRight", "environmentColor1", lights),
+                               ("walls", "obstaclesColor", notes)):
+            c = _rgb(cs.get(name)) if use else None
+            if c:
+                out[key] = c
     cd = entry.get("_customData") or entry.get("customData") or {}
     for key, names in (("left", ("_colorLeft", "colorLeft")), ("right", ("_colorRight", "colorRight")),
                        ("envLeft", ("_envColorLeft", "envColorLeft")), ("envRight", ("_envColorRight", "envColorRight")),
@@ -379,6 +395,25 @@ def level_colors(song, lvl) -> dict:
         if c:
             out[key] = c
     return out
+
+
+def group_lit(song, lvl) -> bool:
+    """Does the level light its environment with light groups (v3 event box groups, or those of a v4
+    level's lightshow file)? The page draws only the basic lights, so the rest of its scene then
+    pulses with the hits."""
+    raw = lvl.raw or {}
+    major = _version_of(raw).split(".")[0] if raw else "2"
+    if major == "3":
+        return bool(raw.get("lightColorEventBoxGroups") or raw.get("lightRotationEventBoxGroups"))
+    if major == "4":
+        name = _info_entry(song, lvl).get("lightshowDataFilename")
+        p = song.folder / name if name else None
+        if p and p.is_file():
+            try:
+                return bool(json.loads(p.read_text(encoding="utf-8-sig")).get("eventBoxGroups"))
+            except (OSError, ValueError):
+                return False
+    return False
 
 
 def light_events(song, lvl) -> list[list]:
@@ -480,6 +515,7 @@ def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
         "colors": level_colors(song, lvl),
         "environment": environment_of(song, lvl),
         "lights": light_events(song, lvl),
+        "groupLit": group_lit(song, lvl),
     }
 
 

@@ -222,7 +222,7 @@ def wall_hides(w: Wall, n) -> bool:
 
 
 def wall_keeps_out(w: Wall, n) -> bool:
-    """Does wall w keep the player from reaching cube n, the two meeting within WALL_REACH_S: a duck
+    """Does wall w keep the player from reaching cube n, the two meeting within WALL_REACH_S: a crouch
     wall (three lanes wide or more, from the top row down) over a cube in the middle or top row, or a
     one-lane wall in a middle lane with the cube in its lane or beyond it? (fix_walls.py cuts it.)"""
     if not (w.t - WALL_REACH_S <= n.t <= w.t_end + WALL_REACH_S):
@@ -611,6 +611,20 @@ def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: fl
     ents[:] = [x for x in ents if x.get("_difficulty") != diff]
     ents.append(e)
     ents.sort(key=lambda x: x.get("_difficultyRank", 0))
+
+
+def object_end(song: "Song") -> float | None:
+    """Where the last object of the song's levels ends, in seconds of its audio: a cube, a bomb, the
+    end of a wall, the tail of an arc or a chain (every level its Info.dat lists). None when it has none."""
+    ends: list[float] = []
+    for lv in song.levels:
+        ends += [n.t for n in lv.notes] + [b.t for b in lv.bombs] + [w.t_end for w in lv.walls]
+        raw = lv.raw or {}
+        tails = [s.get("tb", 0) for k in ("sliders", "burstSliders", "arcs", "chains")
+                 for s in raw.get(k, []) if isinstance(s, dict)]
+        tails += [s.get("_tailTime", 0) for s in raw.get("_sliders", []) if isinstance(s, dict)]
+        ends += [song.beat_to_sec(float(tb), lv.bpm_changes) for tb in tails]
+    return max(ends) if ends else None
 
 
 def read_bpminfo(folder: Path) -> list[tuple[float, float, float, float]]:

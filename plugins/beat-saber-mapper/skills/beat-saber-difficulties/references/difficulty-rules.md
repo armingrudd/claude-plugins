@@ -9,7 +9,7 @@ the readable summary. Values are medians; ranges are the middle half of the leve
 A **swing** is one hit with one hand. Notes of the same hand that are less than 70 ms apart
 (stacks, windows, sliders) count as one swing.
 
-## The ladder at a glance
+## The difficulty spread (ladder) at a glance
 
 | | Easy | Normal | Hard | Expert | Expert+ |
 |---|---|---|---|---|---|

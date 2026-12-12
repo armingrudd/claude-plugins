@@ -11,8 +11,10 @@ feels like") is the plugins' own speech, not a quote.
 
 Reads the library at run time (nothing of it is written anywhere) and searches every text file of
 the repository (the plugin, the marketplace's README and manifest, the GitHub workflows), except the
-vendored three.js and the game's own environment names. Exit code 1 when anything is found, with the
-file, line and what matched; 2 when the folder holds no songs (a wrong path must not pass).
+vendored three.js and the game's own names: its environments, and their lights and light groups in
+references/environment-lights.json (a light group named like a song is the game's, not the library's).
+Exit code 1 when anything is found, with the file, line and what matched; 2 when the folder holds no
+songs (a wrong path must not pass).
 """
 from __future__ import annotations
 
@@ -205,6 +207,28 @@ def find_in(text: str, where: Path, whole: list[tuple[str, str, bool]], frags: s
     return found
 
 
+LIGHTS_REF = ROOT / "skills" / "beat-saber-difficulties" / "references" / "environment-lights.json"
+
+
+def without_game_names(text: str) -> str:
+    """references/environment-lights.json with the game's own names in it blanked: its environments',
+    their lights' and their light groups' names, as the game's editor gives them. The rest of the file
+    (its note) is still searched, line for line."""
+    try:
+        envs = json.loads(text)["environments"]
+    except (ValueError, KeyError, TypeError):
+        return text
+    names = set()
+    for v in envs.values():
+        names.add(str(v.get("name", "")))
+        names |= {str(b[2]) for b in v.get("basic", []) if isinstance(b, list) and len(b) > 2}
+        names |= {str(g.get("name", "")) for g in v.get("groups", []) if isinstance(g, dict)}
+    for n in sorted((n for n in names if n), key=len, reverse=True):
+        for q in {json.dumps(n), json.dumps(n, ensure_ascii=False)}:
+            text = text.replace(q, '""')
+    return text
+
+
 def text_files():
     """Every text file of the repository, but the vendored library and caches."""
     for f in sorted(MARKET.rglob("*")):
@@ -244,6 +268,8 @@ def main(argv=None):
     files = list(text_files())
     own = own_words(files)
     for f, text in files:
+        if f.resolve() == LIGHTS_REF.resolve():
+            text = without_game_names(text)                  # (the game's own names: no one's)
         found += find_in(text, f.relative_to(MARKET), whole, frags, own)
     print(f"{len(whole)} titles, artists, mappers and lyric lines, {len(frags)} lyric fragments from {songs} songs in {lib}")
     for x in dict.fromkeys(found):

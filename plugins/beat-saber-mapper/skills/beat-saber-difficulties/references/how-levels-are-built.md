@@ -7,8 +7,10 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 
 - **Prepares the audio** first, as official songs are: the silence at the start is cut down to
   2 s, a song whose music starts at once gets a short silent lead-in so the first cube comes about
-  2 s in (never a cube in the face the moment the song starts), and the silence at the end is cut
-  to 1.5 s. Everything below, the lyrics and the game's audio use the prepared audio. A song that
+  2 s in (never a cube in the face the moment the song starts), and the song ends 1.5 s after its
+  music is last heard (30 dB under its body: a fade-out past hearing or a long ring is cut there and
+  faded out; official songs end about 1 s after it, never more than 2.6 s). Everything below, the
+  lyrics and the game's audio use the prepared audio. A song that
   already has levels (`--into`) keeps its audio as it is (they are timed to it); when its music
   starts at once, its new levels put no cube in its first 2 s or so (they leave out its opening
   beats), until `swap_audio.py --lead-in` gives it the same lead-in, moving every level by whole
@@ -601,15 +603,15 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     both sides at the very hardest, while the cubes go on in the middle. Only in lanes with no cube,
     bomb or arc path while the wall passes and for a second after. How much: around the human maps'
     wall time per minute, times rock 1.3, four-on-the-floor 1.2, hip-hop 1, pop 0.8, ballad 0.3.
-  - **Lean and duck with the cubes** (`music_walls.move_walls`): official maps make the player move a
+  - **Lean and crouch with the cubes** (`music_walls.move_walls`): official maps make the player move a
     few times a minute (median 1.3 on Easy, 2.9 Normal, 4.1 Hard, 4.4 Expert, 5.9 Expert+): lean
     walls two lanes wide, full height or at head height, short (a quarter to half a beat), often
     alternating sides two to four beats apart, on Hard and up half of them with the cubes played on
-    the free side, mostly in the bottom row (lean and hit); duck walls over the whole width from the
+    the free side, mostly in the bottom row (lean and hit); crouch walls over the whole width from the
     top row, with bottom-row cubes under them. Generated levels place them where the cubes already
     allow it: where every cube plays on one side for a moment, a lean wall over the other two lanes
     (a zig-zag where the sides alternate); where every cube plays in the bottom row (Hard and up),
-    now and then a duck wall over them (at most a fifth of these walls on Hard, three in ten on
+    now and then a crouch wall over them (at most a fifth of these walls on Hard, three in ten on
     Expert and Expert+); on Easy, leans in the gaps between phrases only. Never on a cube, bomb, arc
     or chain, never on the side a cut swings in from, never hiding a cube that comes after (a
     full-height wall's lanes stay clear for a second after it, a head-height wall's top row), never
@@ -624,25 +626,44 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     outer lanes in turn, like the bars of a spectrum display (Easy at most one every 0.9 s, Expert+
     every 0.3 s), and from Normal a wall in a middle lane to lean away from on the strongest sounds
     (every 4 s at most, Expert+ every 2 s), on Expert every third and on Expert+ every second of them
-    one to duck under; *sway*, the bars outside the lanes and a lean wall two lanes wide on the
-    strongest sounds, the sides in turn; *gate*, the bars on both outer lanes at once, with a duck
+    one to crouch under; *sway*, the bars outside the lanes and a lean wall two lanes wide on the
+    strongest sounds, the sides in turn; *gate*, the bars on both outer lanes at once, with a crouch
     now and then on Expert and Expert+. Nothing in the song's first 2.5 s, and 1.5 s clear before
     and after every cube.
   - **The beat beside the track** (`music_walls.py`, format v3 and v4; v2 walls are full height
-    or duck walls only, so a v2 level leaves them out): in the song's loudest four bars with
+    or crouch walls only, so a v2 level leaves them out): in the song's loudest four bars with
     cubes, a thin wall outside the grid on both sides on each beat, as tall as the beat is strong.
     Outside the four lanes they are never in the way; once a song, so they stay something to notice
     (official maps have 8-10 walls a minute outside the lanes; eight bars of them were three times that).
   - **A long stretch still empty** (`idle_walls.py`'s walls, built in): 8 s or more left with no
     cubes while the music sounds (a held chord, a riser: no beat for cubes and no clear sounds for
     the walls above) gets walls on its bars as that tool gives human maps (SKILL.md, section I):
-    Easy a side wall every other bar up to Expert+ side, centre and duck walls. A stretch the walls
+    Easy a side wall every other bar up to Expert+ side, centre and crouch walls. A stretch the walls
     above already fill a quarter of is left alone; 1 s (2 beats at least) stays clear before the
     cube that ends it.
   - **Bombs**: on free beats (half beats too from Hard), bottom row first, away from the cubes,
     the arcs and the blades' paths (below). Per minute Normal 0.3, Hard 1, Expert 2, Expert+ 2.5,
     times four-on-the-floor 1.5, hip-hop 0.8, pop 0.6, rock 0.5, ballad 0.2 (a song with no singing
     1.3 times that).
+  - **Lights** (`lightshow.py`): made for the song's environment, with the lights the game gives
+    it (`environment-lights.json`: its light events and, in the newer environments, its light
+    groups, each with what it does: a hand's side, the beat, the scene, rings, lasers that turn).
+    The song is split into parts by loudness (calm, lively, loud, peak) and the lights follow
+    them: calm parts glow and fade a bar at a time, loud parts pulse on every beat (the peaks on
+    the half beats too, in the boost colours), and the colours change with the parts. Each cut
+    flashes the lights on its hand's side in that hand's colour, fading out before that hand's
+    next cut; the strongest hits of the loud parts flash white, at most one a bar. Rings spin
+    and zoom and lasers speed up with the parts; in the newer environments light groups run in
+    waves across their lights on the beat, the scene lights up at each new part, and up to six
+    groups turn and sway with the bars. The lights come up with the music; a beat after the last
+    cut they fade (nothing lights up again) and then go out, the turning lights back where they
+    started. Only light events are written (no rotation or other events that would move the
+    track). A v2 level keeps to lights on, flashing and fading out (the format has no white, no
+    change from one colour to another and no light groups), and a new v2 song is put in an older
+    environment (`song-look.md`, "Lights"). A v4 song shows one lightshow, made from its hardest level, in all
+    its levels; levels added to a song that has a lightshow with lights use that one. The bombs
+    are placed against these lights (how hard a cut is swung follows them, as the preview's
+    sabers do). The report's `lights` says what was used.
 
 ## One Saber levels (`--one-saber`)
 

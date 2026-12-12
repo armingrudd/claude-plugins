@@ -352,11 +352,11 @@ def choose_walls(src: Level, notes: list[Note], diff: str, tg: dict) -> list[Wal
             continue
         dur = w.t_end - w.t
         if diff in ("Easy", "Normal"):
-            # only single-lane side walls on the easy levels: no ducking, no dodging into the middle
+            # only single-lane side walls on the easy levels: no crouching, no dodging into the middle
             if not (w.w == 1 and w.x in (0, 3) and w.y == 0):
                 continue
         # keep notes out of the wall's lanes while it passes and for ~1 s after (it hides them),
-        # and off the far side of a middle-lane wall / above a duck wall
+        # and off the far side of a middle-lane wall / above a crouch wall
         if w.y >= 2:
             lanes, rows = set(range(4)), {1, 2}
         elif w.w == 1 and w.x == 1:

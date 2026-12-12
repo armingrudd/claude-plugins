@@ -7,22 +7,22 @@
   styles that take turns from stretch to stretch (a song's quiet parts do not all look alike):
   *pulse*, a thin wall on each clear sound, as tall as it is loud, on the outer lanes in turn (the
   bars of a spectrum display, as human maps fill such intros), with a wall to lean away from on
-  the strongest sounds from Normal on (Expert and Expert+: now and then one to duck under);
+  the strongest sounds from Normal on (Expert and Expert+: now and then one to crouch under);
   *sway*, the bars outside the lanes and on the strongest sounds a lean wall two lanes wide, the
   sides in turn (the body sways with the music); *gate*, the bars on both outer lanes at once, the
-  player passing through them, ducking now and then on Expert and Expert+. They stop well before
+  player passing through them, crouching now and then on Expert and Expert+. They stop well before
   the cubes come.
-- **Lean and duck with the cubes** (move_walls): official maps make the player move a few times a
+- **Lean and crouch with the cubes** (move_walls): official maps make the player move a few times a
   minute (1.3 on Easy to 5.9 on Expert+): lean walls two lanes wide and full height, short, often
   alternating sides two to four beats apart (a zig-zag), on Hard and up half of them with the cubes
-  on the free side, mostly in the bottom row (lean and hit), and duck walls over the whole width
+  on the free side, mostly in the bottom row (lean and hit), and crouch walls over the whole width
   with bottom-row cubes under them. Generated levels do the same where the cubes already allow it:
   where all of them play on one side for a moment, a lean wall over the other two lanes; where all
-  of them play in the bottom row (Hard and up), now and then a duck wall over them; on Easy only
+  of them play in the bottom row (Hard and up), now and then a crouch wall over them; on Easy only
   leans in the gaps between phrases (Normal plays with them less than Hard does). Never on a cube,
   bomb, arc or chain, never in a cut's way, never hiding a cube that comes after, never beside
   another wall; at most the official rate, less in smooth songs.
-- **The music's beat beside the track** (format v3 and v4; a v2 wall is full height or a duck wall
+- **The music's beat beside the track** (format v3 and v4; a v2 wall is full height or a crouch wall
   only): in the song's loudest four bars, a short wall outside the grid on both sides on each
   beat, as tall as the beat is strong. Outside the four lanes they are never in the way, and they
   come once a song (official maps have 8-10 walls a minute outside the lanes, not more).
@@ -48,17 +48,17 @@ PULSE_GAP_S = {"Easy": 0.9, "Normal": 0.6, "Hard": 0.45, "Expert": 0.35, "Expert
 PULSE_MIN = 0.25         # a sound this loud at least against the loudest in its stretch gets a wall
 DODGE_GAP_S = {"Normal": 4.0, "Hard": 3.0, "Expert": 2.5, "ExpertPlus": 2.0}    # a wall to lean away from, this far apart
 DODGE_BEATS = {"Normal": 1.5, "Hard": 1.0, "Expert": 1.0, "ExpertPlus": 1.0}
-DUCK_EVERY = {"Expert": 3, "ExpertPlus": 2}      # every n-th of them one to duck under
+DUCK_EVERY = {"Expert": 3, "ExpertPlus": 2}      # every n-th of them one to crouch under
 SHOW_BARS = 4            # the loudest part's bars that get the beat beside the track
 SPAN_STYLES = ("pulse", "sway", "gate")    # the beatless stretches' looks, in turn
-# Lean and duck walls with the cubes (move_walls)
+# Lean and crouch walls with the cubes (move_walls)
 MOVE_RATE = {"Easy": 1.0, "Normal": 2.0, "Hard": 3.0, "Expert": 3.5, "ExpertPlus": 4.5}   # a minute at most (official
                          # medians 1.3, 2.9, 4.1, 4.4, 5.9), times the song's wall factor; the beatless dodges count
 LEAN_BEATS = {"Easy": 0.5, "Normal": 0.5, "Hard": 0.5, "Expert": 0.25, "ExpertPlus": 0.25}   # how long a lean wall
 DUCK_BEATS = {"Hard": 0.5, "Expert": 0.5, "ExpertPlus": 0.25}
 DUCK_SHARE = {"Hard": 0.2, "Expert": 0.3, "ExpertPlus": 0.3}     # of the moving walls, at most
 MOVE_PAD_S = 0.3         # the wall's cells clear of everything this long before it
-WITH_S = 0.2             # cubes this close to the wall are played with it (on the free side, or under a duck)
+WITH_S = 0.2             # cubes this close to the wall are played with it (on the free side, or under a crouch wall)
 GAP_CLEAR_S = 0.4        # a lean in a gap: no cube this close
 HIGH_SEEN_S = 0.4        # a head-height lean wall (from the top row up) hides the middle row behind it this long
 WALL_NEAR_S = 0.5        # no other wall in the lanes this close
@@ -139,7 +139,7 @@ def _wall(t: float, d_beats: float, bpm: float, x: int, y: int, w: int, h: int) 
 
 def span_walls(notes, a, bpm: float, diff: str, spans, seed: int = 0) -> list[Wall]:
     """The walls of the stretches with no beat (beatless_spans): music bars on the clear sounds,
-    a lean or a duck on the strongest; clear of every cube by CLEAR_S."""
+    a lean or a crouch on the strongest; clear of every cube by CLEAR_S."""
     if not spans:
         return []
     rng = random.Random(seed)
@@ -183,7 +183,7 @@ def span_walls(notes, a, bpm: float, diff: str, spans, seed: int = 0) -> list[Wa
                     dodges += 1
                     last_dodge = t
                     if diff in DUCK_EVERY and dodges % DUCK_EVERY[diff] == 0 and style != "sway":
-                        out.append(_wall(t, DODGE_BEATS[diff], bpm, 0, 2, 4, 3))      # (duck: the whole width, from the top row)
+                        out.append(_wall(t, DODGE_BEATS[diff], bpm, 0, 2, 4, 3))      # (crouch wall: the whole width, from the top row)
                     elif style == "sway":
                         out.append(_wall(t, DODGE_BEATS[diff], bpm, sway, 0, 2, 5))  # (lean: two lanes, full height)
                         sway = 2 - sway
@@ -257,7 +257,7 @@ def _points(notes, bombs, arcs, chains, bpm: float) -> list[tuple[float, int, in
 
 def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: str, factor: float = 0.8,
                seed: int = 0, spans=()) -> list[Wall]:
-    """Lean and duck walls with the cubes (see the module's notes): candidates on the beats (and
+    """Lean and crouch walls with the cubes (see the module's notes): candidates on the beats (and
     halves from Hard on) where the cubes allow one, then the strongest of them, spaced out (a
     zig-zag where the sides alternate), up to MOVE_RATE a minute with the walls already there that
     make the player move. `spans`: the beatless stretches (their walls are span_walls')."""

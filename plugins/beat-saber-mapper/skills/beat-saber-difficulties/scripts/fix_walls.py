@@ -14,7 +14,7 @@ What it changes (cubes, arcs, bombs and lights are never touched):
      Pieces shorter than MIN_PIECE beats are dropped.
   3. A wall right beside a cube on the side its swing comes from (a "->" cube with a wall on its
      left: the saber would have to come through the wall) is cut SIDE_S around that cube.
-  4. A wall that keeps the player from reaching a cube (a duck wall over a cube in the middle or top
+  4. A wall that keeps the player from reaching a cube (a crouch wall over a cube in the middle or top
      row; a one-lane wall in a middle lane with the cube in its lane or beyond it) is cut
      WALL_REACH_S around that cube (bsmap.wall_keeps_out: what check.py and the preview mark).
 
@@ -72,7 +72,7 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         covered = [n for n in lvl.notes if wall_covers(w, n.x, n.y) and w.t - GAP_S + EDGE_S < n.t <= w.t_end + HIDE_S]
         beside = [n for n in lvl.notes if w.t - SIDE_S + EDGE_S < n.t < w.t_end + SIDE_S - EDGE_S
                   and any(wall_covers(w, cx, cy) for cx, cy in entry_cells(n.x, n.y, n.d))]
-        # a cube the wall keeps the player from reaching (beyond a middle-lane wall, above a duck wall)
+        # a cube the wall keeps the player from reaching (beyond a middle-lane wall, above a crouch wall)
         kept_out = [n for n in lvl.notes if wall_keeps_out(w, n)]
         if not covered and not beside and not kept_out:
             out.append(w.src)      # no cube passes through it: leave the mapper's wall as it is

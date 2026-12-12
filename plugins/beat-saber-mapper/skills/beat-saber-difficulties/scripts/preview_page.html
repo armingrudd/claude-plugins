@@ -229,7 +229,7 @@
         <div class="ddMenu" id="viewMenu">
           <label class="row" title="The map's lights, the environment and cut effects; off: the plain review look (E)"><span class="grow">Effects</span><kbd>E</kbd><input type="checkbox" role="switch" class="switch" id="tgFx" checked></label>
           <label class="row" title="Two sabers swinging through every cut (H)"><span class="grow">Sabers</span><kbd>H</kbd><input type="checkbox" role="switch" class="switch" id="tgSabers" checked></label>
-          <label class="row" title="The view leans and ducks out of the walls' way, and the sabers steer around bombs, as a player does (D)"><span class="grow">Dodge</span><kbd>D</kbd><input type="checkbox" role="switch" class="switch" id="tgDodge" checked></label>
+          <label class="row" title="The view leans and crouches out of the walls' way, and the sabers steer around bombs, as a player does (D)"><span class="grow">Dodge</span><kbd>D</kbd><input type="checkbox" role="switch" class="switch" id="tgDodge" checked></label>
           <label class="row" title="Also mark what human mappers do on purpose against the strict rules (Y)"><span class="grow">Style notes</span><kbd>Y</kbd><input type="checkbox" role="switch" class="switch" id="tgStyle" checked></label>
           <label class="row" title="Stats and problems (S)"><span class="grow">Review panel</span><kbd>S</kbd><input type="checkbox" role="switch" class="switch" id="tgPanel" checked></label>
         </div>
@@ -760,10 +760,10 @@ function project(X, Y, Z) {
   return [W / 2 + dx, H * 0.52 + dy, F / zc];
 }
 
-// ---------- dodging walls: the player leans out of a wall's way or ducks under it ----------
+// ---------- dodging walls: the player leans out of a wall's way or crouches under it ----------
 // A wall reaches the head about a metre in front of the cutting plane. At each moment the head
 // takes the smallest move that keeps it out of every wall there (a lean of up to 0.75 m to either
-// side, a step of up to 1 m, or a duck under a wall above), easing in before the wall arrives and
+// side, a step of up to 1 m, or a crouch under a wall above), easing in before the wall arrives and
 // back out once it has passed the view.
 const HEAD_Z = -0.9, HEAD_Y = 1.7, HEAD_R = 0.35, LEAN_MAX = 0.75,   // HEAD_R: head and shoulders clear the wall
   DODGE_DT = 0.02, DODGE_EASE = 0.32;
@@ -940,7 +940,8 @@ function hitLight(lv, L, k, t) {
   if (k === 0) return { br: 0.25 + 0.6 * pulse, col: bar % 2 ? L.envL : L.envR };
   return { br: 0.55, col: (bar + k) % 2 ? L.envL : L.envR };
 }
-const lightOf = (lv, L, k, t) => L.own ? lightAt(L, k, t) : hitLight(lv, L, k, t);
+// (a level lit by light groups, which the page does not draw: the lights it has no basic events for pulse with the hits)
+const lightOf = (lv, L, k, t) => L.own && !(lv.groupLit && !(L.by[k] || []).length) ? lightAt(L, k, t) : hitLight(lv, L, k, t);
 // ring rotation events turn the rings a step, eased; ring zoom events pull them together or apart
 function ringTwist(L, t) {
   const ev = L.by[8] || [];

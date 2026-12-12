@@ -147,10 +147,16 @@ def load_look(folder: Path | None, path: str | None = None) -> dict | None:
         sys.exit(f"The look file {p} cannot be used: {e}")
 
 
-def save_look(folder: Path, path: str) -> None:
-    """Keep the look given with --look in the song's folder, so later rebuilds find it."""
+def save_look(folder: Path, path: str, used: dict | None = None) -> None:
+    """Keep the look given with --look in the song's folder, so later rebuilds find it. `used`: the look
+    as it was applied (for_format), when the song is played in another environment than the file's."""
     dst = Path(folder) / ".bsmapper" / LOOK_FILE
-    if Path(path).resolve() != dst.resolve():
+    if used and env_name(json.loads(Path(path).read_text(encoding="utf-8")).get("environment", "")) != used["environment"]:
+        lk = json.loads(Path(path).read_text(encoding="utf-8"))
+        lk["environment"], lk["why"] = used["environment"], used.get("why", lk.get("why", ""))
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(json.dumps(lk, indent=1, ensure_ascii=False), encoding="utf-8")
+    elif Path(path).resolve() != dst.resolve():
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dst)
 
@@ -209,20 +215,51 @@ def song_vibe(path: str | Path, profile: dict) -> dict:
             "music_type": profile.get("family")}
 
 
-# an environment for each type of music, for a brighter and a darker mood
+# an environment for each type of music and mood: bright and calm, bright and lively, dark and calm,
+# dark and lively (lightshow.py lights each with the lights it has: the older environments with basic
+# light events, the newer ones with light groups too)
 _ENV_BY_MOOD = {
+    "ballad": ("GlassDesertEnvironment", "WeaveEnvironment", "BillieEnvironment", "LatticeEnvironment"),
+    "hiphop": ("HipHopEnvironment", "LizzoEnvironment", "TheWeekndEnvironment", "HipHopMixtape2Environment"),
+    "four_on_floor": ("EDMEnvironment", "ColliderEnvironment", "MonstercatEnvironment", "GridEnvironment"),
+    "rock": ("RockMixtapeEnvironment", "RockMixtape2Environment", "LinkinParkEnvironment", "MetallicaEnvironment"),
+    "pop": ("BigMirrorEnvironment", "BritneyEnvironment", "TriangleEnvironment", "Panic2Environment"),
+}
+# ... and an older environment for each type of music, bright and dark, for the v2 format: it has no
+# light groups, so it cannot light a newer environment
+_OLDER_BY_MOOD = {
     "ballad": ("GlassDesertEnvironment", "BillieEnvironment"),
-    "hiphop": ("HipHopEnvironment", "TheWeekndEnvironment"),
-    "four_on_floor": ("EDMEnvironment", "MonstercatEnvironment"),
-    "rock": ("RockMixtapeEnvironment", "LinkinParkEnvironment"),
+    "hiphop": ("KDAEnvironment", "TimbalandEnvironment"),
+    "four_on_floor": ("FitBeatEnvironment", "MonstercatEnvironment"),
+    "rock": ("GreenDayEnvironment", "LinkinParkEnvironment"),
     "pop": ("BigMirrorEnvironment", "TriangleEnvironment"),
 }
+
+
+def for_format(look: dict, fmt: str, vibe=None, instead: str | None = None) -> dict:
+    """The look as the file format can show it: a v2 song is played in an older environment (the
+    one for its type of music and mood, or `instead`, the song's own, when that is an older one),
+    as the v2 format cannot light a newer one. `vibe`: song_vibe's dict, or a function that makes
+    it (called only when it is needed)."""
+    import lightshow as LS
+    if fmt != "v2" or not LS.has_groups(look["environment"]):
+        return look
+    if instead and instead in environments() and not LS.has_groups(instead):
+        older = instead
+    else:
+        v = (vibe() if callable(vibe) else vibe) or {}
+        older = _OLDER_BY_MOOD.get(v.get("music_type") or "pop", _OLDER_BY_MOOD["pop"])[0 if v.get("valence", 0) >= 0 else 1]
+    why = look.get("why", "")
+    return {**look, "environment": older,
+            "why": (why + "; " if why else "") + f"{look['environment']} is lit by light groups, which the v2 format "
+                                                  f"does not have: {older} instead"}
 
 
 def auto_look(vibe: dict) -> dict:
     """A look from the audio's mood alone (when the song has no look file)."""
     bright = vibe.get("valence", 0) >= 0
-    env = _ENV_BY_MOOD.get(vibe.get("music_type") or "pop", _ENV_BY_MOOD["pop"])[0 if bright else 1]
+    lively = vibe.get("energy", 0.5) >= 0.5
+    env = _ENV_BY_MOOD.get(vibe.get("music_type") or "pop", _ENV_BY_MOOD["pop"])[(0 if bright else 2) + (1 if lively else 0)]
     # the colours move with the mood: darker songs toward crimson and violet, happier ones toward
     # orange and cyan; the key turns the wheel (by the circle of fifths, so neighbouring keys stay
     # close), energy makes them more vivid, a bright sound makes them lighter
@@ -253,10 +290,14 @@ def _scheme_v2(colors: dict) -> dict:
 
 
 def _scheme_v4(colors: dict) -> dict:
+    """A v4 Info.dat colour scheme. From Info.dat 4.0.1 on the game uses a scheme's cube and wall
+    colours only with overrideNotes and its light colours only with overrideLights (an older v4
+    file gets both); without them the level plays in its environment's own colours. (The game
+    lights white in pure white with any custom scheme: it reads no white from the file.)"""
     c = lambda k: to_hex(to_rgb(colors[k]))[1:].upper() + "FF"  # noqa: E731
     return {"useOverride": True, "colorSchemeName": "beat-saber-mapper",
-            "saberAColor": c("left"), "saberBColor": c("right"), "obstaclesColor": c("walls"),
-            "environmentColor0": c("lightsLeft"), "environmentColor1": c("lightsRight"),
+            "overrideNotes": True, "saberAColor": c("left"), "saberBColor": c("right"), "obstaclesColor": c("walls"),
+            "overrideLights": True, "environmentColor0": c("lightsLeft"), "environmentColor1": c("lightsRight"),
             "environmentColor0Boost": c("boostLeft"), "environmentColor1Boost": c("boostRight")}
 
 

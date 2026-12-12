@@ -10,16 +10,23 @@
               the song's BPM, their own tempo changes). Needs a game that reads v4 (1.34.5 and later,
               game.py): when the game's version cannot be found the script stops with exit code 3
               (ask the user).
+  --tail      the song's end cut 1.5 s after its music is last heard (30 dB under its usual level: a
+              fade-out past hearing, a long ring or a noise after the last note), faded out over those
+              1.5 s, as the game's own songs end (create_song.prepare_audio does the same for a new
+              song); never closer than 2 s after the last object of any of its levels, and only when
+              that takes 1 s or more off. Its length (v4 Info.dat), tempo map and preview follow. The
+              audio is encoded again (with --loudness too: once).
   --mark-custom / --unmark-custom
               "[Custom]" at the end of the song's subtitle (the small text after its title in the
               song list), for a custom song that is also one of the game's own songs: the two are told
               apart in the list and in a search. The game marks custom songs in no way of its own.
-With none of these: --loudness and --length.
+With none of these: --loudness, --length and --tail.
 
-    python upgrade_song.py "<song folder or CustomLevels>" [...] [--loudness] [--length]
+    python upgrade_song.py "<song folder or CustomLevels>" [...] [--loudness] [--length] [--tail]
                            [--mark-custom | --unmark-custom] [--dry-run] [--undo]
 
-Each run keeps what it changes in the song's .bsmapper/upgrade-<time>/ (Info.dat, the audio file) and
+Each run keeps what it changes in the song's .bsmapper/upgrade-<time>/ (Info.dat, the audio file, a
+tempo file it shortens) and
 --undo puts back the latest run's, taking away the files it added. A custom song's ID is its folder
 name, so its scores, play counts and favourite stay. restore.py puts back the Info.dat a song had
 before its first generated levels: run this again after it. Close Beat Saber first.
@@ -35,6 +42,7 @@ from datetime import datetime
 from pathlib import Path
 
 CUSTOM_MARK = "[Custom]"
+TAIL_MIN_CUT_S = 1.0     # --tail cuts a song's end only when that takes this much off (the audio is encoded again)
 UPGRADE_DIR = "upgrade-"
 GENERATED_MAPPER = "beat-saber-mapper (generated)"
 
@@ -105,8 +113,12 @@ def _hex(c) -> str:
 
 
 def _scheme_v4(s: dict) -> dict:
+    """A v2 colour scheme as Info.dat 4.0.1 writes it. The game uses a 4.0.1 scheme's cube and wall
+    colours only with overrideNotes and its light colours only with overrideLights; a v2 scheme is
+    used whole when its useOverride is on (and not at all when it is off), so both follow that."""
     cs = s.get("colorScheme", {}) or {}
-    out = {"useOverride": bool(s.get("useOverride", True)), "colorSchemeName": cs.get("colorSchemeId", "custom")}
+    use = bool(s.get("useOverride", True))
+    out = {"useOverride": use, "colorSchemeName": cs.get("colorSchemeId", "custom"), "overrideNotes": use, "overrideLights": use}
     for k in ("saberAColor", "saberBColor", "obstaclesColor", "environmentColor0", "environmentColor1",
               "environmentColorW", "environmentColor0Boost", "environmentColor1Boost", "environmentColorWBoost"):
         if isinstance(cs.get(k), dict):
@@ -119,12 +131,107 @@ def tempo_data(folder: Path, info: dict, frames: int, sr: int) -> dict:
     start (the game reads older level files by the BPM and their own tempo changes either way)."""
     from bsmap import read_bpminfo
     bpm = float(info.get("_beatsPerMinute", 120) or 120)
-    regions = read_bpminfo(folder)
+    regions = _regions_within(read_bpminfo(folder), frames / sr)
     bpm_data = [{"si": int(round(s0 * sr)), "ei": int(round(s1 * sr)), "sb": round(b0, 6), "eb": round(b1, 6)}
                 for s0, s1, b0, b1 in regions] if regions else \
         [{"si": 0, "ei": int(frames), "sb": 0, "eb": round(frames / sr * bpm / 60.0, 6)}]
     return {"version": "4.0.0", "songChecksum": "", "songSampleCount": int(frames), "songFrequency": int(sr),
             "bpmData": bpm_data, "lufsData": []}
+
+
+def _regions_within(regions: list, end_s: float) -> list:
+    """Tempo regions (sec0, sec1, beat0, beat1) that end by end_s: a region past it shortened at its
+    own tempo (so every beat keeps its time), those starting after it left out."""
+    out = []
+    for s0, s1, b0, b1 in regions:
+        if s0 >= end_s - 1e-6:
+            continue
+        if s1 > end_s and s1 > s0:
+            b1 = b0 + (b1 - b0) * (end_s - s0) / (s1 - s0)
+            s1 = end_s
+        out.append((s0, s1, b0, b1))
+    return out
+
+
+def _tempo_files_within(folder: Path, info: dict, frames: int, sr: int) -> dict:
+    """The song's tempo files (v4 AudioData.dat, v2 BPMInfo.dat) for its audio shortened to `frames`
+    samples: their sample counts and the regions past the end shortened (_regions_within).
+    {file name: new content}, only the files that change."""
+    from bsmap import read_json
+    out = {}
+    end_s = frames / sr
+    name = (info.get("audio") or {}).get("audioDataFilename")
+    if name and (folder / name).exists():
+        ad = read_json(folder / name)
+        freq = float(ad.get("songFrequency", sr)) or float(sr)
+        rows = [(float(r.get("si", 0)) / freq, float(r.get("ei", 0)) / freq, float(r.get("sb", 0)), float(r.get("eb", 0)))
+                for r in ad.get("bpmData", [])]
+        cut = _regions_within(rows, end_s)
+        new = dict(ad, songSampleCount=int(round(end_s * freq)),
+                   bpmData=[{"si": int(round(s0 * freq)), "ei": int(round(s1 * freq)), "sb": round(b0, 6), "eb": round(b1, 6)}
+                            for s0, s1, b0, b1 in cut],
+                   lufsData=[dict(r, ei=min(int(r.get("ei", 0)), int(round(end_s * freq)))) for r in ad.get("lufsData", [])
+                             if int(r.get("si", 0)) < int(round(end_s * freq))])
+        if new != ad:
+            out[name] = new
+    bp = next((q for q in folder.iterdir() if q.name.lower() == "bpminfo.dat"), None)
+    if bp is not None:
+        try:
+            d = read_json(bp)
+        except (ValueError, OSError):
+            d = None
+        if isinstance(d, dict):
+            freq = float(d.get("_songFrequency", sr)) or float(sr)
+            rows = [(float(r.get("_startSampleIndex", 0)) / freq, float(r.get("_endSampleIndex", 0)) / freq,
+                     float(r.get("_startBeat", 0)), float(r.get("_endBeat", 0))) for r in d.get("_regions", [])]
+            cut = _regions_within(rows, end_s)
+            new = dict(d, _songSampleCount=int(round(end_s * freq)),
+                       _regions=[{"_startSampleIndex": int(round(s0 * freq)), "_endSampleIndex": int(round(s1 * freq)),
+                                  "_startBeat": round(b0, 6), "_endBeat": round(b1, 6)} for s0, s1, b0, b1 in cut])
+            if new != d:
+                out[bp.name] = new
+    return out
+
+
+def tail_cut(folder: Path, y, sr: int) -> tuple[object, dict]:
+    """--tail: the song's audio (samples x channels) ending TAIL_KEEP_S after its music is last heard
+    (create_song.heard_end), faded out over them, but never closer than TAIL_AFTER_LAST_S after the
+    last object of its levels. (the shortened audio, what was done), or (None, why not) when it ends
+    there already or the cut would take off less than TAIL_MIN_CUT_S."""
+    import numpy as np
+    from bsmap import load_song, object_end
+    from create_song import TAIL_AFTER_LAST_S, TAIL_KEEP_S, heard_end
+    total = len(y) / sr
+    heard = heard_end(y, sr)
+    if heard is None:
+        return None, {"tail": "left: the audio is silent or too short to tell"}
+    song = load_song(folder)
+    if song.song_offset:
+        return None, {"tail": "left: the song has a time offset (_songTimeOffset)"}
+    last = object_end(song)
+    end = heard + TAIL_KEEP_S if last is None else max(heard + TAIL_KEEP_S, last + TAIL_AFTER_LAST_S)
+    done = {"heard_until_s": round(heard, 2), "last_object_s": None if last is None else round(last, 2)}
+    after = f"{total - heard:.1f} s after its music is last heard" + ("" if last is None else f", {total - last:.1f} s after its last object")
+    if end > total - TAIL_MIN_CUT_S:
+        return None, {**done, "tail": f"as it was: it ends {after}"}
+    n = int(round(end * sr))
+    out = np.array(y[:n], dtype=np.float32, copy=True)
+    k = min(n, int(round(TAIL_KEEP_S * sr)))
+    out[n - k:] *= (0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, k))).astype(np.float32)[:, None]
+    now = f"{end - heard:.1f} s after its music is last heard" + ("" if last is None else f", {end - last:.1f} s after its last object")
+    return out, {**done, "tail": f"{total - end:.1f} s of quiet tail cut: it ended {after}, now {now} (faded out over the last {TAIL_KEEP_S:.1f} s)"}
+
+
+def _fit_preview(info: dict, end_s: float) -> bool:
+    """The song list's preview kept inside audio that now ends at end_s (Info.dat v2 or v4). True
+    when it moved."""
+    au = info.get("audio") if isinstance(info.get("audio"), dict) else None
+    start_k, len_k, d = ("previewStartTime", "previewDuration", au) if au is not None else ("_previewStartTime", "_previewDuration", info)
+    start, dur = float(d.get(start_k, 0) or 0), float(d.get(len_k, 10) or 10)
+    if start + dur <= end_s:
+        return False
+    d[start_k] = round(max(0.0, end_s - dur - 1.0), 3)
+    return True
 
 
 def info_v4(folder: Path, info: dict, frames: int, sr: int, info_version: str, lufs: float,
@@ -175,7 +282,8 @@ def info_v4(folder: Path, info: dict, frames: int, sr: int, info_version: str, l
 # ---------------------------------------------------------------------------
 # one song
 # ---------------------------------------------------------------------------
-def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: dict | None, dry_run: bool) -> dict:
+def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: dict | None, dry_run: bool,
+            tail: bool = False) -> dict:
     import soundfile as sf
     ip = _info_path(folder)
     info = _read(ip)
@@ -188,23 +296,38 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")     # (to the microsecond: two runs never share a folder)
     bdir = folder / ".bsmapper" / f"{UPGRADE_DIR}{stamp}"
     changed_info, added, audio_new = False, [], None
+    rewritten: dict[str, dict] = {}                         # other files it changes (their new content)
     new_info = json.loads(json.dumps(info))
     work = None
     lufs_now = None
+    y = sr = None
+    cut = False
+    if loud or tail:
+        y, sr = sf.read(str(audio), dtype="float32", always_2d=True)
+    if tail:
+        short, done_tail = tail_cut(folder, y, sr)
+        rep["tail"] = done_tail
+        if short is not None:
+            y, cut = short, True
     if loud:
         import loudness as LD
-        y, sr = sf.read(str(audio), dtype="float32", always_2d=True)
         out, done = LD.to_game_level(y, sr)
         rep["loudness"] = done
         lufs_now = done.get("lufs", done.get("lufs_before"))
-        if "left" not in done:
+        if "left" not in done or cut:
             audio_new = (out, sr, done)
+    elif cut:
+        audio_new = (y, sr, {"gain_db": 0.0})
+    if audio_new is not None:
+        frames, rate = len(audio_new[0]), int(audio_new[1])
+    else:
+        si = sf.info(str(audio))
+        frames, rate = si.frames, si.samplerate
     if length:
         if v4:
             au = new_info.setdefault("audio", {})
             if not au.get("songDuration"):
-                si = sf.info(str(audio))
-                au["songDuration"] = round(si.frames / si.samplerate, 3)
+                au["songDuration"] = round(frames / rate, 3)
                 changed_info = True
                 rep["length"] = "added to its Info.dat v4"
             else:
@@ -214,22 +337,31 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
         elif game_fmt and game_fmt.get("format") != "v4":
             rep["length"] = f"left: Beat Saber {game_fmt.get('version')} shows no length for custom songs (1.34.5 and later do)"
         else:
-            si = sf.info(str(audio))
             ad = _free_name(folder, "AudioData.dat")
             ls = _free_name(folder, "Lightshow.dat")
-            new_info = info_v4(folder, info, si.frames, si.samplerate, (game_fmt or {}).get("info_version", "4.0.1"),
+            new_info = info_v4(folder, info, frames, rate, (game_fmt or {}).get("info_version", "4.0.1"),
                                lufs_now if lufs_now is not None else 0.0, ls, ad)
-            files = {ad: tempo_data(folder, info, si.frames, si.samplerate)}
+            files = {ad: tempo_data(folder, info, frames, rate)}
             import elements as E
             files[ls] = E.lightshow_v4([])                  # (read only for v4 level files; this song has none)
             added = list(files)
             changed_info = True
-            rep["length"] = f"Info.dat v4: the song list shows {int(si.frames / si.samplerate // 60)}:{int(si.frames / si.samplerate % 60):02d}"
+            rep["length"] = f"Info.dat v4: the song list shows {int(frames / rate // 60)}:{int(frames / rate % 60):02d}"
     if loud and lufs_now is not None and str(new_info.get("version", "")).startswith("4"):
         val = round(float(lufs_now), 2)                     # (the file's loudness, as the game's own songs carry it)
         if new_info.setdefault("audio", {}).get("lufs") != val:
             new_info["audio"]["lufs"] = val
             changed_info = True
+    if cut:                                                 # (the shorter audio: its length, tempo map and preview)
+        if str(new_info.get("version", "")).startswith("4"):
+            au = new_info.setdefault("audio", {})
+            if au.get("songDuration") != round(frames / rate, 3):
+                au["songDuration"] = round(frames / rate, 3)
+                changed_info = True
+        rewritten = {k: v for k, v in _tempo_files_within(folder, new_info, frames, rate).items() if k not in added}
+        if _fit_preview(new_info, frames / rate):
+            changed_info = True
+            rep["preview"] = "moved inside the shorter audio"
     if mark:
         old, new = set_subtitle(new_info, marked if mark == "mark" else unmarked)
         if old != new:
@@ -237,14 +369,14 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
             rep["subtitle"] = [old, new]
         else:
             rep["subtitle"] = "as it was"
-    if not changed_info and audio_new is None:
+    if not changed_info and audio_new is None and not rewritten:
         rep["changed"] = "nothing"
         return rep
     if dry_run:
         rep["dry_run"] = True
         return rep
     bdir.mkdir(parents=True)
-    manifest = {"when": stamp, "info": ip.name, "added": [], "audio": None, "sounds": False}
+    manifest = {"when": stamp, "info": ip.name, "added": [], "audio": None, "sounds": False, "changed": []}
     shutil.copy2(ip, bdir / ip.name)
     try:
         if audio_new is not None:
@@ -263,6 +395,10 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
             encode_ogg(out, sr, tmp_egg, OGG_COMPRESSION_AGAIN)     # (already lossy: encoded again at a high quality)
             shutil.copy2(tmp_egg, audio)
             _carry_caches(bdir / audio.name, audio, float(done.get("gain_db", 0.0)), sr, len(out))
+        for name, content in rewritten.items():
+            shutil.copy2(folder / name, bdir / name)
+            manifest["changed"].append(name)
+            (folder / name).write_text(json.dumps(content, separators=(",", ":")), encoding="utf-8")
         if added:
             for name in added:
                 (folder / name).write_text(json.dumps(files[name], separators=(",", ":")), encoding="utf-8")
@@ -281,8 +417,8 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
 
 def _carry_caches(old: Path, new: Path, gain_db: float, sr: int, frames: int) -> None:
     """The voice separated from the old audio, and the sounds the checks heard in it, kept for the new
-    file (the same music, louder): nothing is separated again, and check.py judges every cube against
-    the sounds it judged before."""
+    file (the same music, louder, or ending sooner: `frames` samples): nothing is separated again, and
+    check.py judges every cube against the sounds it judged before."""
     try:
         import vocals
         vocals.carry_over(old, new, 0.0, frames / sr, gain_db)
@@ -302,6 +438,10 @@ def _carry_caches(old: Path, new: Path, gain_db: float, sr: int, frames: int) ->
                 return
             d = {"from": old.name, "lead_in_s": 0.0, "mix": [round(float(t), 4) for t in m.mix_onsets],
                  "voice": [round(float(t), 4) for t in m.voice_onsets] if m.voice is not None else None}
+        end_s = frames / sr                                 # (--tail: the sounds after the new end go)
+        for k in ("mix", "voice"):
+            if isinstance(d.get(k), list):
+                d[k] = [t for t in d[k] if t <= end_s]
         d.update({"audio": new.name, "size": new.stat().st_size, "crc": TM.file_crc(new)})
         sj.parent.mkdir(exist_ok=True)
         sj.write_text(json.dumps(d), encoding="utf-8")
@@ -320,6 +460,9 @@ def _put_back(folder: Path, bdir: Path, manifest: dict) -> None:
             shutil.copy2(bdir / TM.SOUNDS_FILE, sj)         # (the record the song had)
         else:
             sj.unlink(missing_ok=True)                      # (made for the new file)
+    for name in manifest.get("changed", []):
+        if (bdir / name).exists():
+            shutil.copy2(bdir / name, folder / name)
     if (bdir / manifest["info"]).exists():
         shutil.copy2(bdir / manifest["info"], folder / manifest["info"])
 
@@ -334,7 +477,8 @@ def undo(folder: Path) -> dict:
     _put_back(folder, last, man)
     shutil.rmtree(last)
     return {"song": folder.name, "undo": f"put back as before {man.get('when')}",
-            "removed": man.get("added", []), "audio": "put back" if man.get("audio") else "unchanged"}
+            "removed": man.get("added", []), "audio": "put back" if man.get("audio") else "unchanged",
+            **({"files_put_back": man["changed"]} if man.get("changed") else {})}
 
 
 def main(argv=None) -> int:
@@ -342,6 +486,7 @@ def main(argv=None) -> int:
     ap.add_argument("folders", nargs="+", help="song folders, or a CustomLevels folder (every song in it)")
     ap.add_argument("--loudness", action="store_true", help="the audio at the game's loudness")
     ap.add_argument("--length", action="store_true", help="Info.dat v4: the song list shows its length")
+    ap.add_argument("--tail", action="store_true", help="the quiet tail after the music cut, as the game's own songs end")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--mark-custom", action="store_true", help=f"add {CUSTOM_MARK} to the subtitle")
     g.add_argument("--unmark-custom", action="store_true", help=f"take {CUSTOM_MARK} off the subtitle")
@@ -360,13 +505,13 @@ def main(argv=None) -> int:
             print(json.dumps(undo(f), ensure_ascii=False))
         return 0
     mark = "mark" if args.mark_custom else ("unmark" if args.unmark_custom else None)
-    loud, length = args.loudness, args.length
-    if not (loud or length or mark):
-        loud = length = True
+    loud, length, tail = args.loudness, args.length, args.tail
+    if not (loud or length or mark or tail):
+        loud = length = tail = True
     game_fmt = G.choose_format(None, near=folders[0], given=args.game) if length else None   # (stops: ask the user)
     for f in folders:
         try:
-            rep = upgrade(f, loud, length, mark, game_fmt, args.dry_run)
+            rep = upgrade(f, loud, length, mark, game_fmt, args.dry_run, tail)
         except Exception as e:  # noqa: BLE001  (one song's trouble does not stop the rest)
             rep = {"song": f.name, "error": f"{e.__class__.__name__}: {e}"}
         print(json.dumps(rep, ensure_ascii=False))

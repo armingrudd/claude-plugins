@@ -14,7 +14,7 @@ Steps:
      that follows the bars and the loud/quiet parts, the song's own moves (a moves file kept
      with the song, see --moves; else general moves for its type of music) mixed with
      idioms from human maps, two-hand hits on the strongest beats.
-  3. Add arcs, chains, bombs and walls where they fit (elements.py), a simple light show,
+  3. Add arcs, chains, bombs and walls where they fit (elements.py), a lightshow for the song's environment,
      a cover image (the art embedded in the audio file, else a gradient), and write Info.dat + song.egg.
 
 Output folder: "<Artist> - <Title> (generated)"; with --into the new levels are added to
@@ -280,8 +280,12 @@ LEAD_IN_S = 2.0          # the music starts this far into the song: the first cu
                          # (official songs put their first cube ~2 s in, padding the start of a song that starts at once)
 SILENCE_DB = 50.0        # this far under the song's loud level: silence
 HEAD_CUT_SLACK_S = 0.5   # silence at the start longer than the lead-in by more than this is cut down to it
-TAIL_KEEP_S = 1.5        # silence kept after the music ends (official songs: under ~1 s, the last cube 2-6 s before)
-TAIL_AFTER_LAST_S = 1.0  # a song with levels: its end is never cut closer than this after its last object
+TAIL_KEEP_S = 1.5        # the song ends this long after its music is last heard (HEARD_DB), fading out over it
+                         # (official songs end ~1 s after it, at most ~2.6 s; their last cube 1.4-6 s before the end)
+HEARD_DB = 30.0          # the music is heard while its level over a second lies within this of its body (the level
+                         # it holds three quarters of the time): a fade-out, a long ring or a quiet noise after the
+                         # last note is cut there, not kept to where it dies away
+TAIL_AFTER_LAST_S = 2.0  # a song with levels: its end is never cut closer than this after its last object
 EDGE_DB = -55.0          # a recording whose first or last sample is louder than this (dBFS) starts or stops mid-sound:
 FADE_IN_S = 0.002        # ... it fades in this fast (no click after the silent lead-in; the attack stays as it is)
 FADE_OUT_S = (1.5, 0.5)  # ... and out over its last 1.5 s when it is cut off loud (CUT_LOUD_DB), else 0.5 s
@@ -304,12 +308,33 @@ def silence_edges(y: np.ndarray, sr: int) -> tuple[float, float] | None:
     return heard[0] * hop / sr, (len(mono) - (heard[-1] + 1) * hop) / sr
 
 
+def heard_end(y: np.ndarray, sr: int) -> float | None:
+    """Where a recording's music is last heard (seconds): the end of its last second whose level
+    lies within HEARD_DB of its body (the 75th percentile of its levels over a second, silence left
+    out). A fade-out has faded out of hearing there; a ring or a noise after it is too quiet to
+    tell. None when it is too short or silent."""
+    mono = y.mean(axis=1) if y.ndim > 1 else y
+    hop = max(1, int(0.05 * sr))
+    n = len(mono) // hop
+    if n < 40:
+        return None
+    pw = (mono[:n * hop].astype(np.float64).reshape(n, hop) ** 2).mean(axis=1)
+    db = 10 * np.log10(np.convolve(pw, np.ones(20) / 20, mode="same") + 1e-12)
+    sounding = db[db > db.max() - 60.0]
+    if not len(sounding):
+        return None
+    heard = np.nonzero(db >= float(np.percentile(sounding, 75)) - HEARD_DB)[0]
+    return (heard[-1] + 1) * hop / sr if len(heard) else None
+
+
 def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = None,
                   beat_s: float | None = None) -> tuple[Path, dict]:
     """The song's audio as the game should play it: the silence at its start cut down or padded so the
-    music begins LEAD_IN_S in, the silence at its end cut to TAIL_KEEP_S (added up to it when the
-    recording stops at once); a recording that starts or stops mid-sound faded in (FADE_IN_S) or
-    out (FADE_OUT_S) there, so it does not click on or stop dead. Returns (the file to build
+    music begins LEAD_IN_S in, and its end TAIL_KEEP_S after its music is last heard (heard_end): the
+    silence after it cut, a quiet tail (a fade-out past hearing, a long ring) cut and faded out over
+    those TAIL_KEEP_S, silence added up to them when the recording stops at once; a recording that
+    starts or stops mid-sound faded in (FADE_IN_S) or out (FADE_OUT_S) there, so it does not click on
+    or stop dead. Returns (the file to build
     from: src itself when nothing changes, else a float WAV in workdir; what was done, with shift_s:
     how much later everything sounds than in src, which the lyrics move by).
     For a song that already has levels (swap_audio.py --lead-in): keep = (its first object, where its
@@ -321,17 +346,20 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
     if edges is None:
         return src, {}
     head, tail = edges
+    total = len(y) / sr
+    heard = heard_end(y, sr)
+    quiet = max(tail, total - heard) if heard is not None else tail     # (after the music is last heard)
     pad = max(0.0, LEAD_IN_S - head)
     cut = head - LEAD_IN_S if head > LEAD_IN_S + HEAD_CUT_SLACK_S else 0.0
-    tail_cut = tail - TAIL_KEEP_S if tail > TAIL_KEEP_S + 0.5 else 0.0
+    tail_cut = quiet - TAIL_KEEP_S if quiet > TAIL_KEEP_S + 0.5 else 0.0
     if keep is not None:
         cut = min(cut, max(0.0, keep[0] - LEAD_IN_S))
-        tail_cut = min(tail_cut, max(0.0, len(y) / sr - keep[1] - TAIL_AFTER_LAST_S))
+        tail_cut = min(tail_cut, max(0.0, total - keep[1] - TAIL_AFTER_LAST_S))
     if beat_s:
         import math
         pad = math.ceil(pad / beat_s - 1e-6) * beat_s if pad >= 0.05 else 0.0
         cut = math.floor(cut / beat_s + 1e-6) * beat_s
-    info = {"head_silence_s": round(head, 2), "tail_silence_s": round(tail, 2), "pad_s": round(pad, 2),
+    info = {"head_silence_s": round(head, 2), "tail_silence_s": round(tail, 2), "quiet_tail_s": round(quiet, 2), "pad_s": round(pad, 2),
             "cut_start_s": round(cut, 2), "cut_end_s": round(tail_cut, 2), "shift_s": round(pad - cut, 6)}
     if beat_s:
         info["shift_beats"] = round((pad - cut) / beat_s)
@@ -341,7 +369,9 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
     first_db, last_db = (20 * np.log10(max(float(np.abs(y[i]).max()), 1e-9)) for i in (i0, i1 - 1))
     fade_in = FADE_IN_S if first_db > EDGE_DB else 0.0
     fade_out = (FADE_OUT_S[0] if last_db > CUT_LOUD_DB else FADE_OUT_S[1]) if last_db > EDGE_DB else 0.0
-    tail_add = TAIL_KEEP_S - tail if tail < SHORT_TAIL_S else 0.0
+    if tail_cut > tail + 0.05:                              # cut in a quiet tail, not in the silence after it:
+        fade_out = max(fade_out, TAIL_KEEP_S)               # faded out over what is kept after the music
+    tail_add = TAIL_KEEP_S - tail if tail < SHORT_TAIL_S and tail_cut <= 0 else 0.0
     for k, v in (("fade_in_s", fade_in), ("fade_out_s", fade_out), ("tail_added_s", round(tail_add, 2))):
         if v:
             info[k] = v
@@ -351,7 +381,7 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
     body = y[i0:i1].copy()
     k = min(len(body), int(0.05 * sr))
     if tail_cut > 0 and k:
-        body[-k:] *= np.linspace(1.0, 0.0, k, dtype=np.float32)[:, None]     # (only silence is cut; no click)
+        body[-k:] *= np.linspace(1.0, 0.0, k, dtype=np.float32)[:, None]     # (a cut never clicks)
 
     def half_cosine(n: int, rising: bool) -> np.ndarray:
         w = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, n))).astype(np.float32)
@@ -465,33 +495,17 @@ def moves_shift(folder: Path, path: str | None) -> float:
 # ---------------------------------------------------------------------------
 # lights
 # ---------------------------------------------------------------------------
-def make_lights(notes: list[Note], beats, a: A.Audio, bpm: float) -> list[dict]:
-    ev = []
+def light_show(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3"):
+    """The song's lights for its environment `env` (lightshow.py): planned from the cuts of `notes`,
+    the beats (seconds) and the audio; lightshow's writers put it into the file format."""
+    import lightshow as LS
+    return LS.make(notes, beats, a, bpm, env, fmt)
 
-    def add(t, typ, val):
-        if t >= 0:
-            ev.append({"_time": round(t * bpm / 60.0, 4), "_type": typ, "_value": val, "_floatValue": 1})
-    for i, bt in enumerate(beats):
-        if bt < 0 or bt > a.duration:
-            continue
-        loud = a.loudness(bt, bt + 60.0 / bpm)
-        add(bt, 0, 1 if i % 2 else 5)                      # back lasers alternate blue/red every beat
-        if i % 4 == 0:
-            add(bt, 1, 3 if (i // 4) % 2 else 7)           # ring lights fade
-            add(bt, 12, int(min(8, 1 + loud * 7)))         # laser speed follows loudness
-            add(bt, 13, int(min(8, 1 + loud * 7)))
-        if i % 8 == 0:
-            add(bt, 8, 0)                                   # ring spin
-        if i % 16 == 0:
-            add(bt, 9, 0)                                   # ring zoom
-    for n in notes:                                        # side lasers flash with each hand
-        add(n.t, 2 if n.c == 0 else 3, 6 if n.c == 0 else 2)
-    strong = np.quantile([a.percentile(n.t) for n in notes], 0.9) if notes else 1
-    for n in notes:
-        if a.percentile(n.t) >= strong:
-            add(n.t, 4, 6 if n.c == 0 else 2)                # centre light on the big hits
-    ev.sort(key=lambda e: (e["_time"], e["_type"]))
-    return ev
+
+def make_lights(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3") -> list[dict]:
+    """The show's basic light events (v2-style dicts on a plain grid): what the preview's sabers read."""
+    import lightshow as LS
+    return light_show(notes, beats, a, bpm, env, fmt).basic_events(LS.plain_beats(bpm))
 
 
 FORMATS = ("v2", "v3", "v4")
@@ -507,23 +521,28 @@ def drop_v2_extras(levels: dict) -> None:
         lv.arcs = lv.chains = 0
 
 
-def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0.0") -> dict:
-    """The level file's content in the asked format. v4 keeps its lights in the song's lightshow file."""
+def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0.0", env: str | None = None) -> dict:
+    """The level file's content in the asked format, lit for the environment `env` (None: the
+    default one). v4 keeps its lights in the song's lightshow file."""
     import elements as E
+    import lightshow as LS
     if fmt == "v2":
-        return E.beatmap_v2(lv.notes, lv.walls, lv.bombs, make_lights(lv.notes, beats, a, bpm))
+        return E.beatmap_v2(lv.notes, lv.walls, lv.bombs,
+                            LS.v2_events(light_show(lv.notes, beats, a, bpm, env, "v2"), LS.plain_beats(bpm)))
     if fmt == "v4":
         return E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), v4_version)
-    return level_json(lv, beats, a, bpm)
+    return level_json(lv, beats, a, bpm, env)
 
 
 def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, levels: dict, subtitle: str = "",
                   cover: str = "cover.png", one_saber: dict | None = None, info_version: str = "4.0.1",
-                  level_version: str = "4.1.0", lufs: float = 0.0) -> None:
+                  level_version: str = "4.1.0", lufs: float = 0.0, env: str | None = None) -> None:
     """Info.dat v4, AudioData.dat (tempo), one lightshow file and the v4 level files of a new song
     (Info.dat 4.0.1 and level files 4.1.0 for Beat Saber 1.40 and later, 4.0.0 for 1.34.5 to 1.39).
-    song.egg and the cover must already be in the folder."""
+    The lightshow is lit for the environment `env` from the hardest level. song.egg and the cover
+    must already be in the folder."""
     import elements as E
+    import lightshow as LS
     info_a = sf.info(str(folder / "song.egg"))
     seconds = info_a.frames / info_a.samplerate
     audio_data = {"version": "4.0.0", "songChecksum": "", "songSampleCount": info_a.frames, "songFrequency": info_a.samplerate,
@@ -531,7 +550,8 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
     (folder / "AudioData.dat").write_text(json.dumps(audio_data), encoding="utf-8")
     hardest = levels[max(levels, key=lambda d: DIFF_RANK[d])]
     (folder / "Lightshow.dat").write_text(
-        json.dumps(E.lightshow_v4(make_lights(hardest.notes, beats, a, bpm)), separators=(",", ":")), encoding="utf-8")
+        json.dumps(LS.v4_lightshow(light_show(hardest.notes, beats, a, bpm, env, "v4"), LS.plain_beats(bpm)),
+                   separators=(",", ":")), encoding="utf-8")
     entries = []
     for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]) + sorted((one_saber or {}).items(),
                                                                                 key=lambda kv: DIFF_RANK[kv[0]]):
@@ -551,11 +571,12 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
     (folder / "Info.dat").write_text(json.dumps(info, indent=2), encoding="utf-8")
 
 
-def level_json(lv: Level, beats, a, bpm: float) -> dict:
-    """v3 beatmap (arcs and chains need v3; every game version since 1.20 reads it)."""
+def level_json(lv: Level, beats, a, bpm: float, env: str | None = None) -> dict:
+    """v3 beatmap (arcs and chains need v3; every game version since 1.20 reads it), lit for `env`."""
     import elements as E
+    import lightshow as LS
     return E.beatmap_v3(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []),
-                        make_lights(lv.notes, beats, a, bpm))
+                        LS.v3_parts(light_show(lv.notes, beats, a, bpm, env, "v3"), LS.plain_beats(bpm)))
 
 
 # ---------------------------------------------------------------------------
@@ -1001,10 +1022,12 @@ def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], cha
     return len(kept)
 
 
-def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(), light_notes=None):
+def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(), light_notes=None,
+                 env: str | None = None, fmt: str = "v3", events: list | None = None):
     """The level's sabers as the preview will move them (sabers.Blades): its cubes, arcs, walls and
-    lights (as make_lights will write them, from light_notes when the song shows another level's
-    lights), with the strength of the music it is made from. Every time is the one check.py and the
+    lights (as make_lights will write them for the environment `env` in the format `fmt`, from
+    light_notes when the song shows another level's lights; `events`: lights it has already, as
+    make_lights gives them), with the strength of the music it is made from. Every time is the one check.py and the
     page read from the file (a cube's beat is written to 4 decimals): how hard each cut is swung is
     ranked against all the level's cuts, and a ten-thousandth of a second can change that rank, and
     with it where a blade swings."""
@@ -1013,7 +1036,9 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
     # (in seconds as check.py reads the file: Python floats, never numpy's rounding)
     sec = lambda b: round(float(b) * 60.0 / float(bpm), 4)  # noqa: E731
     lights = [[sec(e["_time"]), e["_type"], e["_value"], e.get("_floatValue", 1)]
-              for e in make_lights(lv.notes if light_notes is None else light_notes, beats, a, bpm) if e["_type"] in PV.LIGHT_TYPES]
+              for e in (events if events is not None else
+                        make_lights(lv.notes if light_notes is None else light_notes, beats, a, bpm, env, fmt))
+              if e["_type"] in PV.LIGHT_TYPES]
     lights.sort(key=lambda e: e[0])
     end = max([n.t for n in lv.notes] + [w.t_end for w in walls] + [0.0]) + 2
     return SB.Blades([(sec(b), x, y, c, d) for b, c, x, y, d in sorted((round(n.b, 4), n.c, n.x, n.y, n.d) for n in lv.notes)],
@@ -1025,7 +1050,8 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
                      duration=max(end, float(getattr(a, "duration", 0) or 0)))
 
 
-def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_notes=None) -> int:
+def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_notes=None, env: str | None = None,
+                 fmt: str = "v3", events: list | None = None) -> int:
     """Each bomb of the level kept clear of its sabers as the preview will move them
     (elements.clear_bomb_paths): one they swing within reach of moves to the nearest free cell at that
     moment, or goes. Returns how many moved or went."""
@@ -1033,25 +1059,24 @@ def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_not
     if not lv.bombs:
         return 0
     moved = E.clear_bomb_paths(lv.notes, lv.bombs, bpm, lv.difficulty, arcs,
-                               level_blades(lv, a, beats, bpm, arcs, lv.walls, light_notes), lv.walls)
+                               level_blades(lv, a, beats, bpm, arcs, lv.walls, light_notes, env, fmt, events), lv.walls)
     lv.bombs = [new for _, new in moved if new is not None]
     return sum(1 for old, new in moved if new is not old)
 
 
-def bombs_for_format(levels: dict, fmt: str, a: A.Audio, beats, bpm: float) -> None:
-    """The bombs checked again for what the file format changes about the swings: v2 has no arcs for a
-    hand to follow, and a new v4 song lights every level with one show, made from its hardest level
-    (how hard a cut is swung follows the lights too)."""
-    if fmt not in ("v2", "v4") or not levels:
-        return
-    hardest = levels[max(levels, key=lambda d: DIFF_RANK[d])]
+def bombs_for_format(levels: dict, fmt: str, a: A.Audio, beats, bpm: float, env: str | None = None,
+                     light_notes=None, events: list | None = None) -> None:
+    """The bombs checked again for the levels as they are written: how hard a cut is swung follows the
+    lights too, and those are made for the song's environment `env` (from `light_notes` when every
+    level shows one show, as a v4 song's lightshow file; `events`: a lightshow of the song's own, as
+    make_lights gives them), and v2 has no arcs for a hand to follow."""
     for lv in levels.values():
-        if fmt == "v2" or lv is not hardest:
-            settle_bombs(lv, a, beats, bpm, (lv.raw or {}).get("sliders", []), hardest.notes if fmt == "v4" else None)
+        if lv.bombs:
+            settle_bombs(lv, a, beats, bpm, (lv.raw or {}).get("sliders", []), light_notes, env, fmt, events)
 
 
 def move_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int, arcs, chains, character: dict) -> list:
-    """The walls to lean and duck with (music_walls.move_walls), around everything the level has."""
+    """The walls to lean and crouch with (music_walls.move_walls), around everything the level has."""
     import music_walls as MW
     return MW.move_walls(lv.notes, lv.bombs, arcs, chains, lv.walls, a, bpm, beats, lv.difficulty,
                          character.get("walls", 0.8), seed * 43 + DIFF_RANK[lv.difficulty],
@@ -1106,7 +1131,7 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # riser: nothing to cut and no beat to put walls on) gets idle_walls.py's walls on its bars
     import idle_walls
     lv.walls = sorted(lv.walls + idle_walls.level_walls(lv, bpm, a), key=lambda w: w.b)
-    # then walls to lean and duck with where the cubes allow it (music_walls.move_walls)
+    # then walls to lean and crouch with where the cubes allow it (music_walls.move_walls)
     lv.walls = sorted(lv.walls + move_walls(lv, a, beats, bpm, seed, arcs, chains, character), key=lambda w: w.b)
     if lv.walls:
         settle_bombs(lv, a, beats, bpm, arcs)
@@ -1720,10 +1745,6 @@ def remap_beats(lv: Level, song, bpm: float) -> None:
         s["b"], s["tb"] = f(s["b"]), f(s["tb"])
 
 
-def remap_lights(events: list[dict], song, bpm: float) -> list[dict]:
-    return [{**e, "_time": round(song.sec_to_beat(e["_time"] * 60.0 / bpm), 4)} for e in events]
-
-
 def on_tempo_map(data: dict, song, bpm: float) -> dict:
     """A v2/v3 level file built on a plain grid (beat = seconds * bpm / 60) for a song whose
     BPMInfo.dat holds a tempo map (song.regions): every object and light moves to the map's beat
@@ -1741,7 +1762,8 @@ def on_tempo_map(data: dict, song, bpm: float) -> dict:
             b0, b1 = f(w.get("_time", 0)), f(w.get("_time", 0) + w.get("_duration", 0))
             w["_time"], w["_duration"] = b0, round(b1 - b0, 4)
         return data
-    for key in ("colorNotes", "bombNotes", "basicBeatmapEvents", "colorBoostBeatmapEvents"):
+    for key in ("colorNotes", "bombNotes", "basicBeatmapEvents", "colorBoostBeatmapEvents", "lightColorEventBoxGroups",
+                "lightRotationEventBoxGroups"):
         for o in data.get(key, []):
             o["b"] = f(o.get("b", 0))
     for w in data.get("obstacles", []):
@@ -1817,6 +1839,42 @@ def into_format(song, asked: str | None) -> tuple[str, bool, bool]:
     return fmt, fmt == "v4", song.info_version.startswith("4")
 
 
+def into_environment(song, like: str | None, lk: dict | None) -> str:
+    """The environment levels added to a song are played in: its look file's where the song's Info.dat
+    gives each level its own (v4 and 2.1.0, as look.apply_look sets it), else that of the level whose
+    entry they copy (set_level_entry's `like`), else the song's."""
+    import preview as PV
+    own = song.info_version.startswith("4") or str(song.info.get("_version", "")).startswith("2.1")
+    if lk and own:
+        return lk["environment"]
+    lv = next((x for x in song.levels if x.characteristic == "Standard" and x.difficulty == like), None) \
+        or next(iter(song.levels), None)
+    return PV.environment_of(song, lv) if lv is not None else str(song.info.get("_environmentName") or "DefaultEnvironment")
+
+
+def lightshow_events(song, folder: Path, name: str, bpm: float) -> list[dict]:
+    """A v4 lightshow file's basic light events as make_lights gives them (v2-style, on a plain grid at
+    `bpm`), for the sabers of the levels that show it."""
+    d = json.loads((folder / name).read_text(encoding="utf-8-sig"))
+    data = d.get("basicEventsData", [])
+    out = []
+    for e in d.get("basicEvents", []):
+        i = e.get("i", 0)
+        x = data[i] if isinstance(i, int) and 0 <= i < len(data) else {}
+        out.append({"_time": round(song.beat_to_sec(float(e.get("b", 0))) * bpm / 60.0, 4), "_type": x.get("t", 0),
+                    "_value": x.get("i", 0), "_floatValue": x.get("f", 1)})
+    return out
+
+
+def lights_report(levels: dict, beats, a, bpm: float, env: str, fmt: str) -> dict:
+    """What the hardest level's show uses in the environment, for the report."""
+    import lightshow as LS
+    if not levels:
+        return {}
+    hardest = levels[max(levels, key=lambda d: DIFF_RANK[d])]
+    return LS.summary(light_show(hardest.notes, beats, a, bpm, env, fmt))
+
+
 def lit_lightshow(song, folder: Path) -> str | None:
     """The first lightshow file the song's v4 Info.dat names that exists and has lights in it."""
     for e in song.info.get("difficultyBeatmaps", []):
@@ -1882,9 +1940,22 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
                    key=lambda lv: DIFF_RANK[lv.difficulty])
     if fmt == "v2":
         drop_v2_extras(levels)
-        bombs_for_format(levels, fmt, a, beats, bpm)
+    like = human[-1].difficulty if human else None          # colours, environment and lightshow come from here
+    lk = LK.load_look(folder, args.look)
+    if lk:                                                  # (a v2 song stays in its own older environment)
+        lk = LK.for_format(lk, fmt, lambda: LK.song_vibe(folder / song.song_file, info.get("music_profile") or {}),
+                           into_environment(song, like, None))
+    env = into_environment(song, like, lk)
+    lit = lit_lightshow(song, folder) if v4 else None
+    first = levels[min(levels, key=lambda d: DIFF_RANK[d])]
+    # the bombs checked against the lights the new levels show: a v4 song's own lightshow when it has
+    # one with lights, else one made for the environment (from the easiest new level in a v4 song)
+    bombs_for_format(levels, fmt, a, beats, bpm, env, first.notes if v4 else None,
+                     lightshow_events(song, folder, lit, bpm) if lit else None)
     report = {"song": folder.name, "method": "audio, Expert+ then derived" if args.derived else "audio, each level on its own",
-              "format": fmt, "bpm": bpm, **{k: v for k, v in info.items() if k not in ("music_profile", "ladder")}, "levels": {}}
+              "format": fmt, "bpm": bpm, **{k: v for k, v in info.items() if k not in ("music_profile", "ladder")},
+              "lights": (f"the song's own lightshow ({lit})" if lit else lights_report(levels, beats, a, bpm, env, fmt)),
+              "levels": {}}
     if edges and edges[0] < LEAD_IN_S - 0.05:
         from placement import FIRST_CUBE_S
         report["lead_in"] = (f"the music starts {edges[0]:.1f} s in, with no lead-in: the new levels leave out what comes "
@@ -1910,14 +1981,14 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         return 0
     import elements as E
     from bsmap import set_level_entry
+    import lightshow as LS
     bdir = backup(song)
     new_files = []
-    like = human[-1].difficulty if human else None          # colours, environment and lightshow come from here
-    if v4 and not lit_lightshow(song, folder):
-        # a v4 level needs a lightshow file; the song has none with lights, so make a simple one
-        first = levels[min(levels, key=lambda d: DIFF_RANK[d])]
+    if v4 and not lit:
+        # a v4 level needs a lightshow file; the song has none with lights, so make one for its environment
         (folder / "Lightshow.generated.dat").write_text(
-            json.dumps(E.lightshow_v4(remap_lights(make_lights(first.notes, beats, a, bpm), song, bpm)), separators=(",", ":")), encoding="utf-8")
+            json.dumps(LS.v4_lightshow(light_show(first.notes, beats, a, bpm, env, "v4"), song.sec_to_beat),
+                       separators=(",", ":")), encoding="utf-8")
         new_files.append("Lightshow.generated.dat")
     for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]):
         fn = f"{d}Standard.audio.generated.dat"
@@ -1927,7 +1998,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
             ver = v4_level_version(song)
             data = E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), ver)
         else:
-            data = level_data(lv, fmt, beats, a, bpm)
+            data = level_data(lv, fmt, beats, a, bpm, env=env)
             if song.regions:                                # the song's tempo map (BPMInfo.dat): the levels follow it
                 data = on_tempo_map(data, song, bpm)
         # (a v4 Info.dat names the level's mappers; an older one shows the label)
@@ -1937,7 +2008,6 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         if info_v4:
             lightshow_for_entry(song, folder, fn, new_files, need_lights=v4)
         new_files.append(fn)
-    lk = LK.load_look(folder, args.look)
     if lk:                                                  # the song's look file styles the new levels
         report["look"] = {"applied": LK.apply_look(song.info, lk, new_files), **{k: v for k, v in lk.items() if k != "file"}}
     else:
@@ -1948,7 +2018,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     if getattr(args, "lyrics", None):
         save_song_lyrics(folder, args.lyrics, lyr_shift)
     if args.look:
-        LK.save_look(folder, args.look)
+        LK.save_look(folder, args.look, lk)
     if getattr(args, "music_type", None):
         save_song_music_type(folder, args.music_type)
     if getattr(args, "instrumental", False):
@@ -2001,23 +2071,33 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
                                  fixed=fixed)
     if fmt == "v2":
         drop_v2_extras(one)
+    human = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated),
+                   key=lambda lv: DIFF_RANK[lv.difficulty])
+    like = human[-1].difficulty if human else None
+    lk = LK.load_look(folder, args.look)
+    if lk:                                                  # (as add_into)
+        lk = LK.for_format(lk, fmt, lambda: LK.song_vibe(folder / song.song_file, info.get("music_profile") or {}),
+                           into_environment(song, like, None))
+    env = into_environment(song, like, lk)
+    lit = lit_lightshow(song, folder) if v4 else None
+    first = one[min(one, key=lambda d: DIFF_RANK[d])]
+    bombs_for_format(one, fmt, a, beats, bpm, env, first.notes if v4 else None,     # (as add_into)
+                     lightshow_events(song, folder, lit, bpm) if lit else None)
     report = {"song": folder.name, "method": "audio, One Saber", "format": fmt, "bpm": bpm,
               **{k: v for k, v in info.items() if k not in ("music_profile", "ladder", "one_saber")},
+              "lights": (f"the song's own lightshow ({lit})" if lit else lights_report(one, beats, a, bpm, env, fmt)),
               "one_saber": one_saber_report(gsong, one, a, info)}
     if args.dry_run:
         print(json.dumps(report, indent=1))
         return 0
     import elements as E
+    import lightshow as LS
     bdir = backup(song)
     new_files = []
-    human = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated),
-                   key=lambda lv: DIFF_RANK[lv.difficulty])
-    like = human[-1].difficulty if human else None
-    if v4 and not lit_lightshow(song, folder):
-        first = one[min(one, key=lambda d: DIFF_RANK[d])]
+    if v4 and not lit:
         (folder / "Lightshow.generated.dat").write_text(
-            json.dumps(E.lightshow_v4(remap_lights(make_lights(first.notes, beats, a, bpm), song, bpm)), separators=(",", ":")),
-            encoding="utf-8")
+            json.dumps(LS.v4_lightshow(light_show(first.notes, beats, a, bpm, env, "v4"), song.sec_to_beat),
+                       separators=(",", ":")), encoding="utf-8")
         new_files.append("Lightshow.generated.dat")
     for d, lv in sorted(one.items(), key=lambda kv: DIFF_RANK[kv[0]]):
         fn = f"{d}OneSaber.audio.generated.dat"
@@ -2026,7 +2106,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
             ver = v4_level_version(song)
             data = E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), ver)
         else:
-            data = level_data(lv, fmt, beats, a, bpm)
+            data = level_data(lv, fmt, beats, a, bpm, env=env)
             if song.regions:                                # (as add_into)
                 data = on_tempo_map(data, song, bpm)
         label = "beat-saber-mapper (generated)" if info_v4 else GENERATED_LABEL.format(DIFF_SHOWN[d])
@@ -2035,7 +2115,6 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         if info_v4:
             lightshow_for_entry(song, folder, fn, new_files, need_lights=v4)
         new_files.append(fn)
-    lk = LK.load_look(folder, args.look)
     if lk:
         report["look"] = {"applied": LK.apply_look(song.info, lk, new_files), **{k: v for k, v in lk.items() if k != "file"}}
     song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
@@ -2044,7 +2123,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     if getattr(args, "lyrics", None):
         save_song_lyrics(folder, args.lyrics, lyr_shift)
     if args.look:
-        LK.save_look(folder, args.look)
+        LK.save_look(folder, args.look, lk)
     if getattr(args, "music_type", None):
         save_song_music_type(folder, args.music_type)
     if getattr(args, "instrumental", False):
@@ -2188,13 +2267,18 @@ def main(argv=None):
     if fmt == "v2":
         drop_v2_extras(levels)
         drop_v2_extras(one)
-    bombs_for_format(levels, fmt, a, beats, bpm)
     vibe = LK.song_vibe(play, binfo.get("music_profile") or {})
-    lk = LK.load_look(None, args.look) or LK.auto_look(vibe)
+    lk = LK.for_format(LK.load_look(None, args.look) or LK.auto_look(vibe), fmt, vibe)
+    env = lk["environment"]
+    # (a new v4 song lights every level with one show, made from its hardest level)
+    show_notes = levels[max(levels, key=lambda d: DIFF_RANK[d])].notes if fmt == "v4" and levels else None
+    bombs_for_format(levels, fmt, a, beats, bpm, env, show_notes)
+    bombs_for_format(one, fmt, a, beats, bpm, env, show_notes)
     report = {"title": title, "artist": artist, "format": fmt, "format_why": chosen["why"], "bpm": bpm,
               "duration_s": round(a.duration, 1),
               "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"),
               "look": {k: v for k, v in lk.items() if k != "file"}, "mood": vibe,
+              "lights": lights_report(levels, beats, a, bpm, env, fmt),
               # what the build decided (voice, lyrics gaps, words, hook...), as --into reports it
               **{k: v for k, v in binfo.items() if k not in ("music_profile", "ladder", "music_type", "moves")},
               "levels": {}}
@@ -2231,11 +2315,11 @@ def main(argv=None):
     if fmt == "v4":
         write_song_v4(folder, title, artist, bpm, a, beats, levels, subtitle, cover, one_saber=one,
                       info_version=chosen["info_version"], level_version=chosen["level_version"],
-                      lufs=loud.get("lufs", loud.get("lufs_before", 0.0)))
+                      lufs=loud.get("lufs", loud.get("lufs_before", 0.0)), env=env)
     entries, entries_one = [], []
     for group, out_ in ((levels, entries), (one, entries_one)):
         for d, lv in group.items() if fmt != "v4" else ():
-            (folder / lv.filename).write_text(json.dumps(level_data(lv, fmt, beats, a, bpm), separators=(",", ":")),
+            (folder / lv.filename).write_text(json.dumps(level_data(lv, fmt, beats, a, bpm, env=env), separators=(",", ":")),
                                               encoding="utf-8")
             out_.append({"_difficulty": d, "_difficultyRank": DIFF_RANK[d], "_beatmapFilename": lv.filename,
                          "_noteJumpMovementSpeed": lv.njs, "_noteJumpStartBeatOffset": lv.offset,
@@ -2263,7 +2347,7 @@ def main(argv=None):
     if args.lyrics:
         save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0))
     if args.look:
-        LK.save_look(folder, args.look)
+        LK.save_look(folder, args.look, lk)
     if args.music_type:
         save_song_music_type(folder, args.music_type)
     if args.instrumental:

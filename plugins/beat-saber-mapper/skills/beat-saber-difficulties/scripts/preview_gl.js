@@ -1,5 +1,5 @@
 // The preview's 3D view, drawn with three.js (WebGL): lit glossy cubes, real bloom, fog, the
-// level's light show on a ring tunnel and lasers, sabers with trails, cut pieces and sparks.
+// level's lightshow on a ring tunnel and lasers, sabers with trails, cut pieces and sparks.
 // It reads the page's own state and helpers (look, lightOf, riseK, cutAngle, saberAt, ...), so
 // it always shows the same thing as the 2D drawing, which stays on top for the review marks.
 // World coordinates are the page's (x right, y up, z away from you); three.js looks down -z,
@@ -98,7 +98,7 @@ if (renderer) {
     rays: "FitBeat EDM Lizzo GreenDay GreenDayGrenade Coldplay",
     sky: "BTS Billie GlassDesert TheWeeknd",
     spooky: "Halloween Halloween2 Halloween2026",
-    stage: "Gaga Metallica Queen Britney HipHop HipHopMixtape2 Prodigy Pyro RockMixtape DaftPunk Weave",
+    stage: "Gaga Metallica Queen Britney HipHop HipHopMixtape2 Prodigy Pyro RockMixtape RockMixtape2 DaftPunk Weave",
   })) for (const n of names.split(" ")) FAMILY_OF[n.toLowerCase()] = fam;
   const envKey = name => String(name || "").replace(/Environment$/i, "").toLowerCase();
   const familyOf = name => FAMILY_OF[envKey(name)] || "square";      // unknown ones: The First's family
@@ -330,7 +330,7 @@ if (renderer) {
   let lastLevel = null;
   function render(lv, t, w, hgt, dpr, F) {
     pace();
-    // the camera is the player's head: it leans and ducks with the page's HEAD (set for this scene)
+    // the camera is the player's head: it leans and crouches with the page's HEAD (set for this scene)
     camera.position.set(HEAD.x, CAM.y + HEAD.dy, -CAM.z); camera.rotation.set(-CAM.pitch, 0, HEAD.roll); camera.updateMatrixWorld();
     fit(w, hgt, dpr, F);
     const L = look(lv), njs = lv.njs, far = lv.hj * njs, t0 = t - 0.45, t1 = t + lv.hj;
@@ -347,7 +347,7 @@ if (renderer) {
       for (const { mesh } of arcCache.values()) { scene.remove(mesh); mesh.geometry.dispose(); }
       arcCache.clear();
     }
-    // the light show
+    // the lightshow
     const back = lightOf(lv, L, 0, t), ring = lightOf(lv, L, 1, t), left = lightOf(lv, L, 2, t), right = lightOf(lv, L, 3, t), cen = lightOf(lv, L, 4, t);
     setCol(stripMat.color, mix(cen.col, WHITE, 0.35), 0.5 + 0.9 * Math.min(1, cen.br));
     const envName = opts.env || lv.environment, air = AIR[familyOf(envName)];   // opts.env: try another environment

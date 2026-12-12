@@ -13,7 +13,7 @@ What it does, per Standard level (v2, v3 and v4 files):
      least 1 s: a wall hides the cubes in its lanes that long after it passes, as check.py says).
   3. Places walls bar by bar, as the difficulty allows: Easy a side wall every other bar;
      Normal one every bar (sometimes both sides, a corridor); Hard a side wall and a centre
-     wall (lean) per bar; Expert and Expert+ also a duck wall every fourth bar. Bars where the
+     wall (lean) per bar; Expert and Expert+ also a crouch wall every fourth bar. Bars where the
      music is silent stay empty. Stretches the mapper already filled with walls (a quarter of the
      time or more) are left alone, and new walls keep clear of the mapper's own.
   4. Backs up each changed file to .bsmapper/<file>.before-idle_walls (restore.py or --undo puts it

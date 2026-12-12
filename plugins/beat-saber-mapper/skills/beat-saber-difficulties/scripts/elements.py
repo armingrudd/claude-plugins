@@ -1072,7 +1072,11 @@ def beatmap_v2(notes, walls, bombs, events_v2) -> dict:
             "_events": [{"_time": e["_time"], "_type": e["_type"], "_value": e["_value"]} for e in events_v2]}
 
 
-def beatmap_v3(notes, walls, bombs, arcs, chains, events_v2) -> dict:
+def beatmap_v3(notes, walls, bombs, arcs, chains, lights) -> dict:
+    """A v3 level file. `lights`: lightshow.v3_parts (basic events, colour boost, light groups), or
+    simple v2-style light events."""
+    if isinstance(lights, list):
+        lights = {"basicBeatmapEvents": lights_v3(lights)}
     return {
         "version": "3.3.0",
         "bpmEvents": [], "rotationEvents": [],
@@ -1080,8 +1084,10 @@ def beatmap_v3(notes, walls, bombs, arcs, chains, events_v2) -> dict:
         "bombNotes": [{"b": b.b, "x": b.x, "y": b.y} for b in bombs],
         "obstacles": [{"b": w.b, "x": w.x, "y": w.y, "d": w.d, "w": w.w, "h": w.h} for w in walls],
         "sliders": arcs, "burstSliders": chains, "waypoints": [],
-        "basicBeatmapEvents": lights_v3(events_v2), "colorBoostBeatmapEvents": [],
-        "lightColorEventBoxGroups": [], "lightRotationEventBoxGroups": [], "lightTranslationEventBoxGroups": [],
+        "basicBeatmapEvents": lights.get("basicBeatmapEvents", []),
+        "colorBoostBeatmapEvents": lights.get("colorBoostBeatmapEvents", []),
+        "lightColorEventBoxGroups": lights.get("lightColorEventBoxGroups", []),
+        "lightRotationEventBoxGroups": lights.get("lightRotationEventBoxGroups", []), "lightTranslationEventBoxGroups": [],
         "vfxEventBoxGroups": [], "_fxEventsCollection": {"_fl": [], "_il": []},
         "basicEventTypesWithKeywords": {"d": []}, "useNormalEventsAsCompatibleEvents": True, "customData": {},
     }

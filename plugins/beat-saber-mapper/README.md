@@ -8,8 +8,9 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   separator (optional: MelBand-RoFormer and Demucs), the levels follow the singing and the
   instruments: a powerful two-hand hit on every hook, arcs on held notes and flowing on through
   sung lines, bursts on syllables sung again and again, chains on bass hits and flourishes.
-  The audio is prepared first: silence at the ends trimmed, and a short lead-in so the first
-  cube never comes the moment the song starts. Lyrics timed badly (lines crammed together,
+  The audio is prepared first: silence at the start trimmed, a short lead-in so the first
+  cube never comes the moment the song starts, and the end 1.5 s after the music is last heard
+  (a fade-out past hearing cut and faded), as the game's own songs end. Lyrics timed badly (lines crammed together,
   squeezed, or all a few seconds off) are flagged, and search results can be compared on the
   song's own voice.
 - **Fill in missing levels** of a song you already have, easier and harder ones: a song
@@ -34,7 +35,7 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   at the start or end is cut. Give it the file the song's audio came from (your bought copy) and
   the new audio is made from that, so it is not encoded a second time. The old audio waits until
   you have checked the result.
-- **Even out a ladder**: when a song's levels are too alike (an Easy that plays like a Hard,
+- **Even out a difficulty spread** (the plugin calls it the ladder): when a song's levels are too alike (an Easy that plays like a Hard,
   Hard and Expert the same), human levels are moved to the label they play like or set aside,
   and the gaps are made from the audio, evenly between the levels that stay. One Saber levels
   have a ladder of their own: the plugin's own One Saber level that is too close to another is
@@ -44,7 +45,7 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   them or off the beat, and a level or a stretch of it that drifts early or late.
 - **Fix** a level that drifts out of sync (re-timed, patterns untouched) and cubes off the music,
   walls in human-made levels that cover cubes or keep you from reaching them (e.g. mod-only wall
-  art that the unmodded game draws across the lanes, a duck wall over a cube), cubes drawn twice
+  art that the unmodded game draws across the lanes, a crouch wall over a cube), cubes drawn twice
   (a copy in the file, in any level), crossovers, hidden cubes, clashing hands and bombs on an
   arc in older generated levels, arcs that end in the air, and the arcs over the singing a newer
   build gives older generated levels. Every fix can be undone.
@@ -109,7 +110,11 @@ the start of the song, ready to play.
    fit it (a graveyard at night for a horror song, warm light for a summer hit). With no
    video, Claude goes by the song's genre, lyrics and artist and the mood in the audio (major
    or minor, energy); without a look file the tool picks one from the audio's mood. The
-   colours are checked so the two hands stay easy to tell apart.
+   colours are checked so the two hands stay easy to tell apart. The lights are made for that
+   environment with the lights the game gives it (the newer environments' light groups too, in
+   the v3 and v4 formats; a v2 song is put in an older environment) and follow the music: calm
+   parts glow, loud parts pulse on the beat, each cut flashes its hand's side in its colour, the
+   strongest hits flash white, and rings and lasers turn with the parts.
 3. **Accents.** The strongest beats get both hands at once, swinging the same way on the
    very strongest; on Hard and up some become sweeps, both hands cutting the same diagonal way
    side by side, like a dance move. With timed lyrics they go where human maps put them: the
@@ -129,7 +134,7 @@ the start of the song, ready to play.
    while the voice sings on or a lead instrument holds its note. A bold lead instrument (a violin,
    a sax) is followed like a second voice where nobody sings: its held notes and phrases get arcs
    too. Chains on drum rolls, hard bass hits and instrument flourishes, cut in one swing; short
-   accent walls on the hardest hits, walls to lean or duck under with the cubes a few times a
+   accent walls on the hardest hits, walls to lean or crouch under with the cubes a few times a
    minute, and walls in place of cubes where there is no beat; a few bombs away from the sabers.
    Rock and dance songs get more chains, walls and bombs, a ballad hardly any.
    The audio is brought to the loudness the game plays its own songs at, and the files are written
@@ -350,7 +355,7 @@ So you know exactly what installing it means:
   between songs in the game's `PlayerData.dat`, after backing it up, and moves the merged originals
   to a folder next to `CustomLevels`; `unmerge.py` moves them back, after backing it up again. With
   `game.py` reads the game's version from `BeatSaberVersion.txt` in its folder (which file format it
-  reads; nothing else). `upgrade_song.py` (loudness, song length in the list, a "[Custom]" mark)
+  reads; nothing else). `upgrade_song.py` (loudness, song length in the list, a quiet tail cut, a "[Custom]" mark)
   keeps what it changes in the song's `.bsmapper` folder too (`--undo`). With
   the voice separators, separated voices, parts and word times are cached in
   `%LOCALAPPDATA%\beat-saber-mapper` (Windows) or `~/.cache/beat-saber-mapper`, the RoFormer model
@@ -429,7 +434,8 @@ skills/beat-saber-difficulties/
                          difficulty-rules.md + corpus-stats.json (numbers from human maps),
                          difficulty-model.json (the rating model), mapping-research.md,
                          song-moves.md / song-look.md (a song's own moves and look),
-                         moves/ (moves by type of music), environment-colors.json,
+                         moves/ (moves by type of music), environment-colors.json and
+                         environment-lights.json (each environment's palette and lights),
                          elements.md (names of everything in a level), preview.md
   scripts/               bsmap.py (read/write maps), audio.py (onsets, beats, alignment),
                          metrics.py, analyze_corpus.py, difficulty.py,
@@ -443,13 +449,14 @@ skills/beat-saber-difficulties/
                          music and the voice), fix_timing.py, fix_walls.py, fix_cubes.py,
                          fix_arcs.py, cover_art.py, restore.py (undo added levels and fixes),
                          swap_audio.py (your own recording under a song, a lead-in),
-                         ladder.py (even out a ladder), idle_walls.py, mapper_moves.py
+                         ladder.py (even out a difficulty spread), idle_walls.py, mapper_moves.py
                          (a mapper's favourite phrases), vocals.py (the separated voice),
                          align.py (lyric word times), look.py (environment and colours),
+                         lightshow.py (the lights, made for each environment),
                          lead.py (a lead instrument's line), music_walls.py (walls on the
-                         music, lean and duck walls), loudness.py (the game's loudness),
+                         music, lean and crouch walls), loudness.py (the game's loudness),
                          game.py (the installed game's version: the file format),
-                         upgrade_song.py (loudness, song length, [Custom] for older songs),
+                         upgrade_song.py (loudness, song length, quiet tails, [Custom] for older songs),
                          userpkgs.py, plugin_version.py (is this the newest version;
                          the update on your yes),
                          preview.py + preview_page.html + preview_gl.js (3D preview and review),

@@ -20,7 +20,7 @@ feel, saved lyrics and moves moved by the audio's lead-in, the busiest 4 s eased
 turns after a rest, the beat grid --into builds on and judges by, levels thinned from a harder one
 tidied, and a song's missing levels filled in order of rating and density; the rules check.py, the
 preview and the fixers share, on made-up cubes and walls (a cube drawn twice, stacks, the same colour in
-front of the eyes, flicks, two hands cutting inwards, arc ends, walls one row high, duck walls, a wall
+front of the eyes, flicks, two hands cutting inwards, arc ends, walls one row high, crouch walls, a wall
 just gone, One Saber cubes hidden on screen), the type of music set by hand, lyrics in presentation
 forms, the levels' labels, cover_art.py under python -I, bombs on an arc's path, copies in a mapper's
 level, two hands cutting opposite ways in the top row turned back (fix_cubes.py, its arc with them),
@@ -28,7 +28,7 @@ and One Saber levels' own ladder (built calmer under a level too close, check.py
 ladder.py making one again and --undo); the format each game version gets (and a stop to ask when
 no game is found), the game's loudness, upgrade_song.py (length, [Custom], loudness, --undo), a lead
 instrument's line on made-up parts, the top row's caps, crossed arms (a dance's crossed wrists
-too), no cubes after a fade-out, and walls to lean away from or duck under. Not covered: merging itself (it needs two recordings of one
+too), no cubes after a fade-out, and walls to lean away from or crouch under. Not covered: merging itself (it needs two recordings of one
 song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
@@ -115,10 +115,10 @@ def preview_checks(song, fmt: str) -> list[str]:
             fails.append(f"preview ({fmt}) {lv.difficulty}: cubes, bombs, arcs or chains missing from the page")
         if pl["rated"] is None:
             fails.append(f"preview ({fmt}) {lv.difficulty}: no rating")
-        # the page lights the scene with the level's own light show (a generated song has one,
+        # the page lights the scene with the level's own lightshow (a generated song has one,
         # in every format) and draws it in the level's colours
         if not any(e[1] in (0, 1, 2, 3, 4) for e in pl["lights"]):
-            fails.append(f"preview ({fmt}) {lv.difficulty}: the level's light show was not read")
+            fails.append(f"preview ({fmt}) {lv.difficulty}: the level's lightshow was not read")
         if sorted(pl["colors"]) != ["envLeft", "envRight", "left", "right", "walls"] or \
                 any(len(v) != 3 or not all(0 <= x <= 255 for x in v) for v in pl["colors"].values()):
             fails.append(f"preview ({fmt}) {lv.difficulty}: colours missing or out of range: {pl['colors']}")
@@ -1743,7 +1743,8 @@ def footprint_checks(tmp: Path) -> list[str]:
     lyric line is found in a Python string (test data), in a quote inside a docstring or a comment and in a
     page's quote, also with one rare word in it; not in a docstring's own prose, nor when its words are all
     everyday ones or the repository's own (its prose's, in two files). A title that ends in "!" is found in
-    a sentence. Made-up words only."""
+    a sentence. The game's own light names in environment-lights.json are no one's, while its note is
+    still searched. Made-up words only."""
     import contextlib
     import io
     import uuid
@@ -1795,7 +1796,13 @@ def footprint_checks(tmp: Path) -> list[str]:
     if len(footprint_check.find_in("We hum Vexil Quarn! all day.\n", Path("g.md"), title, set())) != 1 \
             or footprint_check.find_in("We hum Vexil Quarn!s all day.\n", Path("g.md"), title, set()):
         fails.append("footprint check: a title that ends in \"!\" was not found in a sentence, or found inside a word")
-    print("footprint check: refuses an empty folder, finds names and quoted lyrics, passes the game's name and "
+    fake = json.dumps({"about": "A note on Qorvane Dusk.", "environments": {"XEnvironment": {
+        "name": "Xeno", "basic": [[0, "light", "Zarn Lights"]], "groups": [{"id": 0, "name": "Pillars: Qorvane Dusk"}]}}}, indent=1)
+    got = footprint_check.find_in(footprint_check.without_game_names(fake), Path("environment-lights.json"),
+                                  [("Qorvane Dusk", "title", True), ("Zarn Lights", "title", True)], set())
+    if len(got) != 1:
+        fails.append(f"footprint check: the game's light names were taken for songs, or its note was not searched ({got})")
+    print("footprint check: refuses an empty folder, finds names and quoted lyrics, passes the game's names and "
           "everyday speech" if not fails else "footprint check: FAILED")
     return fails
 
@@ -1938,7 +1945,7 @@ def hole_checks() -> list[str]:
 def music_wall_checks() -> list[str]:
     """music_walls.py: a stretch with no beat (soft knocks at no steady beat before the drums come
     in) found, and nothing in the drums; its walls on its sounds, in the lanes and clear of the
-    cubes, a wall to lean away from or duck under on Expert and none on Easy; the beat beside the
+    cubes, a wall to lean away from or crouch under on Expert and none on Easy; the beat beside the
     track outside the grid, eight bars once; a v2 file leaves those out."""
     import audio as A
     import elements as E
@@ -1976,7 +1983,7 @@ def music_wall_checks() -> list[str]:
             fails.append(f"music walls: {diff}'s walls of the stretch outside it, the lanes or the cubes' room: "
                          f"{[(round(w.t, 2), w.x, w.w) for w in ws]}")
         if (diff == "Easy") == bool(dodge):
-            fails.append(f"music walls: {diff} has {len(dodge)} walls to lean away from or duck under")
+            fails.append(f"music walls: {diff} has {len(dodge)} walls to lean away from or crouch under")
     show = MW.show_walls(notes, a, BPM, beats, bar, spans)
     if len(show) != MW.SHOW_BARS * 4 * 2 or any(w.x not in (-1, 4) for w in show) or any(not first <= w.t <= notes[-1].t for w in show):
         fails.append(f"music walls: the beat beside the track not on {MW.SHOW_BARS} bars outside the grid: {len(show)} walls")
@@ -2621,7 +2628,7 @@ def cube_rule_checks() -> list[str]:
 
 def wall_rule_checks() -> list[str]:
     """Walls, the same rule in check.py, the preview and fix_walls: a wall one row high hides only the
-    cubes in its row; a duck wall keeps the player from a middle-row cube under it (fix_walls cuts it
+    cubes in its row; a crouch wall keeps the player from a middle-row cube under it (fix_walls cuts it
     there); a wall gone just before a cube on its swing's side still counts as beside it (fix_walls'
     window)."""
     import elements as EL
@@ -2634,11 +2641,11 @@ def wall_rule_checks() -> list[str]:
     duck, mid = _wall(4.0, 5.0, 0, 2, 4, 3), _wall(4.0, 5.0, 1, 0, 1, 5)
     if not wall_keeps_out(duck, _cube(4.5, 1, 1, 0, 1)) or wall_keeps_out(duck, _cube(4.5, 1, 0, 0, 1)) \
             or not wall_keeps_out(mid, _cube(4.5, 0, 0, 0, 1)) or wall_keeps_out(mid, _cube(4.5, 3, 0, 1, 1)):
-        fails.append("walls: wall_keeps_out misjudges a duck wall or a one-lane middle wall")
+        fails.append("walls: wall_keeps_out misjudges a crouch wall or a one-lane middle wall")
     if not EL.wall_entry_blocks([_cube(6.0, 2, 0, 1, 3)], [_wall(5.0, 5.85, 1, 0, 1, 1)]) \
             or abs(EL.WALL_ENTRY_PAD_S - (fix_walls.SIDE_S - fix_walls.EDGE_S)) > 1e-9:
         fails.append("walls: a wall gone 0.15 s before a cube on its swing's side is not marked (fix_walls cuts it)")
-    # fix_walls cuts a duck wall around the middle-row cube under it, and leaves none in the way
+    # fix_walls cuts a crouch wall around the middle-row cube under it, and leaves none in the way
     song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", 120.0, "song.egg", 0.0)
     raw = {"version": "3.3.0", "colorNotes": [{"b": 9.0, "x": 1, "y": 1, "c": 0, "d": 1}],
            "obstacles": [{"b": 8.0, "x": 0, "y": 2, "d": 2.0, "w": 4, "h": 3}]}
@@ -2649,7 +2656,7 @@ def wall_rule_checks() -> list[str]:
                   parse_beatmap({**raw, "obstacles": out or []})[3], raw=raw)
     song.timeline(after)
     if not st.get("walls_cut_for_reach") or any(wall_keeps_out(w, n) for w in after.walls for n in after.notes):
-        fails.append(f"walls: fix_walls left a duck wall over a middle-row cube ({st})")
+        fails.append(f"walls: fix_walls left a crouch wall over a middle-row cube ({st})")
     print("wall rules: height, out of reach, just gone" if not fails else "wall rules: FAILED")
     return fails
 
@@ -3257,8 +3264,8 @@ def fade_end_checks(wav: Path, tmp: Path) -> list[str]:
 def move_wall_checks() -> list[str]:
     """music_walls.move_walls on made-up cubes in the bottom row, a minute of them, a gap now and then:
     one hand a beat on one side of the track or the other, walls to lean away from with the cubes on
-    their free side; both hands in the middle lanes, from Hard on walls to duck under. No more than MOVE_RATE a minute and
-    DUCK_SHARE of them ducks, none on a cube; Easy and Normal duck under none."""
+    their free side; both hands in the middle lanes, from Hard on walls to crouch under. No more than MOVE_RATE a minute and
+    DUCK_SHARE of them crouch walls, none on a cube; Easy and Normal crouch under none."""
     import audio as A
     import music_walls as MW
     from bsmap import Note, wall_covers
@@ -3290,15 +3297,196 @@ def move_wall_checks() -> list[str]:
             hit = [w for w in ws if w.w == 2 and any(abs(n.t - w.t) <= MW.WITH_S for n in notes)]
             got[("middle " if middle else "sides ") + diff] = (len(ws) - len(ducks), len(hit), len(ducks))
             if len(ws) > MW.MOVE_RATE[diff] * minutes + 1 or (diff in ("Easy", "Normal") and ducks)                     or len(ducks) > MW.DUCK_SHARE.get(diff, 0) * len(ws) + 1:
-                fails.append(f"move walls: {diff} has {len(ws)} walls, {len(ducks)} to duck under")
+                fails.append(f"move walls: {diff} has {len(ws)} walls, {len(ducks)} to crouch under")
             inside = [(round(n.t, 2), n.x, n.y) for w in ws for n in notes
                       if w.t - 0.02 <= n.t <= w.t_end and wall_covers(w, n.x, n.y)]
             if inside:
                 fails.append(f"move walls: {diff} has cubes inside its walls: {inside[:4]}")
     if not got["sides Expert"][1] or not got["middle Expert"][2] or not got["middle ExpertPlus"][2]:
-        fails.append(f"move walls: no lean with the cubes on Expert, or no duck on Expert/Expert+ ({got})")
-    print("move walls: leans with the cubes, ducks from Hard on, as many as each level takes" if not fails
+        fails.append(f"move walls: no lean with the cubes on Expert, or no crouch wall on Expert/Expert+ ({got})")
+    print("move walls: leans with the cubes, crouch walls from Hard on, as many as each level takes" if not fails
           else "move walls: FAILED")
+    return fails
+
+
+def light_checks() -> list[str]:
+    """lightshow.py lights every environment of environment-lights.json in each format, from cuts on
+    every beat of the drum track played quiet, building, loud and calmer by turns: only the events the environment has for lights (never its rain,
+    modes, characters or the old rotation events; a v2 file none past type 9, no white and no
+    transitions), light groups only where it has them and only in v3 and v4, each on a group that has
+    the colour or the axis it is given, white where the environment has white; nothing lights up
+    after the fade that follows the last cut, and at the end every light is out and every turning
+    light back (the last cut in a calm bar, and on several beats of a loud one); the v4 file refers to
+    nothing past its tables. (The two with no lights, Multiplayer and Tutorial, get none.) look.py: a
+    v2 song is played in an older environment (the song's own when that is one), the moods'
+    environments are the game's."""
+    import audio as A
+    import lightshow as LS
+    import look as LK
+    from bsmap import Note
+    fails = []
+    y = drum_track()
+    t = np.arange(len(y)) / SR
+    a = A.analyze_array((y * np.array([0.15, 0.4, 1.0, 0.6])[((t - 2.0) // 12).astype(int).clip(0) % 4]).astype(np.float32), SR)
+    beats = A.track_beats(a, BPM)
+    beat = 60.0 / BPM
+    every = []
+    for i, b in enumerate(np.arange(8.0, (SECONDS - 8) / beat)):
+        n = Note(float(b), 1 + i % 2, 0, i % 2, 1)
+        n.t = float(b) * beat
+        every.append(n)
+    axis_track = {0: "rotX", 1: "rotY", 2: "rotZ"}
+    bad: dict = {}
+    grouped: set = set()
+    for env, fmt, cut in ((e, f, c) for e in LS.environments() for f in ("v2", "v3", "v4") for c in (0, 33, 34, 35, 36)):
+        sp = LS.spec(env)
+        roles = {t: role for t, role, _ in sp["basic"]}
+        lights = {t for t, role, _ in sp["basic"] if role == "light"}
+        moving = {t for t, role, _ in sp["basic"] if role in ("ring_spin", "ring_zoom", "speed")}
+        groups = {g["id"]: g for g in sp["groups"]}
+        notes = every[:len(every) - cut]
+        end = notes[-1].t + beat                            # (the lights fade from here)
+        if True:
+            show = LS.make(notes, beats, a, BPM, env, fmt)
+            why = []
+            if not show.basic and not show.cues and (lights or sp["groups"]):
+                why.append("no lights")
+            for t, typ, v, _ in show.basic:
+                if typ not in lights | moving:
+                    why.append(f"event type {typ} ({roles.get(typ, 'not in it')})")
+                elif typ in lights and fmt == "v2" and (typ >= 10 or v not in (0, 1, 2, 3, 5, 6, 7)):
+                    why.append(f"v2 light {typ} = {v}")
+                elif typ in lights and t > end + 1e-3 and v != 0:
+                    why.append(f"light {typ} on at {t:.2f} s, after the last cut's fade")
+            if fmt == "v2" and show.cues:
+                why.append("light groups in a v2 file")
+            if fmt != "v2" and sp["groups"] and not any(c.kind == "color" for c in show.cues):
+                why.append("no light groups")
+            if fmt != "v2" and any(c.kind == "color" for c in show.cues):
+                grouped.add(env)
+            for c in show.cues:
+                g = groups.get(c.g)
+                if g is None or (c.kind == "color" and "color" not in g["tracks"]) \
+                        or (c.kind == "rotation" and axis_track[c.axis] not in g["tracks"]):
+                    why.append(f"a {c.kind} cue on group {c.g}")
+                elif c.kind == "color" and c.t > end + 1e-3 and any(e[3] > 0 for e in c.events):
+                    why.append(f"group {c.g} lit at {c.t:.2f} s, after the last cut's fade")
+            white = any(v >= 9 for _, typ, v, _ in show.basic if typ in lights) \
+                or any(e[2] == 2 for c in show.cues if c.kind == "color" for e in c.events)
+            if white and fmt == "v2" or white and not sp["white"]:
+                why.append("white it does not have")
+            last_v: dict = {}
+            for _, typ, v, _ in show.basic:                 # (in the order the game reads them)
+                if typ in lights:
+                    last_v[typ] = v
+            last_c: dict = {}
+            for c in sorted(show.cues, key=lambda c: c.t):
+                last_c[(c.kind, c.g)] = c
+            if any(v for v in last_v.values()) or any(
+                    (c.events[-1][3] if k == "color" else abs(c.events[-1][2]) + abs(c.dist)) for (k, _), c in last_c.items()):
+                why.append("not everything out (or back) at the end")
+            if fmt == "v4":
+                d = LS.v4_lightshow(show, LS.plain_beats(BPM))
+                ok = all(0 <= e["i"] < len(d["basicEventsData"]) for e in d["basicEvents"]) \
+                    and all(0 <= e["i"] < len(d["colorBoostEventsData"]) for e in d["colorBoostEvents"])
+                for grp in d["eventBoxGroups"]:
+                    boxes, evs = (("lightColorEventBoxes", "lightColorEvents") if grp["t"] == 1 else
+                                  ("lightRotationEventBoxes", "lightRotationEvents"))
+                    ok = ok and all(0 <= e["f"] < len(d["indexFilters"]) and 0 <= e["e"] < len(d[boxes])
+                                    and all(0 <= x["i"] < len(d[evs]) for x in e["l"]) for e in grp["e"])
+                if not ok:
+                    why.append("the v4 file refers past its tables")
+            if why:
+                bad.setdefault(f"{env} {fmt}", sorted(set(why))[:3])
+    if bad:
+        fails.append(f"lights: {len(bad)} environment/format pairs wrong: {dict(list(bad.items())[:4])}")
+    if not grouped:
+        fails.append("lights: no environment got light groups")
+    vibe = {"music_type": "pop", "valence": 0.4, "energy": 0.7}
+    lk = {"environment": "WeaveEnvironment", "colors": None, "why": "a test"}
+    older = LK.for_format(lk, "v2", vibe)["environment"]
+    if LK.for_format(lk, "v3", vibe)["environment"] != "WeaveEnvironment" or LS.has_groups(older) \
+            or LK.for_format(lk, "v2", lambda: vibe, "TriangleEnvironment")["environment"] != "TriangleEnvironment" \
+            or LK.for_format(lk, "v2", vibe, "LatticeEnvironment")["environment"] != older:
+        fails.append(f"look: a v2 song is not played in an older environment ({older})")
+    moods = [e for tab in (LK._ENV_BY_MOOD, LK._OLDER_BY_MOOD) for envs in tab.values() for e in envs]
+    if any(e not in LS.environments() or e not in LK.environments() for e in moods) \
+            or any(LS.has_groups(e) for envs in LK._OLDER_BY_MOOD.values() for e in envs):
+        fails.append("look: a mood's environment is not one of the game's, or an older one has light groups")
+    print(f"lights: {len(LS.environments())} environments in v2, v3 and v4 ({len(grouped)} lit by light groups), only "
+          "with the lights each has, all out at the end; v2 in an older environment" if not fails else "lights: FAILED")
+    return fails
+
+
+def quiet_tail_checks(song, tmp: Path) -> list[str]:
+    """A song's quiet tail. create_song.prepare_audio ends the drum track faded out over its last
+    22 s (60 dB) TAIL_KEEP_S after its music is last heard (heard_end), fading out over them, and a
+    song with levels never closer than TAIL_AFTER_LAST_S after its last object. upgrade_song.py --tail
+    cuts the song with a quiet ring after its music the same way (its tempo file and preview follow,
+    the levels read the same, check.py notes the tail before and not after), leaves it as it is the
+    second time, and --undo puts it back byte for byte."""
+    import contextlib
+    import io
+    import upgrade_song as U
+    from bsmap import object_end
+    fails = []
+    y = drum_track()
+    i0 = int((SECONDS - 24) * SR)
+    x = np.clip((np.arange(len(y)) - i0) / (22 * SR), 0.0, 1.0)
+    fw = tmp / "Self Test - Quiet Tail.wav"
+    sf.write(str(fw), (y * 10 ** (-60.0 * x / 20.0)).astype(np.float32), SR)
+    yf, _ = sf.read(str(fw), dtype="float32", always_2d=True)
+    heard = create_song.heard_end(yf, SR)
+    if heard is None or not SECONDS - 22 < heard < SECONDS - 6:
+        fails.append(f"quiet tail: where the fade-out is last heard not found ({heard})")
+    else:
+        total = len(yf) / SR
+        out, info = create_song.prepare_audio(fw, tmp)
+        yo, sro = sf.read(str(out), dtype="float32", always_2d=True)
+        if abs(total - info.get("cut_end_s", 0) - (heard + create_song.TAIL_KEEP_S)) > 0.06 \
+                or info.get("fade_out_s") != create_song.TAIL_KEEP_S or float(np.abs(yo[-int(0.01 * sro):]).max()) > 1e-3:
+            fails.append(f"quiet tail: a new song does not end {create_song.TAIL_KEEP_S} s after its music, faded out ({info})")
+        _, info2 = create_song.prepare_audio(fw, tmp, keep=(4.0, heard + 1.0))
+        if total - info2.get("cut_end_s", 0) < heard + 1.0 + create_song.TAIL_AFTER_LAST_S - 0.01:
+            fails.append(f"quiet tail: a song with levels is cut closer than {create_song.TAIL_AFTER_LAST_S} s after its last object ({info2})")
+    f = _copy_song(song, tmp, "tail")
+    egg = f / song.song_file
+    y, sr = sf.read(str(egg), dtype="float32", always_2d=True)
+    tt = np.arange(int(12 * sr)) / sr                       # 12 s of a quiet ring after the music
+    ring = np.sin(2 * np.pi * 220 * tt) * np.exp(-tt / 4) * 10 ** (-40 / 20) * float(np.abs(y).max())
+    y2 = np.concatenate([y, np.repeat(ring.astype(np.float32)[:, None], y.shape[1], axis=1)])
+    egg.unlink()
+    create_song.encode_ogg(y2, sr, egg)
+    files0 = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    s0 = load_song(f)
+    base = {lv.difficulty: sorted((round(n.t, 3), n.x, n.y, n.c, n.d) for n in lv.notes) for lv in s0.levels}
+    want = max(create_song.heard_end(y2, sr) + create_song.TAIL_KEEP_S, object_end(s0) + create_song.TAIL_AFTER_LAST_S)
+    noted = check.tail_notes(s0)
+    with contextlib.redirect_stdout(io.StringIO()):
+        U.main([str(f), "--tail"])
+    s1 = load_song(f)
+    y3, sr3 = sf.read(str(egg), dtype="float32", always_2d=True)
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    pre = float(info.get("_previewStartTime", 0)) + float(info.get("_previewDuration", 0))
+    bpminfo = next((p for p in f.iterdir() if p.name.lower() == "bpminfo.dat"), None)
+    count = json.loads(bpminfo.read_text(encoding="utf-8")).get("_songSampleCount") if bpminfo else len(y3)
+    if not noted or abs(len(y3) / sr3 - want) > 0.06 or check.tail_notes(s1) or pre > len(y3) / sr3 + 0.01 or count != len(y3):
+        fails.append(f"quiet tail: --tail ended the song at {len(y3) / sr3:.2f} s, not {want:.2f} s (noted before: "
+                     f"{bool(noted)}, after: {check.tail_notes(s1)}, preview to {pre:.1f} s, tempo file {count} samples)")
+    if {lv.difficulty: sorted((round(n.t, 3), n.x, n.y, n.c, n.d) for n in lv.notes) for lv in s1.levels} != base:
+        fails.append("quiet tail: the levels do not read the same after --tail")
+    files1 = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    with contextlib.redirect_stdout(io.StringIO()):
+        U.main([str(f), "--tail"])
+    if {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()} != files1:
+        fails.append("quiet tail: --tail cut a song that ends as it should")
+    for _ in range(4):
+        if U.undo(f).get("undo") == "nothing to undo":
+            break
+    if {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()} != files0:
+        fails.append("quiet tail: --undo did not put the song back byte for byte")
+    print("quiet tail: a new song and --tail end the song 1.5 s after its music is last heard (never near its "
+          "last object), check.py notes it, --undo puts it back" if not fails else "quiet tail: FAILED")
     return fails
 
 
@@ -3958,6 +4146,8 @@ def main() -> int:
         fails += crossed_figure_checks(wav)
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
+        fails += light_checks()
+        fails += quiet_tail_checks(song, Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()

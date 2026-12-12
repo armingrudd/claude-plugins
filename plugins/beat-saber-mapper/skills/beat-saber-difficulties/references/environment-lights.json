@@ -1,0 +1,10653 @@
+{
+ "about": "Beat Saber's environments and their lights as the game's own editor defines them (read from Beat Saber 1.47.0): each environment's basic light event types and what each does (light: a light, its value the colour and on/flash/fade; boost: colour boost; ring_spin / ring_zoom: rings turn or move; speed: laser speed; value / special: other switches, never written by the generator), whether it has a white light colour and colour boost, and its light groups (id, name, elements, tracks: color, rotX/Y/Z, moveX/Y/Z, fx) that event box groups light. lightshow.py writes every song's lights from this.",
+ "game_version": "1.47.0",
+ "environments": {
+  "BTSEnvironment": {
+   "name": "BTS",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Door Light"
+    ],
+    [
+     1,
+     "light",
+     "Vertical Pillar Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Distant Tower Spin"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Raise/Lower Pillars"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ],
+    [
+     40,
+     "special",
+     "BTS Character"
+    ]
+   ],
+   "groups": []
+  },
+  "BigMirrorEnvironment": {
+   "name": "Big Mirror",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Above Track X"
+    ],
+    [
+     1,
+     "light",
+     "Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Under Track X Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "BillieEnvironment": {
+   "name": "Billie",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Water 4"
+    ],
+    [
+     1,
+     "light",
+     "Water 1"
+    ],
+    [
+     2,
+     "light",
+     "Left Sun Beams"
+    ],
+    [
+     3,
+     "light",
+     "Right Sun Beams"
+    ],
+    [
+     4,
+     "light",
+     "Sun"
+    ],
+    [
+     5,
+     "boost",
+     "Moon + Boost Colours"
+    ],
+    [
+     6,
+     "light",
+     "Water 2"
+    ],
+    [
+     7,
+     "light",
+     "Water 3"
+    ],
+    [
+     10,
+     "light",
+     "Left Bottom Lasers"
+    ],
+    [
+     11,
+     "light",
+     "Right Bottom Lasers"
+    ],
+    [
+     8,
+     "special",
+     "Toggle Rain"
+    ],
+    [
+     9,
+     "special",
+     "Sunbeam Mode"
+    ],
+    [
+     12,
+     "speed",
+     "Left Sun Beams Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Sun Beams Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "BritneyEnvironment": {
+   "name": "Britney Spears",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     12,
+     "value",
+     "Icons"
+    ],
+    [
+     8,
+     "light",
+     "PlayerPlace"
+    ],
+    [
+     9,
+     "light",
+     "Dust Particles"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Cubes: LocalLeft",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Cubes: GlobalLeft",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Cubes: LocalRight",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Cubes: GlobalRight",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Display: Local",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Top Lasers: TopLasersSet01 Global",
+     "elements": 18,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Top Lasers: TopLasersSet01 Local",
+     "elements": 18,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Top Lasers: TopLasersSet02 Global",
+     "elements": 18,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Top Lasers: TopLasersSet02 Local",
+     "elements": 18,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Chevron: Chevron",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Outer Cylinders: Bottom Lasers",
+     "elements": 76,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Runway: Runway",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Stage: Mask Offset",
+     "elements": 3,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Outer Cylinders: Local",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Spirals: Local",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Stage: Stage Top",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Stage: Stage Sides",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Cubes: Speaker Lights L",
+     "elements": 96,
+     "tracks": [
+      "color",
+      "rotZ",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Cubes: Speaker Lights R",
+     "elements": 96,
+     "tracks": [
+      "color",
+      "rotZ",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Display: MaskStrength",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Stars: Color",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Chevron: Mask Strength",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    }
+   ]
+  },
+  "ColdplayEnvironment": {
+   "name": "Coldplay",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     8,
+     "light",
+     "PlayerPlace"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Misc: Chevron",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Spheres: Spheres Set01",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Spheres: Spheres Set02",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Spheres: Gradient Position Set01",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Spheres: Gradient Position Set02",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Hemisphere: Hemisphere",
+     "elements": 1,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Color Points: Color Points",
+     "elements": 3,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Circle Ribbons: Gradient Position",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Spiral Ribbons: Gradient Position",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Circle Ribbons: Time Offset",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Spiral Ribbons: Time Offset",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Circle Ribbons: Emission Mask",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Spiral Ribbons: Emission Mask",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Lasers: Left",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Lasers: Right",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Misc: Background Bloom",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Misc: Runway",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "TopSpotlights: TopSpotlights",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Spheres: Displacement Strength Set01",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Spheres: Displacement Strength Set02",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Spheres: SDF Noise Scale Set01",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Spheres: SDF Noise Scale Set02",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Spheres: SDF Noise Intensity Set01",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Spheres: SDF Noise Intensity Set02",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Hemisphere: TimeOffset",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Hemisphere: Emission Gradient Position",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Circle Ribbons: SDF Noise Intensity",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Spiral Ribbons: SDF Noise Intensity",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Spheres: Spheres Global and Switch Set01",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Spheres: Spheres Global and Switch Set02",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Lasers: Global L",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Lasers: Global R",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Spheres: Time Offset Set01",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Spheres: Time Offset Set02",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Circle Ribbons: Switch",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Spiral Ribbons: Switch",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Misc: Stars",
+     "elements": 3,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 39,
+     "name": "Circle Ribbons: DisplacementStrength",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 40,
+     "name": "Spiral Ribbons: DisplacementStrength",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 41,
+     "name": "Moonrise: Primary Color",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 42,
+     "name": "Moonrise: Secondary Color",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 43,
+     "name": "Moonrise: Switch",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 44,
+     "name": "Moonrise: TimeOffset",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 45,
+     "name": "Infinite Lasers: Left",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 46,
+     "name": "Infinite Lasers: Right",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 47,
+     "name": "Infinite Lasers: Global L",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 48,
+     "name": "Infinite Lasers: Global R",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 49,
+     "name": "Hearts: Hearts",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 50,
+     "name": "Hearts: Flares",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 51,
+     "name": "Hearts: Hearts Scale",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 52,
+     "name": "Hemisphere: Switch",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    }
+   ]
+  },
+  "ColliderEnvironment": {
+   "name": "Collider",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Center Blocks: Local",
+     "elements": 20,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Center Blocks: Global",
+     "elements": 20,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Center Blocks: Inner Lasers",
+     "elements": 40,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Center Blocks: Outer Lasers",
+     "elements": 40,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Center Blocks: Side01 Lasers",
+     "elements": 40,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Center Blocks: Side02 Lasers",
+     "elements": 40,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Colliders: Diamonds",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Side Blocks Set 01 (Left): Local",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Side Blocks Set 02 (Right): Local",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Side Blocks Set 01 (Left): Global",
+     "elements": 5,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Side Blocks Set 02 (Right): Global",
+     "elements": 5,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Side Blocks Set 01 (Left): Inner Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Side Blocks Set 02 (Right): Inner Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Side Blocks Set 01 (Left): Outer Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Side Blocks Set 02 (Right): Outer Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Side Blocks Set 01 (Left): Side01 Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Side Blocks Set 02 (Right): Side01 Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Side Blocks Set 01 (Left): Side02 Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Side Blocks Set 02 (Right): Side02 Lasers",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Runway: Left",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Runway: Right",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Colliders: Colliders Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Colliders: Colliders Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Chevron: Local",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Chevron: Mask Strength",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Center Blocks: Mask Strength",
+     "elements": 20,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Side Blocks Set 01 (Left): Mask Strength",
+     "elements": 5,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Side Blocks Set 02 (Right): Mask Strength",
+     "elements": 5,
+     "tracks": [
+      "fx"
+     ]
+    }
+   ]
+  },
+  "CrabRaveEnvironment": {
+   "name": "Crab Rave",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track"
+    ],
+    [
+     1,
+     "light",
+     "Ceiling Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Wide Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "DaftPunkEnvironment": {
+   "name": "Daft Punk",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     40,
+     "value",
+     "Helmet 01 Switch"
+    ],
+    [
+     41,
+     "value",
+     "Helmet 02 Switch"
+    ],
+    [
+     42,
+     "value",
+     "Helmet 01 Text"
+    ],
+    [
+     43,
+     "value",
+     "Helmet 02 Text"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Tris Wall: Left",
+     "elements": 75,
+     "tracks": [
+      "color",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Tris Wall: Right",
+     "elements": 75,
+     "tracks": [
+      "color",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Lasers Top: SideSet 01 L",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Lasers Top: SideSet 02 L",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Lasers Top: SideSet 01 R",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Lasers Top: SideSet 02 R",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Lasers Bottom: SideSet 01 L",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Lasers Bottom: SideSet 02 L",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Lasers Bottom: SideSet 01 R",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Lasers Bottom: SideSet 02 R",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Lasers Top: Wall L",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Lasers Top: Wall R",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Lasers Bottom: Wall L",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Lasers Bottom: Wall R",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Orbit 01: Orbit 1",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Orbit 02: Orbit 2",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Orbit 03: Orbit 3",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Orbit 04: Orbit 4",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Runway: Middle",
+     "elements": 32,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Helmets: Visor 01 Spectrogram",
+     "elements": 17,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Helmets: Visor 02 Spectrogram",
+     "elements": 37,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Text: Visor 01 Text",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Text: Visor 02 Text",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Helmets: Helmet 01",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Helmets: Helmet 02",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Runway: Left",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Runway: Right",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Background: BackgroundStars",
+     "elements": 3,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Orbit 01: Star 1",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Orbit 01: Star 2",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Orbit 01: Star 3",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Orbit 01: Star 4",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Orbit 02: Star 1",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Orbit 02: Star 2",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Orbit 02: Star 3",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Orbit 02: Star 4",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Orbit 03: Star 1",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Orbit 03: Star 2",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Orbit 03: Star 3",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 39,
+     "name": "Orbit 03: Star 4",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 40,
+     "name": "Orbit 04: Star 1",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 41,
+     "name": "Orbit 04: Star 2",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 42,
+     "name": "Orbit 04: Star 3",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 43,
+     "name": "Orbit 04: Star 4",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 44,
+     "name": "Orbit 01: Stars Transform",
+     "elements": 4,
+     "tracks": [
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 45,
+     "name": "Orbit 02: Stars Transform",
+     "elements": 4,
+     "tracks": [
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 46,
+     "name": "Orbit 03: Stars Transform",
+     "elements": 4,
+     "tracks": [
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 47,
+     "name": "Orbit 04: Stars Transform",
+     "elements": 4,
+     "tracks": [
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 48,
+     "name": "Text: Offset X",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 49,
+     "name": "Text: Offset Y",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 50,
+     "name": "Text: Padding X",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 51,
+     "name": "Text: Offset X",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 52,
+     "name": "Text: Offset Y",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 53,
+     "name": "Text: Padding X",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 54,
+     "name": "Text: Padding Y",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 55,
+     "name": "Text: Padding Y",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    }
+   ]
+  },
+  "DefaultEnvironment": {
+   "name": "The First",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track X"
+    ],
+    [
+     1,
+     "light",
+     "Big Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Above Track X"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ],
+    [
+     14,
+     "value",
+     "Early Rotation"
+    ],
+    [
+     15,
+     "value",
+     "Late Rotation"
+    ]
+   ],
+   "groups": []
+  },
+  "Dragons2Environment": {
+   "name": "Dragons 2.0",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Inner Laser Left"
+    ],
+    [
+     1,
+     "light",
+     "Inner Laser Right"
+    ],
+    [
+     2,
+     "light",
+     "Outer Laser Left"
+    ],
+    [
+     3,
+     "light",
+     "Outer Laser Right"
+    ],
+    [
+     4,
+     "light",
+     "Logo"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Rings: Small Rings",
+     "elements": 24,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Rings: Small Rings",
+     "elements": 96,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Environment: Underground",
+     "elements": 35,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Rings: Big Rings",
+     "elements": 15,
+     "tracks": [
+      "color",
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Environment: Top Spotlights",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Environment: Runway Left",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Environment: Runway Right",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Environment: Particles Left",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Environment: Particles Right",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Main Lasers: Bottom Left",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Main Lasers: Top Left",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Main Lasers: Top Right",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Main Lasers: Bottom Right",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    }
+   ]
+  },
+  "DragonsEnvironment": {
+   "name": "Dragons",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Wide Lights"
+    ],
+    [
+     1,
+     "light",
+     "Close Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers and Galaxy"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers and Galaxy"
+    ],
+    [
+     4,
+     "light",
+     "Lane Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "EDMEnvironment": {
+   "name": "EDM",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     4,
+     "light",
+     "Player Place & Spectrogram"
+    ],
+    [
+     0,
+     "light",
+     "Lane Lights Bottom"
+    ],
+    [
+     1,
+     "light",
+     "Lane Lights Top"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Circles: Close Circle",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Circles: Top Circle",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Circles: Distant Circle 1",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Circles: Distant Circle 2",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Single Source Circles: Left Single Source Circle",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Single Source Circles: Right Single Source Circle",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Single Source Lasers: Left (Up)",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Single Source Lasers: Left (Out)",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Single Source Lasers: Right (Up)",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Single Source Lasers: Right (Out)",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Single Source Lasers: Left (Down)",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Single Source Lasers: Right (Down)",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Circle Rotations: Top Circle",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Circle Rotations: Close Circle",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Circle Rotations: Distant Circle 1",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Circle Rotations: Distant Circle 2",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Circle Rotations: Single Source Circle Left",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Circle Rotations: Single Source Circle Right",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    }
+   ]
+  },
+  "FitBeatEnvironment": {
+   "name": "Fit Beat",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Ring Emitter Lights"
+    ],
+    [
+     1,
+     "light",
+     "Large Woven Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Chevron"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "GagaEnvironment": {
+   "name": "Gaga",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     10,
+     "light",
+     "Tower 1 Lights"
+    ],
+    [
+     18,
+     "value",
+     "Tower 1 Heights"
+    ],
+    [
+     6,
+     "light",
+     "Tower 2 Lights"
+    ],
+    [
+     16,
+     "value",
+     "Tower 2 Heights"
+    ],
+    [
+     2,
+     "light",
+     "Tower 3 Lights"
+    ],
+    [
+     12,
+     "value",
+     "Tower 3 Heights"
+    ],
+    [
+     3,
+     "light",
+     "Tower 4 Lights"
+    ],
+    [
+     13,
+     "value",
+     "Tower 4 Heights"
+    ],
+    [
+     7,
+     "light",
+     "Tower 5 Lights"
+    ],
+    [
+     17,
+     "value",
+     "Tower 5 Heights"
+    ],
+    [
+     11,
+     "light",
+     "Tower 6 Lights"
+    ],
+    [
+     19,
+     "value",
+     "Tower 6 Heights"
+    ],
+    [
+     0,
+     "light",
+     "Aurora 1"
+    ],
+    [
+     1,
+     "light",
+     "Aurora 2"
+    ],
+    [
+     4,
+     "light",
+     "Logo"
+    ],
+    [
+     5,
+     "boost",
+     "Boost"
+    ]
+   ],
+   "groups": []
+  },
+  "GlassDesertEnvironment": {
+   "name": "Glass Desert",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track"
+    ],
+    [
+     1,
+     "light",
+     "Ceiling Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Wide Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "GreenDayEnvironment": {
+   "name": "Green Day",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track Pillars"
+    ],
+    [
+     1,
+     "light",
+     "Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "GreenDayGrenadeEnvironment": {
+   "name": "Green Day Grenade",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track Pillars"
+    ],
+    [
+     1,
+     "light",
+     "Area Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Grenade Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "GridEnvironment": {
+   "name": "Cube",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     4,
+     "light",
+     "PlayerPlace"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Chevron: Chevron",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Cubes Left: Local Left",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Cubes Left: Global Left + Lasers Top",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Cubes Right: Local Right",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Cubes Right: Global Right + Lasers Top",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Cubes Front: Local Front",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Cubes Front: Global Front + Lasers Top",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Cubes Front: Lasers Bottom + Cube Scale",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Cubes Left: Lasers Bottom + Cube Scale",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Cubes Right: Lasers Bottom + Cube Scale",
+     "elements": 36,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Infinite Lasers: Left Local",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Infinite Lasers: Right Local",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Lasers: Lasers Top Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Lasers: Lasers Bottom Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Lasers: Lasers Top Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Lasers: Lasers Bottom Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Motion: Speed",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Motion: Scale",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Motion: Phase",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Motion: Param 1",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Motion: Param 2",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Motion: Texture",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Motion: Offset",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Motion: Motion Preset",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Motion: Front Switch",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Motion: Left Switch",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Motion: Right Switch",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Chevron: Mask",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Floor: Floor Left",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Floor: Floor Right",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Floor: TimeOffset Left",
+     "elements": 8,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Floor: TimeOffset Right",
+     "elements": 8,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Chevron: Chevron Small Left",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Chevron: Chevron Small Right",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Runway: Runway",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Runway: Top Mask Intensity",
+     "elements": 4,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Floor: Mask Intensity Left",
+     "elements": 8,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Floor: Mask Intensity Right",
+     "elements": 8,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Motion: Left Mapping",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 39,
+     "name": "Motion: Right Mapping",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 40,
+     "name": "Motion: Front Mapping",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 41,
+     "name": "Chevron: Global / Scale Left",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 42,
+     "name": "Chevron: Global / Scale Right",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 43,
+     "name": "Chevron: Scale",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 44,
+     "name": "Runway: Bottom Construction",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 45,
+     "name": "Runway: Bottom Mask Intensity",
+     "elements": 4,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 46,
+     "name": "Infinite Lasers: Left Global",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 47,
+     "name": "Infinite Lasers: Right Global",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    }
+   ]
+  },
+  "Halloween2026Environment": {
+   "name": "Ghastly",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     4,
+     "light",
+     "PlayerPlace"
+    ],
+    [
+     7,
+     "light",
+     "Chevron"
+    ],
+    [
+     0,
+     "light",
+     "RunwayLaserLeft"
+    ],
+    [
+     1,
+     "light",
+     "RunwayLaserRight"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "LampsLeft: Global Rings Left",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "LampsRight: Global Rings Right",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Windows: Left 1 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Windows: Left 1 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Windows: Left 2 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Windows: Left 3 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Windows: Left 3 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Windows: Right 1 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Windows: Right 1 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Windows: Right 2 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Windows: Right 3 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Windows: Right 3 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Buildings: Left",
+     "elements": 3,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Buildings: Right",
+     "elements": 3,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Buildings: Roof Left",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Buildings: Roof Right",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "LampsLeft: Left 1",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "LampsLeft: Left 2",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "LampsLeft: Left 3",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "LampsLeft: Left 4",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "LampsRight: Right 1",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "LampsRight: Right 2",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "LampsRight: Right 3",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "LampsRight: Right 4",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Buildings: Background Left",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Buildings: Background Right",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Buildings: Side Buildings",
+     "elements": 2,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Misc: EnergyBeamsLeft",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Misc: EnergyBeamsRight",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Fences: ObelisksLeft",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Fences: ObelisksRight",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Fences: FencesLeft",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Fences: FencesRight",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Ghosts: FlyingGhostsLeftGlobal",
+     "elements": 5,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Ghosts: FlyingGhostsLeftLocal",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Ghosts: FlyingGhostsRightGlobal",
+     "elements": 5,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Ghosts: FlyingGhostsRightLocal",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Ghosts: BigGhost",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Misc: LightningStart",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 39,
+     "name": "Misc: LightningEnd",
+     "elements": 16,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 41,
+     "name": "Fences: FenceLasersLeft",
+     "elements": 36,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 42,
+     "name": "Fences: FenceLasersRight",
+     "elements": 36,
+     "tracks": [
+      "color"
+     ]
+    }
+   ]
+  },
+  "Halloween2Environment": {
+   "name": "Spoooky",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Sky Lasers"
+    ],
+    [
+     1,
+     "light",
+     "Moon"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane + Castle Interior"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "HalloweenEnvironment": {
+   "name": "Spooky",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Sky Lasers"
+    ],
+    [
+     1,
+     "light",
+     "Moon"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane + Castle Interior"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "HipHopEnvironment": {
+   "name": "Hip Hop Mixtape",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Environment: Side Lasers Left",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Environment: Side Lasers Right",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Lights: Ceiling Lights Left",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Lights: Ceiling Lights Right",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Trains: Long 1 Transforms",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Trains: Long  1 Color",
+     "elements": 30,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Trains: Long 2 Transforms",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Trains: Long 2 Color",
+     "elements": 30,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Trains: Short L Transforms",
+     "elements": 1,
+     "tracks": [
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Trains: Short L Color",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Trains: Short R Transform",
+     "elements": 1,
+     "tracks": [
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Trains: Short R Color",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Geo: Walls",
+     "elements": 1,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Geo: Roof",
+     "elements": 1,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Geo: Platforms",
+     "elements": 1,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Geo: Pillars Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Geo: Pillars Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Environment: Runway Ring",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Hoops: Hoop L1",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Hoops: Hoop Pieces L1",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Balls: Ball L1",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Hoops: Hoop L2",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Hoops: Hoop Pieces L2",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Balls: Ball L2",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Hoops: Hoop R1",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Hoops: Hoop Pieces R1",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Balls: Ball R1",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Hoops: Hoop R2",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Hoops: Hoop Pieces R2",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Balls: Ball R2",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Graffiti: Floating Graffiti R",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Graffiti: Floating Graffiti L",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Graffiti: Boombox",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Graffiti: Boombox Shards",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "moveX"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Environment: Spectrogram Left",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Environment: Spectrogram Right",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Trains: Short L Graffiti",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 39,
+     "name": "Trains: Short R Graffiti",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 40,
+     "name": "Environment: Runway Lights",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 41,
+     "name": "Environment: Spectrograms Y",
+     "elements": 1,
+     "tracks": [
+      "moveY"
+     ]
+    }
+   ]
+  },
+  "HipHopMixtape2Environment": {
+   "name": "Hip Hop Mixtape 2",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     4,
+     "light",
+     "PlayerPlace"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Background: HillVistaLeft",
+     "elements": 6,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Background: HillVistaRight",
+     "elements": 6,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Runway: DanceFloor",
+     "elements": 40,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Runway: Door",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Hands: Hands",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Background: Clouds",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Houses: HousesLeft",
+     "elements": 2,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Houses: HousesRight",
+     "elements": 2,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Houses: HouseCubesLeft",
+     "elements": 18,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Houses: HouseCubesRight",
+     "elements": 18,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Houses: HouseRoofsLeft",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Houses: HouseRoofsRight",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Garden: FlowersLeft",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Garden: FlowersRight",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Garden: TreesLeft",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Garden: TreesRight",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Cars: CarsLeft",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Cars: CarsRight",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Hands: Boombox",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Hands: BoomboxCubes",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Hands: CassetteTape",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Vinyls: VinylsLeft",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Vinyls: VinylsRight",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Runway: Fence",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Vinyls: VinylsLeftGlobal",
+     "elements": 6,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Vinyls: VinylsRightGlobal",
+     "elements": 6,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Lasers: LasersLeftLocal",
+     "elements": 40,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Lasers: LasersLeftGlobal",
+     "elements": 40,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Lasers: LasersRightLocal",
+     "elements": 40,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Lasers: LasersRightGlobal",
+     "elements": 40,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Runway: Runway",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    }
+   ]
+  },
+  "InterscopeEnvironment": {
+   "name": "Interscope",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     1,
+     "light",
+     "Gate 1"
+    ],
+    [
+     3,
+     "light",
+     "Gate 2"
+    ],
+    [
+     2,
+     "light",
+     "Gate 3"
+    ],
+    [
+     0,
+     "light",
+     "Gate 4"
+    ],
+    [
+     4,
+     "light",
+     "Gate 5"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colours"
+    ],
+    [
+     6,
+     "light",
+     "Extra 1"
+    ],
+    [
+     7,
+     "light",
+     "Extra 2"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotation"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     16,
+     "value",
+     "Extra 3"
+    ],
+    [
+     17,
+     "value",
+     "Extra 4"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "KDAEnvironment": {
+   "name": "KDA",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track"
+    ],
+    [
+     1,
+     "light",
+     "Ceiling Lasers"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers and Lashers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Field Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "KaleidoscopeEnvironment": {
+   "name": "Kaleidoscope",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Spike Tip Lights"
+    ],
+    [
+     1,
+     "light",
+     "Spike Mid Lights"
+    ],
+    [
+     2,
+     "light",
+     "Spike Left Lights"
+    ],
+    [
+     3,
+     "light",
+     "Spike Right Lights"
+    ],
+    [
+     4,
+     "light",
+     "Distant Lasers and Spike Top Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ]
+   ],
+   "groups": []
+  },
+  "LatticeEnvironment": {
+   "name": "Lattice",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "LatticeBottomLeft: Global",
+     "elements": 8,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "LatticeBottomLeft: Cube",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "LatticeBottomLeft: Radial",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "LatticeBottomLeft: Spot_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "LatticeBottomLeft: Spot_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "LatticeBottomLeft: Laser_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "LatticeBottomLeft: Laser_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "LatticeBottomRight: Global",
+     "elements": 8,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "LatticeBottomRight: Cube",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "LatticeBottomRight: Radial",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "LatticeBottomRight: Spot_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "LatticeBottomRight: Spot_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "LatticeBottomRight: Laser_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "LatticeBottomRight: Laser_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "LatticeTopLeft: Global",
+     "elements": 8,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "LatticeTopLeft: Cube",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "LatticeTopLeft: Radial",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "LatticeTopLeft: Spot_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "LatticeTopLeft: Spot_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "LatticeTopLeft: Laser_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "LatticeTopLeft: Laser_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "LatticeTopRight: Global",
+     "elements": 8,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "LatticeTopRight: Cube",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "LatticeTopRight: Radial",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "LatticeTopRight: Spot_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "LatticeTopRight: Spot_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "LatticeTopRight: Laser_1",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "LatticeTopRight: Laser_2",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Runway: Diagonals",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Runway: Outline",
+     "elements": 3,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Runway: Chevron",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    }
+   ]
+  },
+  "LinkinPark2Environment": {
+   "name": "Linkin Park 2.0",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     3,
+     "light",
+     "Ambient"
+    ],
+    [
+     40,
+     "value",
+     "Logos"
+    ],
+    [
+     41,
+     "value",
+     "Floor Logos"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Circular Lasers Global: Distant Circle Global",
+     "elements": 1,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Circular Lasers Local: Distant Circle",
+     "elements": 20,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Circular Lasers Global: Close Circle Global",
+     "elements": 1,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Circular Lasers Local: Close Circle",
+     "elements": 20,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Tunnels: Rings",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Big Arcs: BigArcs",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Laser Beams Local: Local Left",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Laser Beams Local: Local Right",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Floor Lasers: Laser Floor L",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Floor Lasers: Laser Floor R",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Tunnels: Lights",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Logo: Logo",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Big Arcs: BigArcs Global",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Spectrograms: Floor Left",
+     "elements": 28,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Spectrograms: Floor Right",
+     "elements": 28,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Spectrograms: Tunnel Left",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Spectrograms: Tunnel Right",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Laser Beams Global: Global Left",
+     "elements": 2,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Laser Beams Global: Global Right",
+     "elements": 2,
+     "tracks": [
+      "rotZ"
+     ]
+    }
+   ]
+  },
+  "LinkinParkEnvironment": {
+   "name": "Linkin Park",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Lane Lights"
+    ],
+    [
+     1,
+     "light",
+     "Ceiling Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers and Lights"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers and Lights"
+    ],
+    [
+     4,
+     "light",
+     "LP Logo"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "special",
+     "Laser Mode"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "LizzoEnvironment": {
+   "name": "Lizzo",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     4,
+     "light",
+     "Top Square"
+    ],
+    [
+     2,
+     "light",
+     "Left Ring"
+    ],
+    [
+     3,
+     "light",
+     "Right Ring"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     0,
+     "light",
+     "Runway Left"
+    ],
+    [
+     1,
+     "light",
+     "Runway Right"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     7,
+     "light",
+     "Cherry Left"
+    ],
+    [
+     8,
+     "light",
+     "Cherry Right"
+    ],
+    [
+     9,
+     "light",
+     "LI"
+    ],
+    [
+     10,
+     "light",
+     "Z"
+    ],
+    [
+     11,
+     "light",
+     "Z"
+    ],
+    [
+     12,
+     "light",
+     "O"
+    ],
+    [
+     16,
+     "special",
+     "Left Balloon Particles"
+    ],
+    [
+     17,
+     "special",
+     "Right Balloon Particles"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Main: Floor",
+     "elements": 40,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Rainbow arcs: Inner",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Rainbow arcs: 2",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Rainbow arcs: 3",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Rainbow arcs: 4",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Rainbow arcs: Outer",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Rainbow Rings: Ring Left",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Rainbow Rings: Ring Right",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Rainbow Rings: Lasers Left",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Rainbow Rings: Lasers Right",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Main: Top Lasers",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Environment: Stands Left",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Environment: Stands Right",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Environment: Clouds Left",
+     "elements": 14,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Environment: Clouds Right",
+     "elements": 14,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Main: Left Lasers",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Main: Right Lasers",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Environment: Stand Lasers Left",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Environment: Stand Lasers Right",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Rainbow arcs: Lasers",
+     "elements": 14,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    }
+   ]
+  },
+  "MetallicaEnvironment": {
+   "name": "Metallica",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     13,
+     "value",
+     "Pillar Switch"
+    ],
+    [
+     8,
+     "light",
+     "PlayerPlace"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Runway / Chevron: Chevron",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Pillars L: Pillars Global",
+     "elements": 6,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Pillars R: Pillars Global",
+     "elements": 6,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Center Stage: Left",
+     "elements": 7,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Center Stage: Right",
+     "elements": 7,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Center Stage: Mid",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Runway / Chevron: Runway",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Stage BG Lasers: Left",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Stage BG Lasers: Right",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Pillars L: Lasers",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Pillars R: Lasers",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Center Stage: Front Lasers",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Pillars L: Lighting Bolts",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveY",
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Pillars R: Lighting Bolts",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveY",
+      "fx"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Pillars L: Pillars Construction Light",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Pillars R: Pillars Construction Light",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "BG Lighting / Construction: Lighting Bolts Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "BG Lighting / Construction: Construction Point Light Left",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "BG Lighting / Construction: Lighting Bolts Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "BG Lighting / Construction: Construction Point Light Right",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Effects: Lighting A",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Effects: Lighting B",
+     "elements": 4,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Pillars L: Pillars Local",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Pillars R: Pillars Local",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Runway / Chevron: Runway Lasers Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Runway / Chevron: Runway Lasers Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Scaffoldings: Top",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Runway / Chevron: Fire Burst L",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Runway / Chevron: Fire Burst R",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Infinite Lasers: Left",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Infinite Lasers: Right",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Scaffoldings: Back",
+     "elements": 1,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Effects: Stars",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Center Stage: Point Lights",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Pillars L: Pillars Point Lights",
+     "elements": 60,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Pillars R: Pillars Point Lights",
+     "elements": 60,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Scaffoldings: Far Left",
+     "elements": 3,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Scaffoldings: Far Right",
+     "elements": 3,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Runway / Chevron: Fire Continuous L",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 39,
+     "name": "Runway / Chevron: Fire Continuous R",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 40,
+     "name": "Pillars L: Pillars Column Global",
+     "elements": 6,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 41,
+     "name": "Pillars R: Pillars Column Global",
+     "elements": 6,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 42,
+     "name": "Pillars L: PillarScratches",
+     "elements": 24,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 43,
+     "name": "Pillars R: PillarScratches",
+     "elements": 24,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 44,
+     "name": "Runway / Chevron: Mask Strength",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    }
+   ]
+  },
+  "Monstercat2Environment": {
+   "name": "Monstercat 2.0",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "light",
+     "PlayerPlace"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Head: Head Move",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Light Pillars: Light Pillars Left",
+     "elements": 32,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Light Pillars: Light Pillars Group Left",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Light Pillars: Light Pillars Right",
+     "elements": 32,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Light Pillars: Light Pillars Group Right",
+     "elements": 8,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Objects: Screens L",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Objects: Screens L Color",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Objects: Screens R",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Objects: Screens R Color",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Lasers: Circle Global",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Lasers: Circle",
+     "elements": 20,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Head: Head Lights L",
+     "elements": 3,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Head: Head Lights R",
+     "elements": 3,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Head: Head Lights Mouth",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Lasers: Vertical End Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Lasers: Vertical End Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Objects: Runway Rings L",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Objects: Runway Rings R",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Objects: Teeth",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Lasers: Vertical Side Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Lasers: Vertical Side Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Screens Small Left: Left 1 Color",
+     "elements": 32,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Screens Small Left: Left 1",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Screens Small Left: Left 1 Global",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Screens Small Right: Right 1 Color",
+     "elements": 32,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Screens Small Right: Right 1",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Screens Small Right: Right 1 Global",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Screens Small Left: Left 2 Color",
+     "elements": 32,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Screens Small Left: Left 2",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Screens Small Left: Left 2 Global",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Screens Small Right: Right 2 Color",
+     "elements": 32,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Screens Small Right: Right 2",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Screens Small Right: Right 2 Global",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    }
+   ]
+  },
+  "MonstercatEnvironment": {
+   "name": "Monstercat",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track"
+    ],
+    [
+     1,
+     "light",
+     "Ceiling Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Wide Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "MultiplayerEnvironment": {
+   "name": "Multiplayer",
+   "white": false,
+   "boost": false,
+   "basic": [],
+   "groups": []
+  },
+  "NiceEnvironment": {
+   "name": "Nice",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track X"
+    ],
+    [
+     1,
+     "light",
+     "Big Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Bottom Laser and Left Tower"
+    ],
+    [
+     3,
+     "light",
+     "Top Laser and Right Tower"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Above Track X Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "OriginsEnvironment": {
+   "name": "Origins",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track X"
+    ],
+    [
+     1,
+     "light",
+     "Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers and Left Lane Light"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers and Right Lane Light"
+    ],
+    [
+     4,
+     "light",
+     "Chevron"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "Panic2Environment": {
+   "name": "Panic 2.0",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     3,
+     "light",
+     "Ambient"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Side Cones: Left Cones Local",
+     "elements": 7,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Side Cones: Right Cones Local",
+     "elements": 7,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Side Cones: Left Cones Global",
+     "elements": 7,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Side Cones: Right Cones Global",
+     "elements": 7,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Center Cones: Cones Local",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Center Cones: Cones Global",
+     "elements": 8,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Diamond Ring: Diamond Rings Local Left",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Diamond Ring: Diamond Rings Local Right",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Diamond Ring: Diamond Rings Global",
+     "elements": 24,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Main Lasers: Lasers Bottom Left",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Main Lasers: Lasers Bottom Right",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Main Lasers: Lasers Top Left",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Main Lasers: Lasers Top Right",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Runway Lasers: Runway Lasers Left",
+     "elements": 14,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Runway Lasers: Runway Lasers Right",
+     "elements": 14,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Runway Lasers: Runway Inner Laser",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Spectrogram: Spectrogram Left",
+     "elements": 28,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Spectrogram: Spectrogram Right",
+     "elements": 28,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Runway Lasers: Runway Lasers Left Transform Z",
+     "elements": 1,
+     "tracks": [
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Runway Lasers: Runway Lasers Right Transform Z",
+     "elements": 1,
+     "tracks": [
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Windows: Window Left Pieces",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Windows: Window Left Aura",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Windows: Window Right Pieces",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Windows: Window Right Aura",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    }
+   ]
+  },
+  "PanicEnvironment": {
+   "name": "Panic",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track X"
+    ],
+    [
+     1,
+     "light",
+     "Ring and Wide Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Window Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "PrismEnvironment": {
+   "name": "Prism",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     4,
+     "light",
+     "Players Place"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Chevron: Main",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Chevron: Mask",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Chevron: Scale Main",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Runway: Runway",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Runway: Mask",
+     "elements": 2,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Runway: Lasers",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Triangle: Corners Local",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Triangle: Lines Local",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Structures: Left Peripheral Local",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Structures: Left Peripheral Color",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Structures: Right Peripheral Local",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Structures: Right Peripheral Color",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Structures: Background Towers Left",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Structures: Background Towers Right",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Spotlights: Left Local",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Spotlights: Right Local",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Light Bricks: Left Local",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Light Bricks: Right Local",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Light Bricks: Left Global",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Light Bricks: Right Global",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Triangle: Corners Global",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Triangle: Lines Global",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Spotlights: Left Global",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Spotlights: Right Global",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Runway: Spectrogram Right",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Runway: Spectrogram Left",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Spotlights: Left Scale",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Spotlights: Right Scale",
+     "elements": 16,
+     "tracks": [
+      "fx"
+     ]
+    }
+   ]
+  },
+  "ProdigyEnvironment": {
+   "name": "Prodigy",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     4,
+     "light",
+     "PlayerPlace"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Chevron: Chevron",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Chevron: Chevron",
+     "elements": 1,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Cubes: Left Global",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Cubes: Left Local",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Cubes: Right Global",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Cubes: Right Local",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Cubes: Lasers Left",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Cubes: Lasers Right",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Pillars: Left",
+     "elements": 5,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Pillars: Right",
+     "elements": 5,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Centerpiece: Local",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Centerpiece: Global",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Centerpiece: Lasers",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Debris: Left",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Debris: Right",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Lasers: Left Global",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Lasers: Left Local",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Lasers: Right Global",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Lasers: Right Local",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "FloatPillars: Left",
+     "elements": 2,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "FloatPillars: Right",
+     "elements": 2,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Crowds: Left",
+     "elements": 1,
+     "tracks": [
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Crowds: Right",
+     "elements": 1,
+     "tracks": [
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Scaffolding: Local",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Pillars: Left Lasers",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Pillars: Right Lasers",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Figures: Left Figures",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Figures: Right Figures",
+     "elements": 2,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Runway: Local",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    }
+   ]
+  },
+  "PyroEnvironment": {
+   "name": "Fall Out Boy",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     2,
+     "light",
+     "Left Projectors"
+    ],
+    [
+     3,
+     "light",
+     "Right Projectors"
+    ],
+    [
+     4,
+     "light",
+     "Platform"
+    ],
+    [
+     1,
+     "light",
+     "Logo"
+    ],
+    [
+     0,
+     "light",
+     "Video Alpha"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     40,
+     "value",
+     "Video Projection"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Stage: Left Stairs",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Stage: Right Stairs",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Top Stage: Projectors Left",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Top Stage: Projectors Right",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Top Stage: Projectors Top",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Top Stage: Projectors Bottom",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Side Panels: Tower Left",
+     "elements": 48,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Side Panels: Tower Right",
+     "elements": 48,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Stage: Left Lasers",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Stage: Right Lasers",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Side Panels: Lasers Left",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Side Panels: Lasers Right",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Fire: Left Fire",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Fire: Right Fire",
+     "elements": 10,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    }
+   ]
+  },
+  "QueenEnvironment": {
+   "name": "Queen",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     40,
+     "value",
+     "Silhouettes"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Vinyls: Vinyls Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Vinyls Rings: Vinyl Left 1",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Vinyls Rings: Vinyl Left 2",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Vinyls Rings: Vinyl Left 3",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Vinyls Rings: Vinyl Left 4",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Vinyls: Vinyls Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Vinyls Rings: Vinyl Right 1",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Vinyls Rings: Vinyl Right 2",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Vinyls Rings: Vinyl Right 3",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Vinyls Rings: Vinyl Right 4",
+     "elements": 4,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Tunnel Rings: Tunnel Rings Wrapper",
+     "elements": 60,
+     "tracks": [
+      "color",
+      "rotZ",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Lasers: Distant Circular Lasers Z",
+     "elements": 1,
+     "tracks": [
+      "rotZ",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Lasers: Distant Circular Lasers",
+     "elements": 20,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Lasers: Top Circular Lasers Rot Y",
+     "elements": 1,
+     "tracks": [
+      "rotY"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Lasers: Top Circular Lasers",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "TrackLane: Platform Lane Left",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "TrackLane: Platform Lane Right",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Silhouette: Silhouette Contour",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "moveY",
+      "moveZ"
+     ]
+    }
+   ]
+  },
+  "RockMixtape2Environment": {
+   "name": "Rock Mixtape 2",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     4,
+     "light",
+     "PlayerPlace"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Runway: Monitor Left",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Runway: Monitor Right",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Pillar / Spotlights: PillarsWholeLeft",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Pillar / Spotlights: PillarsWholeRight",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Pillar / Spotlights: PIllarSpeakerLeft",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Pillar / Spotlights: PIllarSpeakerRight",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Window: WindowsLeft",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Window: WindowsRight",
+     "elements": 4,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Pillar / Spotlights: SpotLightLeft",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Pillar / Spotlights: SpotLightRight",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Skull / Centerpiece: CenterpieceLocal",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Skull / Centerpiece: CenterpieceLight",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Skull / Centerpiece: CenterpieceBar",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Skull / Centerpiece: Skull",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Skull / Centerpiece: SkullParts",
+     "elements": 3,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "PipeOrgan: PipeOrganLeft",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "PipeOrgan: PipeOrganRight",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Runway: Water Color 01",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Runway: Water Color 02",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Laser: LaserInfiniteGlobalLeft",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Laser: LaserInfiniteGlobalRight",
+     "elements": 16,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Laser: LaserInfiniteLeft",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Laser: LaserInfiniteRight",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "SmallLights: SmallLightsGlobalLeft",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "SmallLights: SmallLightsGlobalRight",
+     "elements": 24,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "SmallLights: SmallLightsLocalLeft",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "SmallLights: SmallLightsLocalRight",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Window: WindowColorLeft_01",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Window: WindowColorLeft_02",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Window: WindowColorRight_01",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Window: WindowColorRight_02",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Runway: Rock Glow",
+     "elements": 2,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Skull / Centerpiece: CenterpieceGlobal",
+     "elements": 1,
+     "tracks": [
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "PipeOrgan: PipeOrganLeftGlobal",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "PipeOrgan: PipeOrganRightGlobal",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "SmallLights: StaticPhoneRight",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "SmallLights: StaticPhoneLeft",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    }
+   ]
+  },
+  "RockMixtapeEnvironment": {
+   "name": "Rock Mixtape",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     4,
+     "light",
+     "Aurora"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     3,
+     "light",
+     "BG Bloom"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Lasers: Far Left",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveX",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Lasers: Far Right",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveX",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Mountains: Mountain 1",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Mountains: Mountain 2",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Mountains: Mountain 3",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Mountains: Mountain 4",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Mountains: Mountain 5",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Mountains: Mountain 6",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Mountains: Mountain 7",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Mountains: Mountain 8",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Mountains: Mountain 9",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Mountains: Mountain 10",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Mountains: Mountain 11",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Mountains: Mountain 12",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Face: Eyes",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "moveY"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Runway: Frets",
+     "elements": 10,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Runway: Strings",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Runway: Tunnel",
+     "elements": 5,
+     "tracks": [
+      "color",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Lasers: Side Left",
+     "elements": 24,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Lasers: Side Right",
+     "elements": 24,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Lasers: Side Left Rotation",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Lasers: Side Right Rotation",
+     "elements": 12,
+     "tracks": [
+      "rotX",
+      "rotZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Face: Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveX"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Face: Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveX"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Spikes: Left",
+     "elements": 36,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Spikes: Left Movement",
+     "elements": 3,
+     "tracks": [
+      "rotZ",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Spikes: Right",
+     "elements": 36,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Spikes: Right Movement",
+     "elements": 3,
+     "tracks": [
+      "rotZ",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Runway: Dots",
+     "elements": 5,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Face: Movement",
+     "elements": 2,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Runway: Equalizer",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Screens: Left 1",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveY"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Screens: Left 2",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveY"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Screens: Right 1",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveY"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Screens: Right 2",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveY"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Screens: Left Screens Move",
+     "elements": 2,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Screens: Right Screens Move",
+     "elements": 2,
+     "tracks": [
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Lasers: Side Z Translation",
+     "elements": 2,
+     "tracks": [
+      "moveZ"
+     ]
+    }
+   ]
+  },
+  "RocketEnvironment": {
+   "name": "Rocket",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Wide Goal and Ceiling Lights"
+    ],
+    [
+     1,
+     "light",
+     "Under Track Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers and Lashers"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Small Goal Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "SkrillexEnvironment": {
+   "name": "Skrillex",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Logo"
+    ],
+    [
+     1,
+     "light",
+     "Top Lanes and 1st Ring Set"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Bottom Lanes and 2nd Ring Set"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colours"
+    ],
+    [
+     6,
+     "light",
+     "Left Panel"
+    ],
+    [
+     7,
+     "light",
+     "Right Panel"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotation"
+    ],
+    [
+     9,
+     "special",
+     "Laser Mode"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser & Panel Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser & Panel Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "TheRollingStonesEnvironment": {
+   "name": "The Rolling Stones",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     40,
+     "value",
+     "Logo"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Cube: Local Left",
+     "elements": 15,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Cube: Local Right",
+     "elements": 15,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Columns Left: 01",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Columns Left: 02",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Columns Left: 03",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Columns Left: 04",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Columns Right: 01",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Columns Right: 02",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Columns Right: 03",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Columns Right: 04",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Floor: Blocks Left",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Floor: Blocks Right",
+     "elements": 16,
+     "tracks": [
+      "color",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Heart: Local Left",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Heart: Local Right",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Lasers Left: 01",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Lasers Left: 02",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Lasers Left: 03",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Lasers Left: 04",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Lasers Right: 01",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Lasers Right: 02",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Lasers Right: 03",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Lasers Right: 04",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Columns Lasers: 01",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Columns Lasers: 02",
+     "elements": 16,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 24,
+     "name": "Lasers Left: Spheres",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 25,
+     "name": "Lasers Right: Spheres",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 26,
+     "name": "Cube: Global",
+     "elements": 1,
+     "tracks": [
+      "rotY",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 27,
+     "name": "Heart: Global",
+     "elements": 1,
+     "tracks": [
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 28,
+     "name": "Logo: Local",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotY",
+      "fx"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Logo: Global",
+     "elements": 1,
+     "tracks": [
+      "rotY",
+      "rotZ",
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Splinters: Splinters",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotY",
+      "rotZ",
+      "moveY",
+      "moveZ",
+      "fx"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Cube: Rot Z Left",
+     "elements": 15,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Cube: Rot Z Right",
+     "elements": 15,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Heart: Rot Z Left",
+     "elements": 6,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Heart: Rot Z Right",
+     "elements": 6,
+     "tracks": [
+      "rotZ"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Floor: Side Laser Left",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Floor: Side Laser Right",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Cube: Lasers",
+     "elements": 4,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Splinters: Global Translation",
+     "elements": 6,
+     "tracks": [
+      "moveX",
+      "moveY",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 39,
+     "name": "Floor: Below Block",
+     "elements": 1,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 40,
+     "name": "Floor: Inner Light Left",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 41,
+     "name": "Floor: Inner Light Right",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 42,
+     "name": "Logo: Iridescence",
+     "elements": 6,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 43,
+     "name": "Logo: Color",
+     "elements": 6,
+     "tracks": [
+      "fx"
+     ]
+    },
+    {
+     "id": 44,
+     "name": "Floor: Side Laser Bottom Left",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 45,
+     "name": "Floor: Side Laser Bottom Right",
+     "elements": 1,
+     "tracks": [
+      "color"
+     ]
+    }
+   ]
+  },
+  "TheSecondEnvironment": {
+   "name": "The Second",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     1,
+     "light",
+     "Logo"
+    ],
+    [
+     4,
+     "light",
+     "Runway"
+    ],
+    [
+     2,
+     "light",
+     "Left Flags"
+    ],
+    [
+     3,
+     "light",
+     "Right Flags"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     9,
+     "value",
+     "Ring Zoom"
+    ],
+    [
+     0,
+     "light",
+     "Buildings"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Rings: Big Ring",
+     "elements": 15,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Rings: Small Ring",
+     "elements": 24,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Runway: Runway Left",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Runway: Runway Right",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Runway: Spotlight Left",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Runway: Spotlight Right",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Top Lasers: Left Bottom",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Top Lasers: Right Bottom",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Top Lasers: Left Top",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Top Lasers: Right Top",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Bottom Lasers: Left Bottom",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Bottom Lasers: Right Bottom",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Bottom Lasers: Left Top",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Bottom Lasers: Right Top",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    }
+   ]
+  },
+  "TheWeekndEnvironment": {
+   "name": "The Weeknd",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     0,
+     "light",
+     "Runway Left"
+    ],
+    [
+     1,
+     "light",
+     "Runway Right"
+    ],
+    [
+     6,
+     "light",
+     "Ambient"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Lamps: Poles Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "moveY"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Lamps: Poles Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "moveY"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Lamps: Rings Left",
+     "elements": 4,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Lamps: Rings Right",
+     "elements": 4,
+     "tracks": [
+      "moveY"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Environment: Arrows",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "moveZ"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Environment: Side Lasers Left",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Environment: Side Lasers Right",
+     "elements": 4,
+     "tracks": [
+      "color",
+      "rotX",
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Environment: Runway Lane",
+     "elements": 12,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Environment: Center Ring",
+     "elements": 1,
+     "tracks": [
+      "color",
+      "rotY",
+      "moveY"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Environment: Center Ring Lasers",
+     "elements": 6,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Windows: Left 1 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Windows: Left 1 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Windows: Left 2 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Windows: Left 3 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Windows: Left 3 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Windows: Right 1 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 16,
+     "name": "Windows: Right 1 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 17,
+     "name": "Windows: Right 2 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 18,
+     "name": "Windows: Right 3 Front",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 19,
+     "name": "Windows: Right 3 Side",
+     "elements": 25,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 20,
+     "name": "Buildings: Left",
+     "elements": 3,
+     "tracks": [
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 21,
+     "name": "Buildings: Right",
+     "elements": 3,
+     "tracks": [
+      "moveX",
+      "moveY"
+     ]
+    },
+    {
+     "id": 22,
+     "name": "Buildings: Roof Left",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 23,
+     "name": "Buildings: Roof Right",
+     "elements": 8,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 29,
+     "name": "Lamp Rings: Left 1",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 30,
+     "name": "Lamp Rings: Left 2",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 31,
+     "name": "Lamp Rings: Left 3",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 32,
+     "name": "Lamp Rings: Left 4",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 33,
+     "name": "Lamp Rings: Right 1",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 34,
+     "name": "Lamp Rings: Right 2",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 35,
+     "name": "Lamp Rings: Right 3",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Lamp Rings: Right 4",
+     "elements": 3,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotZ",
+      "moveY"
+     ]
+    },
+    {
+     "id": 37,
+     "name": "Buildings: Background Left",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 38,
+     "name": "Buildings: Background Right",
+     "elements": 6,
+     "tracks": [
+      "color"
+     ]
+    },
+    {
+     "id": 40,
+     "name": "Buildings: Side Buildings",
+     "elements": 2,
+     "tracks": [
+      "moveY"
+     ]
+    }
+   ]
+  },
+  "TimbalandEnvironment": {
+   "name": "Timbaland",
+   "white": true,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Perpendicular External Ring Lasers"
+    ],
+    [
+     1,
+     "light",
+     "Internal Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Parallel Ring Lights"
+    ],
+    [
+     3,
+     "light",
+     "Right Parallel Ring Lights"
+    ],
+    [
+     4,
+     "light",
+     "Lane and Chevron Lights"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "TriangleEnvironment": {
+   "name": "Triangle",
+   "white": false,
+   "boost": false,
+   "basic": [
+    [
+     0,
+     "light",
+     "Under Track X"
+    ],
+    [
+     1,
+     "light",
+     "Big Ring Lights"
+    ],
+    [
+     2,
+     "light",
+     "Left Lasers"
+    ],
+    [
+     3,
+     "light",
+     "Right Lasers"
+    ],
+    [
+     4,
+     "light",
+     "Above Track X"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ],
+    [
+     8,
+     "ring_spin",
+     "Ring Rotate"
+    ],
+    [
+     9,
+     "ring_zoom",
+     "Ring Zoom"
+    ],
+    [
+     12,
+     "speed",
+     "Left Laser Speed"
+    ],
+    [
+     13,
+     "speed",
+     "Right Laser Speed"
+    ]
+   ],
+   "groups": []
+  },
+  "TutorialEnvironment": {
+   "name": "Tutorial",
+   "white": false,
+   "boost": false,
+   "basic": [],
+   "groups": []
+  },
+  "WeaveEnvironment": {
+   "name": "Weave",
+   "white": true,
+   "boost": true,
+   "basic": [
+    [
+     4,
+     "light",
+     "Player Place"
+    ],
+    [
+     5,
+     "boost",
+     "Boost Colors"
+    ]
+   ],
+   "groups": [
+    {
+     "id": 0,
+     "name": "Outer Square: Bottom Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Outer Square: Bottom Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Outer Square: Top Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Outer Square: Top Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 4,
+     "name": "Inner Square: Bottom Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Inner Square: Bottom Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 6,
+     "name": "Inner Square: Top Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 7,
+     "name": "Inner Square: Top Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 8,
+     "name": "Side Square: Bottom Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 9,
+     "name": "Side Square: Bottom Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 10,
+     "name": "Side Square: Top Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 11,
+     "name": "Side Square: Top Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 12,
+     "name": "Distant Square: Top",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 13,
+     "name": "Distant Square: Bottom",
+     "elements": 12,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 14,
+     "name": "Distant Square: Left",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    },
+    {
+     "id": 15,
+     "name": "Distant Square: Right",
+     "elements": 8,
+     "tracks": [
+      "color",
+      "rotX",
+      "rotY"
+     ]
+    }
+   ]
+  }
+ }
+}
