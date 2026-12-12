@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.6.1"
+  version: "1.6.2"
 ---
 
 # Beat Saber difficulties
@@ -365,8 +365,9 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   name is refused). The whole folder goes, its `.bsmapper` too: pass the same moves, look and
   lyrics files again. Ask the user first when they approved that song.
 - Writes the newest format the user's game reads (`--format`: Limits), walls, a lightshow made for the song's
-  environment with the lights it has (the report's `lights`; a v2 song is put in an older environment, as only
-  v3 and v4 can light the newer ones: `references/song-look.md`, "Lights"), a cover (the art embedded
+  environment with the lights it has, following the music by the BSMG wiki's lighting guides (the report's
+  `lights`: what they follow, the drops with a dark beat before them; a v2 song is put in an older environment,
+  as only v3 and v4 can light the newer ones: `references/song-look.md`, "Lights"), a cover (the art embedded
   in the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
   existing song its art) and Info.dat; converts mp3/wav/flac to the Ogg that Beat Saber needs.
 

@@ -117,9 +117,13 @@ build on it (where the taste disagrees with the wiki, the agent asks).
    or minor, energy); without a look file the tool picks one from the audio's mood. The
    colours are checked so the two hands stay easy to tell apart. The lights are made for that
    environment with the lights the game gives it (the newer environments' light groups too, in
-   the v3 and v4 formats; a v2 song is put in an older environment) and follow the music: calm
-   parts glow, loud parts pulse on the beat, each cut flashes its hand's side in its colour, the
-   strongest hits flash white, and rings and lasers turn with the parts.
+   the v3 and v4 formats; a v2 song is put in an older environment) and follow the music, by
+   the BSMG wiki's lighting guides, never the cuts: the centre lights the kick and the bass, the
+   rings the drums, the back lasers the snare, the side lasers the voice and the melody, their
+   speed the notes' length; calm parts light only their strong sounds, loud ones nearly all;
+   before a drop the lasers wind up and every light goes dark for a beat (dim while a bomb is in
+   view), then everything strikes from the back to the front; the elements an environment aims
+   at the player, keeps invisible or fixed in colour are left alone.
 3. **Accents.** The strongest beats get both hands at once, swinging the same way on the
    very strongest; on Hard and up some become sweeps, both hands cutting the same diagonal way
    side by side, like a dance move. With timed lyrics they go where human maps put them: the

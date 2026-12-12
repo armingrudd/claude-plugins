@@ -917,20 +917,30 @@ function look(lv) {
 }
 // one light group at time t from the map's events: colour and brightness (1 = fully on)
 // values: 0 off; 1-4 right colour, 5-8 left colour, 9-12 white; each as on / flash / fade / transition
-function lightAt(L, k, t) {
-  const ev = L.by[k], off = { br: 0, col: L.envR };
-  if (!ev || !ev.length) return off;
-  const i = lowerBound(ev, t + 1e-6) - 1;
-  if (i < 0) return off;
-  const [te, , v, f] = ev[i], dt = t - te;
-  if (v === 0) return off;
+function lightEvent(L, e, dt) {
+  const [, , v, f] = e;
+  if (v === 0) return { br: 0, col: L.envR };
   let col, kind;
   if (v >= 2000000000) { const n = v - 2000000000; col = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; kind = 1; }
   else { col = v <= 4 ? L.envR : v <= 8 ? L.envL : WHITE; kind = (v - 1) % 4 + 1; }
   let br = f == null ? 1 : f;
   if (kind === 2) br *= 1 + 0.8 * Math.exp(-dt / 0.12);            // flash: bright, then on
   else if (kind === 3) br *= Math.max(0, 1 - dt / 1.2) ** 2;      // fade out
-  return { br, col };
+  return { br, col, kind };
+}
+function lightAt(L, k, t) {
+  const ev = L.by[k], off = { br: 0, col: L.envR };
+  if (!ev || !ev.length) return off;
+  const i = lowerBound(ev, t + 1e-6) - 1;
+  if (i < 0) return off;
+  const cur = lightEvent(L, ev[i], t - ev[i][0]), nx = ev[i + 1];
+  // the next event a transition (v3, v4): the light moves from this state to that one by its time, as the game does
+  if (nx && nx[2] > 0 && nx[2] < 2000000000 && (nx[2] - 1) % 4 === 3 && nx[0] > ev[i][0]) {
+    const to = lightEvent(L, nx, 0), u = Math.min(1, (t - ev[i][0]) / (nx[0] - ev[i][0]));
+    const from = cur.br > 0 ? cur : { br: 0, col: to.col };
+    return { br: from.br + (to.br - from.br) * u, col: mix(from.col, to.col, u) };
+  }
+  return cur;
 }
 // no lightshow of its own: the rings flash in the colour of the hand that hit, the rest breathes with the bars
 function hitLight(lv, L, k, t) {

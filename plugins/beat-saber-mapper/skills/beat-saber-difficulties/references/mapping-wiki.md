@@ -383,13 +383,25 @@ lights in the game or an accurate viewer: editor previews are not realistic. The
   difficulty. In the plugin: `look.py`, `references/environment-colors.json`, `song-look.md`.
 
 **Where the plugin stands** (`lightshow.py`): per environment from its real layout
-(`environment-lights.json`), sections from the loudness with alternating colours (contrast), beat
-pulses in the middle, rings bar by bar, white on the strongest hits, lights out after the last block,
-non-light events never written. **Open gaps against the wiki**, for a later release: the side lights
-flash with each hand's cuts (partly a lightmap) instead of following the instruments (the voice and the
-separated parts are there to use); no blackout before drops; lasers are not tied to note length or
-pitch; elements aimed at the player, hidden at zero size or with fixed colours are not treated
-specially. Say so if the user asks about lights.
+(`environment-lights.json`), every light tied to one part of the music and never to the blocks: the
+centre or track lights to the kick and the bass, the rings and other shapes to the drums, the back
+lasers to the snare (the strong hits on the beat), the left lasers to the voice and the right ones to
+the instruments' melody (where nobody sings the left lasers take the melody; the parts come from the
+separated voice, drums, bass and other instruments, else from the mixed song's bands). A light comes on
+where its sound starts and fades in its part's time (off the beat a sixteenth sooner, never exactly
+halfway to the next), a held note holds and fades, a note sung on glides; no light is struck again
+within a quarter beat. Laser speed follows the notes (long or high slow, short fast, staccato and
+closed hi-hats still) and is set only where it changes. Sections by loudness each have a dominant colour
+with the other as the accent, swapped between parts and every eight bars of a long loud one; a calm part
+lights only its strong sounds, a loud one nearly all, a peak its key sounds, brighter. Before a drop or a
+big entrance the lasers wind up and every light goes dark for one beat (only dim while a bomb is in view),
+then the lights strike from the back to the front a sixteenth apart, white where the environment has it,
+with a ring spin and zoom; the final hit flashes every light, which then fade out. Each newer
+environment's `care` (from the group-lighting guide) keeps the elements aimed at the player or over the
+track, the zero-size ones and those with a fixed colour or filling the view dark and still, gives the
+voice its home element (white where it suits), and every group a starting value at beat 0; sways swing
+back. Not done: ring spins a touch early where the rings are behind the player, and lasers doing double
+duty for two instruments.
 
 ## The files ([map format](https://bsmg.wiki/mapping/map-format.html): [Info](https://bsmg.wiki/mapping/map-format/info.html), [audio](https://bsmg.wiki/mapping/map-format/audio.html), [beatmap](https://bsmg.wiki/mapping/map-format/beatmap.html), [lightshow](https://bsmg.wiki/mapping/map-format/lightshow.html))
 
@@ -604,7 +616,7 @@ videos, the Tempora timing tool and pishifat's videos on fun, variety, expectati
 | Jump settings by difficulty, HJD by the game's own rule | bsmap.offset_for_reaction, difficulty-rules.md |
 | NJS events only with a purpose, within 25%, smooth | njs_events.py, check.py, the preview |
 | 2 s lead-in, short ending, no music cut unasked | create_song's audio prep, swap_audio.py --lead-in, upgrade_song.py --tail, check.py (hot start, outro, long intro) |
-| Lights follow the music, per environment, contrast | lightshow.py (open gaps above) |
+| Lights follow the music, per environment, contrast, a blackout before the drop | lightshow.py, environment-lights.json's care (two gaps above) |
 | Files complete and valid | the writers in bsmap.py and elements.py; check.py's format checks |
 | Review order: timing, over-mapping, danger, vision, parity, representation... | your review and report (SKILL.md) |
 

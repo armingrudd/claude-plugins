@@ -654,25 +654,56 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     the arcs and the blades' paths (below). Per minute Normal 0.3, Hard 1, Expert 2, Expert+ 2.5,
     times four-on-the-floor 1.5, hip-hop 0.8, pop 0.6, rock 0.5, ballad 0.2 (a song with no singing
     1.3 times that).
-  - **Lights** (`lightshow.py`): made for the song's environment, with the lights the game gives
-    it (`environment-lights.json`: its light events and, in the newer environments, its light
-    groups, each with what it does: a hand's side, the beat, the scene, rings, lasers that turn).
-    The song is split into parts by loudness (calm, lively, loud, peak) and the lights follow
-    them: calm parts glow and fade a bar at a time, loud parts pulse on every beat (the peaks on
-    the half beats too, in the boost colours), and the colours change with the parts. Each cut
-    flashes the lights on its hand's side in that hand's colour, fading out before that hand's
-    next cut; the strongest hits of the loud parts flash white, at most one a bar. Rings spin
-    and zoom and lasers speed up with the parts; in the newer environments light groups run in
-    waves across their lights on the beat, the scene lights up at each new part, and up to six
-    groups turn and sway with the bars. The lights come up with the music; a beat after the last
-    cut they fade (nothing lights up again) and then go out, the turning lights back where they
-    started. Only light events are written (no rotation or other events that would move the
-    track). A v2 level keeps to lights on, flashing and fading out (the format has no white, no
-    change from one colour to another and no light groups), and a new v2 song is put in an older
-    environment (`song-look.md`, "Lights"). A v4 song shows one lightshow, made from its hardest level, in all
-    its levels; levels added to a song that has a lightshow with lights use that one. The bombs
-    are placed against these lights (how hard a cut is swung follows them, as the preview's
-    sabers do). The report's `lights` says what was used.
+  - **Lights** (`lightshow.py`, by the BSMG wiki's lighting guides: `mapping-wiki.md`, "Lights"):
+    made for the song's environment, with the lights the game gives it (`environment-lights.json`:
+    its light events and, in the newer environments, its light groups, each with what it does: a
+    side, the track, the scene, rings, lasers that turn; and each environment's `care`). Every
+    light follows one part of the music all song, never the cuts: the centre or track lights the
+    kick and the bass (a hit with more below 150 Hz than above), the rings and the other shapes
+    the drums, the back lasers the snare (the strongest drum hits on the beat), the left lasers the
+    voice (in the section's dominant colour) and the right lasers the instruments' melody (the
+    other colour, the accent); where nobody sings the left lasers take the melody, and a side with
+    no notes in a bar shows the hi-hats, or the drums in turn. With the song separated, the parts
+    are its voice, drums, bass and other instruments (and a lead instrument's line); without, the
+    bands and held tones of the mixed song. A hit comes on where its sound starts and fades out in
+    its part's time (a kick in 3/4 of a beat, a snare 0.6, other drums 0.4; off the beat a sixteenth sooner),
+    never exactly halfway to its light's next strike; a sung or played note comes on, holds while
+    it sounds and fades half a beat after it ends, a note sung on from the one before glides; no
+    light is struck again within a quarter beat. The laser speed follows the notes the lasers
+    show: 1 for notes of two beats or more, 2 for a beat, 4 for half a beat, 6 for shorter ones
+    (a step slower for the highest fifth of the notes), 0 for staccato ones and closed hi-hats; a
+    speed is written only where it changes (each speed event turns the lasers to new places). The
+    song is split into sections by loudness (calm, building, loud, peak): each section has a
+    dominant colour, the next one the other, and a long loud one swaps it every eight bars; a calm
+    section lights only its strongest sounds, a building or loud one nearly every one, a peak its
+    key sounds, brighter, with its strongest kick flashing white once a bar and the boost colours
+    on. A loud section clearly louder than the one before (or the music coming in half as loud
+    again) is a drop, the biggest first, 64 beats apart at least: the lasers wind up faster every
+    beat for eight beats, every light goes dark for the beat before it (only dim while a bomb is in
+    view: never dark when bombs come), and the drop strikes the lights from the back to the front a
+    sixteenth of a beat apart (centre, back lasers, side lasers, rings), white where the
+    environment has white, the rings spinning and zooming. The final hit (the last cut) flashes
+    every light, which then fade out; nothing lights up again, and at last everything goes out,
+    the turning lights back where they started. In the newer environments light groups run in
+    waves across their elements on the loud hits (a wave lasts its events), the scene keeps the
+    section's colour, every group starts dark at the song's start, the voice goes to the element
+    made for it (the Weeknd's centre ring, the Monstercat head, the Hip Hop boombox...), and up to
+    six groups turn, swaying from side to side with the bars (further the louder, faster into a
+    drop) and always swinging back. The `care` keeps dark and still what the wiki's guide to the
+    group lighting system warns of: elements aimed at the player or over the track (the Weave side
+    squares' spotlights, the Pyro projectors, as basic lights too), elements that stay invisible
+    until scaled up (the Cube's cubes, many Prism and Coldplay elements), fixed colours (fire) and
+    elements that fill the view; Queen's and Rock Mixtape's own homes for the snare, the drums, the
+    mood and the bass are used. Only light events are written (no rotation or other events that
+    would move the track). A v2 level keeps to lights on, flashing and fading out (the format has
+    no white, no change from one colour to another and no light groups; a drop's dark beat is an
+    off), and a new v2 song is put in an older environment (`song-look.md`, "Lights"). A v4 song
+    shows one lightshow, made from its hardest level and dim where any level has bombs, in all its
+    levels; levels added to a song that has a lightshow with lights use that one as it is (its dark
+    moments were made without their bombs: look at those in the preview). The bombs are
+    placed against these lights (how hard a cut is swung follows their strikes, as the preview's
+    sabers do; the bombs only turn a dark beat dim, which no saber reads). The report's `lights`
+    says what was used, what the lights follow and how many drops (and how many went dark).
 
 ## Multi-note hits and sliders (`multihits.py`)
 

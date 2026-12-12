@@ -495,11 +495,14 @@ def moves_shift(folder: Path, path: str | None) -> float:
 # ---------------------------------------------------------------------------
 # lights
 # ---------------------------------------------------------------------------
-def light_show(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3"):
-    """The song's lights for its environment `env` (lightshow.py): planned from the cuts of `notes`,
-    the beats (seconds) and the audio; lightshow's writers put it into the file format."""
+def light_show(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3", bombs=()):
+    """The song's lights for its environment `env` (lightshow.py): planned from the music (the audio and
+    its beats, in seconds), lit from where it comes in to the last cut of `notes` (the final hit, which
+    every light flashes and fades out of), a drop's dark beat only dim while one of `bombs` is in view;
+    lightshow's writers put it into the file format.
+    (How hard a cut is swung follows the lights' strikes, which never depend on the bombs: make_lights.)"""
     import lightshow as LS
-    return LS.make(notes, beats, a, bpm, env, fmt)
+    return LS.make(notes, beats, a, bpm, env, fmt, bombs=bombs)
 
 
 def make_lights(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3") -> list[dict]:
@@ -569,7 +572,7 @@ def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0
     import lightshow as LS
     if fmt == "v2":
         return E.beatmap_v2(lv.notes, lv.walls, lv.bombs,
-                            LS.v2_events(light_show(lv.notes, beats, a, bpm, env, "v2"), LS.plain_beats(bpm)))
+                            LS.v2_events(light_show(lv.notes, beats, a, bpm, env, "v2", lv.bombs), LS.plain_beats(bpm)))
     if fmt == "v4":
         return E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), v4_version,
                             getattr(lv, "njs_events", None))
@@ -591,8 +594,9 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
                   "bpmData": [{"si": 0, "ei": info_a.frames, "sb": 0, "eb": round(seconds * bpm / 60.0, 6)}], "lufsData": []}
     (folder / "AudioData.dat").write_text(json.dumps(audio_data), encoding="utf-8")
     hardest = levels[max(levels, key=lambda d: DIFF_RANK[d])]
-    (folder / "Lightshow.dat").write_text(
-        json.dumps(LS.v4_lightshow(light_show(hardest.notes, beats, a, bpm, env, "v4"), LS.plain_beats(bpm)),
+    every_bomb = [b for lv in list(levels.values()) + list((one_saber or {}).values()) for b in lv.bombs]
+    (folder / "Lightshow.dat").write_text(                  # (one lightshow for every level: dim where any has bombs)
+        json.dumps(LS.v4_lightshow(light_show(hardest.notes, beats, a, bpm, env, "v4", every_bomb), LS.plain_beats(bpm)),
                    separators=(",", ":")), encoding="utf-8")
     entries = []
     for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]) + sorted((one_saber or {}).items(),
@@ -618,7 +622,7 @@ def level_json(lv: Level, beats, a, bpm: float, env: str | None = None) -> dict:
     import elements as E
     import lightshow as LS
     return E.beatmap_v3(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []),
-                        LS.v3_parts(light_show(lv.notes, beats, a, bpm, env, "v3"), LS.plain_beats(bpm)))
+                        LS.v3_parts(light_show(lv.notes, beats, a, bpm, env, "v3", lv.bombs), LS.plain_beats(bpm)))
 
 
 # ---------------------------------------------------------------------------
@@ -1916,13 +1920,16 @@ def lightshow_events(song, folder: Path, name: str, bpm: float) -> list[dict]:
     return out
 
 
-def lights_report(levels: dict, beats, a, bpm: float, env: str, fmt: str) -> dict:
-    """What the hardest level's show uses in the environment, for the report."""
+def lights_report(levels: dict, beats, a, bpm: float, env: str, fmt: str, also: dict | None = None) -> dict:
+    """What the hardest level's show uses in the environment, for the report (v4: the one lightshow
+    the levels share, `also` One Saber's, dim where any of them has bombs)."""
     import lightshow as LS
     if not levels:
         return {}
     hardest = levels[max(levels, key=lambda d: DIFF_RANK[d])]
-    return LS.summary(light_show(hardest.notes, beats, a, bpm, env, fmt))
+    bombs = ([b for lv in list(levels.values()) + list((also or {}).values()) for b in lv.bombs] if fmt == "v4"
+             else hardest.bombs)
+    return LS.summary(light_show(hardest.notes, beats, a, bpm, env, fmt, bombs))
 
 
 def lit_lightshow(song, folder: Path) -> str | None:
@@ -2038,8 +2045,9 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     new_files = []
     if v4 and not lit:
         # a v4 level needs a lightshow file; the song has none with lights, so make one for its environment
+        new_bombs = [b for lv in levels.values() for b in lv.bombs]     # (the new levels share it: dim where any has bombs)
         (folder / "Lightshow.generated.dat").write_text(
-            json.dumps(LS.v4_lightshow(light_show(first.notes, beats, a, bpm, env, "v4"), song.sec_to_beat),
+            json.dumps(LS.v4_lightshow(light_show(first.notes, beats, a, bpm, env, "v4", new_bombs), song.sec_to_beat),
                        separators=(",", ":")), encoding="utf-8")
         new_files.append("Lightshow.generated.dat")
     for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]):
@@ -2149,8 +2157,9 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     bdir = backup(song)
     new_files = []
     if v4 and not lit:
+        new_bombs = [b for lv in one.values() for b in lv.bombs]     # (the new levels share it: dim where any has bombs)
         (folder / "Lightshow.generated.dat").write_text(
-            json.dumps(LS.v4_lightshow(light_show(first.notes, beats, a, bpm, env, "v4"), song.sec_to_beat),
+            json.dumps(LS.v4_lightshow(light_show(first.notes, beats, a, bpm, env, "v4", new_bombs), song.sec_to_beat),
                        separators=(",", ":")), encoding="utf-8")
         new_files.append("Lightshow.generated.dat")
     for d, lv in sorted(one.items(), key=lambda kv: DIFF_RANK[kv[0]]):
@@ -2335,7 +2344,7 @@ def main(argv=None):
               "duration_s": round(a.duration, 1),
               "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"),
               "look": {k: v for k, v in lk.items() if k != "file"}, "mood": vibe,
-              "lights": lights_report(levels, beats, a, bpm, env, fmt),
+              "lights": lights_report(levels, beats, a, bpm, env, fmt, one),
               # what the build decided (voice, lyrics gaps, words, hook...), as --into reports it
               **{k: v for k, v in binfo.items() if k not in ("music_profile", "ladder", "music_type", "moves")},
               "levels": {}}

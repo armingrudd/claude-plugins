@@ -28,8 +28,10 @@ and One Saber levels' own ladder (built calmer under a level too close, check.py
 ladder.py making one again and --undo); the format each game version gets (and a stop to ask when
 no game is found), the game's loudness, upgrade_song.py (length, [Custom], loudness, --undo), a lead
 instrument's line on made-up parts, the top row's caps, crossed arms (a dance's crossed wrists
-too), no blocks after a fade-out, and walls to lean away from or crouch under. Not covered: merging itself (it needs two recordings of one
-song). Uses no real music. Exit code 1 on any failure.
+too), no blocks after a fade-out, walls to lean away from or crouch under, and the lights by the
+BSMG wiki's lighting guides (the music, not the cuts; the kick and the snare; a drop's wind-up and dark
+beat, dim with bombs; laser speeds by the notes; each environment's care). Not covered: merging itself
+(it needs two recordings of one song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
 
@@ -3664,6 +3666,142 @@ def light_checks() -> list[str]:
     return fails
 
 
+def lightshow_wiki_checks() -> list[str]:
+    """lightshow.py by the BSMG wiki's lighting guides (references/mapping-wiki.md, "Lights"), on the
+    drum track of light_checks: the lights follow the music, not the cuts (other cuts between the same
+    first and last cut give the same show); the centre lights strike on the kicks and the back lasers
+    on the snares; a calm part lights fewer of its sounds than a loud one, and the next part takes the
+    other colour; before the drop (the music coming in louder) the lasers wind up faster every beat
+    and every light goes dark for a beat, only dim with a bomb in view (the strikes the sabers read stay
+    the same), and the drop strikes the lights from the back to the front; the laser speed follows the
+    voice's notes (made up: slow for long ones, fast for short ones, still for staccato ones) and is set
+    only where it changes; no light is struck again within a quarter beat; every light group starts at
+    the song's start, a wave lasts its events, and the groups an environment's care keeps dark or still
+    stay so (Pyro's projectors as basic lights too)."""
+    import copy
+    from types import SimpleNamespace
+    import audio as A
+    import lightshow as LS
+    from bsmap import Note
+    fails = []
+    y = drum_track()
+    t = np.arange(len(y)) / SR
+    a = A.analyze_array((y * np.array([0.15, 0.4, 1.0, 0.6])[((t - 2.0) // 12).astype(int).clip(0) % 4]).astype(np.float32), SR)
+    beats = A.track_beats(a, BPM)
+    beat = 60.0 / BPM
+    every = []
+    for i, b in enumerate(np.arange(8.0, (SECONDS - 8) / beat)):
+        n = Note(float(b), 1 + i % 2, i % 3, i % 2, 1)
+        n.t = float(b) * beat
+        every.append(n)
+    other = every[:1] + every[1:-1:3] + every[-1:]           # (other cuts between the same first and last one)
+    on = {1, 2, 5, 6, 9, 10}                                 # (a light struck: on or flash, in any colour)
+
+    def cues(show):
+        return [(c.t, c.g, c.kind, c.events, c.w, c.reverse, c.dist, c.axis) for c in show.cues]
+    for env in ("DefaultEnvironment", "WeaveEnvironment"):
+        s1, s2 = LS.make(every, beats, a, BPM, env, "v3"), LS.make(other, beats, a, BPM, env, "v3")
+        if s1.basic != s2.basic or cues(s1) != cues(s2):
+            fails.append(f"lights: other cuts change the show in {env} (lights that copy the cuts)")
+    show = LS.make(every, beats, a, BPM, "DefaultEnvironment", "v3")
+    plan = LS._plan(every, beats, a, BPM)
+    drops = [t0 for t0, _ in plan.drops]
+    n_beats = int(SECONDS / beat) - 4
+    kicks = np.array([b * beat for b in range(4, n_beats) if b % 2 == 0])
+    snares = np.array([b * beat for b in range(4, n_beats) if b % 2 and (b // 16) % 4])
+
+    def struck(sh, typ):                                     # (the drop's strikes left out)
+        return [(t, v) for t, ty, v, _ in sh.basic if ty == typ and v in on and not any(-0.01 < t - d < 0.25 * beat for d in drops)]
+    centre, back = struck(show, 4), struck(show, 0)          # (DefaultEnvironment: 4 the centre lights, 0 the back lasers)
+    if not centre or any(np.abs(kicks - t).min() > 0.06 for t, _ in centre):
+        fails.append(f"lights: the centre lights strike where no kick is ({len(centre)} strikes)")
+    if not back or any(np.abs(snares - t).min() > 0.06 for t, _ in back):
+        fails.append(f"lights: the back lasers strike where no snare is ({len(back)} strikes)")
+    calm = [t for t, _ in centre if 2.0 <= t < 13.0]
+    loud = [t for t, _ in centre if 26.0 <= t < 37.0]
+    if not 0 < len(calm) < len(loud):
+        fails.append(f"lights: a calm part lights as many of its kicks as a loud one ({len(calm)} vs {len(loud)})")
+    first = [v for t, v in centre if t < 13.0]
+    second = [v for t, v in centre if 14.5 <= t < 26.0]
+    if not first or not second or (max(first) >= 5) == (max(second) >= 5):
+        fails.append("lights: the next part does not take the other colour")
+    if len(drops) != 1:
+        fails.append(f"lights: {len(drops)} drops where the music comes in louder (one)")
+    else:
+        t0 = drops[0]
+        d0 = t0 - LS.BLACKOUT * beat
+        lights = {0, 1, 2, 3, 4}
+        win = [(t, ty, v, f) for t, ty, v, f in show.basic if ty in lights and d0 - 1e-3 <= t < t0 - 1e-3]
+        if sorted(ty for t, ty, v, _ in win) != sorted(lights) or any(v or abs(t - d0) > 1e-3 for t, _, v, _ in win):
+            fails.append(f"lights: not every light dark for the beat before the drop: {win[:6]}")
+        hit = sorted((t, ty) for t, ty, v, _ in show.basic if ty in lights and v in on and t0 - 1e-3 <= t <= t0 + 0.2 * beat)
+        if {ty for _, ty in hit} != lights or hit[0][1] != 4 or hit[-1][1] != 1:
+            fails.append(f"lights: the drop does not strike every light from the back to the front: {hit}")
+        wind = [v for t, ty, v, _ in show.basic if ty == 12 and t0 - (LS.BLACKOUT + LS.WINDUP) * beat - 1e-3 <= t < d0]
+        if len(wind) < 4 or any(v2 <= v1 for v1, v2 in zip(wind, wind[1:])):
+            fails.append(f"lights: the lasers do not wind up into the drop: {wind}")
+        dim = LS.make(every, beats, a, BPM, "DefaultEnvironment", "v3", bombs=[t0 - 0.2])
+        win = [(t, ty, v, f) for t, ty, v, f in dim.basic if ty in lights and d0 - 1e-3 <= t < t0 - 1e-3]
+        if sorted(ty for _, ty, _, _ in win) != sorted(lights) or any(v not in (4, 8, 12) or not 0 < f < 0.5 for _, _, v, f in win):
+            fails.append(f"lights: not dim (with a bomb in view) for the beat before the drop: {win[:6]}")
+        if [e for e in show.basic if e[2] in on] != [e for e in dim.basic if e[2] in on]:
+            fails.append("lights: a bomb changes the strikes the sabers read")
+        for env in ("WeaveEnvironment", "PyroEnvironment"):
+            for bombs, want in ((None, 0.0), ([t0 - 0.2], LS.DIM)):
+                sh = LS.make(every, beats, a, BPM, env, "v3", bombs=bombs)
+                at = [c for c in sh.cues if c.kind == "color" and abs(c.t - d0) < 1e-3]
+                if not at or any(abs(c.events[0][3] - want) > 1e-6 for c in at):
+                    fails.append(f"lights: {env}'s groups not {'dim' if want else 'dark'} for the beat before the drop")
+    voiced = copy.copy(a)                                    # (a made-up voice: long notes, short ones, staccato ones)
+    vn = [(30.0 + k, 1.0) for k in range(4)] + [(34.0 + k / 2, 0.3) for k in range(4)] + [(36.0 + k / 2, 0.1) for k in range(4)]
+    voiced.voice = SimpleNamespace(notes=[{"t": x, "end": x + d, "pitch": 60.0, "strength": 0.8, "joined": False} for x, d in vn])
+    vshow = LS.make(every, beats, voiced, BPM, "DefaultEnvironment", "v3")
+    speed = [(t, v) for t, ty, v, _ in vshow.basic if ty == 12 and 29.99 <= t < 38.0]
+    want = [(30.0, lambda v: 0 < v <= 2), (34.0, lambda v: v >= 4), (36.0, lambda v: v == 0)]
+    if [round(t, 2) for t, _ in speed] != [w for w, _ in want] or not all(ok(v) for (_, v), (_, ok) in zip(speed, want)):
+        fails.append(f"lights: the laser speed does not follow the voice's notes (long slow, short fast, staccato still): {speed}")
+    for env, sh in (("DefaultEnvironment", show), ("DefaultEnvironment with a voice", vshow)):
+        for typ in (12, 13):
+            vals = [v for _, ty, v, _ in sh.basic if ty == typ]
+            if any(v1 == v2 for v1, v2 in zip(vals, vals[1:])):
+                fails.append(f"lights: the same laser speed set twice in a row in {env} (the lasers jump for nothing)")
+                break
+    for env, sp in LS.environments().items():
+        sh = LS.make(every, beats, a, BPM, env, "v3")
+        why = []
+        for typ in {ty for _, ty, _, _ in sh.basic}:
+            ts = [t for t, ty, v, _ in sh.basic if ty == typ and v in on]
+            if any(t2 - t1 < 0.25 * beat - 1e-3 for t1, t2 in zip(ts, ts[1:])):
+                why.append(f"light {typ} struck again within a quarter beat")
+        groups = {}
+        for c in sh.cues:
+            groups.setdefault((c.kind, c.g), []).append(c)
+        for (kind, g), cs in groups.items():
+            if cs[0].t > 1e-6:
+                why.append(f"group {g} ({kind}) has no value at the start")
+            if any(c.w and c.w + 1e-6 < max(e[0] for e in c.events) for c in cs):
+                why.append(f"group {g}: a wave shorter than its events")
+            if kind == "color":
+                ts = [c.t for c in cs if c.t > 0]
+                if any(t2 - t1 < 0.25 * beat - 1e-3 for t1, t2 in zip(ts, ts[1:])):
+                    why.append(f"group {g} struck again within a quarter beat")
+        care = sp.get("care") or {}
+        for g in care.get("dark", []):
+            if any(e[3] > 0 for c in groups.get(("color", g), []) for e in c.events):
+                why.append(f"group {g} lit (the care keeps it dark)")
+        for g in set(care.get("still", [])) | set(care.get("dark", [])):
+            if groups.get(("rotation", g)):
+                why.append(f"group {g} turned (the care keeps it still)")
+        if any(ty in care.get("basic_dark", []) for _, ty, _, _ in sh.basic):
+            why.append("a basic light the care keeps dark")
+        if why:
+            fails.append(f"lights: {env}: {sorted(set(why))[:3]}")
+    print("lights by the wiki: the music, not the cuts; kick and snare; calm and loud; the drop's wind-up, dark beat (dim "
+          "with bombs) and strikes; laser speeds by the notes; no restrike within 1/4 beat; groups' start values, "
+          "waves, care" if not fails else "lights by the wiki: FAILED")
+    return fails
+
+
 def quiet_tail_checks(song, tmp: Path) -> list[str]:
     """A song's quiet tail. create_song.prepare_audio ends the drum track faded out over its last
     22 s (60 dB) TAIL_KEEP_S after its music is last heard (heard_end), fading out over them, and a
@@ -4400,6 +4538,7 @@ def main() -> int:
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
         fails += light_checks()
+        fails += lightshow_wiki_checks()
         fails += quiet_tail_checks(song, Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
