@@ -59,6 +59,11 @@ SINGER_TOP_MIN_S = 10.0        # (measured from at least this much singing)
 ROFORMER = "vocals_mel_band_roformer.ckpt"    # audio-separator's MelBand-RoFormer vocal model
 ROFORMER_NAME = "mel_band_roformer"           # (the model a cached voice was separated by, as its note says)
 PARTS = ("drums", "bass", "other")
+# A lead instrument's pitch (lead.py) is kept with the parts: the "other" part's, and Demucs' voice
+# part's (it takes much of a solo violin), where one clear tone plays
+LEAD_FMIN, LEAD_FMAX = 150.0, 2500.0   # (a violin from its open G, 196 Hz, up; a sax, a flute, a synth lead)
+LEAD_YIN = 0.25                        # one clear tone: YIN aperiodicity below this (chords and pads are far above)
+PITCHED = ("other", "vocals")
 
 
 def demucs_available() -> bool:
@@ -177,10 +182,11 @@ def alias(converted: Path, original: Path) -> bool:
     return True
 
 
-def carry_over(old: Path, new: Path, shift_s: float, duration_s: float) -> bool:
+def carry_over(old: Path, new: Path, shift_s: float, duration_s: float, gain_db: float = 0.0) -> bool:
     """Keep the voice separated from `old` for `new`, the same recording with silence added or cut
     at its start (swap_audio.py --lead-in), so it is not separated again: the voice moved shift_s
-    later (earlier when < 0) and cut or padded to duration_s. False when `old` has none cached."""
+    later (earlier when < 0), cut or padded to duration_s, and made gain_db louder as `new` was (its
+    loudness set to the game's). False when `old` has none cached."""
     stem = cached_stem(old)
     if stem is None:
         return False
@@ -193,6 +199,8 @@ def carry_over(old: Path, new: Path, shift_s: float, duration_s: float) -> bool:
     x = np.concatenate([np.zeros(k, dtype=np.float32), x]) if k >= 0 else x[-k:]
     n = int(round(duration_s * SR))
     x = x[:n] if len(x) >= n else np.concatenate([x, np.zeros(n - len(x), dtype=np.float32)])
+    if gain_db:
+        x = x * np.float32(10 ** (gain_db / 20.0))
     key = _crc(Path(new))
     cache_dir().mkdir(parents=True, exist_ok=True)
     _write_flac(cache_dir() / f"{key}.flac", x)
@@ -370,9 +378,21 @@ def _frame_rms(x: np.ndarray, hop: int, n: int) -> np.ndarray:
     return np.sqrt((x.reshape(n, hop) ** 2).mean(axis=1) + 1e-12).astype(np.float32)
 
 
+def _pitch_track(x: np.ndarray, n: int) -> np.ndarray:
+    """A part's pitch (MIDI) per frame where it plays one clear tone loud enough, NaN elsewhere."""
+    x = np.asarray(x, dtype=np.float32)
+    f0_, ap_ = _yin(x, SR, A.HOP, fmin=LEAD_FMIN, fmax=LEAD_FMAX)
+    f0, ap = np.zeros(n, dtype=np.float32), np.ones(n, dtype=np.float32)
+    f0[:min(n, len(f0_))], ap[:min(n, len(ap_))] = f0_[:n], ap_[:n]
+    rms = _frame_rms(x, A.HOP, n)
+    clear = (ap < LEAD_YIN) & (rms >= VOICED_LOUD * (float(np.percentile(rms, 95)) or 1.0)) & (f0 > 0)
+    return np.where(clear, 69 + 12 * np.log2(np.maximum(f0, 1.0) / 440.0), np.nan).astype(np.float16)
+
+
 def _save_parts(key: str, stems: dict) -> Path:
     """Each part's sound features (audio.analyze of the part alone: onset strength, onsets, held
-    tone; and its plain loudness), small enough to keep for every song."""
+    tone; and its plain loudness; the pitch of the parts a lead instrument plays in), small enough
+    to keep for every song."""
     feats = {}
     for name in PARTS + ("vocals",):
         x = stems.get(name)
@@ -384,6 +404,9 @@ def _save_parts(key: str, stems: dict) -> Path:
         feats[f"{name}_tonal"] = au.tonal.astype(np.float16)
         feats[f"{name}_level"] = _frame_rms(x, A.HOP, n)
         feats[f"{name}_onsets"] = au.onsets.astype(np.float32)
+        if name in PITCHED:
+            mono = x.mean(axis=1) if x.ndim == 2 else x
+            feats[f"{name}_midi"] = _pitch_track(mono, n)
     p = cache_dir() / f"{key}.parts.npz"
     np.savez_compressed(p, hop_s=np.float32(A.HOP / SR), **feats)
     return p
@@ -394,12 +417,13 @@ class Part:
     onset strength (flux, 0..1 of its own loudest), held tone (tonal), plain loudness (level,
     comparable between the parts) per frame, and its onset times."""
 
-    def __init__(self, name: str, hop_s: float, flux, tonal, level, onsets):
+    def __init__(self, name: str, hop_s: float, flux, tonal, level, onsets, midi=None):
         self.name, self.hop_s = name, float(hop_s)
         self.flux = np.asarray(flux, dtype=np.float32)
         self.tonal = np.asarray(tonal, dtype=np.float32)
         self.level = np.asarray(level, dtype=np.float32)
         self.onsets = np.asarray(onsets, dtype=np.float32)
+        self.midi = None if midi is None else np.asarray(midi, dtype=np.float32)   # (one clear tone's pitch, NaN elsewhere)
 
     def frame(self, t: float) -> int:
         return int(np.clip(round(t / self.hop_s), 0, len(self.flux) - 1))
@@ -411,15 +435,23 @@ class Part:
         return float(self.level[self.frame(t0):max(self.frame(t1), self.frame(t0) + 1)].mean())
 
 
-def parts(src: Path) -> dict | None:
+def parts(src: Path, pitch: bool = False) -> dict | None:
     """{"drums", "bass", "other" (and "vocals", Demucs' voice): Part} of the recording `src`
     (or the one it was converted from), separated by Demucs and kept as sound features in
-    cache_dir(). None when Demucs is not installed and they were never separated."""
+    cache_dir(). None when Demucs is not installed and they were never separated. pitch: the
+    parts kept before their pitch was (lead.py) are separated again for it, when Demucs is installed."""
     key = _key_of(src)
     if key is None:
         return None
     p = cache_dir() / f"{key}.parts.npz"
-    if not p.exists():
+    stale = False
+    if p.exists() and pitch and demucs_available():
+        try:
+            with np.load(p) as z_:
+                stale = "other_midi" not in z_.files
+        except Exception:
+            stale = True
+    if not p.exists() or stale:
         if not demucs_available():
             return None
         try:
@@ -428,11 +460,13 @@ def parts(src: Path) -> dict | None:
             p = _save_parts(key, _demucs_stems(y, sr))
         except Exception as e:
             print(f"part separation skipped: {e}", file=sys.stderr)
-            return None
+            if not p.exists():
+                return None                                 # (else the parts kept before, without their pitch)
     try:
         z = np.load(p)
         hop = float(z["hop_s"])
-        return {name: Part(name, hop, z[f"{name}_flux"], z[f"{name}_tonal"], z[f"{name}_level"], z[f"{name}_onsets"])
+        return {name: Part(name, hop, z[f"{name}_flux"], z[f"{name}_tonal"], z[f"{name}_level"], z[f"{name}_onsets"],
+                           z[f"{name}_midi"] if f"{name}_midi" in z.files else None)
                 for name in PARTS + ("vocals",) if f"{name}_flux" in z}
     except Exception as e:
         print(f"part features unreadable ({e})", file=sys.stderr)
@@ -519,6 +553,24 @@ class Voice:
         self.rough = rough                            # (where the voice sings at all, rasp included)
         self.holds = self._holds(rough, self._runs(rough))
         self.voiced, self.midi = clear, np.where(clear, midi, np.nan)
+
+    @classmethod
+    def from_track(cls, midi, level, onsets, hop_s: float) -> "Voice":
+        """Another part's line by the voice's rules (a lead instrument: lead.py): its notes, runs and
+        held notes from its pitch (MIDI per frame, NaN where it plays no clear tone) and loudness."""
+        from types import SimpleNamespace
+        v = cls.__new__(cls)
+        rms = np.asarray(level, dtype=np.float64)
+        v.hop_s = float(hop_s)
+        v.a = SimpleNamespace(rms=rms, onsets=np.asarray(onsets, dtype=np.float64), hop_s=v.hop_s,
+                              frame=lambda t: int(np.clip(round(t / v.hop_s), 0, len(rms) - 1)))
+        v.midi = np.asarray(midi, dtype=np.float64)
+        v.voiced = np.isfinite(v.midi)
+        v.notes = v._notes()
+        v.runs = v._runs()
+        v.rough = v.notes
+        v.holds = v._holds(v.notes, v.runs)
+        return v
 
     def _notes(self) -> list[dict]:
         """Sung notes. The voice sings in stretches (voiced, at least a moment long); a stretch is

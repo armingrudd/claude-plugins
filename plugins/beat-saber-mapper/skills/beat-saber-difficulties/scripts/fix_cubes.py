@@ -73,8 +73,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFF_RANK, DIR_VEC, FLIP, STACK_S, blocked_entry, clear_entry_sides, entry_cells, load_song,  # noqa: E402
-                   mode_entry_window, swing_parity)
+from bsmap import v3_to_v4, v4_to_v3  # noqa: E402
+from bsmap import (DIFF_RANK, DIR_VEC, FLIP, STACK_S, arm_cross, blocked_entry, clear_entry_sides, entry_cells,  # noqa: E402
+                   load_song, mode_entry_window, swing_parity)
 from metrics import SWING_MERGE_S, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
@@ -91,24 +92,27 @@ def problems(notes, diff, njs, mode: str = "Standard") -> tuple[int, int, int, i
     breaks: a hand cutting the same way again with no time to reset, as the preview marks them).
     mode: the level's characteristic (One Saber has its own rule for blocked swings)."""
     return (len(PL.vision_blocks(notes, PL.VISION_S[diff])), len(PL.crossovers(notes, PL.CROSS_S[diff])),
-            len(blocked_entry(notes, mode_entry_window(mode, njs))), len(_bad_doubles(notes)), _flow_breaks(notes, -1e9, 1e9))
+            len(blocked_entry(notes, mode_entry_window(mode, njs))), len(_bad_doubles(notes, diff)), _flow_breaks(notes, -1e9, 1e9))
 
 
-def _bad_doubles(notes) -> list:
+def _bad_doubles(notes, diff: str | None = None) -> list:
+    """(red, blue) of two-hand hits crossed or on one spot. From Hard on a single pair crossed the way
+    official maps cross the arms (bsmap.arm_cross) is no fault."""
     out = []
     by_t: dict = {}
     for n in notes:
         by_t.setdefault(round(n.t, 3), []).append(n)
     for group in by_t.values():
         rs, bs = [n for n in group if n.c == 0], [n for n in group if n.c == 1]
+        crossable = diff in ("Hard", "Expert", "ExpertPlus") and len(rs) == 1 and len(bs) == 1
         for r in rs:
             for b in bs:
-                if r.x > b.x or (r.x, r.y) == (b.x, b.y):
+                if (r.x > b.x and not (crossable and arm_cross(r, b))) or (r.x, r.y) == (b.x, b.y):
                     out.append((r, b))
     return out
 
 
-def _fix_doubles(notes) -> None:
+def _fix_doubles(notes, diff: str | None = None) -> None:
     """A two-hand hit left crossed or stacked: red to the left of blue, keeping rows. Where a hand
     cuts a stack (two cubes or more at that moment: one swing), the hands' stacks move as pieces,
     sideways outward by the fewest lanes in all, so no two cubes ever end up on one spot (moving
@@ -117,7 +121,7 @@ def _fix_doubles(notes) -> None:
     for n in notes:
         by_t.setdefault(round(n.t, 3), []).append(n)
     for group in by_t.values():
-        if not _bad_doubles(group):
+        if not _bad_doubles(group, diff):
             continue
         rs, bs = [n for n in group if n.c == 0], [n for n in group if n.c == 1]
         if len(rs) == 1 and len(bs) == 1:
@@ -389,7 +393,7 @@ def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
     for _ in range(6):
         PL.clear_vision(notes, diff)
         PL.clear_crossings(notes, diff)
-        _fix_doubles(notes)
+        _fix_doubles(notes, diff)
         clear_entry_sides(notes, mode_entry_window(mode, njs))
         PL.smooth_turns(notes, diff, njs)                  # (the build's last flow pass: no turn under 90 degrees)
         if not any(problems(notes, diff, njs, mode)):
@@ -1192,6 +1196,9 @@ def main(argv=None):
         for lvl in song.levels:
             if want and lvl.difficulty not in want:
                 continue
+            v4_file = lvl.raw if lvl.version.startswith("4") else None
+            if v4_file is not None:                         # (a v4 file: worked on as v3 data, written back as v4)
+                lvl = _reparsed(song, lvl, v4_to_v3(v4_file))
             copied, twice = drop_copies(lvl.raw)            # (a cube drawn twice: a file error, in any level)
             if not lvl.generated:
                 if copied is None:
@@ -1200,7 +1207,8 @@ def main(argv=None):
                 print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {json.dumps(stats)}")
                 if not args.dry_run:
                     restore.record_edit(folder, lvl.filename, "fix_cubes", SUFFIX, stats, song.info_path.name)
-                    (folder / lvl.filename).write_text(json.dumps(copied, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                    out = v3_to_v4(copied, v4_file) if v4_file is not None else copied
+                    (folder / lvl.filename).write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
                 continue
             if copied is not None:
                 lvl = _reparsed(song, lvl, copied)
@@ -1219,6 +1227,8 @@ def main(argv=None):
             if data is None or args.dry_run:
                 continue
             restore.record_edit(folder, lvl.filename, "fix_cubes", SUFFIX, stats, song.info_path.name)
+            if v4_file is not None:
+                data = v3_to_v4(data, v4_file)
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 

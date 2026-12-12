@@ -41,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import restore  # noqa: E402
-from bsmap import Note, _row, entry_cells, load_song, swing_parity, wall_covers  # noqa: E402
+from bsmap import Note, _row, entry_cells, load_song, swing_parity, v3_to_v4, v4_to_v3, wall_covers  # noqa: E402
 
 SUFFIX = ".before-fix_arcs"
 SNAP_B = 0.05        # beats: a cube this close to the arc's end is its end
@@ -383,34 +383,35 @@ def main(argv=None):
         for lvl in song.levels:
             if (want and lvl.difficulty not in want) or not lvl.raw or lvl.version.startswith("2"):
                 continue
+            lid = id(lvl)                                   # (as _voice_setup knows the level)
+            v4_file = lvl.raw if lvl.version.startswith("4") else None
+            if v4_file is not None:                         # (a v4 file: worked on as v3 data, written back as v4)
+                lvl = _reparse(song, lvl, v4_to_v3(v4_file))
             # (in rounds: an arc dropped from a ribbon's end leaves the one before it loose)
             counts = {"snap": 0, "land": 0, "add": 0, "drop": 0, "crowd": 0}
             cur, data = lvl, None
-            if ctx is not None and lvl.generated and id(lvl) not in ht and lvl.characteristic == "Standard":
-                if not lvl.version.startswith("3"):
-                    print(f"{folder.name} {lvl.difficulty}: --follow-voice takes v3 files (this one is v{lvl.version})")
-                else:
-                    new, st = follow_voice(song, lvl, ctx, music, grid)
-                    for m in st["missed"]:                  # (each item it leaves, and why)
-                        print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {miss_line(m)}")
-                    if new is not None:
-                        nl = _reparse(song, lvl, new)
-                        trial = dict(followed)
-                        trial[lvl.filename] = nl
-                        r0, r1 = _ratings(song, followed), _ratings(song, trial)
-                        order = lambda r: all(a < b for a, b in zip(r, r[1:]))  # noqa: E731
-                        b0, b1 = _badness(song, lvl, music, grid), _badness(song, nl, music, grid)
-                        worse = [f"{k} {x}->{y}" for k, x, y in zip(("preview marks", "same-way arcs", "cubes out of time"), b0, b1) if y > x]
-                        why = ("the audit would not improve" if st["audit_after"] >= st["audit_before"] else
-                               "it would add " + ", ".join(worse) if worse else
-                               "the ladder would fall out of order" if order(r0) and not order(r1) else None)
-                        if why is None:
-                            cur, data = nl, new
-                            followed[lvl.filename] = nl
-                            counts.update({"voice_arcs": st["arcs_added"], "hook_arcs_refit": st["hook_arcs_refit"],
-                                           "cubes_removed": st["cubes_removed"], "audit": f"{st['audit_before']}->{st['audit_after']}"})
-                        else:
-                            counts["voice_arcs"] = f"not done: {why}"
+            if ctx is not None and lvl.generated and lid not in ht and lvl.characteristic == "Standard":
+                new, st = follow_voice(song, lvl, ctx, music, grid)
+                for m in st["missed"]:                  # (each item it leaves, and why)
+                    print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {miss_line(m)}")
+                if new is not None:
+                    nl = _reparse(song, lvl, new)
+                    trial = dict(followed)
+                    trial[lvl.filename] = nl
+                    r0, r1 = _ratings(song, followed), _ratings(song, trial)
+                    order = lambda r: all(a < b for a, b in zip(r, r[1:]))  # noqa: E731
+                    b0, b1 = _badness(song, lvl, music, grid), _badness(song, nl, music, grid)
+                    worse = [f"{k} {x}->{y}" for k, x, y in zip(("preview marks", "same-way arcs", "cubes out of time"), b0, b1) if y > x]
+                    why = ("the audit would not improve" if st["audit_after"] >= st["audit_before"] else
+                           "it would add " + ", ".join(worse) if worse else
+                           "the ladder would fall out of order" if order(r0) and not order(r1) else None)
+                    if why is None:
+                        cur, data = nl, new
+                        followed[lvl.filename] = nl
+                        counts.update({"voice_arcs": st["arcs_added"], "hook_arcs_refit": st["hook_arcs_refit"],
+                                       "cubes_removed": st["cubes_removed"], "audit": f"{st['audit_before']}->{st['audit_after']}"})
+                    else:
+                        counts["voice_arcs"] = f"not done: {why}"
             for _ in range(12):
                 steps = plan(cur, song)
                 if not steps:
@@ -427,6 +428,8 @@ def main(argv=None):
             if args.dry_run:
                 continue
             restore.record_edit(folder, lvl.filename, "fix_arcs", SUFFIX, counts, song.info_path.name)
+            if v4_file is not None:
+                data = v3_to_v4(data, v4_file)
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 

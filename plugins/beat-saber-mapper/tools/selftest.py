@@ -25,7 +25,10 @@ just gone, One Saber cubes hidden on screen), the type of music set by hand, lyr
 forms, the levels' labels, cover_art.py under python -I, bombs on an arc's path, copies in a mapper's
 level, two hands cutting opposite ways in the top row turned back (fix_cubes.py, its arc with them),
 and One Saber levels' own ladder (built calmer under a level too close, check.py's note,
-ladder.py making one again and --undo). Not covered: merging itself (it needs two recordings of one
+ladder.py making one again and --undo); the format each game version gets (and a stop to ask when
+no game is found), the game's loudness, upgrade_song.py (length, [Custom], loudness, --undo), a lead
+instrument's line on made-up parts, the top row's caps, crossed arms (a dance's crossed wrists
+too), no cubes after a fade-out, and walls to lean away from or duck under. Not covered: merging itself (it needs two recordings of one
 song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
@@ -42,7 +45,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "skills" / "beat-saber-diffic
 sys.path.insert(0, str(SCRIPTS))
 import check  # noqa: E402
 import create_song  # noqa: E402
-from bsmap import DIFFS, load_song  # noqa: E402
+from bsmap import DIFFS, load_song, read_tempo_regions  # noqa: E402
 
 BPM, SECONDS, SR = 120.0, 70, 44100
 
@@ -1382,16 +1385,21 @@ def _lead_in_run(song, tmp: Path) -> list[str]:
 
 def _lead_in_copy_checks(f: Path, tmp: Path, y, sr: int, shift: float, t0: dict, files_now, before: dict) -> list[str]:
     """--lead-in from another copy of the song's recording (y: the file its audio was made from),
-    here 0.3 s later and quieter, so the new audio shows its source: it lines up to the
-    sample, the lead-in and every cube's move are the ones made from the song's own audio, the new
-    audio is the copy's, audio_prep.json names the copy and how far the song moved from it, and
+    here 0.3 s later, quieter and with half a second muted (the new audio is set to the game's
+    loudness, so the mute, not the level, shows its source): it lines up to the sample, the lead-in
+    and every cube's move are the ones made from the song's own audio, the new audio is the copy's
+    (silent where the copy is muted), audio_prep.json names the copy and how far the song moved from it, and
     --undo puts every file back. Another edit of it (3.3 s cut out of its middle) is refused and
     changes nothing."""
     import swap_audio as SA
     fails = []
     off, gain = 0.3, 0.8
     cp = tmp / "lead-in-copy.wav"
-    sf.write(str(cp), np.concatenate([np.zeros((int(off * sr), y.shape[1]), np.float32), y * gain]), sr)
+    mark = y * gain
+    m0 = int(0.33 * len(y))                              # (clear of the stretches copy_offset compares)
+    m1 = m0 + int(0.5 * sr)
+    mark[m0:m1] = 0.0
+    sf.write(str(cp), np.concatenate([np.zeros((int(off * sr), y.shape[1]), np.float32), mark]), sr)
     r = SA.lead_in(f, fill=False, src=cp)
     got = r.get("source") or {}
     if abs(got.get("offset_ms", 0) - off * 1000) > 0.05 or got.get("match", 0) < 0.95:
@@ -1403,11 +1411,12 @@ def _lead_in_copy_checks(f: Path, tmp: Path, y, sr: int, shift: float, t0: dict,
         if len(t1) != len(t0[lv.filename]) or any(abs(a + shift - b) > 5e-4 for a, b in zip(t0[lv.filename], t1)):
             fails.append(f"lead-in from a copy {lv.difficulty}: the cubes did not move by {shift} s")
     new, _ = sf.read(str(f / "song.egg"), dtype="float32", always_2d=True)
-    i = int(round(shift * sr))
-    n = min(len(y), len(new) - i)
-    level = float(np.sqrt(np.mean(new[i:i + n] ** 2)) / np.sqrt(np.mean(y[:n] ** 2)))
-    if abs(level - gain) > 0.03:
-        fails.append(f"lead-in from a copy: the new audio is not made from the copy (level {level:.2f}, the copy's {gain})")
+    i, g = int(round(shift * sr)), int(0.05 * sr)
+    rms = lambda z: float(np.sqrt(np.mean(z ** 2))) if len(z) else 0.0     # noqa: E731
+    muted = rms(new[i + m0 + g:i + m1 - g]) / max(rms(new[i:i + len(y)]), 1e-9)
+    if rms(y[m0 + g:m1 - g]) < 0.2 * rms(y) or muted > 0.05:
+        fails.append(f"lead-in from a copy: the new audio is not made from the copy (where the copy is muted it "
+                     f"plays at {muted:.2f} of its level, the song's own audio at {rms(y[m0 + g:m1 - g]) / rms(y):.2f})")
     ap = json.loads((f / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8"))
     if ap.get("source") != cp.name or abs(ap.get("shift_s", 0) - (shift - off)) > 1e-3:
         fails.append(f"lead-in from a copy: audio_prep.json says {ap.get('source')}, {ap.get('shift_s')} s")
@@ -1969,8 +1978,8 @@ def music_wall_checks() -> list[str]:
         if (diff == "Easy") == bool(dodge):
             fails.append(f"music walls: {diff} has {len(dodge)} walls to lean away from or duck under")
     show = MW.show_walls(notes, a, BPM, beats, bar, spans)
-    if len(show) != 8 * 4 * 2 or any(w.x not in (-1, 4) for w in show) or any(not first <= w.t <= notes[-1].t for w in show):
-        fails.append(f"music walls: the beat beside the track not on eight bars outside the grid: {len(show)} walls")
+    if len(show) != MW.SHOW_BARS * 4 * 2 or any(w.x not in (-1, 4) for w in show) or any(not first <= w.t <= notes[-1].t for w in show):
+        fails.append(f"music walls: the beat beside the track not on {MW.SHOW_BARS} bars outside the grid: {len(show)} walls")
     v2 = E.beatmap_v2(notes, show + MW.span_walls(notes, a, BPM, "Expert", spans, 1), [], [])
     if any(o["_lineIndex"] < 0 or o["_lineIndex"] > 3 for o in v2["_obstacles"]) or not v2["_obstacles"]:
         fails.append("music walls: a v2 level kept walls outside the grid (or lost the others)")
@@ -2889,12 +2898,417 @@ def one_saber_ladder_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+GAME_V3 = "1.29.1_4575554838"     # (a game version that reads v3 level files but no Info.dat v4)
+
+
+def _fake_game(folder: Path, version: str) -> Path:
+    """A made-up Beat Saber folder: its version file and an empty CustomLevels."""
+    (folder / "Beat Saber_Data" / "CustomLevels").mkdir(parents=True, exist_ok=True)
+    (folder / "BeatSaberVersion.txt").write_text(version, encoding="utf-8")
+    return folder
+
+
+def pin_game(folder):
+    """Every script finds `folder` as the installed game (None: no game at all), and no game running.
+    Returns what was there before (unpin_game puts it back). main() pins a game that reads v3, so the
+    self-test's songs are the same files on any computer (CI has no game); the v2 and v4 builds ask
+    for their format."""
+    import game as G
+    before = (G.find_game, G.running)
+    real = getattr(G, "_selftest_real_find", G.find_game)
+    G._selftest_real_find = real
+    G.find_game = lambda near=None, given=None: real(near, given) if given else folder
+    G.running = lambda: False
+    return before
+
+
+def unpin_game(before) -> None:
+    import game as G
+    G.find_game, G.running = before
+
+
+def _crossed(notes) -> tuple[list, int]:
+    """(the two-hand hits with red right of blue, as (red, blue); how many two-hand hits there are)."""
+    by: dict = {}
+    for n in notes:
+        by.setdefault(round(n.b, 3), []).append(n)
+    pairs = [sorted(g, key=lambda o: o.c) for g in by.values() if len(g) == 2 and {o.c for o in g} == {0, 1}]
+    return [p for p in pairs if p[0].x > p[1].x], len(pairs)
+
+
+def format_checks(wav: Path, tmp: Path) -> list[str]:
+    """game.py and the format a new song is written in: the newest each game version reads (Info.dat
+    v4 and level files 4.1.0 from 1.40, both 4.0.0 from 1.34.5, v3 from 1.20, else v2); the version
+    read from a made-up game folder, and that folder found from a song folder in its CustomLevels; a
+    new song there written for its Beat Saber 1.47 in v4, with its length in Info.dat (the song list
+    shows it) and "[Custom]" after its subtitle when asked; with no game found, nothing written,
+    FORMAT UNKNOWN and exit code 3 (the agent asks the user which format), and a format given needs
+    no game."""
+    import contextlib
+    import io
+    import game as G
+    fails = []
+    want = {(1, 47, 0): ("v4", "4.0.1", "4.1.0"), (1, 40, 0): ("v4", "4.0.1", "4.1.0"),
+            (1, 39, 1): ("v4", "4.0.0", "4.0.0"), (1, 34, 5): ("v4", "4.0.0", "4.0.0"),
+            (1, 34, 4): ("v3", "2.0.0", "3.3.0"), (1, 20, 0): ("v3", "2.0.0", "3.3.0"),
+            (1, 19, 1): ("v2", "2.0.0", "2.0.0")}
+    for v, w in want.items():
+        got = G.newest_format(v)
+        if (got["format"], got["info_version"], got["level_version"]) != w:
+            fails.append(f"format: Beat Saber {'.'.join(map(str, v))} should get {w}, not {got}")
+    game = _fake_game(tmp / "fmt" / "Beat Saber", "1.47.0_38915")
+    levels_dir = game / "Beat Saber_Data" / "CustomLevels"
+    real = G._selftest_real_find
+    if G.read_version(game) != (1, 47, 0) or real(levels_dir / "Some Song", None) != game:
+        fails.append("format: the made-up game's version, or the game from a song folder in it, not found")
+    before = pin_game(None)
+    try:
+        G.find_game = real                          # (found from --out: the made-up game, on any computer)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            create_song.main([str(wav), "--out", str(levels_dir), "--seed", "1", "--difficulties", "Normal", "--mark-custom"])
+        txt = buf.getvalue()
+        rep = json.loads(txt[txt.find("{"):])
+        f = next(p for p in levels_dir.iterdir() if p.is_dir())
+        s = load_song(f)
+        info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+        egg = sf.info(str(f / s.song_file))
+        if rep.get("format") != "v4" or "1.47.0" not in str(rep.get("format_why")) or s.info_version != "4.0.1" \
+                or any(lv.version != "4.1.0" for lv in s.levels):
+            fails.append(f"format: a song for Beat Saber 1.47 not written in v4 4.0.1/4.1.0 ({rep.get('format')}, "
+                         f"{rep.get('format_why')}, {s.info_version}, {sorted({lv.version for lv in s.levels})})")
+        if abs(float(info.get("audio", {}).get("songDuration", 0)) - egg.frames / egg.samplerate) > 0.05:
+            fails.append(f"format: the v4 Info.dat's length {info.get('audio', {}).get('songDuration')} is not the song's")
+        if not str(info.get("song", {}).get("subTitle", "")).endswith("[Custom]"):
+            fails.append(f"format: --mark-custom left the subtitle {info.get('song', {}).get('subTitle')!r}")
+        # no game anywhere: nothing is made, the agent is told to ask
+        G.find_game = lambda near=None, given=None: None
+        empty = tmp / "fmt-none"
+        empty.mkdir()
+        err, code = io.StringIO(), None
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                create_song.main([str(wav), "--out", str(empty), "--seed", "1", "--difficulties", "Normal"])
+        except SystemExit as e:
+            code = e.code
+        if code != G.ASK_EXIT or "FORMAT UNKNOWN" not in err.getvalue() or any(empty.iterdir()):
+            fails.append(f"format: with no game found it did not stop to ask (exit {code}, {err.getvalue()[:80]!r})")
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main([str(wav), "--out", str(empty), "--seed", "1", "--difficulties", "Normal", "--format", "v3"])
+        if not any(empty.iterdir()):
+            fails.append("format: with no game found, --format v3 made nothing")
+    finally:
+        unpin_game(before)
+    print("format: the newest each game reads, v4 with its length for 1.47, asked when no game is found"
+          if not fails else "format: FAILED")
+    return fails
+
+
+def loudness_checks() -> list[str]:
+    """loudness.py: BS.1770 loudness as the standard's own test signal reads (1 kHz at -23 dBFS in both
+    channels: -23.0 LUFS); a quiet song brought to the game's level (TARGET_LUFS), its quiet and loud
+    parts keeping their difference and its true peak under the ceiling; one already there left as it
+    is; and one whose peaks would need more than MAX_LIMIT_DB of limiting left that much quieter."""
+    import loudness as LD
+    fails = []
+    sr = 48000
+    t = np.arange(20 * sr) / sr
+    sine = (10 ** (-23 / 20) * np.sin(2 * np.pi * 1000 * t)).astype(np.float32)
+    got = LD.integrated(np.stack([sine, sine], axis=1), sr)
+    if abs(got + 23.0) > 0.1:
+        fails.append(f"loudness: the 1 kHz test tone at -23 dBFS reads {got:.2f} LUFS, not -23.0")
+    rng = np.random.default_rng(7)
+    y = (rng.standard_normal((30 * sr, 2)) * 0.02).astype(np.float32)
+    y[:15 * sr] *= np.float32(10 ** (-10 / 20))                      # (a part 10 dB quieter)
+
+    def gap(x) -> float:
+        return 10 * np.log10(np.mean(x[15 * sr:] ** 2) / np.mean(x[:15 * sr] ** 2))
+    out, info = LD.to_game_level(y, sr)
+    after = LD.integrated(out, sr)
+    if abs(after - LD.TARGET_LUFS) > 0.3 or abs(gap(out) - gap(y)) > 0.5 or LD.true_peak_db(out) > LD.CEILING_DBTP + 0.1:
+        fails.append(f"loudness: a quiet song came out at {after:.2f} LUFS, its parts {gap(y):.1f} -> {gap(out):.1f} dB "
+                     f"apart, true peak {LD.true_peak_db(out):.2f} dB ({info})")
+    _, again = LD.to_game_level(out, sr)
+    if "left" not in again:
+        fails.append(f"loudness: a song at the game's level was changed again ({again})")
+    spiky = (rng.standard_normal((30 * sr, 2)) * 0.005).astype(np.float32)
+    spiky[::sr] = 0.9                                               # (a click a second, far over the bed)
+    out2, info2 = LD.to_game_level(spiky, sr)
+    if "quieter_by_db" not in info2 or LD.true_peak_db(out2) > LD.CEILING_DBTP + 0.1 \
+            or info2.get("limited_db", 0) > LD.MAX_LIMIT_DB + 0.1:
+        fails.append(f"loudness: a song too peaky to reach the level was not left quieter within the limiter's reach ({info2})")
+    print("loudness: BS.1770 as the test tone reads, the game's level, quiet parts kept, limits kept" if not fails
+          else "loudness: FAILED")
+    return fails
+
+
+def upgrade_checks(song, tmp: Path) -> list[str]:
+    """upgrade_song.py on a copy of the song (v3), its audio made 8 dB quieter: for a game that shows no
+    length for custom songs (the self-test's 1.29) --length leaves the song as it is; for 1.47 its
+    Info.dat becomes v4 with its length and the levels read the same, --mark-custom puts "[Custom]"
+    after its subtitle (once), --loudness brings its audio to the game's level, check.py finding no new
+    problem (the sounds it heard come along with the louder file), and --undo puts back each
+    run in turn, the song's files byte for byte."""
+    import contextlib
+    import io
+    import loudness as LD
+    import upgrade_song as U
+    fails = []
+    f = _copy_song(song, tmp, "upgrade")
+    egg = f / song.song_file
+    y, sr = sf.read(str(egg), dtype="float32", always_2d=True)
+    quiet = y * np.float32(10 ** (-8 / 20))
+    egg.unlink()
+    create_song.encode_ogg(quiet, sr, egg)
+    files0 = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+
+    def cubes(s):
+        return {lv.difficulty: sorted((round(n.t, 3), n.x, n.y, n.c, n.d) for n in lv.notes) for lv in s.levels}
+    base = cubes(load_song(f))
+
+    def run(*args) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            U.main([str(f), *args])
+
+    def problems() -> dict:
+        """check.py's problems by level and kind, with how many cubes each has"""
+        import re
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            check.main([str(f), "--json"])
+        t_ = buf.getvalue()
+        out = {}
+        for lv in json.loads(t_[t_.find("{"):])["levels"]:
+            for p_ in lv["problems"]:
+                m = re.match(r"(\d+) ([^(;]+)", p_)
+                key = (lv["difficulty"], m.group(2).strip() if m else p_)
+                out[key] = out.get(key, 0) + (int(m.group(1)) if m else 1)
+        return out
+
+    def no_new(now: dict) -> bool:
+        return all(n <= p0.get(k, 0) for k, n in now.items())
+    p0 = problems()
+    run("--length")
+    if {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()} != files0:
+        fails.append("upgrade: --length changed a song for a game that shows no length for custom songs")
+    before = pin_game(_fake_game(tmp / "upgrade-game", "1.47.0_38915"))
+    try:
+        run("--length")
+        info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+        s2 = load_song(f)
+        si = sf.info(str(egg))
+        if not str(info.get("version", "")).startswith("4") \
+                or abs(float(info.get("audio", {}).get("songDuration", 0)) - si.frames / si.samplerate) > 0.05:
+            fails.append(f"upgrade: --length did not give the song an Info.dat v4 with its length ({info.get('version')})")
+        if cubes(s2) != base:
+            fails.append("upgrade: under the Info.dat v4 the levels do not read the same")
+        if problems() != p0:
+            fails.append("upgrade: check.py judges the song otherwise with its Info.dat v4")
+        run("--mark-custom")
+        run("--mark-custom")
+        sub = json.loads((f / "Info.dat").read_text(encoding="utf-8")).get("song", {}).get("subTitle", "")
+        if not sub.endswith("[Custom]") or sub.count("[Custom]") != 1:
+            fails.append(f"upgrade: --mark-custom twice gave the subtitle {sub!r}")
+        want = LD.to_game_level(quiet, sr)[1].get("lufs")
+        run("--loudness")
+        y2, sr2 = sf.read(str(egg), dtype="float32", always_2d=True)
+        if want is None or abs(LD.integrated(y2, sr2) - want) > 0.3:
+            fails.append(f"upgrade: --loudness left the audio at {LD.integrated(y2, sr2):.2f} LUFS, not {want}")
+        if not no_new(problems()):
+            fails.append("upgrade: check.py finds new problems after --loudness (the sounds it heard did not come along)")
+        for _ in range(8):
+            if U.undo(f).get("undo") == "nothing to undo":
+                break
+        files1 = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+        if files1 != files0:
+            diff_ = sorted(set(files0) ^ set(files1)) + sorted(k for k in files0 if k in files1 and files0[k] != files1[k])
+            fails.append(f"upgrade: --undo did not put the song back byte for byte: {diff_}")
+    finally:
+        unpin_game(before)
+    print("upgrade: length (game 1.47 only), [Custom], loudness, and --undo byte for byte" if not fails
+          else "upgrade: FAILED")
+    return fails
+
+
+def lead_checks() -> list[str]:
+    """lead.py on made-up parts: a lead instrument playing a tune where nobody sings is found (its
+    phrases and held notes, the spans an arc may follow, where it plays), but not where a timed lyric
+    line is sung over it (only after that line), nor when the part is too quiet against the band to
+    be bold (under LEAD_SHARE); an instrumental (no singer: --instrumental) keeps it under any lyrics."""
+    import types
+    import lead as LD
+    import vocals as V
+    fails = []
+    hop, dur = 0.01, 40.0
+    n = int(dur / hop)
+    midi = np.full(n, np.nan, dtype=np.float32)
+    onsets: list = []
+    k = 10.0
+    while k < 30.0:                                         # (four quick notes and a held one, then a breath)
+        for p in (67, 69, 71, 72):
+            midi[int(k / hop):int((k + 0.3) / hop) - 2] = p
+            onsets.append(k)
+            k += 0.3
+        midi[int(k / hop):int((k + 1.2) / hop)] = 74
+        onsets.append(k)
+        k += 1.7
+
+    def part(name, level, m=None, ons=()):
+        z = np.zeros(n, dtype=np.float32)
+        return V.Part(name, hop, z, z, np.asarray(level, dtype=np.float32), np.asarray(ons, dtype=np.float32), midi=m)
+
+    def song(loud, lyrics=(), instrumental=False):
+        other = np.where(np.isfinite(midi), loud, 0.05)
+        parts = {"drums": part("drums", np.full(n, 0.3)), "bass": part("bass", np.full(n, 0.2)),
+                 "other": part("other", other, midi, onsets),
+                 "vocals": part("vocals", np.full(n, 0.01), np.full(n, np.nan, dtype=np.float32))}
+        return types.SimpleNamespace(parts=parts, lyrics=list(lyrics), voice=None, duration=dur, instrumental=instrumental)
+    ld = LD.lead_line(song(0.5))
+    if ld is None:
+        return ["lead: a bold tune where nobody sings was not found"]
+    spans = ld.spans(0.6)
+    if not 12.0 <= ld.playing_s <= 20.5 or not ld.holds or not ld.phrases or not spans \
+            or any(not 9.9 <= t0 < t1 <= 30.5 for t0, t1 in spans) or ld.on(10.0, 12.5) < 0.6 or ld.on(0.0, 9.5) > 0.0:
+        fails.append(f"lead: the tune read wrong: plays {ld.playing_s:.1f} s, {len(ld.holds)} held, {len(ld.phrases)} phrases, "
+                     f"spans {spans[:3]}")
+    sung = LD.lead_line(song(0.5, [(9.0, "la la la", 20.0)]))
+    if sung is None or any(x["t"] < 20.0 for x in sung.notes):
+        fails.append("lead: a timed lyric line sung over the tune did not keep the lead out of it (or took it all)")
+    if LD.lead_line(song(0.5, [(9.0, "la la la", 31.0)])) is not None:
+        fails.append("lead: a tune sung over all through was taken for a lead instrument")
+    if LD.lead_line(song(0.5, [(9.0, "la la la", 31.0)], instrumental=True)) is None:
+        fails.append("lead: an instrumental's tune was dropped for lyrics it does not have")
+    if LD.lead_line(song(0.1)) is not None:
+        fails.append("lead: a part too quiet against the band to be bold was taken for a lead instrument")
+    print("lead: a bold tune where nobody sings, its phrases and held notes; not under singing, not a quiet part"
+          if not fails else "lead: FAILED")
+    return fails
+
+
+def crossed_figure_checks(wav: Path) -> list[str]:
+    """A dance with crossed wrists (a moves file's pose written crossed, red right of blue) keeps its
+    cross from Hard on, with both hands, in the shapes official maps cross (bsmap.arm_cross); Normal
+    plays it uncrossed."""
+    import contextlib
+    import io
+    import audio
+    from bsmap import arm_cross
+    fails = []
+    moves = {"version": 2, "song": "Self Test - Drum Loop", "source": "made up for the self-test",
+             "figures": {"crossed": {"about": "wrists crossed in front of the body, down and up",
+                                     "poses": ["....|....|.Dd.", "....|.Uu.|....", "....|....|.Dd.", "....|.Uu.|...."]},
+                         "open": {"about": "arms down at the sides, then up and out",
+                                  "poses": ["....|....|d..D", "....|u..U|...."]}},
+             "sections": [{"from": "0:00", "to": "0:35", "figures": ["crossed", "open"], "about": "first part"},
+                          {"from": "0:35", "to": "1:10", "figures": ["open", "crossed"], "about": "second part"}]}
+    with contextlib.redirect_stdout(io.StringIO()):
+        lv_ = create_song.build_levels(wav, ["Normal", "Hard", "Expert"], bpm=BPM, seed=1, title="Self Test",
+                                       artist="Self Test", a=audio.analyze(wav), choreo=moves, info={})[4]
+    got = {}
+    for d, lv in sorted(lv_.items()):
+        crossed, pairs = _crossed(lv.notes)
+        got[d] = len(crossed)
+        if d == "Normal" and crossed:
+            fails.append(f"crossed wrists: Normal crossed the arms {len(crossed)} times")
+        if d != "Normal" and len(crossed) < 2:
+            fails.append(f"crossed wrists: {d} kept the dance's cross {len(crossed)} times ({pairs} two-hand hits)")
+        if any(not arm_cross(r, b) for r, b in crossed):
+            fails.append(f"crossed wrists: {d} crossed the arms in a shape official maps do not play")
+    print(f"crossed wrists: the dance's cross kept from Hard on ({got})" if not fails else "crossed wrists: FAILED")
+    return fails
+
+
+def fade_end_checks(wav: Path, tmp: Path) -> list[str]:
+    """A song that fades out (the drum track faded 60 dB over its last 22 s, through a loud part):
+    placement.audible_end finds where it has faded FADE_CUT_DB under its body, and no level maps a cube
+    after that (no final hit inside the fade either); the track as it is stops rather than fades (its
+    music ends where it stops, not seconds before)."""
+    import contextlib
+    import io
+    import audio
+    import placement as P
+    fails = []
+    y = drum_track()
+    i0 = int((SECONDS - 24) * SR)
+    x = np.clip((np.arange(len(y)) - i0) / (22 * SR), 0.0, 1.0)
+    faded = (y * 10 ** (-60.0 * x / 20.0)).astype(np.float32)
+    fw = tmp / "Self Test - Fade Out.wav"
+    sf.write(str(fw), faded, SR)
+    a = audio.analyze(fw)
+    end = P.audible_end(a)
+    if end is None or not SECONDS - 24 <= end <= SECONDS - 12:
+        fails.append(f"fade-out: where it fades out of hearing not found ({end})")
+    end0 = P.audible_end(audio.analyze(wav))
+    if end0 is not None and end0 < SECONDS - 3.0:
+        fails.append(f"fade-out: the track that stops was taken for one that fades out (cut at {end0:.1f} s)")
+    if end is not None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            lv_ = create_song.build_levels(fw, ["Normal", "Expert"], bpm=BPM, seed=1, title="Self Test",
+                                           artist="Self Test", a=a, info={})[4]
+        for d, lv in sorted(lv_.items()):
+            late = [round(n.t, 2) for n in lv.notes if n.t > end + 0.3]
+            if late:
+                fails.append(f"fade-out: {d} has cubes after the song faded out of hearing at {end:.1f} s: {late[:4]}")
+    print(f"fade-out: no cubes after it fades out of hearing ({end and round(end, 1)} s)" if not fails
+          else "fade-out: FAILED")
+    return fails
+
+
+def move_wall_checks() -> list[str]:
+    """music_walls.move_walls on made-up cubes in the bottom row, a minute of them, a gap now and then:
+    one hand a beat on one side of the track or the other, walls to lean away from with the cubes on
+    their free side; both hands in the middle lanes, from Hard on walls to duck under. No more than MOVE_RATE a minute and
+    DUCK_SHARE of them ducks, none on a cube; Easy and Normal duck under none."""
+    import audio as A
+    import music_walls as MW
+    from bsmap import Note, wall_covers
+    fails = []
+    a = A.analyze_array(drum_track(), SR)
+    beats = A.track_beats(a, BPM)
+    beat = 60.0 / BPM
+
+    def cubes(middle: bool) -> list:
+        """one hand a beat on one side, or both hands each beat in the middle lanes"""
+        out = []
+        for i, b in enumerate(np.arange(4.0 / beat, 64.0 / beat)):
+            bar = int(b // 4)
+            if bar % 4 == 3 and b % 4 >= 2:
+                continue                                    # (a gap at the end of every fourth bar)
+            hands = ((0, 1, 1 - i % 2), (1, 2, 1 - i % 2)) if middle else                 ((i % 2, (2 if bar % 2 else 0) + i % 2, 1 if (i // 2) % 2 == 0 else 0),)
+            for c, x, d in hands:
+                n = Note(float(b), x, 0, c, d)
+                n.t = float(b) * beat
+                out.append(n)
+        return out
+    got = {}
+    for middle in (False, True):
+        notes = cubes(middle)
+        minutes = (notes[-1].t - notes[0].t) / 60.0
+        for diff in ("Easy", "Normal", "Hard", "Expert", "ExpertPlus"):
+            ws = MW.move_walls(notes, [], [], [], [], a, BPM, beats, diff, factor=1.0, seed=1)
+            ducks = [w for w in ws if w.w == 4]
+            hit = [w for w in ws if w.w == 2 and any(abs(n.t - w.t) <= MW.WITH_S for n in notes)]
+            got[("middle " if middle else "sides ") + diff] = (len(ws) - len(ducks), len(hit), len(ducks))
+            if len(ws) > MW.MOVE_RATE[diff] * minutes + 1 or (diff in ("Easy", "Normal") and ducks)                     or len(ducks) > MW.DUCK_SHARE.get(diff, 0) * len(ws) + 1:
+                fails.append(f"move walls: {diff} has {len(ws)} walls, {len(ducks)} to duck under")
+            inside = [(round(n.t, 2), n.x, n.y) for w in ws for n in notes
+                      if w.t - 0.02 <= n.t <= w.t_end and wall_covers(w, n.x, n.y)]
+            if inside:
+                fails.append(f"move walls: {diff} has cubes inside its walls: {inside[:4]}")
+    if not got["sides Expert"][1] or not got["middle Expert"][2] or not got["middle ExpertPlus"][2]:
+        fails.append(f"move walls: no lean with the cubes on Expert, or no duck on Expert/Expert+ ({got})")
+    print("move walls: leans with the cubes, ducks from Hard on, as many as each level takes" if not fails
+          else "move walls: FAILED")
+    return fails
+
+
 def main() -> int:
     if any(a in ("-h", "--help") for a in sys.argv[1:]):
         print(__doc__)
         return 0
     fails = []
     with tempfile.TemporaryDirectory() as tmp:
+        pin_game(_fake_game(Path(tmp) / "game-v3", GAME_V3))      # (the same files on any computer: pin_game)
         wav = Path(tmp) / "Self Test - Drum Loop.wav"
         sf.write(str(wav), drum_track(), SR)
         out = Path(tmp) / "out"
@@ -2933,6 +3347,18 @@ def main() -> int:
                 fails.append(f"{d}: cubes in the top row")
             if d in ("Easy", "Normal") and any(n.x == (3 if n.c == 0 else 0) for n in notes):
                 fails.append(f"{d}: a hand in the far lane")
+            # (arms up tire fast: at most TOP_CAP of the cubes in the top row, CORNER_CAP in its outer
+            # corners, TOP_RUN up there in a row; arms crossed only from Hard on, as official maps cross)
+            import placement as P_
+            from bsmap import arm_cross
+            if d in P_.TOP_CAP:
+                top_, corners_ = P_.top_row_counts(notes)
+                if top_ > P_.TOP_CAP[d] * len(notes) + 1 or corners_ > P_.CORNER_CAP[d] * len(notes) + 1                         or P_.top_runs(notes, P_.TOP_RUN[d]):
+                    fails.append(f"{d}: arms up too much: {top_} of {len(notes)} cubes in the top row, {corners_} in its corners")
+            crossed_, pairs_ = _crossed(notes)
+            if crossed_ and (d not in P_.ARM_CROSS_SHARE or any(not arm_cross(r_, b_) for r_, b_ in crossed_)
+                             or len(crossed_) > 2 * P_.ARM_CROSS_SHARE[d] * pairs_ + 1):
+                fails.append(f"{d}: arms crossed {len(crossed_)} times in {pairs_} two-hand hits")
             if m.get("onset_hit_frac", 1) < 0.85:
                 fails.append(f"{d}: only {m['onset_hit_frac']:.0%} of swings on a sound")
             if m.get("parity_breaks_per100", 0) > 12:
@@ -2972,7 +3398,10 @@ def main() -> int:
                 fails.append(f"format {fmt}: files were written in another format")
             if fmt == "v2" and any(lv.arcs or lv.chains for lv in other.levels):
                 fails.append("format v2: arcs or chains were written")
-            if fmt == "v4" and not (other.regions and (other.folder / "Lightshow.dat").exists()):
+            # (a v4 song's tempo is in its AudioData.dat; a single tempo that says no more than the BPM is
+            # read as the BPM)
+            info4 = json.loads((other.folder / "Info.dat").read_text(encoding="utf-8")) if fmt == "v4" else {}
+            if fmt == "v4" and not (read_tempo_regions(other.folder, info4) and (other.folder / "Lightshow.dat").exists()):
                 fails.append("format v4: tempo regions or the lightshow file are missing")
             if check.main([str(other.folder), "--json"]) != 0:
                 fails.append(f"format {fmt}: check.py reports problems")
@@ -3522,6 +3951,13 @@ def main() -> int:
         fails += fix_cubes_more_checks(Path(tmp))
         fails += torn_pose_fix_checks()
         fails += one_saber_ladder_checks(song, Path(tmp))
+        fails += format_checks(wav, Path(tmp))
+        fails += loudness_checks()
+        fails += upgrade_checks(song, Path(tmp))
+        fails += lead_checks()
+        fails += crossed_figure_checks(wav)
+        fails += fade_end_checks(wav, Path(tmp))
+        fails += move_wall_checks()
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()
@@ -3549,8 +3985,10 @@ def main() -> int:
             if any(b <= a for a, b in zip(rates, rates[1:])):
                 fails.append("filling a song: the levels do not rate in order: " + ", ".join(f"{r:.2f}" for r in rates))
             # (nor is a new level busier than the song's own harder level, or sparser than its easier one)
+            # (Expert+ only about as dense as the Expert below it, as for a new song: it uses every place
+            # there is to hit, and its report says when it is sparser and harder by its speed)
             sps = {lv.difficulty: level_metrics(filled, lv).get("sps", 0.0) for lv in filled.levels}
-            if any(sps[b] <= sps[a] for a, b in zip(DIFFS, DIFFS[1:])):
+            if any(sps[b] <= sps[a] * (0.95 if b == "ExpertPlus" else 1.0) for a, b in zip(DIFFS, DIFFS[1:])):
                 fails.append("filling a song: the levels' density is not in order: " + ", ".join(f"{d} {sps[d]:.2f}" for d in DIFFS))
             print("filled song rates:", ", ".join(f"{d} {have[d]:.2f} ({sps[d]:.2f} swings/s)" for d in DIFFS))
     for f in fails:

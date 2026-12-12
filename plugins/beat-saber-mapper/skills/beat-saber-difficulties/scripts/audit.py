@@ -125,6 +125,9 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     CS.unwritten_singing(a)
     lyr = a.lyrics
     a.parts = vocals.parts(source or path) if voice else None   # (the held-lead measure of flow arcs)
+    import lead as LD
+    a.instrumental = CS.song_instrumental(folder)            # (made with --instrumental)
+    a.lead = LD.lead_line(a) if a.parts else None            # (a lead instrument's line where nobody sings)
     a.hook_words = CS.hook_words(title, lyr)                 # (as the generator picks them)
     music = TM.Music(a, voice.a if voice else None)
     return Context(a, voice, lyr, music, TM.Grid(music, song.bpm), TM.spb_of(song))
@@ -184,7 +187,8 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
         if flow_arc(th, c, tt):
             continue
         if not any(l0 <= th <= l1 for l0, l1 in lines):
-            if sung_share(voice, th, tt) < 0.3 and lyr:
+            ld = getattr(a, "lead", None)                   # (a lead instrument's held note or phrase: lead.py)
+            if sung_share(voice, th, tt) < 0.3 and lyr and not (ld is not None and ld.on(th, tt) >= 0.5):
                 misfit(th, c, tt, "between sung lines, over silence")
             continue                                        # (an instrumental part's arc)
         h = next((h for h in holds if -ARC_START_S <= h["t"] - th <= P.VOICE_WORD_LEAD_S + 0.01

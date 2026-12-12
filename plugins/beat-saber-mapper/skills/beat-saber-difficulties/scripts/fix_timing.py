@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import restore  # noqa: E402
 import timing as TM  # noqa: E402
-from bsmap import DIFF_RANK, Level, _version_of, arc_ends, load_song, parse_beatmap  # noqa: E402
+from bsmap import DIFF_RANK, Level, _version_of, arc_ends, load_song, parse_beatmap, v3_to_v4, v4_to_v3  # noqa: E402
 
 SUFFIX = ".before-fix_timing"
 EDGE_S = 0.06
@@ -224,12 +224,16 @@ def level_from(song, lvl, raw: dict) -> Level:
 
 
 def smooth(song, lvl) -> Level:
-    """fix_cubes.py's passes on a level a removal left (v2/v3), then an arc left with a cube in its
-    way goes (its cubes stay), and in a generated level a wall now beside or right before a cube is
-    cut around it (fix_walls.fix_level: the cube moved, so the wall makes way)."""
+    """fix_cubes.py's passes on a level a removal left, then an arc left with a cube in its way goes
+    (its cubes stay), and in a generated level a wall now beside or right before a cube is cut around
+    it (fix_walls.fix_level: the cube moved, so the wall makes way). A v4 level is worked on as v3
+    data and comes back as v4."""
     import fix_cubes
     import fix_walls
     import elements as E
+    v4_file = lvl.raw if _version_of(lvl.raw).startswith("4") else None
+    if v4_file is not None:
+        lvl = level_from(song, lvl, v4_to_v3(v4_file))
     raw, _ = fix_cubes.fix_level(lvl, torn="off")          # (poses cut opposite ways: fix_cubes.py's own pass 11)
     lv = level_from(song, lvl, raw) if raw is not None else lvl
     if _version_of(lv.raw).startswith("3") and lv.raw.get("sliders"):
@@ -244,7 +248,7 @@ def smooth(song, lvl) -> Level:
             raw = copy.deepcopy(lv.raw)
             raw["_obstacles" if _version_of(raw).startswith("2") else "obstacles"] = walls
             lv = level_from(song, lvl, raw)
-    return lv
+    return level_from(song, lv, v3_to_v4(lv.raw, v4_file)) if v4_file is not None else lv
 
 
 # ---- judging a level ----
@@ -305,8 +309,7 @@ def _apply_plan(song, lv, moves_t: dict, drops_t: set) -> tuple[Level, int, int]
     if not mv and not dp:
         return lv, 0, 0
     out = level_from(song, lv, move_cubes(lv.raw, mv, dp))
-    if _version_of(out.raw)[0] in "23":
-        out = smooth(song, out)
+    out = smooth(song, out)
     return out, len(mv), len(dp)
 
 
@@ -420,15 +423,17 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
     # level made by this tool such a bomb moves to a free cell or goes, as fix_cubes.py's pass 8 does
     hear = None
     for fn, lv in list(changed.items()):
-        if not (lv.generated and lv.bombs and _version_of(lv.raw)[0] in "23"):
+        if not (lv.generated and lv.bombs):
             continue
         import fix_cubes
         import sabers as SB
         if hear is None:
             hear = (SB.song_onset(song), SB.song_duration(song))
-        data, bst = fix_cubes.fix_bomb_paths(song, lv, None, *hear)
+        v4_file = lv.raw if _version_of(lv.raw).startswith("4") else None
+        work = level_from(song, lv, v4_to_v3(v4_file)) if v4_file is not None else lv
+        data, bst = fix_cubes.fix_bomb_paths(song, work, None, *hear)
         if data is not None and bst.get("bombs_on_blades"):
-            changed[fn] = level_from(song, lv, data)
+            changed[fn] = level_from(song, lv, v3_to_v4(data, v4_file) if v4_file is not None else data)
             note = (f"{bst['bombs_moved']} bombs moved off a saber's path, "
                     f"{bst['bombs_removed_from_blades']} taken out")
             next(r for r in report if r["file"] == fn)["changes"].append(note)

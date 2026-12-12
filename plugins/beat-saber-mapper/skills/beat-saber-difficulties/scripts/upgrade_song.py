@@ -1,0 +1,377 @@
+"""Bring custom songs up to what the game does for its own songs. Each part on its own, or together:
+
+  --loudness  the song's audio at the loudness the game plays its own songs at (loudness.py: -6 LUFS in
+              the file, which the game plays 5 dB quieter: at its own songs' -11 LUFS). Inside the
+              song nothing changes (its quiet and loud parts keep their difference). The audio is
+              encoded again as Ogg Vorbis (quality ~0.9).
+  --length    Info.dat v4, so the song list shows the song's length, as it does for the game's own
+              songs (the game shows it only for a v4 Info.dat). The level files stay as they are:
+              under a v4 Info.dat the game reads v2 and v3 level files as before (their own lights,
+              the song's BPM, their own tempo changes). Needs a game that reads v4 (1.34.5 and later,
+              game.py): when the game's version cannot be found the script stops with exit code 3
+              (ask the user).
+  --mark-custom / --unmark-custom
+              "[Custom]" at the end of the song's subtitle (the small text after its title in the
+              song list), for a custom song that is also one of the game's own songs: the two are told
+              apart in the list and in a search. The game marks custom songs in no way of its own.
+With none of these: --loudness and --length.
+
+    python upgrade_song.py "<song folder or CustomLevels>" [...] [--loudness] [--length]
+                           [--mark-custom | --unmark-custom] [--dry-run] [--undo]
+
+Each run keeps what it changes in the song's .bsmapper/upgrade-<time>/ (Info.dat, the audio file) and
+--undo puts back the latest run's, taking away the files it added. A custom song's ID is its folder
+name, so its scores, play counts and favourite stay. restore.py puts back the Info.dat a song had
+before its first generated levels: run this again after it. Close Beat Saber first.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+CUSTOM_MARK = "[Custom]"
+UPGRADE_DIR = "upgrade-"
+GENERATED_MAPPER = "beat-saber-mapper (generated)"
+
+
+def song_folders(paths: list[str]) -> list[Path]:
+    """Song folders: each path that holds an Info.dat, and every song folder inside one that does not
+    (a CustomLevels folder)."""
+    out = []
+    for a in paths:
+        p = Path(a)
+        if _info_path(p):
+            out.append(p)
+        elif p.is_dir():
+            out += sorted(q for q in p.iterdir() if q.is_dir() and _info_path(q))
+    return out
+
+
+def _info_path(folder: Path) -> Path | None:
+    if not folder.is_dir():
+        return None
+    return next((p for p in folder.iterdir() if p.name.lower() == "info.dat" and p.is_file()), None)
+
+
+def _read(p: Path) -> dict:
+    return json.loads(p.read_text(encoding="utf-8-sig"))
+
+
+def _free_name(folder: Path, name: str) -> str:
+    stem, ext = name.rsplit(".", 1)
+    k = 1
+    while (folder / name).exists():
+        k += 1
+        name = f"{stem}{k}.{ext}"
+    return name
+
+
+# ---------------------------------------------------------------------------
+# subtitle mark
+# ---------------------------------------------------------------------------
+def marked(sub: str) -> str:
+    sub = (sub or "").strip()
+    return sub if CUSTOM_MARK in sub else (f"{sub} {CUSTOM_MARK}" if sub else CUSTOM_MARK)
+
+
+def unmarked(sub: str) -> str:
+    return re.sub(r"\s*" + re.escape(CUSTOM_MARK), "", sub or "").strip()
+
+
+def set_subtitle(info: dict, fn) -> tuple[str, str]:
+    if str(info.get("version", "")).startswith("4"):
+        song = info.setdefault("song", {})
+        old = song.get("subTitle", "")
+        song["subTitle"] = fn(old)
+        return old, song["subTitle"]
+    old = info.get("_songSubName", "")
+    info["_songSubName"] = fn(old)
+    return old, info["_songSubName"]
+
+
+# ---------------------------------------------------------------------------
+# Info.dat v2 -> v4 (the level files stay)
+# ---------------------------------------------------------------------------
+def _hex(c) -> str:
+    """A v2 colour ({r, g, b[, a]}, 0-1) as v4 writes it (RRGGBBAA)."""
+    def ch(v):
+        return max(0, min(255, int(round(float(v) * 255))))
+    return "".join(f"{ch(c.get(k, 1.0 if k == 'a' else 0.0)):02X}" for k in "rgba")
+
+
+def _scheme_v4(s: dict) -> dict:
+    cs = s.get("colorScheme", {}) or {}
+    out = {"useOverride": bool(s.get("useOverride", True)), "colorSchemeName": cs.get("colorSchemeId", "custom")}
+    for k in ("saberAColor", "saberBColor", "obstaclesColor", "environmentColor0", "environmentColor1",
+              "environmentColorW", "environmentColor0Boost", "environmentColor1Boost", "environmentColorWBoost"):
+        if isinstance(cs.get(k), dict):
+            out[k] = _hex(cs[k])
+    return out
+
+
+def tempo_data(folder: Path, info: dict, frames: int, sr: int) -> dict:
+    """AudioData.dat for a v2 song: its BPMInfo.dat tempo map when it has one, else its BPM from the
+    start (the game reads older level files by the BPM and their own tempo changes either way)."""
+    from bsmap import read_bpminfo
+    bpm = float(info.get("_beatsPerMinute", 120) or 120)
+    regions = read_bpminfo(folder)
+    bpm_data = [{"si": int(round(s0 * sr)), "ei": int(round(s1 * sr)), "sb": round(b0, 6), "eb": round(b1, 6)}
+                for s0, s1, b0, b1 in regions] if regions else \
+        [{"si": 0, "ei": int(frames), "sb": 0, "eb": round(frames / sr * bpm / 60.0, 6)}]
+    return {"version": "4.0.0", "songChecksum": "", "songSampleCount": int(frames), "songFrequency": int(sr),
+            "bpmData": bpm_data, "lufsData": []}
+
+
+def info_v4(folder: Path, info: dict, frames: int, sr: int, info_version: str, lufs: float,
+            lightshow: str, audio_data: str) -> dict:
+    """The v4 Info.dat of a song with Info.dat v2 (2.0.0 or 2.1.0), its level files as they are."""
+    names = [n for n in info.get("_environmentNames", []) if n] or [info.get("_environmentName") or "DefaultEnvironment"]
+    all_dir = info.get("_allDirectionsEnvironmentName") or "GlassDesertEnvironment"
+    schemes = [_scheme_v4(s) for s in info.get("_colorSchemes", []) if isinstance(s, dict)]
+    level_author = info.get("_levelAuthorName", "")
+    entries = []
+    for st in info.get("_difficultyBeatmapSets", []):
+        ch = st.get("_beatmapCharacteristicName", "Standard")
+        for b in st.get("_difficultyBeatmaps", []):
+            fn = b.get("_beatmapFilename", "")
+            if "_environmentNameIdx" in b and 0 <= int(b["_environmentNameIdx"]) < len(names):
+                ei = int(b["_environmentNameIdx"])
+            elif ch in ("360Degree", "90Degree"):          # (2.0.0: one environment for the rotating modes)
+                if all_dir not in names:
+                    names.append(all_dir)
+                ei = names.index(all_dir)
+            else:
+                ei = 0
+            mapper = GENERATED_MAPPER if fn.endswith(".generated.dat") else level_author
+            e = {"characteristic": ch, "difficulty": b.get("_difficulty"),
+                 "beatmapAuthors": {"mappers": [mapper] if mapper else [], "lighters": [mapper] if mapper else []},
+                 "environmentNameIdx": ei, "beatmapColorSchemeIdx": int(b.get("_beatmapColorSchemeIdx", 0) or 0),
+                 "noteJumpMovementSpeed": b.get("_noteJumpMovementSpeed", 0),
+                 "noteJumpStartBeatOffset": b.get("_noteJumpStartBeatOffset", 0),
+                 "beatmapDataFilename": fn, "lightshowDataFilename": lightshow}
+            if b.get("_customData"):
+                e["customData"] = b["_customData"]          # (mods' data: labels, colours; the game skips it)
+            entries.append(e)
+    out = {"version": info_version,
+           "song": {"title": info.get("_songName", ""), "subTitle": info.get("_songSubName", ""),
+                    "author": info.get("_songAuthorName", "")},
+           "audio": {"songFilename": info.get("_songFilename", "song.egg"), "songDuration": round(frames / sr, 3),
+                     "audioDataFilename": audio_data, "bpm": float(info.get("_beatsPerMinute", 120) or 120),
+                     "lufs": round(float(lufs), 2), "previewStartTime": info.get("_previewStartTime", 12),
+                     "previewDuration": info.get("_previewDuration", 10)},
+           "songPreviewFilename": info.get("_songFilename", "song.egg"),
+           "coverImageFilename": info.get("_coverImageFilename", ""),
+           "environmentNames": names, "colorSchemes": schemes, "difficultyBeatmaps": entries}
+    if info.get("_customData"):
+        out["customData"] = info["_customData"]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# one song
+# ---------------------------------------------------------------------------
+def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: dict | None, dry_run: bool) -> dict:
+    import soundfile as sf
+    ip = _info_path(folder)
+    info = _read(ip)
+    v4 = str(info.get("version", "")).startswith("4")
+    audio_name = (info.get("audio", {}).get("songFilename") if v4 else info.get("_songFilename")) or "song.egg"
+    audio = folder / audio_name
+    rep: dict = {"song": folder.name}
+    if not audio.is_file():
+        return {**rep, "skipped": f"no audio file ({audio_name})"}
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")     # (to the microsecond: two runs never share a folder)
+    bdir = folder / ".bsmapper" / f"{UPGRADE_DIR}{stamp}"
+    changed_info, added, audio_new = False, [], None
+    new_info = json.loads(json.dumps(info))
+    work = None
+    lufs_now = None
+    if loud:
+        import loudness as LD
+        y, sr = sf.read(str(audio), dtype="float32", always_2d=True)
+        out, done = LD.to_game_level(y, sr)
+        rep["loudness"] = done
+        lufs_now = done.get("lufs", done.get("lufs_before"))
+        if "left" not in done:
+            audio_new = (out, sr, done)
+    if length:
+        if v4:
+            au = new_info.setdefault("audio", {})
+            if not au.get("songDuration"):
+                si = sf.info(str(audio))
+                au["songDuration"] = round(si.frames / si.samplerate, 3)
+                changed_info = True
+                rep["length"] = "added to its Info.dat v4"
+            else:
+                rep["length"] = "shown already (Info.dat v4)"
+        elif float(info.get("_songTimeOffset", 0) or 0):
+            rep["length"] = "left: the song has a time offset (_songTimeOffset), which Info.dat v4 has no place for"
+        elif game_fmt and game_fmt.get("format") != "v4":
+            rep["length"] = f"left: Beat Saber {game_fmt.get('version')} shows no length for custom songs (1.34.5 and later do)"
+        else:
+            si = sf.info(str(audio))
+            ad = _free_name(folder, "AudioData.dat")
+            ls = _free_name(folder, "Lightshow.dat")
+            new_info = info_v4(folder, info, si.frames, si.samplerate, (game_fmt or {}).get("info_version", "4.0.1"),
+                               lufs_now if lufs_now is not None else 0.0, ls, ad)
+            files = {ad: tempo_data(folder, info, si.frames, si.samplerate)}
+            import elements as E
+            files[ls] = E.lightshow_v4([])                  # (read only for v4 level files; this song has none)
+            added = list(files)
+            changed_info = True
+            rep["length"] = f"Info.dat v4: the song list shows {int(si.frames / si.samplerate // 60)}:{int(si.frames / si.samplerate % 60):02d}"
+    if loud and lufs_now is not None and str(new_info.get("version", "")).startswith("4"):
+        val = round(float(lufs_now), 2)                     # (the file's loudness, as the game's own songs carry it)
+        if new_info.setdefault("audio", {}).get("lufs") != val:
+            new_info["audio"]["lufs"] = val
+            changed_info = True
+    if mark:
+        old, new = set_subtitle(new_info, marked if mark == "mark" else unmarked)
+        if old != new:
+            changed_info = True
+            rep["subtitle"] = [old, new]
+        else:
+            rep["subtitle"] = "as it was"
+    if not changed_info and audio_new is None:
+        rep["changed"] = "nothing"
+        return rep
+    if dry_run:
+        rep["dry_run"] = True
+        return rep
+    bdir.mkdir(parents=True)
+    manifest = {"when": stamp, "info": ip.name, "added": [], "audio": None, "sounds": False}
+    shutil.copy2(ip, bdir / ip.name)
+    try:
+        if audio_new is not None:
+            import tempfile
+            import timing as TM
+            from create_song import OGG_COMPRESSION_AGAIN, encode_ogg
+            shutil.copy2(audio, bdir / audio.name)
+            manifest["audio"] = audio.name
+            sj = folder / ".bsmapper" / TM.SOUNDS_FILE
+            if sj.exists():
+                shutil.copy2(sj, bdir / TM.SOUNDS_FILE)
+                manifest["sounds"] = True
+            out, sr, done = audio_new
+            work = tempfile.mkdtemp(prefix="bsmapper-upgrade-")
+            tmp_egg = Path(work) / audio.name
+            encode_ogg(out, sr, tmp_egg, OGG_COMPRESSION_AGAIN)     # (already lossy: encoded again at a high quality)
+            shutil.copy2(tmp_egg, audio)
+            _carry_caches(bdir / audio.name, audio, float(done.get("gain_db", 0.0)), sr, len(out))
+        if added:
+            for name in added:
+                (folder / name).write_text(json.dumps(files[name], separators=(",", ":")), encoding="utf-8")
+                manifest["added"].append(name)
+        if changed_info:
+            ip.write_text(json.dumps(new_info, indent=2, ensure_ascii=False), encoding="utf-8")
+    except BaseException:
+        _put_back(folder, bdir, manifest)
+        raise
+    finally:
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+    (bdir / "upgrade.json").write_text(json.dumps({**manifest, "report": rep}, indent=1, ensure_ascii=False), encoding="utf-8")
+    return rep
+
+
+def _carry_caches(old: Path, new: Path, gain_db: float, sr: int, frames: int) -> None:
+    """The voice separated from the old audio, and the sounds the checks heard in it, kept for the new
+    file (the same music, louder): nothing is separated again, and check.py judges every cube against
+    the sounds it judged before."""
+    try:
+        import vocals
+        vocals.carry_over(old, new, 0.0, frames / sr, gain_db)
+    except Exception:  # noqa: BLE001  (a cache only: separated again when needed)
+        pass
+    try:
+        import timing as TM
+        sj = new.parent / ".bsmapper" / TM.SOUNDS_FILE
+        d = None
+        if sj.exists():
+            d = json.loads(sj.read_text(encoding="utf-8"))
+            if not (d.get("audio") == new.name and d.get("crc") == TM.file_crc(old)):
+                d = None
+        if d is None:
+            m = TM.music_of(old)
+            if m is None:
+                return
+            d = {"from": old.name, "lead_in_s": 0.0, "mix": [round(float(t), 4) for t in m.mix_onsets],
+                 "voice": [round(float(t), 4) for t in m.voice_onsets] if m.voice is not None else None}
+        d.update({"audio": new.name, "size": new.stat().st_size, "crc": TM.file_crc(new)})
+        sj.parent.mkdir(exist_ok=True)
+        sj.write_text(json.dumps(d), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _put_back(folder: Path, bdir: Path, manifest: dict) -> None:
+    import timing as TM
+    for name in manifest.get("added", []):
+        (folder / name).unlink(missing_ok=True)
+    if manifest.get("audio") and (bdir / manifest["audio"]).exists():
+        shutil.copy2(bdir / manifest["audio"], folder / manifest["audio"])
+        sj = folder / ".bsmapper" / TM.SOUNDS_FILE
+        if manifest.get("sounds") and (bdir / TM.SOUNDS_FILE).exists():
+            shutil.copy2(bdir / TM.SOUNDS_FILE, sj)         # (the record the song had)
+        else:
+            sj.unlink(missing_ok=True)                      # (made for the new file)
+    if (bdir / manifest["info"]).exists():
+        shutil.copy2(bdir / manifest["info"], folder / manifest["info"])
+
+
+def undo(folder: Path) -> dict:
+    runs = sorted((folder / ".bsmapper").glob(UPGRADE_DIR + "*")) if (folder / ".bsmapper").is_dir() else []
+    runs = [r for r in runs if (r / "upgrade.json").exists()]
+    if not runs:
+        return {"song": folder.name, "undo": "nothing to undo"}
+    last = runs[-1]
+    man = json.loads((last / "upgrade.json").read_text(encoding="utf-8"))
+    _put_back(folder, last, man)
+    shutil.rmtree(last)
+    return {"song": folder.name, "undo": f"put back as before {man.get('when')}",
+            "removed": man.get("added", []), "audio": "put back" if man.get("audio") else "unchanged"}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("folders", nargs="+", help="song folders, or a CustomLevels folder (every song in it)")
+    ap.add_argument("--loudness", action="store_true", help="the audio at the game's loudness")
+    ap.add_argument("--length", action="store_true", help="Info.dat v4: the song list shows its length")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--mark-custom", action="store_true", help=f"add {CUSTOM_MARK} to the subtitle")
+    g.add_argument("--unmark-custom", action="store_true", help=f"take {CUSTOM_MARK} off the subtitle")
+    ap.add_argument("--game", help="the Beat Saber folder, when it is not found by itself")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--undo", action="store_true", help="put back what the latest run changed")
+    args = ap.parse_args(argv)
+    folders = song_folders(args.folders)
+    if not folders:
+        sys.exit("No song folders found (a song folder holds an Info.dat).")
+    import game as G
+    if not args.dry_run and G.running():
+        sys.exit("Close Beat Saber first.")
+    if args.undo:
+        for f in folders:
+            print(json.dumps(undo(f), ensure_ascii=False))
+        return 0
+    mark = "mark" if args.mark_custom else ("unmark" if args.unmark_custom else None)
+    loud, length = args.loudness, args.length
+    if not (loud or length or mark):
+        loud = length = True
+    game_fmt = G.choose_format(None, near=folders[0], given=args.game) if length else None   # (stops: ask the user)
+    for f in folders:
+        try:
+            rep = upgrade(f, loud, length, mark, game_fmt, args.dry_run)
+        except Exception as e:  # noqa: BLE001  (one song's trouble does not stop the rest)
+            rep = {"song": f.name, "error": f"{e.__class__.__name__}: {e}"}
+        print(json.dumps(rep, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

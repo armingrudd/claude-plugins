@@ -307,8 +307,9 @@ def apply_look(info: dict, look: dict, files: list[str] | None = None) -> str:
         ei = names.index(env)
         si = None
         if scheme:
-            schemes.append(scheme)
-            si = len(schemes) - 1
+            if scheme not in schemes:                        # (the same colours again: the scheme the song has)
+                schemes.append(scheme)
+            si = schemes.index(scheme)
     for e in ents:
         e[names_key] = ei
         if si is not None:

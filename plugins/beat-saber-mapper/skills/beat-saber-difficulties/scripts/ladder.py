@@ -236,7 +236,7 @@ def apply(folder: Path, p: dict) -> dict:
     if p["remake"]:
         from create_song import add_into
         before = {x.name for x in folder.iterdir()}
-        args = SimpleNamespace(replace=False, format="v4" if v4 else None, seed=1, derived=False, no_elements=False,
+        args = SimpleNamespace(replace=False, format=None, seed=1, derived=False, no_elements=False,
                                style="dance", moves=None, look=None, dry_run=False)
         with contextlib.redirect_stdout(io.StringIO()):
             add_into(folder, args, p["remake"])
@@ -252,7 +252,7 @@ def apply(folder: Path, p: dict) -> dict:
                 shutil.copy2(f, bdir / f.name)
                 moved.append(f.name)
         before = {x.name for x in folder.iterdir()}
-        args = SimpleNamespace(replace=True, format="v4" if v4 else None, seed=1, no_elements=False, style="dance",
+        args = SimpleNamespace(replace=True, format=None, seed=1, no_elements=False, style="dance",
                                moves=None, look=None, dry_run=False, pace=0.0)
         with contextlib.redirect_stdout(io.StringIO()):
             add_one_saber_into(folder, args, one)

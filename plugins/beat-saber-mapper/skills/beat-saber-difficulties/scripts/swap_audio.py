@@ -55,7 +55,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import audio as A  # noqa: E402
-from bsmap import DIFF_RANK, load_song  # noqa: E402
+from bsmap import DIFF_RANK, _Rows, _version_of, load_song, read_json, v3_to_v4, v4_to_v3  # noqa: E402
 from merge import convert_raw, covered_intervals  # noqa: E402
 
 AUDIO_EXT = {".egg", ".ogg", ".mp3", ".wav", ".flac", ".m4a"}
@@ -245,6 +245,25 @@ def convert_v4(raw: dict, to_new, kind: str) -> tuple[dict, int, int]:
     return raw, kept, dropped
 
 
+def scale_v4(raw: dict, ratio: float, kind: str) -> dict:
+    """A v4 level or lightshow file at a new tempo (one tempo, before and after): every beat number,
+    and a wall's length in beats, times `ratio` (the new BPM over the old), so each object keeps its
+    moment. In a lightshow, an event box group moves as a whole (the beat spans inside it stay)."""
+    raw = copy.deepcopy(raw)
+    keys = (["colorNotes", "bombNotes", "obstacles", "njsEvents", "arcs", "chains", "spawnRotations"] if kind == "level"
+            else ["basicEvents", "colorBoostEvents", "waypoints", "eventBoxGroups"])
+    for key in keys:
+        for o in raw.get(key, []):
+            for k in ("b", "hb", "tb"):
+                if k in o:
+                    o[k] = round(o[k] * ratio, 4)
+    if kind == "level":
+        for row in raw.get("obstaclesData", []):
+            if "d" in row:
+                row["d"] = round(row["d"] * ratio, 4)
+    return raw
+
+
 # ---------------------------------------------------------------------------
 # filling parts the old recording never had
 # ---------------------------------------------------------------------------
@@ -261,6 +280,30 @@ def _span(o: dict, bpm: float) -> tuple[float, float]:
 
 
 LIGHT_KEYS = {"_events", "basicBeatmapEvents", "colorBoostBeatmapEvents"}
+LIGHTSHOW_KEYS = ("basicEvents", "colorBoostEvents")       # (a v4 lightshow file's simple lights)
+
+
+def strip_lightshow(ls: dict, gaps, bpm: float) -> dict:
+    """A v4 lightshow file without its simple lights inside the gaps (seconds)."""
+    out = copy.deepcopy(ls)
+    for key in LIGHTSHOW_KEYS:
+        out[key] = [e for e in out.get(key, []) if not any(g0 - 0.05 <= e.get("b", 0) * 60.0 / bpm <= g1 + 0.05 for g0, g1 in gaps)]
+    return out
+
+
+def fill_lightshow(ls: dict, gen: dict, gaps, bpm: float) -> int:
+    """A generated v3 level's lights inside the gaps (seconds) added to a v4 lightshow file, in place
+    (its event box groups are left as they are). Returns how many."""
+    inside = lambda b: any(g0 <= b * 60.0 / bpm <= g1 for g0, g1 in gaps)  # noqa: E731
+    basic, boost = _Rows(ls.get("basicEventsData")), _Rows(ls.get("colorBoostEventsData"))
+    new = [{"b": e.get("b", 0), "i": basic.add(t=e.get("et", 0), i=e.get("i", 0), f=e.get("f", 1))}
+           for e in gen.get("basicBeatmapEvents", []) if inside(e.get("b", 0))]
+    new_boost = [{"b": e.get("b", 0), "i": boost.add(b=1 if e.get("o") else 0)}
+                 for e in gen.get("colorBoostBeatmapEvents", []) if inside(e.get("b", 0))]
+    ls["basicEvents"] = sorted(list(ls.get("basicEvents", [])) + new, key=lambda e: e.get("b", 0))
+    ls["colorBoostEvents"] = sorted(list(ls.get("colorBoostEvents", [])) + new_boost, key=lambda e: e.get("b", 0))
+    ls["basicEventsData"], ls["colorBoostEventsData"] = basic.rows, boost.rows
+    return len(new) + len(new_boost)
 
 
 def fill_gaps(raw: dict, gen: dict, gaps: list[tuple[float, float]], bpm: float, with_notes: bool, arcs_ok: bool) -> int:
@@ -292,7 +335,7 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     """Fill the gaps (seconds on the new recording) of every level in `files` (raw level JSON by
     file name) from the audio-only generator; returns {file: notes added}. `f` maps the song's
     own times onto the new recording (identity when the levels are on it already)."""
-    from create_song import build_levels, human_grid, level_data, song_moves, song_music_type
+    from create_song import build_levels, human_grid, level_data, song_instrumental, song_moves, song_music_type
     filled = {}
     # the beat grid and moves the song already has, moved onto the new recording
     view = copy.copy(song)
@@ -314,11 +357,13 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     view.bpm_changes = []
     grid = human_grid(view, new_a)
     # every difficulty is generated; each level is filled from the one whose density in the
-    # new parts is closest to the level's own (mappers' "Expert" differ a lot)
+    # new parts is closest to the level's own (mappers' "Expert" differ a lot), never a harder one
+    # than its own name (a harder level's patterns break an easier one's rules: check.py judges the
+    # filled level by its name)
     from bsmap import DIFFS
     _, gbpm, beats, _, gen = build_levels(src, list(DIFFS), bpm=song.bpm, a=new_a, choreo=song_moves(folder),
                                           beats_override=grid, title=song.title, artist=song.artist,
-                                          music_type=song_music_type(folder))
+                                          music_type=song_music_type(folder), instrumental=song_instrumental(folder))
     gap_len = sum(g1 - g0 - 2 * JOIN_REST_S for g0, g1 in gaps if g1 - g0 > 2 * JOIN_REST_S) or 1.0
     gen_nps = {d: sum(any(g0 + JOIN_REST_S <= n.t <= g1 - JOIN_REST_S for g0, g1 in gaps) for n in g.notes) / gap_len
                for d, g in gen.items()}
@@ -340,17 +385,22 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
         dens = own_nps(lv)
         if not dens:
             continue
-        best = min(gen, key=lambda d: off(d, dens))
-        up = [d for d in gen if DIFF_RANK[d] > last]
+        ok = [d for d in gen if DIFF_RANK[d] <= DIFF_RANK.get(lv.difficulty, 0)] or [min(gen, key=DIFF_RANK.get)]
+        best = min(ok, key=lambda d: off(d, dens))
+        up = [d for d in ok if DIFF_RANK[d] > last]
         if up and DIFF_RANK[best] <= last:
             cand = min(up, key=lambda d: off(d, dens))
             if off(cand, dens) <= math.log(1.25):
                 best = cand
         picks[lv.filename] = (best, dens)
         last = max(last, DIFF_RANK[best])
+    lights = None                                           # (rank, the generated level) whose lights fill a v4 lightshow
     for lv in song.levels:
         raw = files[lv.filename]
-        major = lv.version.split(".")[0]
+        v4_file = raw if _version_of(raw).startswith("4") else None
+        if v4_file is not None:                             # (a v4 level: filled as v3 data, written back as v4)
+            raw = v4_to_v3(v4_file)
+        major = "3" if lv.version.startswith("4") else lv.version.split(".")[0]
         fmt = "v2" if major == "2" else "v3"
         pick, dens = picks.get(lv.filename, (None, None))
         if not pick:
@@ -362,7 +412,18 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
         gdata = level_data(src_lv, fmt, beats, new_a, gbpm)
         n = fill_gaps(raw, gdata, gaps, song.bpm, with_notes=lv.characteristic == "Standard" and bool(lv.notes),
                       arcs_ok=major != "2" or lv.version >= "2.6")
+        if v4_file is not None:
+            files[lv.filename] = v3_to_v4(raw, v4_file)
+        if lv.version.startswith("4") and lv.characteristic == "Standard" and (lights is None or DIFF_RANK[pick] > lights[0]):
+            lights = (DIFF_RANK[pick], gdata)
         filled[lv.filename] = n
+    # a v4 song's lightshow files (its v4 levels' lights): the hardest fill's lights in the gaps
+    if lights is not None and song.info_version.startswith("4"):
+        v4_levels = {lv.filename for lv in song.levels if lv.version.startswith("4")}
+        for ls in dict.fromkeys(e.get("lightshowDataFilename") for e in song.info.get("difficultyBeatmaps", [])
+                                if e.get("beatmapDataFilename") in v4_levels):
+            if ls in files:
+                report.setdefault("lights_filled", {})[ls] = fill_lightshow(files[ls], lights[1], gaps, song.bpm)
     return filled
 
 
@@ -372,11 +433,13 @@ def refill(folder: Path, gaps: list[tuple[float, float]], dry_run: bool = False)
     song's beat grid. For a song whose audio was already swapped (and its old audio deleted)."""
     import audio as A_
     song = load_song(folder)
-    if song.info_version.startswith("4"):
-        sys.exit("v4 songs are not filled yet.")
-    files, taken = {}, {}
+    files, taken, v4_of = {}, {}, {}
     for lv in song.levels:
-        raw = copy.deepcopy(lv.raw)
+        if lv.version.startswith("4"):                     # (a v4 level: worked on as v3 data, written back as v4)
+            v4_of[lv.filename] = lv.raw
+            raw = v4_to_v3(lv.raw)
+        else:
+            raw = copy.deepcopy(lv.raw)
         n_out = 0
         for key, objs in list(raw.items()):
             if not isinstance(objs, list) or not objs or not isinstance(objs[0], dict):
@@ -393,6 +456,10 @@ def refill(folder: Path, gaps: list[tuple[float, float]], dry_run: bool = False)
             raw[key] = keep
         files[lv.filename] = raw
         taken[lv.filename] = n_out
+    for e in song.info.get("difficultyBeatmaps", []) if v4_of else []:   # (the v4 levels' lightshow files: their lights there too)
+        ls = e.get("lightshowDataFilename")
+        if e.get("beatmapDataFilename") in v4_of and ls and ls not in files and (folder / ls).is_file():
+            files[ls] = strip_lightshow(read_json(folder / ls), gaps, song.bpm)
     report = {"song": folder.name, "refilled_s": [[round(a, 1), round(b, 1)] for a, b in gaps], "levels": {}}
     # the levels without their filled parts tell the grid and the density
     stripped = copy.copy(song)
@@ -415,7 +482,8 @@ def refill(folder: Path, gaps: list[tuple[float, float]], dry_run: bool = False)
         bk = bdir / (name + ".before-refill")
         if not bk.exists():
             shutil.copy2(folder / name, bk)
-        (folder / name).write_text(json.dumps(raw, separators=(",", ":")), encoding="utf-8")
+        out = v3_to_v4(raw, v4_of[name]) if name in v4_of else raw
+        (folder / name).write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
     report["timing"] = timing_check(folder, gaps, new_a)
     import preview
     for lv in load_song(folder).levels:
@@ -507,7 +575,7 @@ def remake(folder: Path, src: Path, keep_style: bool = True, dry_run: bool = Fal
         add_to_song(folder, style, "mapper_* moves: the phrases the human mapper of the earlier version of this "
                                    "song used most, next to the song's own moves")
     from types import SimpleNamespace
-    args = SimpleNamespace(replace=False, format="v4" if v4 else None, seed=1, derived=False, no_elements=False,
+    args = SimpleNamespace(replace=False, format=None, seed=1, derived=False, no_elements=False,
                            style="dance", moves=None, look=None, dry_run=False)
     import contextlib
     import io
@@ -566,10 +634,12 @@ def retempo(folder: Path, bpm: float | None = None) -> dict:
     """Give a song its exact tempo (BPM) without moving anything: every object keeps its moment
     in the song, only its beat number changes (beat = seconds x BPM / 60). For songs written with
     a rounded tempo. Without `bpm` the tempo is measured from the audio. The old Info.dat and
-    level files are kept in .bsmapper/retempo-<time>/. v2/v3 songs without tempo changes."""
+    level files are kept in .bsmapper/retempo-<time>/ (a v4 song's AudioData.dat and lightshow files
+    too). Songs without tempo changes."""
     song = load_song(folder)
-    if song.info_version.startswith("4") or song.regions or any(lv.bpm_changes for lv in song.levels):
-        sys.exit(f"{folder.name}: v4 songs and songs with tempo changes are not supported here.")
+    if song.regions or any(lv.bpm_changes for lv in song.levels):
+        sys.exit(f"{folder.name}: songs with tempo changes are not supported here.")
+    v4 = song.info_version.startswith("4")
     if bpm is None:
         bpm, _ = A.find_beats(A.analyze(folder / song.song_file))
     bpm = round(float(bpm), 3)
@@ -581,13 +651,32 @@ def retempo(folder: Path, bpm: float | None = None) -> dict:
     bdir.mkdir(parents=True)
     shutil.copy2(song.info_path, bdir / song.info_path.name)
     moved = {}
+    ratio = bpm / song.bpm
     for lv in song.levels:
         shutil.copy2(folder / lv.filename, bdir / lv.filename)
-        raw, kept, dropped = convert_raw(lv, song, lambda t: t, bpm, song.song_offset)
+        if lv.version.startswith("4"):
+            raw, kept = scale_v4(lv.raw, ratio, "level"), len(lv.notes)
+        else:
+            raw, kept, dropped = convert_raw(lv, song, lambda t: t, bpm, song.song_offset)
         (folder / lv.filename).write_text(json.dumps(raw, separators=(",", ":")), encoding="utf-8")
         moved[lv.filename] = kept
     info = json.loads(song.info_path.read_text(encoding="utf-8-sig"))
-    info["_beatsPerMinute"] = bpm
+    if v4:
+        info.setdefault("audio", {})["bpm"] = bpm
+        for ls in dict.fromkeys(e.get("lightshowDataFilename") for e in info.get("difficultyBeatmaps", [])):
+            if ls and (folder / ls).is_file() and ls not in moved:
+                shutil.copy2(folder / ls, bdir / ls)
+                (folder / ls).write_text(json.dumps(scale_v4(read_json(folder / ls), ratio, "lightshow"), separators=(",", ":")),
+                                         encoding="utf-8")
+        ad_name = info.get("audio", {}).get("audioDataFilename")
+        if ad_name and (folder / ad_name).is_file():
+            d = read_json(folder / ad_name)
+            shutil.copy2(folder / ad_name, bdir / ad_name)
+            n, sr = d.get("songSampleCount", 0), d.get("songFrequency", 44100) or 44100
+            d["bpmData"] = [{"si": 0, "ei": n, "sb": 0, "eb": round(n / sr * bpm / 60.0, 6)}]
+            (folder / ad_name).write_text(json.dumps(d), encoding="utf-8")
+    else:
+        info["_beatsPerMinute"] = bpm
     song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
     bpminfo = next((q for q in folder.iterdir() if q.name.lower() == "bpminfo.dat"), None)
     if bpminfo:
@@ -716,7 +805,7 @@ def move_levels(song, folder: Path, f, timing_of: dict) -> tuple[dict, dict]:
         return None if tn is None else round(tn * song.bpm / 60.0, 4)
     files, conv_note = {}, {}
     for lv in song.levels:
-        if v4:
+        if lv.version.startswith("4"):                  # (a v4 Info.dat can sit over older level files)
             raw, kept, dropped = convert_v4(lv.raw, to_new, "level")
         else:
             raw, kept, dropped = convert_raw(lv, timing_of.get(lv.filename, song), f, song.bpm, song.song_offset)
@@ -926,7 +1015,6 @@ def fill_openings(folder: Path) -> dict:
     gens = generated_levels(song)
     if not gens:
         return {}
-    v4 = song.info_version.startswith("4")
     args = CS.make_parser().parse_args(["--into", str(folder), "--replace"])
     a, bpm, beats, _, fresh, _, _ = CS.build_into(folder, song, args, [lv.difficulty for lv in gens])
     if abs(bpm - song.bpm) > 1e-6:
@@ -939,6 +1027,7 @@ def fill_openings(folder: Path) -> dict:
             continue
         first = min(o.t for o in (*lv.notes, *lv.bombs, *lv.walls))
         cut = first - OPENING_GAP_BEATS * beat_s
+        v4 = lv.version.startswith("4")          # (the level's own file: a v4 Info.dat can sit over older ones)
         if v4:                                   # (one tempo since the lead-in: a beat is beat_s everywhere)
             CS.remap_beats(new, song, bpm)
             data = E.beatmap_v4(new.notes, new.walls, new.bombs, new.raw.get("sliders", []), new.raw.get("burstSliders", []),
@@ -1023,10 +1112,8 @@ def swap(folder: Path, src: Path, dry_run: bool = False, no_fill: bool = False) 
 
     # 2. fill the new parts
     filled = {}
-    if gaps and not no_fill and not v4:
+    if gaps and not no_fill:
         filled = fill_parts(song, folder, files, gaps, src, new_a, f, timing_of, report)
-    elif gaps and v4 and not no_fill:
-        report["fill"] = "not filled: v4 songs are not filled yet"
 
     for lv in song.levels:
         kept, dropped = conv_note[lv.filename]
@@ -1237,7 +1324,8 @@ def lead_in(folder: Path, dry_run: bool = False, fill: bool = True, src: Path | 
     # the voice separated from the old audio moves with it (it is not separated again)
     old_now = pending_dir(folder) / "files" / old_audio.name
     try:
-        report["voice"] = ("moved with the audio" if vocals.carry_over(Path(_long(old_now)), folder / "song.egg", shift, dur)
+        gain = float(((report.get("audio") or {}).get("loudness") or {}).get("gain_db", 0.0) or 0.0)
+        report["voice"] = ("moved with the audio" if vocals.carry_over(Path(_long(old_now)), folder / "song.egg", shift, dur, gain)
                            else "none separated yet")
     except Exception as e:  # noqa: BLE001  (the cache only: the lead-in itself is written)
         report["voice"] = f"not moved ({e.__class__.__name__}): it is separated again when a level is built"

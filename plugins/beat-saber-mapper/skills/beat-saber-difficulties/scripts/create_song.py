@@ -54,6 +54,7 @@ from placement import bar_phase, beat_division, build_level, load_library  # noq
 
 MOVES_FILE = "moves.json"      # a song's own moves live with the song: <song folder>/.bsmapper/moves.json
 MUSIC_TYPE_FILE = "music_type.txt"   # the type of music set with --music-type, kept with the song
+INSTRUMENTAL_FILE = "instrumental"   # (its being there) the song was made with --instrumental
 MUSIC_TYPES = ("pop", "rock", "hiphop", "four_on_floor", "ballad")
 
 
@@ -68,6 +69,18 @@ def song_music_type(folder: Path | None, given: str | None = None) -> str | None
     except OSError:
         t = ""
     return t if t in MUSIC_TYPES else None
+
+
+def song_instrumental(folder: Path | None, given: bool = False) -> bool:
+    """Is the song an instrumental (--instrumental now, or when its levels were made before)?"""
+    return bool(given) or bool(folder and (Path(folder) / ".bsmapper" / INSTRUMENTAL_FILE).exists())
+
+
+def save_song_instrumental(folder: Path) -> None:
+    """Keep --instrumental with the song, so levels made later follow its lead the same way."""
+    (Path(folder) / ".bsmapper").mkdir(exist_ok=True)
+    (Path(folder) / ".bsmapper" / INSTRUMENTAL_FILE).write_text("no singing: the separated voice is an instrument\n",
+                                                                encoding="utf-8")
 
 
 def save_song_music_type(folder: Path, music_type: str) -> None:
@@ -505,8 +518,10 @@ def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0
 
 
 def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, levels: dict, subtitle: str = "",
-                  cover: str = "cover.png", one_saber: dict | None = None) -> None:
-    """Info.dat v4, AudioData.dat (tempo), one lightshow file and the v4 level files of a new song.
+                  cover: str = "cover.png", one_saber: dict | None = None, info_version: str = "4.0.1",
+                  level_version: str = "4.1.0", lufs: float = 0.0) -> None:
+    """Info.dat v4, AudioData.dat (tempo), one lightshow file and the v4 level files of a new song
+    (Info.dat 4.0.1 and level files 4.1.0 for Beat Saber 1.40 and later, 4.0.0 for 1.34.5 to 1.39).
     song.egg and the cover must already be in the folder."""
     import elements as E
     info_a = sf.info(str(folder / "song.egg"))
@@ -520,16 +535,17 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
     entries = []
     for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]) + sorted((one_saber or {}).items(),
                                                                                 key=lambda kv: DIFF_RANK[kv[0]]):
-        (folder / lv.filename).write_text(json.dumps(level_data(lv, "v4", beats, a, bpm), separators=(",", ":")), encoding="utf-8")
+        (folder / lv.filename).write_text(json.dumps(level_data(lv, "v4", beats, a, bpm, level_version), separators=(",", ":")),
+                                          encoding="utf-8")
         entries.append({"characteristic": lv.characteristic, "difficulty": d,
                         "beatmapAuthors": {"mappers": ["beat-saber-mapper (generated)"], "lighters": ["beat-saber-mapper (generated)"]},
                         "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0,
                         "noteJumpMovementSpeed": lv.njs, "noteJumpStartBeatOffset": lv.offset,
                         "beatmapDataFilename": lv.filename, "lightshowDataFilename": "Lightshow.dat"})
-    info = {"version": "4.0.1",
+    info = {"version": info_version,
             "song": {"title": title, "subTitle": subtitle, "author": artist},
             "audio": {"songFilename": "song.egg", "songDuration": round(seconds, 3), "audioDataFilename": "AudioData.dat",
-                      "bpm": bpm, "lufs": 0.0, "previewStartTime": preview_start(a), "previewDuration": 10.0},
+                      "bpm": bpm, "lufs": round(float(lufs), 2), "previewStartTime": preview_start(a), "previewDuration": 10.0},
             "songPreviewFilename": "song.egg", "coverImageFilename": cover,
             "environmentNames": ["DefaultEnvironment"], "colorSchemes": [], "difficultyBeatmaps": entries}
     (folder / "Info.dat").write_text(json.dumps(info, indent=2), encoding="utf-8")
@@ -582,21 +598,55 @@ def write_cover(path: Path, title: str):
 
 
 OGG_COMPRESSION = 0.3    # libsndfile's Vorbis compression level: 0.3 is quality ~0.7
+OGG_COMPRESSION_AGAIN = 0.1   # ... for a song already in Vorbis encoded again (its loudness set): quality ~0.9
 
 
-def write_audio(src: Path, dst: Path):
-    info = sf.info(str(src))
-    if src.suffix.lower() in (".ogg", ".egg") and info.subtype == "VORBIS":
-        shutil.copy2(src, dst)            # already what Beat Saber wants
-        return "copied"
-    data, sr = sf.read(str(src), dtype="float32", always_2d=True)
-    # in small blocks: libsndfile overflows the stack when a whole song is encoded in one call; at
-    # Vorbis quality ~0.7 (about 190-220 kbps; libsndfile's default, ~0.4, is about 120 kbps)
+def level_audio(src: Path, workdir: Path) -> tuple[Path, dict]:
+    """src at the loudness the game plays its own songs at (loudness.py: -6 LUFS, which the game turns
+    down to their -11): a float WAV in workdir, or src itself when it is there already. Returns (the
+    file, what was done)."""
+    import loudness as LD
+    y, sr = sf.read(str(src), dtype="float32", always_2d=True)
+    out, info = LD.to_game_level(y, sr)
+    if "left" in info:
+        return src, info
+    dst = Path(workdir) / (re.sub(r"[^\w.-]+", "_", Path(src).stem)[:40] + ".level.wav")
+    sf.write(str(dst), out, sr, subtype="FLOAT")
+    return dst, info
+
+
+def encode_ogg(data, sr: int, dst: Path, compression: float = OGG_COMPRESSION) -> None:
+    """data (samples, channels) as an Ogg Vorbis file. In small blocks: libsndfile overflows the stack
+    when a whole song is encoded in one call. At quality ~0.7 by default (about 190-220 kbps;
+    libsndfile's own default, ~0.4, is about 120 kbps). Peaks over full scale stay (the game plays the
+    file in floating point)."""
     with sf.SoundFile(str(dst), "w", samplerate=sr, channels=data.shape[1], format="OGG", subtype="VORBIS",
-                      compression_level=OGG_COMPRESSION) as f:
+                      compression_level=compression) as f:
         for i in range(0, len(data), 4096):
             f.write(data[i:i + 4096])
-    return f"converted from {info.format}/{info.subtype}"
+
+
+def write_audio(src: Path, dst: Path, level: bool = True) -> dict:
+    """src as the song's audio file dst (Ogg Vorbis, the game's own format), at the game's loudness
+    (level_audio) unless level=False (already done). Returns what was done."""
+    import tempfile
+    done: dict = {}
+    with tempfile.TemporaryDirectory() as td:
+        if level:
+            src2, done["loudness"] = level_audio(Path(src), Path(td))
+        else:
+            src2 = Path(src)
+        info = sf.info(str(src2))
+        if src2.suffix.lower() in (".ogg", ".egg") and info.subtype == "VORBIS":
+            shutil.copy2(src2, dst)       # already what Beat Saber wants
+            done["file"] = "copied"
+            return done
+        data, sr = sf.read(str(src2), dtype="float32", always_2d=True)
+        again = sf.info(str(src)).subtype == "VORBIS"     # (a Vorbis song encoded again: a higher quality)
+        encode_ogg(data, sr, dst, OGG_COMPRESSION_AGAIN if again else OGG_COMPRESSION)
+        src_info = sf.info(str(src))
+        done["file"] = f"converted from {src_info.format}/{src_info.subtype}"
+    return done
 
 
 def tags(src: Path) -> tuple[str, str]:
@@ -844,6 +894,22 @@ def lyrics_timing_notes(lines: list | None, duration: float | None = None) -> li
     return notes
 
 
+def attach_lead(a: A.Audio, info: dict | None = None) -> None:
+    """A lead instrument's line where nobody sings (lead.py: a violin, a sax...), followed with arcs
+    like the voice: `a.lead`, None when the song has none (or its parts were not separated)."""
+    a.lead = None
+    try:
+        import lead as LD
+        a.lead = LD.lead_line(a)
+    except Exception as e:                                  # never let the extra stop a build
+        print(f"lead line skipped: {e}", file=sys.stderr)
+    if info is not None and getattr(a, "parts", None):
+        ld = a.lead
+        info["lead"] = (f"a lead instrument plays {ld.minutes * 60:.0f} s where nobody sings ({ld.share:.0%} of the song): "
+                        f"{len(ld.notes)} notes, {len(ld.holds)} held" if ld is not None
+                        else "no lead instrument line where nobody sings")
+
+
 def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
     """The song's voice on its own (vocals.py, when the Demucs separator is installed): where
     each sung note starts becomes the generator's "sung note" signal (instead of a guess from the
@@ -859,8 +925,9 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
             a.voice = vocals.voice(Path(src))
             a.voice_src = str(src)
             model = vocals.stem_model(vocals.cached_stem(Path(src)))
-        # the drums, bass and other instruments on their own (Demucs): held lead notes and bass hits
-        a.parts = vocals.parts(Path(src))
+        # the drums, bass and other instruments on their own (Demucs): held lead notes and bass hits,
+        # with the pitch of a lead instrument's line (lead.py)
+        a.parts = vocals.parts(Path(src), pitch=True)
     except Exception as e:                                  # never let the extra stop a build
         print(f"vocal separation skipped: {e}", file=sys.stderr)
         a.voice = None
@@ -983,6 +1050,14 @@ def bombs_for_format(levels: dict, fmt: str, a: A.Audio, beats, bpm: float) -> N
             settle_bombs(lv, a, beats, bpm, (lv.raw or {}).get("sliders", []), hardest.notes if fmt == "v4" else None)
 
 
+def move_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int, arcs, chains, character: dict) -> list:
+    """The walls to lean and duck with (music_walls.move_walls), around everything the level has."""
+    import music_walls as MW
+    return MW.move_walls(lv.notes, lv.bombs, arcs, chains, lv.walls, a, bpm, beats, lv.difficulty,
+                         character.get("walls", 0.8), seed * 43 + DIFF_RANK[lv.difficulty],
+                         getattr(lv, "beatless_spans", None) or [])
+
+
 def music_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int) -> list:
     """The walls that follow the music (music_walls.py): in the stretches with no beat (the level
     has no cubes there), and the beat beside the track in the song's loudest part and before its
@@ -1031,6 +1106,8 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # riser: nothing to cut and no beat to put walls on) gets idle_walls.py's walls on its bars
     import idle_walls
     lv.walls = sorted(lv.walls + idle_walls.level_walls(lv, bpm, a), key=lambda w: w.b)
+    # then walls to lean and duck with where the cubes allow it (music_walls.move_walls)
+    lv.walls = sorted(lv.walls + move_walls(lv, a, beats, bpm, seed, arcs, chains, character), key=lambda w: w.b)
     if lv.walls:
         settle_bombs(lv, a, beats, bpm, arcs)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
@@ -1041,6 +1118,7 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
 def level_targets(stats: dict, d: str, push: float = 0.0, njs_max: float | None = None) -> dict:
     """A level's targets from human maps of its difficulty; push steps busier (> 0) or calmer."""
     tg = targets_for(stats, d, q(stats, d, "sps"), d)
+    tg["push"] = float(push)                                # (placement: a busier build follows fewer lead phrases)
     if push:
         f = 1.1 ** push
         tg["sps"] *= f
@@ -1181,6 +1259,7 @@ def add_one_saber_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict
     lv.walls = sorted(lv.walls + music_walls(lv, a, beats, bpm, seed), key=lambda w: w.b)
     import idle_walls                                       # as add_elements: a long stretch left empty
     lv.walls = sorted(lv.walls + idle_walls.level_walls(lv, bpm, a), key=lambda w: w.b)
+    lv.walls = sorted(lv.walls + move_walls(lv, a, beats, bpm, seed, arcs, chains, character), key=lambda w: w.b)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
     lv.arcs, lv.chains = len(arcs), len(chains)
     lv.version = "3.3.0"
@@ -1192,7 +1271,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                  beats_override=None, info: dict | None = None, neighbours: dict | None = None,
                  lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0,
                  njs_above: dict | None = None, saved_lyrics_move: float = 0.0, neighbour_sps: dict | None = None,
-                 music_type: str | None = None):
+                 music_type: str | None = None, instrumental: bool = False):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -1223,6 +1302,8 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 print("lyrics timing: " + n + " (compare other search results: align.py --lyrics)", file=sys.stderr)
     fix_saved_lyrics_timing(a, src, saved_lyrics_move, info)
     attach_voice(a, src, info)
+    a.instrumental = bool(instrumental)                     # (no singing: the separated voice is an instrument)
+    attach_lead(a, info)
     a.hook_words = hook_words(title, a.lyrics)
     a.hook_offset = hook_offset
     attach_words(a, info)
@@ -1699,10 +1780,77 @@ def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = 
                                                 hook_offset=getattr(args, "hook_offset", 0.0),
                                                 beats_override=grid, info=info,
                                                 music_type=song_music_type(folder, getattr(args, "music_type", None)),
+                                                instrumental=song_instrumental(folder, getattr(args, "instrumental", False)),
                                                 neighbours=None if args.derived else stay,
                                                 neighbour_sps=None if args.derived else stay_sps,
                                                 njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted})
     return a, bpm, beats, gsong, levels, info, lyr_shift
+
+
+def v4_level_version(song) -> str:
+    """The version a v4 level added to the song is written in: that of its own v4 level files (the
+    newest of them), else the newest the game reads (4.1.0 for Beat Saber 1.40 and later), else 4.0.0."""
+    own = sorted({lv.version for lv in song.levels if lv.version.startswith("4")},
+                 key=lambda v: tuple(int(x) if x.isdigit() else 0 for x in v.split(".")))
+    if own:
+        return own[-1]
+    try:
+        import game as G
+        g = G.find_game(song.folder, None)
+        v = G.read_version(g) if g else None
+        newest = G.newest_format(v) if v else None
+        return newest["level_version"] if newest and newest["format"] == "v4" else "4.0.0"
+    except Exception:  # noqa: BLE001  (no game found: the first v4 level version)
+        return "4.0.0"
+
+
+def into_format(song, asked: str | None) -> tuple[str, bool, bool]:
+    """(format of the new level files, are they v4, is the song's Info.dat v4). New levels follow the
+    song's own level files: v4 levels for a v4 song, v3 (or v2 if asked) for an older one, also when
+    its Info.dat was made v4 over them (upgrade_song.py --length)."""
+    from bsmap import level_format
+    own = level_format(song)
+    fmt = asked or own
+    if (fmt == "v4") != (own == "v4"):
+        sys.exit("This song's levels are v4 files, so new levels must be v4 too." if own == "v4" else
+                 "This song's levels are older files (v2/v3): it takes v2 or v3 levels, not v4.")
+    return fmt, fmt == "v4", song.info_version.startswith("4")
+
+
+def lit_lightshow(song, folder: Path) -> str | None:
+    """The first lightshow file the song's v4 Info.dat names that exists and has lights in it."""
+    for e in song.info.get("difficultyBeatmaps", []):
+        n = e.get("lightshowDataFilename")
+        if n and (folder / n).is_file():
+            try:
+                d = json.loads((folder / n).read_text(encoding="utf-8-sig"))
+            except (ValueError, OSError):
+                continue
+            if any(d.get(k) for k in ("basicEvents", "colorBoostEvents", "eventBoxGroups")):
+                return n
+    return None
+
+
+def lightshow_for_entry(song, folder: Path, fn: str, new_files: list[str], need_lights: bool) -> None:
+    """A v4 Info.dat names a lightshow file for every level. The game reads it only for v4 level files
+    (older ones carry their own lights), but every entry gets one that exists, and a v4 level one
+    with lights (the caller makes Lightshow.generated.dat first when the song has none)."""
+    e = next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn)
+    if need_lights:
+        lit = lit_lightshow(song, folder)
+        if e.get("lightshowDataFilename") != lit:
+            e["lightshowDataFilename"] = lit or "Lightshow.generated.dat"
+        return
+    if e.get("lightshowDataFilename") and (folder / e["lightshowDataFilename"]).is_file():
+        return
+    have = [x.get("lightshowDataFilename") for x in song.info["difficultyBeatmaps"]
+            if x.get("lightshowDataFilename") and (folder / x["lightshowDataFilename"]).is_file()]
+    if not have:
+        import elements as E
+        (folder / "Lightshow.generated.dat").write_text(json.dumps(E.lightshow_v4([]), separators=(",", ":")), encoding="utf-8")
+        new_files.append("Lightshow.generated.dat")
+        have = ["Lightshow.generated.dat"]
+    e["lightshowDataFilename"] = have[0]
 
 
 def add_into(folder: Path, args, wanted: list[str] | None) -> int:
@@ -1723,11 +1871,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     if not wanted:
         print("Nothing to do: every difficulty exists.")
         return 0
-    v4 = song.info_version.startswith("4")
-    fmt = args.format or ("v4" if v4 else "v3")
-    if v4 != (fmt == "v4"):
-        sys.exit("This song is in the v4 format, so its levels must be v4 too." if v4 else
-                 "This song is in the older format (Info.dat v2); it can take v2 or v3 levels, not v4.")
+    fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it. "
                  "To make easier levels from the song's own map instead, use generate.py --no-audio.")
@@ -1769,8 +1913,8 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     bdir = backup(song)
     new_files = []
     like = human[-1].difficulty if human else None          # colours, environment and lightshow come from here
-    if v4 and not any(e.get("lightshowDataFilename") for e in song.info.get("difficultyBeatmaps", [])):
-        # a v4 level needs a lightshow file; the song has none, so make a simple one
+    if v4 and not lit_lightshow(song, folder):
+        # a v4 level needs a lightshow file; the song has none with lights, so make a simple one
         first = levels[min(levels, key=lambda d: DIFF_RANK[d])]
         (folder / "Lightshow.generated.dat").write_text(
             json.dumps(E.lightshow_v4(remap_lights(make_lights(first.notes, beats, a, bpm), song, bpm)), separators=(",", ":")), encoding="utf-8")
@@ -1780,18 +1924,18 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         if v4:
             # v4 keeps tempo in AudioData.dat and lights in the song's lightshow file
             remap_beats(lv, song, bpm)
-            ver = human[-1].version if human and human[-1].version.startswith("4") else "4.0.0"
+            ver = v4_level_version(song)
             data = E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), ver)
-            label = "beat-saber-mapper (generated)"
         else:
             data = level_data(lv, fmt, beats, a, bpm)
             if song.regions:                                # the song's tempo map (BPMInfo.dat): the levels follow it
                 data = on_tempo_map(data, song, bpm)
-            label = GENERATED_LABEL.format(DIFF_SHOWN[d])
+        # (a v4 Info.dat names the level's mappers; an older one shows the label)
+        label = "beat-saber-mapper (generated)" if info_v4 else GENERATED_LABEL.format(DIFF_SHOWN[d])
         (folder / fn).write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         set_level_entry(song, d, fn, lv.njs, lv.offset, label, like)
-        if v4 and not next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn).get("lightshowDataFilename"):
-            next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn)["lightshowDataFilename"] = "Lightshow.generated.dat"
+        if info_v4:
+            lightshow_for_entry(song, folder, fn, new_files, need_lights=v4)
         new_files.append(fn)
     lk = LK.load_look(folder, args.look)
     if lk:                                                  # the song's look file styles the new levels
@@ -1807,6 +1951,8 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         LK.save_look(folder, args.look)
     if getattr(args, "music_type", None):
         save_song_music_type(folder, args.music_type)
+    if getattr(args, "instrumental", False):
+        save_song_instrumental(folder)
     write_manifest(bdir, song, new_files, report, replaced=bool(getattr(args, "replace", False)))
     print(json.dumps(report, indent=1))
     return 0
@@ -1830,11 +1976,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     if not wanted:
         print("Nothing to do: every One Saber difficulty exists.")
         return 0
-    v4 = song.info_version.startswith("4")
-    fmt = args.format or ("v4" if v4 else "v3")
-    if v4 != (fmt == "v4"):
-        sys.exit("This song is in the v4 format, so its levels must be v4 too." if v4 else
-                 "This song is in the older format (Info.dat v2); it can take v2 or v3 levels, not v4.")
+    fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it.")
     readable_audio(folder / song.song_file)
@@ -1849,7 +1991,8 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
                                            lyrics=shift_lyrics(song_lyrics(folder, getattr(args, "lyrics", None)), lyr_shift),
                                            saved_lyrics_move=0.0 if lyr_shift else audio_prep_shift(folder),
                                            hook_offset=getattr(args, "hook_offset", 0.0), beats_override=grid, info=info,
-                                           music_type=song_music_type(folder, getattr(args, "music_type", None)))
+                                           music_type=song_music_type(folder, getattr(args, "music_type", None)),
+                                           instrumental=song_instrumental(folder, getattr(args, "instrumental", False)))
     import difficulty
     fixed = {lv.difficulty: difficulty.score(level_metrics(song, lv)) or 0.0 for lv in song.levels   # (One Saber levels that stay)
              if lv.characteristic == "OneSaber" and lv.notes and lv.difficulty not in wanted}
@@ -1870,7 +2013,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     human = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated),
                    key=lambda lv: DIFF_RANK[lv.difficulty])
     like = human[-1].difficulty if human else None
-    if v4 and not any(e.get("lightshowDataFilename") for e in song.info.get("difficultyBeatmaps", [])):
+    if v4 and not lit_lightshow(song, folder):
         first = one[min(one, key=lambda d: DIFF_RANK[d])]
         (folder / "Lightshow.generated.dat").write_text(
             json.dumps(E.lightshow_v4(remap_lights(make_lights(first.notes, beats, a, bpm), song, bpm)), separators=(",", ":")),
@@ -1880,20 +2023,17 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         fn = f"{d}OneSaber.audio.generated.dat"
         if v4:
             remap_beats(lv, song, bpm)
-            ver = human[-1].version if human and human[-1].version.startswith("4") else "4.0.0"
+            ver = v4_level_version(song)
             data = E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), ver)
-            label = "beat-saber-mapper (generated)"
         else:
             data = level_data(lv, fmt, beats, a, bpm)
             if song.regions:                                # (as add_into)
                 data = on_tempo_map(data, song, bpm)
-            label = GENERATED_LABEL.format(DIFF_SHOWN[d])
+        label = "beat-saber-mapper (generated)" if info_v4 else GENERATED_LABEL.format(DIFF_SHOWN[d])
         (folder / fn).write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         set_level_entry(song, d, fn, lv.njs, lv.offset, label, like, characteristic="OneSaber")
-        if v4:
-            e = next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn)
-            if not e.get("lightshowDataFilename"):
-                e["lightshowDataFilename"] = "Lightshow.generated.dat"
+        if info_v4:
+            lightshow_for_entry(song, folder, fn, new_files, need_lights=v4)
         new_files.append(fn)
     lk = LK.load_look(folder, args.look)
     if lk:
@@ -1907,6 +2047,8 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         LK.save_look(folder, args.look)
     if getattr(args, "music_type", None):
         save_song_music_type(folder, args.music_type)
+    if getattr(args, "instrumental", False):
+        save_song_instrumental(folder)
     write_manifest(bdir, song, new_files, report, replaced=bool(getattr(args, "replace", False)))
     print(json.dumps(report, indent=1))
     return 0
@@ -1954,6 +2096,9 @@ def make_parser() -> argparse.ArgumentParser:
     ap.add_argument("--hook-offset", type=float, default=0.0,
                     help="seconds to move the hook (and the words placed after it) when the user hears its "
                          "doubles land early (> 0 moves them later) or late (< 0)")
+    ap.add_argument("--instrumental", action="store_true",
+                    help="the song has no singing (lrclib marks it instrumental): what the voice separator finds is an "
+                         "instrument (a violin, a sax), followed as the song's lead line all through; kept with the song")
     ap.add_argument("--lyrics", help="the song's timed lyrics (.lrc): each sung line's start becomes a vocal entrance, "
                     "lines with the title's words the hook's double hits; saved with the song")
     ap.add_argument("--look", help="a look file written for this song: its environment and colours (format: "
@@ -1962,8 +2107,17 @@ def make_parser() -> argparse.ArgumentParser:
     ap.add_argument("--difficulties", help="comma list (default: all five; with --into: every missing one, easier and "
                                            "harder, each tuned to rate between the levels the song already has)")
     ap.add_argument("--format", choices=FORMATS,
-                    help="file format to write: v3 (default for a new song), v2 (oldest; no arcs or chains) or v4 (newest: "
-                         "Info.dat v4, AudioData.dat, shared lightshow). With --into the default follows the song")
+                    help="file format to write. A new song's default: the newest the installed Beat Saber reads (game.py): "
+                         "v4 from 1.34.5 (Info.dat v4: the song list shows its length; AudioData.dat, a lightshow file), "
+                         "v3 from 1.20 (arcs and chains, no length shown), v2 before (no arcs or chains). When the game's "
+                         "version cannot be found the script stops with exit code 3: ask the user. With --into the "
+                         "default follows the song's level files")
+    ap.add_argument("--game", help="the Beat Saber folder, when it is not where Steam or the Oculus app installs it and "
+                                   "--out is not inside it (its version picks the format)")
+    ap.add_argument("--mark-custom", action="store_true",
+                    help="end the song's subtitle with [Custom]: for a song that is also one of the game's own songs, "
+                         "so the two are told apart in the song list and in a search (upgrade_song.py does it for a "
+                         "song made already)")
     ap.add_argument("--title")
     ap.add_argument("--artist")
     ap.add_argument("--bpm", type=float, help="override the detected tempo")
@@ -1995,11 +2149,16 @@ def main(argv=None):
     wanted = wanted or list(DIFFS)
     if not args.audio or not args.out:
         sys.exit("Give an audio file and --out <folder> (or --into <song folder>).")
+    import game as G
+    chosen = G.choose_format(args.format, near=args.out, given=args.game)   # (stops here when it must be asked)
     src = Path(args.audio)
     readable_audio(src)
     title, artist = tags(src)
     title, artist = args.title or title, args.artist or artist
     title, subtitle = (title, "") if args.title else split_title(title)
+    if getattr(args, "mark_custom", False):
+        from upgrade_song import marked
+        subtitle = marked(subtitle)
     binfo: dict = {}
     # the audio as the game will play it (silence cut, a lead-in before the music): every analysis,
     # the lyrics and song.egg use it, so they line up
@@ -2008,28 +2167,32 @@ def main(argv=None):
     work = Path(tempfile.mkdtemp(prefix="bsmapper-"))
     atexit.register(shutil.rmtree, work, True)
     play, prep = prepare_audio(src, work)
+    play, loud = level_audio(play, work)                    # (at the game's loudness: the voice is separated from it)
     # ... and the levels are built on song.egg itself, encoded once here: check.py, audit.py and the
     # preview judge every cube against that file, and the encoding can drop a faint hit the source
     # has (a cube put there would sit on no sound). The voice is separated from `play` as before.
     egg = work / "song.egg"
-    encoded = write_audio(play, egg)
+    encoded = write_audio(play, egg, level=False)
+    encoded["loudness"] = loud
     a, bpm, beats, song, levels = build_levels(play, wanted, a=A.analyze(egg), bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
                                                style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)), info=binfo,
                                                lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
-                                               pace=args.pace, hook_offset=args.hook_offset, music_type=args.music_type)
+                                               pace=args.pace, hook_offset=args.hook_offset, music_type=args.music_type,
+                                               instrumental=args.instrumental)
     binfo["audio_prep"] = prep
     one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)),
                                  pace=args.pace, with_elements=not args.no_elements, info=binfo) if args.one_saber else {}
 
-    fmt = args.format or "v3"
+    fmt = chosen["format"]
     if fmt == "v2":
         drop_v2_extras(levels)
         drop_v2_extras(one)
     bombs_for_format(levels, fmt, a, beats, bpm)
     vibe = LK.song_vibe(play, binfo.get("music_profile") or {})
     lk = LK.load_look(None, args.look) or LK.auto_look(vibe)
-    report = {"title": title, "artist": artist, "format": fmt, "bpm": bpm, "duration_s": round(a.duration, 1),
+    report = {"title": title, "artist": artist, "format": fmt, "format_why": chosen["why"], "bpm": bpm,
+              "duration_s": round(a.duration, 1),
               "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"),
               "look": {k: v for k, v in lk.items() if k != "file"}, "mood": vibe,
               # what the build decided (voice, lyrics gaps, words, hook...), as --into reports it
@@ -2066,7 +2229,9 @@ def main(argv=None):
         pass
     cover = write_song_cover(folder, src, f"{artist}{title}")
     if fmt == "v4":
-        write_song_v4(folder, title, artist, bpm, a, beats, levels, subtitle, cover, one_saber=one)
+        write_song_v4(folder, title, artist, bpm, a, beats, levels, subtitle, cover, one_saber=one,
+                      info_version=chosen["info_version"], level_version=chosen["level_version"],
+                      lufs=loud.get("lufs", loud.get("lufs_before", 0.0)))
     entries, entries_one = [], []
     for group, out_ in ((levels, entries), (one, entries_one)):
         for d, lv in group.items() if fmt != "v4" else ():
@@ -2101,6 +2266,8 @@ def main(argv=None):
         LK.save_look(folder, args.look)
     if args.music_type:
         save_song_music_type(folder, args.music_type)
+    if args.instrumental:
+        save_song_instrumental(folder)
     print(json.dumps(report, indent=1))
     return 0
 

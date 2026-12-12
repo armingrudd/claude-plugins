@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from statistics import median
 
-from bsmap import Level, Note, Song, jump_distance, reaction_time_ms, swing_parity, wall_covers
+from bsmap import Level, Note, Song, arm_cross, jump_distance, reaction_time_ms, swing_parity, wall_covers
 
 SWING_MERGE_S = 0.07     # same-hand notes closer than this are one swing (stack, window, slider)
 DOUBLE_S = 0.02          # both hands within this = a double
@@ -189,7 +189,7 @@ def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
     # doubles = both hands at once
     times_blue = [s[0].t for s in sws if s[0].c == 1]
     j = dbl = 0
-    crossed = 0
+    crossed = odd = 0
     blue_by_t = {round(s[0].t, 3): s for s in sws if s[0].c == 1}
     for s in sws:
         if s[0].c != 0:
@@ -203,9 +203,12 @@ def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
                 other = blue_by_t.get(k)
             if other and s[0].x > other[0].x:
                 crossed += 1
+                if not arm_cross(s[0], other[0]):
+                    odd += 1
     moments = len(sws) - dbl
     m["doubles_frac"] = dbl / moments if moments else 0.0
     m["crossed_doubles"] = crossed
+    m["odd_crossed_doubles"] = odd          # (crossed in a shape official maps never play: bsmap.arm_cross)
 
     dirs = [swing_dir(s) for s in sws]
     m["dot_frac"] = sum(d == 8 for d in dirs) / len(dirs)

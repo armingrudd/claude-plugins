@@ -5,7 +5,7 @@ Usage:
     python idle_walls.py "<song folder>" [--min-gap 8] [--levels Easy,Hard] [--dry-run]
     python idle_walls.py "<song folder>" --undo
 
-What it does, per Standard level (v2 and v3 files):
+What it does, per Standard level (v2, v3 and v4 files):
   1. Finds stretches of at least --min-gap seconds with no cubes or bombs: the start of the
      song before the first cube, and breaks between cubes (not the end of the song).
   2. Counts the bars back from the cube that ends the stretch, so the walls fall on the bars
@@ -29,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import restore  # noqa: E402
-from bsmap import load_song  # noqa: E402
+from bsmap import load_song, v3_to_v4, v4_to_v3  # noqa: E402
 
 SUFFIX = ".before-idle_walls"   # the level file as it was before this tool (restore.py, --undo)
 LEAD_S = 2.5        # no walls in the first seconds of the song
@@ -150,8 +150,8 @@ def main(argv=None):
     for lvl in song.levels:
         if lvl.characteristic != "Standard" or not lvl.notes or (want and lvl.difficulty not in want):
             continue
-        if lvl.version.startswith("4") or lvl.bpm_changes or song.regions:
-            report[lvl.difficulty] = "skipped (v4 file or tempo changes)"
+        if lvl.bpm_changes or song.regions:
+            report[lvl.difficulty] = "skipped (tempo changes)"
             continue
         walls, filled = plan(song, lvl, a, args.min_gap)
         report[lvl.difficulty] = {"walls_added": len(walls), "stretches_s": filled}
@@ -159,9 +159,12 @@ def main(argv=None):
             continue
         restore.record_edit(folder, lvl.filename, "idle_walls", SUFFIX, report[lvl.difficulty], song.info_path.name)
         data = json.loads((folder / lvl.filename).read_text(encoding="utf-8-sig"))
+        v4 = lvl.version.startswith("4")
+        work = v4_to_v3(data) if v4 else data             # (a v4 file: its walls added as v3 data, written back as v4)
         key = "_obstacles" if lvl.version.startswith("2") else "obstacles"
         tk = "_time" if key == "_obstacles" else "b"
-        data[key] = sorted(list(data.get(key, [])) + walls, key=lambda o: o.get(tk, 0))
+        work[key] = sorted(list(work.get(key, [])) + walls, key=lambda o: o.get(tk, 0))
+        data = v3_to_v4(work, data) if v4 else work
         (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(json.dumps(report, indent=1))
     return 0

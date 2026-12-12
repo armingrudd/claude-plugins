@@ -67,9 +67,16 @@ def parse_pose(s: str) -> dict[int, tuple[int, int, int]]:
 BLADE_ROWS = {4: (1, 2), 5: (2, 1), 6: (1, 0), 7: (0, 1)}
 
 
+class CrossedPose(dict):
+    """A pose written with the wrists crossed (the left hand's cube right of the right hand's, in one
+    row, both cutting down or both up): laid out side by side like any other, and marked, so that
+    placement crosses it again from Hard on where the hands have time (placement.cross_arms)."""
+    crossed = True
+
+
 def lined_up(p: dict) -> dict:
     """A pose whose two hands cut the same way, laid out as one wide blade around where it was
-    written; any other pose as it is."""
+    written; any other pose as it is. (Crossed wrists: CrossedPose.)"""
     if len(p) != 2 or p[0][2] != p[1][2] or p[0][2] == 8:
         return p
     (x0, y0, d), (x1, y1, _) = p[0], p[1]
@@ -78,7 +85,8 @@ def lined_up(p: dict) -> dict:
         if x0 < x1 and y0 == y1:
             return p
         x = min(2, max(0, int((x0 + x1) // 2)))
-        return {0: (x, y, d), 1: (x + 1, y, d)}
+        out = {0: (x, y, d), 1: (x + 1, y, d)}
+        return CrossedPose(out) if y0 == y1 and x0 > x1 or getattr(p, "crossed", False) else out
     if d in (2, 3):                                         # left / right: one above the other, in
         x = 0 if d == 2 else 3                              # the outer lane the swing goes to
         top, low = (0, 1) if d == 2 else (1, 0)
@@ -125,7 +133,10 @@ class Figure:
         for at, p in self.poses:
             q = mirrored(p) if mirror else p
             q = upside_down(q) if upside else q
-            out.append((at, lined_up(q)))
+            q = lined_up(q)
+            if getattr(p, "crossed", False) and not getattr(q, "crossed", False):
+                q = CrossedPose(q)                          # (mirrored or turned over: still crossed wrists)
+            out.append((at, q))
         f = Figure(self.name, out, self.length, self.about, self.by_hit)
         f.flags = (mirror, upside)
         return f

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.5.5"
+  version: "1.6.0"
 ---
 
 # Beat Saber difficulties
@@ -31,6 +31,7 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | A song that starts at once (a cube in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
 | A song whose levels are too alike ("Easy feels like Hard", "Hard and Expert are the same", a squeezed ladder) | `ladder.py` (section H; undo: `--undo`) |
 | A long stretch with nothing to do (a spoken intro, a quiet break) | `idle_walls.py` (section I; undo: `--undo`) |
+| Custom songs quieter or louder than the game's own, no length in the song list, or a custom song they cannot tell from the game's own copy of it | `upgrade_song.py` (section J; undo: `--undo`) |
 
 ## First, once per task
 
@@ -66,18 +67,27 @@ both as no: no update, no video.
 
 - Generated levels are good but not hand-crafted. Ask the user to play one
   before generating many, and to say if it feels too fast or awkward.
-- Songs in the newest format (Info.dat v4, level files v4) work with `create_song.py --into`,
-  `generate.py`, `check.py`, `fix_walls.py`, `fix_timing.py` and `fix_arcs.py`: new levels are
-  written in v4 too and use the song's own lightshow file. Not yet with v4: `merge.py`,
-  `fix_cubes.py` and `fix_arcs.py --follow-voice`.
-- **File format** is the user's choice with `create_song.py --format v2|v3|v4`. Default
-  v3 (Info.dat v2 + v3 levels), which every game version since 1.20 and every tool reads;
-  use it unless the user asks otherwise. v2 is for old tools and old game versions and has
-  no arcs or chains (the format has none). v4 is the newest layout (Info.dat v4,
-  AudioData.dat for tempo, one shared lightshow file). Levels added with `--into` follow
-  the song: a v4 song takes only v4 levels, an older song v3 or v2. `generate.py` writes
-  the format of the level it builds from. Generated v2 and v4 files are checked by reading
-  them back, not in the game: ask the user to try one before making many.
+- **File format: the newest the user's game reads.** `create_song.py` finds the game (its Steam
+  or Oculus install, or the game folder the song is made in; `--game "<Beat Saber folder>"` when it
+  is somewhere else) and its version, and writes the newest format that version reads: Beat Saber
+  1.40 and later v4 (Info.dat 4.0.1, level files 4.1.0), 1.34.5 to 1.39 v4 (4.0.0), 1.20 to 1.34
+  v3, older v2. The report's `format` and `format_why` say which and why
+  (`python scripts/game.py` prints it alone). **When it cannot tell the game's version** (no game
+  found, a game it cannot read), it makes nothing, prints `FORMAT UNKNOWN` and stops with exit
+  code 3: then ask the user which format to use, explaining the difference, and run again with
+  `--format`:
+  - **v4** (Beat Saber 1.34.5 and later): the newest. The song list shows the song's length, as
+    for the game's own songs; tempo in AudioData.dat and one lightshow file for all levels. Older
+    game versions cannot read it, nor some older community tools.
+  - **v3** (Info.dat v2 with v3 level files; Beat Saber 1.20 and later): arcs and chains; every
+    tool reads it; the song list shows no length.
+  - **v2** (every version, every tool): no arcs and no chains (the format has none).
+
+  Levels added with `--into` follow the song's level files: v4 files take v4 levels, older ones v3
+  or v2 (a song upgrade_song.py gave Info.dat v4 over its v3 level files takes v3 levels).
+  `generate.py` writes the format of the level it builds from. Every tool reads and changes all
+  three (a v4 level is worked on as v3 data and written back as v4); `merge.py` keeps its base
+  song's format.
 - Not supported: official/DLC songs (packed game files), Quest standalone installs, and
   making levels in modes other than Standard and One Saber (the preview plays No Arrows and
   Lawless levels too). One Saber levels are checked and rated (`check.py`, `difficulty.py rate`),
@@ -143,7 +153,8 @@ the user to close it.
 
 ## A. Song from audio only
 
-**The steps, in this order** (for any song with singing; an instrumental skips 1):
+**The steps, in this order** (for any song with singing; an instrumental skips 1 and is built with
+`--instrumental`):
 
 1. **Timed lyrics** from lrclib.net (below), saved as an `.lrc` file.
 2. **The song's own moves and look** from its official music video (below), saved as a
@@ -164,27 +175,37 @@ its last 1.5 s (0.5 s when it stops quietly), and one that stops at once gets 1.
 after it (`fade_in_s`, `fade_out_s`, `tail_added_s`). The game's `song.egg` is this
 prepared audio; the timed lyrics move with it (pass the `.lrc` timed to the recording as it is).
 The report's `audio_prep` says what was done (`shift_s`: how much later everything sounds than in
-the recording). With `--into` the song's audio stays as it is (its levels are timed to it). When
+the recording). The audio is also brought to the loudness of the game's own songs (`loudness.py`:
+-6 LUFS in the file, which the game plays 5 dB quieter, at its own songs' -11 LUFS; the report's
+`audio.loudness`: the gain, and any peak limiting, at most 3 dB). Inside the song nothing changes:
+a verse stays as much quieter than the chorus as the artist made it. With `--into` the song's audio
+stays as it is (its levels are timed to it). When
 its music starts at once, the new levels leave out its first 2 s or so and the report's `lead_in`
 says so: offer `swap_audio.py --lead-in` (section G), which gives the song the same lead-in,
 moves every level with it and gives the generated levels their opening beats.
 
 ```
-python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--music-type pop|rock|hiphop|four_on_floor|ballad] [--difficulties Easy,Normal] [--format v2|v3|v4] [--title T --artist A] [--seed N] [--dry-run]
+python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--music-type pop|rock|hiphop|four_on_floor|ballad] [--instrumental] [--difficulties Easy,Normal] [--format v2|v3|v4] [--game "<Beat Saber folder>"] [--mark-custom] [--title T --artist A] [--seed N] [--dry-run]
 ```
 Each level is built on its own from the audio, with that difficulty's own targets: rhythm
 from the music's strong beats, moves bar by bar, two-hand hits on the strongest ones, every
 cube on a sound, arcs and arced bursts on the voice. `references/how-levels-are-built.md`
 has every rule; read it to explain a level, not to run anything. `--derived` instead builds
 Expert+ and thins it; `--style standard` uses only patterns common to human maps (no moves);
-`--no-elements` leaves out arcs, chains and bombs. **One Saber levels only on request**: a new song
+`--no-elements` leaves out arcs, chains and bombs. `--instrumental` for a song with no singing
+(lrclib's result says `"instrumental": true`, or the user says so): a voice separator takes a violin
+or a sax for a voice, and with this the generator follows it as the song's lead instrument all
+through (kept with the song for later builds). `--mark-custom` ends the song's subtitle with
+"[Custom]": for a song that is also one of the game's own songs (section J). **One Saber levels only on request**: a new song
 gets Standard levels only; pass `--one-saber` only when the user asks for One Saber levels. It adds
 them (every cube for one saber, flowing as human One Saber levels do; how-levels-are-built.md, "One
 Saber levels"), built with the same moves, lyrics and voice; the report's `one_saber` lists them.
 
 **Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`) and which
 look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and lyrics used
-(`lyrics_gaps`, `lyrics_unwritten` and `lyrics_timing`: see below); what the audio prep did
+(`lyrics_gaps`, `lyrics_unwritten` and `lyrics_timing`: see below); whether a lead instrument (a
+violin, a sax, a synth lead) plays where nobody sings (`lead`: how long; its held notes and phrases
+get arcs as the voice's do, how-levels-are-built.md); what the audio prep did
 (`audio_prep`); which elements suit the song (`elements`: how much it is sung, whether a lead
 instrument holds its notes, and the factors for arcs, chains, walls and bombs, as official maps use
 them: arcs where there is singing or a held lead, chains and walls mostly in rock, hip-hop and dance
@@ -318,7 +339,7 @@ speed (NJS): say so rather than filling it with cubes on no sound.
 - `--force` builds again over a song folder this tool made earlier (any other folder of that
   name is refused). The whole folder goes, its `.bsmapper` too: pass the same moves, look and
   lyrics files again. Ask the user first when they approved that song.
-- Writes v3 levels by default (`--format`: Limits), walls, a light show, a cover (the art embedded
+- Writes the newest format the user's game reads (`--format`: Limits), walls, a light show, a cover (the art embedded
   in the audio file: mp3, flac, m4a; else a gradient; `cover_art.py <audio> <song folder>` gives an
   existing song its art) and Info.dat; converts mp3/wav/flac to the Ogg that Beat Saber needs.
 
@@ -532,7 +553,7 @@ is taken out (it says how many). A two-hand hit whose hands swing into each othe
 cube moves, else both (two cubes cutting inwards on one row: one up, one down), else, on Easy and
 Normal, whose two rows leave no room for that, the smallest turn out of the inward cut that keeps
 the hand's flow (both cubes, side by side). A stack (two cubes of one hand at one moment) is one
-swing: it blocks nothing of its own and moves whole. v2 and v3 files (v4: not yet). Moved cubes may
+swing: it blocks nothing of its own and moves whole. v2, v3 and v4 files. Moved cubes may
 land by a wall, so run `fix_walls.py --only-generated` after it (it leaves every human level as it
 is: hidden and swing-side walls there are the mapper's style) and check again. Changing an approved song needs the
 user's OK.
@@ -552,7 +573,7 @@ ribbon's last arc is redone until the ribbon lands or goes. In v4 files an arc h
 cube's colour (its end shape may name another). In a level this plugin made it also takes out an
 arc with a cube in its way (on its curve, or the hand's next cube crowding where it lands: the
 preview's "arc" mark); its cubes stay. Changing a human-made level needs the user's OK.
-With `--follow-voice` (levels made from the audio, v3 files, the voice separated already and the
+With `--follow-voice` (levels made from the audio, v3 and v4 files, the voice separated already and the
 song's timed lyrics in `.bsmapper/lyrics.lrc`) it also gives every held note, hook word and sung
 line ending the audit lists with no arc the arc a new build gives it (`voice_arcs.py`: that
 hand's cubes there make way, at most six, and a landing cube goes on a sound where the singing
@@ -709,7 +730,8 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
 - **Longer recording** (album version of a radio edit): the new parts are filled from the
   audio-only generator on the song's beat grid, with a second of rest at each join. Each level
   is filled from the generated difficulty whose density there is closest to the level's own,
-  going up the ladder (never the same fill for two levels when one within 25% is free).
+  going up the ladder (never the same fill for two levels when one within 25% is free), and never
+  from a harder one than the level itself (its patterns would break the easier level's rules).
 - **Check the filled parts**: the report's `timing` gives the signed distance to the music of
   the moved part and of the filled part for each level, and warns when they differ by more
   than 25 ms. Look at it every time: a fill off the beat while the rest is on it means the
@@ -761,13 +783,47 @@ on the bars of the level's own grid, leaving the last two beats before the cubes
 wall every other bar on Easy, one per bar on Normal (now and then a corridor), side and centre
 walls on Hard, plus a duck wall every fourth bar on Expert and Expert+. Silent bars stay empty;
 stretches the mapper already filled with walls (a quarter of the time or more) are left alone, and
-new walls keep clear of the mapper's own. v2/v3 levels without tempo changes.
+new walls keep clear of the mapper's own. v2, v3 and v4 levels without tempo changes.
 
 Levels the generator builds have this built in, following the music: a stretch with no beat to
 play (no drums, no singing, weak beats or hardly any sound) gets walls on its sounds instead of
 cubes, the song's loudest eight bars show the beat with walls beside the track, and a stretch of
 8 s or more still left without cubes while the music sounds (a held chord) gets this tool's walls
 (`how-levels-are-built.md`, walls). This tool is for human maps and for songs built before that.
+
+## J. Older custom songs: loudness, length, and a mark for songs the game has too
+
+```
+python scripts/upgrade_song.py "<song folder or CustomLevels>" --dry-run   # what it would do, per song
+python scripts/upgrade_song.py "<song folder or CustomLevels>"             # --loudness and --length
+python scripts/upgrade_song.py "<song folder>" --mark-custom               # or --unmark-custom
+python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the latest run, put back
+```
+- **`--loudness`**: the game plays its own songs at -11 LUFS and turns every custom song down 5 dB,
+  as if it were at -6. A custom song made quieter or louder than that sounds quieter or louder
+  than the game's own songs. This brings its audio to -6 LUFS in the file (the gain the whole song
+  gets is the same everywhere; inside the song nothing changes), with peaks limited where the gain
+  would clip them (at most 3 dB of limiting: a song that needs more stays that much quieter; the
+  report's `quieter_by_db`). A song within 0.5 dB is left as it is, and so is one this brought as
+  far as its peaks let it before (a second run limits nothing twice). Its separated voice and sound
+  analysis come along (no new separation). `python scripts/loudness.py "<folder>"` measures songs
+  without changing them (`vs_game_songs_db`: how much louder (+) or quieter (-) than the game's own).
+  A song whose loudness falls inside the song (a quiet verse, a breakdown) keeps that: it is how the
+  artist made it, and the game's own songs do the same.
+- **`--length`**: the game shows a song's length in the song list only for an Info.dat in the v4
+  format. This writes Info.dat v4 (with AudioData.dat and an empty lightshow file it needs) and
+  leaves every level file as it is: the game reads v2 and v3 level files under a v4 Info.dat as
+  before (their own lights and tempo). Needs Beat Saber 1.34.5 or later (`game.py`); when the
+  version cannot be found it stops with exit code 3: ask the user which version they play.
+- **`--mark-custom`**: the game has no mark of its own for custom songs, so a custom copy of one of
+  its own songs looks the same in the list and in a search. This ends the custom song's subtitle
+  (the small text after the title) with "[Custom]". Offer it for such songs; mark only the ones the
+  user names.
+- A custom song's ID is its folder name: scores, play counts and favourites stay. Each run keeps what
+  it changes in the song's `.bsmapper/upgrade-<time>/`; `--undo` puts back the latest run's.
+  `restore.py` puts back the Info.dat a song had before its first generated levels: run this again
+  after it. Close Beat Saber first (it refuses while the game runs) and ask the user before changing
+  their library.
 
 ## Explaining results to the user
 

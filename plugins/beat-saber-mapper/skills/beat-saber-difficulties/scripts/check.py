@@ -245,9 +245,12 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         strict.append(f"{unreachable} notes behind a middle wall or above a duck wall (hard or impossible to reach)")
     if m.get("notes_in_walls", 0):
         problems.append(f"{m['notes_in_walls']} notes inside walls")
-    if m.get("crossed_doubles", 0):
-        # human Expert+ maps do this on purpose; generated levels never should
-        strict.append(f"{m['crossed_doubles']} two-hand hits with crossed hands (red right of blue)")
+    # crossed arms: official maps cross them on Hard and up in a few shapes (bsmap.arm_cross), next to
+    # never on Easy and Normal
+    odd_cross = m.get("crossed_doubles", 0) if d in ("Easy", "Normal") else m.get("odd_crossed_doubles", 0)
+    if odd_cross:
+        strict.append(f"{odd_cross} two-hand hits with crossed hands (red right of blue)"
+                      + ("" if d in ("Easy", "Normal") else " in a shape official maps never cross (swinging into each other or twisted)"))
 
     # timing against the music: off-time cubes (levels made from the audio) and drift (any level)
     tf = None

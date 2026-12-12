@@ -115,22 +115,30 @@ the start of the song, ready to play.
    side by side, like a dance move. With timed lyrics they go where human maps put them: the
    chorus gets more than the verses, a sung line ending on a breath lands on one, and a line's
    first word gets one no more often than the rest of its part. A song in a triplet feel (a
-   shuffle, a 6/8 song) gets its cubes on the thirds of the beat.
+   shuffle, a 6/8 song) gets its cubes on the thirds of the beat. From Hard on, a few two-hand hits
+   cross the arms the way official maps do (both hands cutting down or up side by side, red right
+   of blue), and a dance that crosses its wrists keeps them crossed. A song that fades out ends its
+   cubes where the fade can no longer be heard.
 4. **Spots.** Every cube goes on a spot human mappers use for that hand and swing at that
    difficulty: down cuts in the bottom row, nothing at eye height in the middle below
-   Expert, no top row on Easy/Normal.
+   Expert, no top row on Easy/Normal, and above that only a few (arms held up tire fast: at
+   most 6% of the cubes on Hard, 10% on Expert, 16% on Expert+).
 5. **Elements, by the song's character** (as the official maps use them). Arcs where a sound is
    held (with the voice separated, every held note, hook word and sung line ending the level
    follows: one saber follows the voice, the other keeps the beat) and flow arcs from cut to cut
-   while the voice sings on or a lead instrument holds its note; chains on drum rolls, hard bass
-   hits and instrument flourishes, cut in one swing; short accent walls on the hardest hits; a few
-   bombs away from the sabers. Rock and dance songs get more chains, walls and bombs, a ballad
-   hardly any.
+   while the voice sings on or a lead instrument holds its note. A bold lead instrument (a violin,
+   a sax) is followed like a second voice where nobody sings: its held notes and phrases get arcs
+   too. Chains on drum rolls, hard bass hits and instrument flourishes, cut in one swing; short
+   accent walls on the hardest hits, walls to lean or duck under with the cubes a few times a
+   minute, and walls in place of cubes where there is no beat; a few bombs away from the sabers.
+   Rock and dance songs get more chains, walls and bombs, a ballad hardly any.
+   The audio is brought to the loudness the game plays its own songs at, and the files are written
+   in the newest format the installed game reads (with a v4 song the list shows its length).
 6. **Safety.** Strict forehand/backhand flow (a hand turns at least 90° between cuts within a
    second; a dot counts as the swing the flow needs; on Easy and Normal a hand that has rested
    0.8-0.9 s may join a two-hand hit on a strong beat any way, as in the official maps, and a
    level comes in on the same swing after a rest no more often than human maps of its
-   difficulty do), never crossed hands or hands swinging into
+   difficulty do), no crossed hands but the crosses official maps play, never hands swinging into
    each other, never a cube on the side another cube's swing enters from, nothing hidden
    behind a wall or, in front of the eyes, behind a cube of either colour; in One Saber levels
    no cube hidden on screen behind a nearer one (the preview's own camera).
@@ -341,6 +349,9 @@ So you know exactly what installing it means:
   in a `.bsmapper` folder inside the song (`restore.py` puts it back). `merge.py` also moves scores
   between songs in the game's `PlayerData.dat`, after backing it up, and moves the merged originals
   to a folder next to `CustomLevels`; `unmerge.py` moves them back, after backing it up again. With
+  `game.py` reads the game's version from `BeatSaberVersion.txt` in its folder (which file format it
+  reads; nothing else). `upgrade_song.py` (loudness, song length in the list, a "[Custom]" mark)
+  keeps what it changes in the song's `.bsmapper` folder too (`--undo`). With
   the voice separators, separated voices, parts and word times are cached in
   `%LOCALAPPDATA%\beat-saber-mapper` (Windows) or `~/.cache/beat-saber-mapper`, the RoFormer model
   in its `models` folder there, and the other models in PyTorch's own cache. A voice an older model
@@ -435,6 +446,10 @@ skills/beat-saber-difficulties/
                          ladder.py (even out a ladder), idle_walls.py, mapper_moves.py
                          (a mapper's favourite phrases), vocals.py (the separated voice),
                          align.py (lyric word times), look.py (environment and colours),
+                         lead.py (a lead instrument's line), music_walls.py (walls on the
+                         music, lean and duck walls), loudness.py (the game's loudness),
+                         game.py (the installed game's version: the file format),
+                         upgrade_song.py (loudness, song length, [Custom] for older songs),
                          userpkgs.py, plugin_version.py (is this the newest version;
                          the update on your yes),
                          preview.py + preview_page.html + preview_gl.js (3D preview and review),

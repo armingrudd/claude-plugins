@@ -39,8 +39,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import audio as A  # noqa: E402
-from bsmap import (DIFF_RANK, Level, load_song, offset_for_reaction,  # noqa: E402
-                   reaction_time_ms, swing_parity, FLIP)
+from bsmap import (DIFF_RANK, Level, lights_v4_to_v3, load_song, offset_for_reaction,  # noqa: E402
+                   reaction_time_ms, read_json, swing_parity, v4_to_v3, FLIP)
 from difficulty import score  # noqa: E402
 from metrics import level_metrics  # noqa: E402
 
@@ -115,6 +115,74 @@ def assign_labels(items: list[dict]) -> list[dict]:
         items[i - 1]["label"] = LABEL_OF[lab] if lab else None
         l = prev
     return items
+
+
+# ---------------------------------------------------------------------------
+# v4 songs: read as every song is (Info.dat v2 entries, v3 level data)
+# ---------------------------------------------------------------------------
+def v2_view(s) -> dict | None:
+    """A song with Info.dat v4, made into what merge reads every song as, in memory: its Info entries in
+    the v2 form (each keeps its own v4 entry in "_v4"), its v4 levels as v3 data with their lights (the
+    basic lights of their lightshow file; timed as before, by the song's tempo). Returns its own v4
+    Info.dat data (None for a song that is not v4)."""
+    if not s.info_version.startswith("4"):
+        return None
+    v4 = s.info
+    sets: dict = {}
+    for e in v4.get("difficultyBeatmaps", []):
+        sets.setdefault(e.get("characteristic", "Standard"), []).append({
+            "_difficulty": e.get("difficulty"), "_difficultyRank": DIFF_RANK.get(e.get("difficulty"), 0),
+            "_beatmapFilename": e.get("beatmapDataFilename"), "_noteJumpMovementSpeed": e.get("noteJumpMovementSpeed", 0),
+            "_noteJumpStartBeatOffset": e.get("noteJumpStartBeatOffset", 0),
+            "_customData": dict(e.get("customData") or {}), "_v4": e})
+    first = (v4.get("difficultyBeatmaps") or [{}])[0]
+    s.info = {"_version": "2.0.0", "_songName": s.title, "_songSubName": v4.get("song", {}).get("subTitle", ""),
+              "_songAuthorName": s.artist, "_levelAuthorName": ", ".join((first.get("beatmapAuthors") or {}).get("mappers") or []),
+              "_beatsPerMinute": s.bpm, "_songFilename": s.song_file,
+              "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": ch, "_difficultyBeatmaps": lst} for ch, lst in sets.items()]}
+    for lv in s.levels:
+        if not lv.version.startswith("4"):
+            continue
+        raw3 = v4_to_v3(lv.raw)
+        e = next((x for x in v4.get("difficultyBeatmaps", []) if x.get("beatmapDataFilename") == lv.filename), {})
+        ls = e.get("lightshowDataFilename")
+        if ls and (s.folder / ls).is_file():
+            raw3["basicBeatmapEvents"], raw3["colorBoostBeatmapEvents"] = lights_v4_to_v3(read_json(s.folder / ls))
+        lv.raw, lv.version = raw3, "3.3.0"
+    return v4
+
+
+def v4_info(base_v4: dict, folder: Path, entries: list[dict]) -> dict:
+    """The merged song's Info.dat v4: the base song's, its Standard levels now `entries` (v2 form). A
+    level kept from the base as it is keeps its own entry (and lightshow file); the others are v3 files
+    (their own lights) under the base's first lightshow file, which the game reads for v4 files only."""
+    info = copy.deepcopy(base_v4)
+    old = info.get("difficultyBeatmaps", [])
+    template = next((e for e in old if e.get("characteristic") == "Standard"), old[0] if old else {})
+    lightshow = next((e.get("lightshowDataFilename") for e in old
+                      if e.get("lightshowDataFilename") and (folder / e["lightshowDataFilename"]).is_file()), None)
+    if lightshow is None:
+        import elements as E
+        lightshow = "Lightshow.dat"
+        (folder / lightshow).write_text(json.dumps(E.lightshow_v4([]), separators=(",", ":")), encoding="utf-8")
+    std = []
+    for e in entries:
+        own = e.get("_v4")
+        x = copy.deepcopy(own if own is not None and own.get("beatmapDataFilename") == e["_beatmapFilename"] else template)
+        label = (e.get("_customData") or {}).get("_difficultyLabel", "")
+        who = label[label.find("(") + 1:label.rfind(")")] if "(" in label else ""
+        x.update({"characteristic": "Standard", "difficulty": e["_difficulty"], "beatmapDataFilename": e["_beatmapFilename"],
+                  "noteJumpMovementSpeed": e.get("_noteJumpMovementSpeed", 0),
+                  "noteJumpStartBeatOffset": e.get("_noteJumpStartBeatOffset", 0)})
+        if own is None or own.get("beatmapDataFilename") != e["_beatmapFilename"]:
+            x["lightshowDataFilename"] = lightshow
+            if who:
+                x["beatmapAuthors"] = {"mappers": [who], "lighters": [who]}
+        if e.get("_customData"):
+            x["customData"] = {k: v for k, v in e["_customData"].items()}
+        std.append(x)
+    info["difficultyBeatmaps"] = std + [e for e in old if e.get("characteristic") != "Standard"]
+    return info
 
 
 # ---------------------------------------------------------------------------
@@ -373,9 +441,7 @@ def main(argv=None):
         sys.exit("Close Beat Saber first.")
 
     songs = [load_song(f) for f in args.folders]
-    for s in songs:
-        if s.info_version.startswith("4"):
-            sys.exit(f"{s.folder.name}: merge.py does not take songs in the v4 format yet (Info.dat v4).")
+    own_v4 = {s.folder: v2_view(s) for s in songs}            # (v4 songs read as every song is)
     auds = {s.folder: A.analyze(s.folder / s.song_file) for s in songs}
     if args.base:
         base = next((s for s in songs if s.folder.name == Path(args.base).name), None)
@@ -521,10 +587,15 @@ def main(argv=None):
             (tmp / fn).unlink()
     for fn, raw in files.items():
         (tmp / fn).write_text(json.dumps(raw, separators=(",", ":")), encoding="utf-8")
-    info = copy.deepcopy(base.info)
-    for st in info["_difficultyBeatmapSets"]:
-        if st.get("_beatmapCharacteristicName") == "Standard":
-            st["_difficultyBeatmaps"] = entries
+    if own_v4[base.folder] is not None:                     # (a v4 base: the merged song stays v4)
+        info = v4_info(own_v4[base.folder], tmp, entries)
+    else:
+        info = copy.deepcopy(base.info)
+        for e in entries:
+            e.pop("_v4", None)
+        for st in info["_difficultyBeatmapSets"]:
+            if st.get("_beatmapCharacteristicName") == "Standard":
+                st["_difficultyBeatmaps"] = entries
     (tmp / base.info_path.name).write_text(json.dumps(info, indent=2), encoding="utf-8")
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

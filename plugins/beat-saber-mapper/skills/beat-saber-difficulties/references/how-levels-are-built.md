@@ -170,6 +170,14 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   hand can reach (counted back from the last) are played, and a hand that has rested can start
   on either swing.
 
+- **A fade-out ends the cubes where the ear stops hearing it** (built in): a song that fades out
+  still has beats long after they can be heard. Past the point where its music, over a second, lies
+  12 dB under the song's body (its 75th-percentile loudness), nothing is mapped: no cube, no part
+  played again there, no wall on its sounds (official maps' last cubes sit 5 dB under the body at
+  the median, a quarter of them by 14 dB). A song that ends on a final hit ends there as before,
+  unless that hit comes over a second after the song has faded out of hearing (its last loud beats
+  inside the fade): then the fade ends it.
+
 - **The most important hits come first** (built in): every hook, the finale and the ending's
   figure take their moment before anything else (a voice note starting just before a shout, a
   syllable of an arced burst); nothing crowds them.
@@ -179,6 +187,27 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   maps: none on Easy/Normal, a few slower ones on harder levels). Both hands moving over together
   is no crossover (a sway: both left, then both right, each pair stacked on its own side). The
   check and preview mark any.
+
+- **Arms are not held up for long** (built in): official maps keep the top row for up cuts and a
+  few accents (1.7% of Hard cubes, 4.7% of Expert, 17% of Expert+); arms held up tire fast. A level
+  keeps at most Hard 6%, Expert 10%, Expert+ 16% of its cubes in the top row and 2%, 4%, 6% in its
+  outer corners, and no hand more than two top-row cubes in a row (three on Expert+). Cubes come
+  down where the cap asks (a down cut to the bottom row, where official maps cut it, others a row,
+  a two-hand side stack together), those that belong up least first: up cuts and both-arms-up
+  poses danced on strong moments stay longest. A cube only comes down to a spot that is free,
+  hides nothing and leaves a two-hand hit clear of itself.
+
+- **Crossed arms, now and then** (built in, Hard and up): official maps cross the arms on 1.5% of
+  their Hard two-hand hits, 2.9% of Expert and 8.8% of Expert+, most often both hands cutting down
+  side by side with red right of blue, then both up; mostly one at a time, with time to come into
+  the cross and out of it. Generated levels cross a little under that share (Hard 1.2%, Expert
+  2.5%, Expert+ 6%) on strong moments where a two-hand hit already cuts both down (or both up) side
+  by side, each hand's own cubes at least 0.5 s (Hard), 0.4 s (Expert), 0.3 s (Expert+) away and
+  no quick crossover, hidden cube or blocked swing coming of it. A dance figure written with crossed
+  wrists (`song-moves.md`: hands crossed in front of the body) keeps its cross and both hands
+  wherever it is danced, two or more in a row too. Easy and Normal never cross. check.py accepts
+  the shapes official maps play (`bsmap.arm_cross`) and warns of any other crossed pair; the
+  preview marks the other crossed pairs in one row, and hands cutting into each other in any.
 
 - **No sabers swinging into each other** (built in): a cube side by side with the other hand's
   cube and swinging toward it steps a lane outward when the spot is free, else turns away; this
@@ -274,7 +303,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   level left under 95% of the human maps' median density of its difficulty (below it a level
   plays like the difficulty under it, and check.py warns of it) is built up to three
   steps busier (each about 10% more hits), unless that would make it as busy as the next level
-  up (or an Easy rate above Easy). The report's `density_catch_up` says which.
+  up (or an Easy rate above Easy); each step busier follows a third fewer of a lead instrument's
+  phrases (a hand following one rests meanwhile: the level's cubes come first). The report's
+  `density_catch_up` says which.
 - **Pace** (`--pace N`): N steps on top of the level the song would get without it (after its
   density catch-up). Where those steps land on the same hits (a level near what its rules allow
   on that song), up to two more are tried, and the first level busier (calmer) than without the
@@ -542,6 +573,22 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   electronic songs, hardly any of these in a ballad. The generator measures how much of the song
   is sung and how much a lead instrument holds its notes (from the separated parts), and scales
   each element by that and the kind of music.
+  - **A lead instrument followed like the voice** (`lead.py`, with Demucs): in many songs a violin
+    (a sax, a flute, a synth or guitar lead) is a second voice, as bold as the singer, taking over
+    where the singing stops. No separator has a violin model, but Demucs puts a lead instrument in
+    its "other" part and much of a solo violin in its voice part: where nobody sings (outside the
+    timed lyrics' lines; with no lyrics, where the separated voice is silent or on another note) and
+    one clear tone plays, their pitch is the lead's line, its notes found by the voice's own rules,
+    as long as the part playing it carries 15% or more of the song's sound there (a quiet pad or a
+    strummed guitar is no lead). In an instrumental (`--instrumental`) nobody sings, and the
+    separated "voice" (a violin a separator takes for one) is part of the line too. Its held notes and
+    its phrases (notes played on without a break: a bow stroke) get arcs as the voice's held notes
+    do: one saber follows it from the cube where it starts to the one where it ends (by the lead's
+    next note), the other keeps the beat; Easy 4 up to Expert+ 12 a minute the lead plays, the
+    longest first, after the voice's. Flow arcs follow it cube to cube too (Easy 3 up to Expert+ 12
+    more a minute it plays), and as under the voice's held notes, the other hand's cubes in such an
+    arc's way step a lane outward when that clears it; official violin maps run 18-35 arcs a minute
+    along its phrases. The report's `lead` says how long the lead plays where nobody sings.
   - **Arcs**: on held notes of the voice (above), and flow arcs: from a cube to that hand's next
     cube, cut the other way, 0.75-2.25 beats apart (0.4-2.4 s), where the voice sings on through
     the gap (inside a sung line) or a lead instrument holds its note (outside the lines). A song
@@ -554,20 +601,38 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     both sides at the very hardest, while the cubes go on in the middle. Only in lanes with no cube,
     bomb or arc path while the wall passes and for a second after. How much: around the human maps'
     wall time per minute, times rock 1.3, four-on-the-floor 1.2, hip-hop 1, pop 0.8, ballad 0.3.
+  - **Lean and duck with the cubes** (`music_walls.move_walls`): official maps make the player move a
+    few times a minute (median 1.3 on Easy, 2.9 Normal, 4.1 Hard, 4.4 Expert, 5.9 Expert+): lean
+    walls two lanes wide, full height or at head height, short (a quarter to half a beat), often
+    alternating sides two to four beats apart, on Hard and up half of them with the cubes played on
+    the free side, mostly in the bottom row (lean and hit); duck walls over the whole width from the
+    top row, with bottom-row cubes under them. Generated levels place them where the cubes already
+    allow it: where every cube plays on one side for a moment, a lean wall over the other two lanes
+    (a zig-zag where the sides alternate); where every cube plays in the bottom row (Hard and up),
+    now and then a duck wall over them (at most a fifth of these walls on Hard, three in ten on
+    Expert and Expert+); on Easy, leans in the gaps between phrases only. Never on a cube, bomb, arc
+    or chain, never on the side a cut swings in from, never hiding a cube that comes after (a
+    full-height wall's lanes stay clear for a second after it, a head-height wall's top row), never
+    near another wall; up to Easy 1, Normal 2, Hard 3, Expert 3.5, Expert+ 4.5 a minute, times the
+    song's wall factor (rock 1.2 at most, ballad 0.3), the beatless stretches' dodges included.
   - **No beat, walls instead of cubes** (`music_walls.py`): a stretch of 4 s or more with no beat
     to play (a sound-effect or spoken intro, a quiet break: weak and uneven beats or hardly any
     sound, no drums, no singing and no line of the lyrics) gets no cubes but the song's most
     important hits, as human maps leave such intros to their walls, and the rest of the level
-    keeps its pace. Walls follow its sounds instead: a thin wall on each clear sound, as tall as it
-    is loud, on the outer lanes in turn, like the bars of a spectrum display (Easy at most one
-    every 0.9 s, Expert+ every 0.3 s); from Normal a wall in a middle lane to lean away from on the
-    strongest sounds (every 4 s at most, Expert+ every 2 s), on Expert every third and on Expert+
-    every second of them one to duck under. Nothing in the song's first 2.5 s, and 1.5 s clear
-    before and after every cube.
+    keeps its pace. Walls follow its sounds instead, in one of three looks that take turns from
+    stretch to stretch: *pulse*, a thin wall on each clear sound, as tall as it is loud, on the
+    outer lanes in turn, like the bars of a spectrum display (Easy at most one every 0.9 s, Expert+
+    every 0.3 s), and from Normal a wall in a middle lane to lean away from on the strongest sounds
+    (every 4 s at most, Expert+ every 2 s), on Expert every third and on Expert+ every second of them
+    one to duck under; *sway*, the bars outside the lanes and a lean wall two lanes wide on the
+    strongest sounds, the sides in turn; *gate*, the bars on both outer lanes at once, with a duck
+    now and then on Expert and Expert+. Nothing in the song's first 2.5 s, and 1.5 s clear before
+    and after every cube.
   - **The beat beside the track** (`music_walls.py`, format v3 and v4; v2 walls are full height
-    or duck walls only, so a v2 level leaves them out): in the song's loudest eight bars with
+    or duck walls only, so a v2 level leaves them out): in the song's loudest four bars with
     cubes, a thin wall outside the grid on both sides on each beat, as tall as the beat is strong.
-    Outside the four lanes they are never in the way; once a song, so they stay something to notice.
+    Outside the four lanes they are never in the way; once a song, so they stay something to notice
+    (official maps have 8-10 walls a minute outside the lanes; eight bars of them were three times that).
   - **A long stretch still empty** (`idle_walls.py`'s walls, built in): 8 s or more left with no
     cubes while the music sounds (a held chord, a riser: no beat for cubes and no clear sounds for
     the walls above) gets walls on its bars as that tool gives human maps (SKILL.md, section I):

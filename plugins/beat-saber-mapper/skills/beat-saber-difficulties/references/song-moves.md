@@ -176,6 +176,13 @@ A figure is a few poses, one per count:
   cuts left on one row or neighbouring rows): the generator straightens such poses anyway. One
   arm high and the other low, crossing in front of the body, is an arm cross: write it two rows
   apart (top and bottom row) and it stays.
+- **Crossed wrists** (the hands crossed in front of the body: crossed wrists, arms folded, a
+  cross-armed pose): write the pose crossed, the left hand's cube right of the
+  right hand's, side by side in the bottom or middle row, both cutting down (or both up):
+  `....|....|.Dd.`. From Hard on it is played crossed wherever the figure is danced (official maps
+  cross the arms that way), always with both hands (other two-hand poses sometimes become one-hand
+  hits), several in a row too; on Easy and Normal, and where the hands have no time to come into
+  the cross, uncrossed.
 - **Specific to this song.** The figures are what this video's dancers do, not a generic dance:
   a player notices when two songs share their moves.
 - Use the top row and the diagonals freely: easier levels tone them down by themselves.

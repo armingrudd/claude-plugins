@@ -45,7 +45,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, arc_end_spots, blocked_entry, default_njs,  # noqa: E402
-                   half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides, wall_keeps_out)
+                   arm_cross, half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
 from elements import arc_path_clear  # noqa: E402
 from difficulty import score  # noqa: E402
@@ -196,10 +196,13 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             seen[(n.x, n.y)] = n
         for r in (n for n in grp if n.c == 0):
             for b in (n for n in grp if n.c == 1):
-                if (r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or \
-                        (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2):   # (two rows apart: an arm cross)
+                if r.x <= b.x and ((r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or
+                                   (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2)):   # (two rows apart: an arm cross)
                     add("clash", r, "Both hands swing into each other", [b])
-                elif r.x > b.x and r.y == b.y:
+                elif r.x > b.x and r.d in (2, 4, 6) and b.d in (3, 5, 7) and abs(r.y - b.y) < 2:
+                    add("clash", r, "Both hands swing into each other (arms crossed)", [b])
+                elif r.x > b.x and r.y == b.y and (lvl.difficulty in ("Easy", "Normal") or not arm_cross(r, b)):
+                    # (official maps cross the arms in a few shapes from Hard on: bsmap.arm_cross)
                     add("crossed", r, "Hands crossed (red right of blue)", [b])
     # a cube on the side another cube's swing comes in from (with one saber only one arriving with it)
     for a, b in blocked_entry(notes, mode_entry_window(lvl.characteristic, lvl.njs)):

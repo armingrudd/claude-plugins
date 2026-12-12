@@ -199,11 +199,15 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     P.mark_lyric_lines(moms, a)
     P.mark_voice_runs(moms, a, diff, gap, bar)
     P.mark_voice_holds(moms, a, diff)
-    ring_out = P.mark_final_hit(moms, a)
-    if ring_out is not None:
-        moms = [m for m in moms if m["t"] <= ring_out + 0.05]
+    faded = P.audible_end(a)
+    ring_out = P.mark_final_hit(moms, a, faded)
+    stop = P.music_stop(moms, ring_out, faded)
+    if stop is not None:
+        moms = [m for m in moms if m["t"] <= stop + 0.05]
     # (a stretch with no beat: walls instead of cubes, as on the two-hand levels)
     quiet_spans = MW.beatless_spans(a, beats, bar)
+    if stop is not None:                                    # (none on the sounds of a fade-out past it)
+        quiet_spans = [(t0, min(t1, stop)) for t0, t1 in quiet_spans if t0 < stop - MW.CLEAR_S]
     span_keep = 1.0
     if quiet_spans and moms:
         dur_ = moms[-1]["t"] - moms[0]["t"]
@@ -250,6 +254,8 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     poses = figure_cubes(chosen, figs, fig_bars, bar) if fig_bars else [None] * len(chosen)
     got: dict = {}
     notes = walk(chosen, lanes, poses, twins, bar, diff, rng, bpm, got)
+    if stop is not None:                                    # (no bar played again past the music's end)
+        notes = [n for n in notes if n.t <= stop + 0.05]
     P.on_the_music(notes, a, beats, bpm)
     mend(notes, diff)
     offset = offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"])

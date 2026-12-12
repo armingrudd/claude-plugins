@@ -98,6 +98,28 @@ def mode_entry_window(characteristic: str, njs: float) -> float:
 STACK_S = 0.02   # (s) cubes of one hand this close are one moment
 
 
+# Crossed arms on a two-hand hit (red right of blue), as official maps cross them: 1.5% of their Hard
+# two-hand hits, 2.9% of Expert, 8.8% of Expert+, next to none on Easy and Normal. Mostly both hands
+# cutting down side by side, then both up (or both dots), the rows at most one apart; now and then
+# opening (red cutting right, blue left, in one row), or one arm high over the other (two rows apart:
+# the arms pass each other). Any other crossed pair swings the arms into each other (as two diagonal
+# cuts toward each other do: preview.py marks them) or twists them.
+ARM_DOWN, ARM_UP = {1, 6, 7}, {0, 4, 5}
+
+
+def arm_cross(r, b) -> bool:
+    """Is red cube r with blue cube b, one two-hand hit with red right of blue, a cross official maps
+    play (see ARM_DOWN)? False for a pair that is not crossed."""
+    if r.x <= b.x:
+        return False
+    if abs(r.y - b.y) >= 2:
+        return True
+    if r.d in (2, 4, 6) and b.d in (3, 5, 7):
+        return False                                        # (red cutting left, blue right: into each other)
+    return ((r.d in ARM_DOWN and b.d in ARM_DOWN) or (r.d in ARM_UP and b.d in ARM_UP) or (r.d == 8 and b.d == 8)
+            or (r.y == b.y and r.d == 3 and b.d == 2))
+
+
 def stack_mates(a, b) -> bool:
     """Two cubes of one hand at one moment, cut the same way (or one of them a dot): a stack, which
     one swing cuts (mappers use them; the generator makes none). Neither is in the other's way."""
@@ -392,6 +414,108 @@ def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], 
     return ver, notes, bombs, walls, arcs, chains, bpm_events
 
 
+class _Rows:
+    """A v4 data table being built: equal rows are stored once and referred to by index. `rows`: a
+    file's own table to add to (its rows keep their places)."""
+
+    def __init__(self, rows: list[dict] | None = None):
+        self.rows: list[dict] = list(rows or [])
+        self._index: dict = {}
+        for i, r in enumerate(self.rows):
+            self._index.setdefault(tuple(sorted(r.items())), i)
+
+    def add(self, **row) -> int:
+        key = tuple(sorted(row.items()))
+        if key not in self._index:
+            self._index[key] = len(self.rows)
+            self.rows.append(row)
+        return self._index[key]
+
+
+def v4_to_v3(d: dict) -> dict:
+    """A v4 level's objects in the v3 layout (colorNotes, bombNotes, obstacles, sliders, burstSliders),
+    for the tools that work on v3 files; v3_to_v4 writes them back. What v3 has no field for (an
+    object's rotation lane r, an arc's head and tail rotations and angle offsets) rides along in
+    fields starting with "_". The timing stays the song's (v4 levels have no tempo events of their own)."""
+    nd = d.get("colorNotesData", [])
+    bd, od, ad, cd = (d.get(k, []) for k in ("bombNotesData", "obstaclesData", "arcsData", "chainsData"))
+
+    def extra(o: dict, **keys) -> dict:
+        return {k: o.get(v, 0) for k, v in keys.items() if o.get(v, 0)}
+    notes = []
+    for n in d.get("colorNotes", []):
+        m = _row(nd, n.get("i", 0))
+        notes.append({"b": n.get("b", 0), "x": m.get("x", 0), "y": m.get("y", 0), "c": m.get("c", 0), "d": m.get("d", 0),
+                      "a": m.get("a", 0), **extra(n, _r="r")})
+    bombs = []
+    for o in d.get("bombNotes", []):
+        m = _row(bd, o.get("i", 0))
+        bombs.append({"b": o.get("b", 0), "x": m.get("x", 0), "y": m.get("y", 0), **extra(o, _r="r")})
+    walls = []
+    for o in d.get("obstacles", []):
+        m = _row(od, o.get("i", 0))
+        walls.append({"b": o.get("b", 0), "x": m.get("x", 0), "y": m.get("y", 0), "d": m.get("d", 0), "w": m.get("w", 0),
+                      "h": m.get("h", 0), **extra(o, _r="r")})
+    arcs = []
+    for s in d.get("arcs", []):
+        h, t, a = _row(nd, s.get("hi", 0)), _row(nd, s.get("ti", 0)), _row(ad, s.get("ai", 0))
+        arcs.append({"b": s.get("hb", 0), "c": h.get("c", 0), "x": h.get("x", 0), "y": h.get("y", 0), "d": h.get("d", 0),
+                     "mu": a.get("m", 0), "tb": s.get("tb", 0), "tx": t.get("x", 0), "ty": t.get("y", 0), "tc": t.get("d", 0),
+                     "tmu": a.get("tm", 0), "m": a.get("a", 0), **extra(s, _hr="hr", _tr="tr"),
+                     **extra(h, _ha="a"), **extra(t, _ta="a")})
+    chains = []
+    for s in d.get("chains", []):
+        h, c = _row(nd, s.get("i", 0)), _row(cd, s.get("ci", 0))
+        chains.append({"b": s.get("hb", 0), "x": h.get("x", 0), "y": h.get("y", 0), "c": h.get("c", 0), "d": h.get("d", 0),
+                       "tb": s.get("tb", 0), "tx": c.get("tx", 0), "ty": c.get("ty", 0), "sc": c.get("c", 0), "s": c.get("s", 0),
+                       **extra(s, _hr="hr", _tr="tr"), **extra(h, _ha="a")})
+    return {"version": "3.3.0", "bpmEvents": [], "rotationEvents": [], "colorNotes": notes, "bombNotes": bombs,
+            "obstacles": walls, "sliders": arcs, "burstSliders": chains, "waypoints": [], "basicBeatmapEvents": [],
+            "colorBoostBeatmapEvents": [], "lightColorEventBoxGroups": [], "lightRotationEventBoxGroups": [],
+            "lightTranslationEventBoxGroups": [], "basicEventTypesWithKeywords": {"d": []},
+            "useNormalEventsAsCompatibleEvents": True}
+
+
+def v3_to_v4(d3: dict, like: dict) -> dict:
+    """v4_to_v3's v3 layout written back as the v4 level file `like` (its version and everything else it
+    holds, such as NJS events, stay; its objects are replaced)."""
+    nd, bd, od, ad, cd = _Rows(), _Rows(), _Rows(), _Rows(), _Rows()
+    out = {k: v for k, v in like.items()}
+    out["colorNotes"] = [{"b": o.get("b", 0), "r": o.get("_r", 0),
+                          "i": nd.add(x=o.get("x", 0), y=o.get("y", 0), c=o.get("c", 0), d=o.get("d", 0), a=o.get("a", 0))}
+                         for o in d3.get("colorNotes", [])]
+    out["bombNotes"] = [{"b": o.get("b", 0), "r": o.get("_r", 0), "i": bd.add(x=o.get("x", 0), y=o.get("y", 0))}
+                        for o in d3.get("bombNotes", [])]
+    out["obstacles"] = [{"b": o.get("b", 0), "r": o.get("_r", 0),
+                         "i": od.add(x=o.get("x", 0), y=o.get("y", 0), d=o.get("d", 0), w=o.get("w", 0), h=o.get("h", 0))}
+                        for o in d3.get("obstacles", [])]
+    out["arcs"] = [{"hb": s.get("b", 0), "tb": s.get("tb", 0), "hr": s.get("_hr", 0), "tr": s.get("_tr", 0),
+                    "hi": nd.add(x=s.get("x", 0), y=s.get("y", 0), c=s.get("c", 0), d=s.get("d", 0), a=s.get("_ha", 0)),
+                    "ti": nd.add(x=s.get("tx", 0), y=s.get("ty", 0), c=s.get("c", 0), d=s.get("tc", 0), a=s.get("_ta", 0)),
+                    "ai": ad.add(m=s.get("mu", 0), tm=s.get("tmu", 0), a=s.get("m", 0))} for s in d3.get("sliders", [])]
+    out["chains"] = [{"hb": s.get("b", 0), "tb": s.get("tb", 0), "hr": s.get("_hr", 0), "tr": s.get("_tr", 0),
+                      "i": nd.add(x=s.get("x", 0), y=s.get("y", 0), c=s.get("c", 0), d=s.get("d", 0), a=s.get("_ha", 0)),
+                      "ci": cd.add(tx=s.get("tx", 0), ty=s.get("ty", 0), c=s.get("sc", 0), s=s.get("s", 0))}
+                     for s in d3.get("burstSliders", [])]
+    out.update({"colorNotesData": nd.rows, "bombNotesData": bd.rows, "obstaclesData": od.rows, "arcsData": ad.rows,
+                "chainsData": cd.rows})
+    order = ["version", "colorNotes", "colorNotesData", "bombNotes", "bombNotesData", "arcs", "arcsData", "chains",
+             "chainsData", "obstacles", "obstaclesData"]
+    return {**{k: out[k] for k in order if k in out}, **{k: v for k, v in out.items() if k not in order}}
+
+
+def lights_v4_to_v3(ls: dict) -> tuple[list[dict], list[dict]]:
+    """A v4 lightshow file's basic light events and colour boosts in the v3 form (basicBeatmapEvents,
+    colorBoostBeatmapEvents). Its event box groups are left out (the v3 form of those differs)."""
+    bd, cd = ls.get("basicEventsData", []), ls.get("colorBoostEventsData", [])
+    basic = []
+    for e in ls.get("basicEvents", []):
+        m = _row(bd, e.get("i", 0))
+        basic.append({"b": e.get("b", 0), "et": m.get("t", 0), "i": m.get("i", 0), "f": m.get("f", 0)})
+    boost = [{"b": e.get("b", 0), "o": bool(_row(cd, e.get("i", 0)).get("b", 0))} for e in ls.get("colorBoostEvents", [])]
+    return basic, boost
+
+
 def arc_ends(data: dict) -> list[tuple[float, int, float]]:
     """(head beat, colour, tail beat) of every arc in a level file of any version."""
     major = _version_of(data).split(".")[0]
@@ -508,6 +632,22 @@ def read_bpminfo(folder: Path) -> list[tuple[float, float, float, float]]:
     return sorted(out)
 
 
+def says_more(region: tuple[float, float, float, float], bpm: float) -> bool:
+    """A single tempo region that is not simply the song's BPM from the start."""
+    s0, s1, b0, b1 = region
+    return abs((b1 - b0) / (s1 - s0) * 60.0 - bpm) > 1e-3 or s0 > 1e-6 or b0 > 1e-6
+
+
+def level_format(song: "Song") -> str:
+    """The format new levels of this song are written in: v4 when its Info.dat is v4 and its levels
+    are v4 files (or it has none yet), else v3. A v4 Info.dat over older level files (upgrade_song.py
+    --length: the song list shows its length) keeps taking v3 levels, each with its own lights."""
+    if not song.info_version.startswith("4"):
+        return "v3"
+    files = [lv.version for lv in song.levels]
+    return "v4" if not files or any(v.startswith("4") for v in files) else "v3"
+
+
 def load_song(folder: str | Path, with_levels: bool = True) -> Song:
     folder = Path(folder)
     info_path = _find_info(folder)
@@ -520,7 +660,12 @@ def load_song(folder: str | Path, with_levels: bool = True) -> Song:
         entries = [(b.get("characteristic", "Standard"), b.get("difficulty"), b.get("beatmapDataFilename"),
                     float(b.get("noteJumpMovementSpeed", 0)), float(b.get("noteJumpStartBeatOffset", 0)))
                    for b in info.get("difficultyBeatmaps", [])]
+        # only a tempo map that says something the BPM doesn't (as a v2 song's BPMInfo.dat below): one
+        # region from the start at the song's BPM times every level as the BPM does, and a v4 Info.dat
+        # over older level files (upgrade_song.py --length) carries just that
         song.regions = read_tempo_regions(folder, info)
+        if len(song.regions) == 1 and not says_more(song.regions[0], song.bpm):
+            song.regions = []
         if len(song.regions) > 1:
             song.bpm_changes = [(r[2], (r[3] - r[2]) / (r[1] - r[0]) * 60.0) for r in song.regions]   # "has tempo changes"
     else:
@@ -534,8 +679,7 @@ def load_song(folder: str | Path, with_levels: bool = True) -> Song:
                                 float(b.get("_noteJumpMovementSpeed", 0)), float(b.get("_noteJumpStartBeatOffset", 0))))
         regions = read_bpminfo(folder)
         # only a tempo map that says something the BPM doesn't (several tempos, or another one)
-        if regions and (len(regions) > 1 or abs((regions[0][3] - regions[0][2]) / (regions[0][1] - regions[0][0]) * 60.0 - song.bpm) > 1e-3
-                        or regions[0][0] > 1e-6 or regions[0][2] > 1e-6):
+        if regions and (len(regions) > 1 or says_more(regions[0], song.bpm)):
             song.regions = regions
             if len(regions) > 1:
                 song.bpm_changes = [(r[2], (r[3] - r[2]) / (r[1] - r[0]) * 60.0) for r in regions]   # "has tempo changes"

@@ -332,9 +332,14 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
         if y is None or y.d == 8 or not short <= y.t - x.t <= long_ or y.t > sp["t1"] + ARC_TAIL_SLACK_S \
                 or (sp.get("tail") and not sp["t1"] - 0.32 <= y.t <= sp["t1"] + 0.42):
             continue
-        # ... and not on over the next words: it lands by the next syllable the voice attacks
-        va = getattr(getattr(getattr(a, "voice", None), "a", None), "onsets", None)
-        nxt = [u for u in (va if va is not None else []) if u >= sp["t1"] - 0.05]
+        # ... and not on over the next words: it lands by the next syllable the voice attacks (a
+        # lead instrument's phrase: by its next note)
+        if sp.get("lead"):
+            nx = getattr(a, "lead").next_start(sp["t1"] - 0.05) if getattr(a, "lead", None) is not None else None
+            nxt = [nx] if nx is not None else []
+        else:
+            va = getattr(getattr(getattr(a, "voice", None), "a", None), "onsets", None)
+            nxt = [u for u in (va if va is not None else []) if u >= sp["t1"] - 0.05]
         if nxt and y.t > min(nxt) + 0.15:
             continue
         if not arc_path_clear(x, y, notes) and not _clear_arc_way(x, y, notes, used, {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3), diff):
@@ -440,16 +445,19 @@ def flow_fit(a, t0: float, t1: float) -> float:
     voice sings through; outside the lines (or with no voice), how much of it a lead instrument holds
     its note; with no lyrics, the better of the two. (connector_arcs builds on it, audit.py judges by it.)"""
     lines = [(l0 - 0.3, (l1 or l0 + 4.0) + 0.3) for l0, _, l1 in (getattr(a, "lyrics", None) or [])]
+    ld = getattr(a, "lead", None)
+    lead = ld.on(t0, t1) if ld is not None else 0.0         # (a lead instrument's line where nobody sings: lead.py)
     if lines:
         inside = any(l0 <= t0 and t1 <= l1 for l0, l1 in lines)
-        return voice_on(a, t0, t1) if inside and getattr(a, "voice", None) is not None else part_held(a, t0, t1)
-    return max(voice_on(a, t0, t1), part_held(a, t0, t1))
+        return voice_on(a, t0, t1) if inside and getattr(a, "voice", None) is not None else max(part_held(a, t0, t1), lead)
+    return max(voice_on(a, t0, t1), part_held(a, t0, t1), lead)
 
 
 ARCS_SUNG = {"Easy": 5, "Normal": 8, "Hard": 10, "Expert": 12, "ExpertPlus": 13}   # per minute, a song sung all through
 CONNECT_OTHER_HAND = {"Easy": 0, "Normal": 0, "Hard": 1, "Expert": 3, "ExpertPlus": 4}
 CONNECT_FIT = 0.7         # the voice sings (or a lead holds) through at least this much of the gap
 CONNECT_RUN_MAX = 4       # at most this many arcs one after another on one hand (bowing)
+LEAD_CONNECT = {"Easy": 3, "Normal": 5, "Hard": 8, "Expert": 10, "ExpertPlus": 12}   # a minute a lead instrument plays
 
 
 def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str, rng: random.Random,
@@ -465,7 +473,10 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
     if fac <= 0 or len(notes) < 4:
         return []
     dur_min = (notes[-1].t - notes[0].t) / 60
-    want = int(round(ARCS_SUNG[diff] * fac * dur_min)) - len(arcs)
+    # (a lead instrument's phrases where nobody sings, lead.py: arcs along them too, as official
+    # violin maps chain them cube to cube; LEAD_CONNECT a minute the lead plays)
+    ld = getattr(a, "lead", None)
+    want = int(round(ARCS_SUNG[diff] * fac * dur_min + (LEAD_CONNECT[diff] * ld.minutes if ld is not None else 0.0))) - len(arcs)
     if want <= 0:
         return []
     beat = 60.0 / bpm
@@ -486,11 +497,19 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
             if sum(1 for n in notes if n.c != c and x.t + 0.05 < n.t < y.t - 0.05) > others_max:
                 continue
             fit = flow_fit(a, x.t, y.t)
-            if fit < CONNECT_FIT or arc_blocked(x, y, notes) or not arc_path_clear(x, y, notes):
+            if fit < CONNECT_FIT:
+                continue
+            clear = not arc_blocked(x, y, notes) and arc_path_clear(x, y, notes)
+            # (over a lead instrument's phrase, as on the voice's held notes: the other hand's cubes
+            # in the way may step outward, _clear_arc_way, when the arc is picked)
+            if not clear and not (ld is not None and ld.on(x.t, y.t) >= 0.5):
                 continue
             score = fit + 0.25 * math.exp(-abs(dt / beat - 1.5)) + 0.25 * _sung(a, x.t) + 0.05 * rng.random()
-            cands.append((score, x, y))
+            cands.append((score, x, y, clear))
     cands.sort(key=lambda z: -z[0])
+    ends = heads | tails
+    used = {id(n) for n in notes if (round(n.b, 3), n.c) in ends}    # (arc ends stay where they are)
+    free_s = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3)
     new: list[dict] = []
     nxt = {(round(s["b"], 3), s["c"]): (round(s["tb"], 3), s["c"]) for s in arcs}     # head -> tail
     prv = {v: k for k, v in nxt.items()}                                              # tail -> head
@@ -504,12 +523,15 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
         while k in nxt:
             n, k = n + 1, nxt[k]
         return n
-    for score, x, y in cands:
+    for score, x, y, clear in cands:
         if len(new) >= want:
             break
         kx, ky = (round(x.b, 3), x.c), (round(y.b, 3), y.c)
         if kx in heads or ky in tails or run_through(kx, ky) > CONNECT_RUN_MAX:
             continue
+        if not clear and not arc_path_clear(x, y, notes) and not _clear_arc_way(x, y, notes, used, free_s, diff):
+            continue
+        used.update((id(x), id(y)))
         heads.add(kx)
         tails.add(ky)
         nxt[kx], prv[ky] = ky, kx
