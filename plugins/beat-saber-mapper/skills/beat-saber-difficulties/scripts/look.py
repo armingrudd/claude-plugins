@@ -9,7 +9,7 @@ skill ships no look for any particular song; a song's look file is kept with the
 Without a look file the look is picked from the audio alone (`auto_look`): the type of music
 and its mood (major or minor key, how energetic and how bright it sounds) choose an
 environment and a colour scheme. Either way the colours are checked so the two hands stay easy
-to tell apart and the cubes stay visible (`tidy_colors`).
+to tell apart and the blocks stay visible (`tidy_colors`).
 """
 from __future__ import annotations
 
@@ -82,19 +82,19 @@ def _hue_gap(a, b) -> float:
 
 
 def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
-    """Keep a scheme playable: each hand's cubes bright and coloured enough to see, the two hands
+    """Keep a scheme playable: each hand's blocks bright and coloured enough to see, the two hands
     far enough apart to tell at a glance, the walls not the same colour as a hand. Missing light
     and boost colours are made from the hands'. Returns the colours (as #rrggbb) and what changed."""
     out = {k: to_rgb(v) for k, v in colors.items() if k in COLOR_KEYS and v is not None}
     notes = []
     for k in ("left", "right"):
         if k not in out:
-            raise ValueError(f"a colour scheme needs '{k}' (the {'left' if k == 'left' else 'right'} hand's cubes)")
+            raise ValueError(f"a colour scheme needs '{k}' (the {'left' if k == 'left' else 'right'} hand's blocks)")
         h, l, s = _hls(out[k])
         l2, s2 = min(0.72, max(0.38, l)), max(0.45, s)
         if (abs(l2 - l) > 0.01) or (abs(s2 - s) > 0.01):
             out[k] = _from_hls(h, l2, s2)
-            notes.append(f"{k} hand made {'brighter' if l2 > l else 'darker' if l2 < l else 'more colourful'} so its cubes stay visible")
+            notes.append(f"{k} hand made {'brighter' if l2 > l else 'darker' if l2 < l else 'more colourful'} so its blocks stay visible")
     hl, ll, sl = _hls(out["left"])
     hr, lr, sr = _hls(out["right"])
     if _hue_gap(hl, hr) < 60 and abs(ll - lr) < 0.2:
@@ -116,8 +116,8 @@ def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
     for hand in ("left", "right"):
         if _hue_gap(hw, _hls(out[hand])[0]) < 12 and abs(_hls(out["walls"])[1] - _hls(out[hand])[1]) < 0.08:
             h, l, s = _hls(out["walls"])
-            out["walls"] = _from_hls(h, l - 0.12, s)       # a wall must not look like a cube
-            notes.append(f"walls darkened so they do not look like the {hand} hand's cubes")
+            out["walls"] = _from_hls(h, l - 0.12, s)       # a wall must not look like a block
+            notes.append(f"walls darkened so they do not look like the {hand} hand's blocks")
             break
     return {k: to_hex(v) for k, v in out.items()}, notes
 
@@ -290,7 +290,7 @@ def _scheme_v2(colors: dict) -> dict:
 
 
 def _scheme_v4(colors: dict) -> dict:
-    """A v4 Info.dat colour scheme. From Info.dat 4.0.1 on the game uses a scheme's cube and wall
+    """A v4 Info.dat colour scheme. From Info.dat 4.0.1 on the game uses a scheme's block and wall
     colours only with overrideNotes and its light colours only with overrideLights (an older v4
     file gets both); without them the level plays in its environment's own colours. (The game
     lights white in pure white with any custom scheme: it reads no white from the file.)"""

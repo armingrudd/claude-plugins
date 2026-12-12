@@ -1,6 +1,6 @@
 # Giving a song its own moves
 
-A level feels like *that song* when its cubes make the player do what people do to it: the dance
+A level feels like *that song* when its blocks make the player do what people do to it: the dance
 in its video, the way the singer moves, or the story the video tells. Human mappers who know a
 song's dance write it into their levels count by count: the arms go where the dancers' arms go,
 on the counts the dancers hit. This page is the method. The skill ships no moves for any
@@ -74,7 +74,7 @@ the one after. Read it the same way.
    whole figure in one picture. Look at half counts where the dance moves on them.
 3. **Write each count as a pose** (below): where each hand *arrives* on that count and which way
    it travelled to get there. In a dance both arms move on most counts (one thrown up while the
-   other drops, both swung out to one side, both dropped): each arm that moves gets a cube, so
+   other drops, both swung out to one side, both dropped): each arm that moves gets a block, so
    most of a dance's poses are two-hand ones. A hand that stays put (on the hip, holding the
    microphone) gets none; a hand that holds a shape on the count (a claw, a fist up, a point) is
    a dot where it is held.
@@ -99,10 +99,10 @@ A pose is the grid seen from the player, top row first, four lanes each, rows sp
                     right cutting up-right: a diagonal stretch
 ".uU.|....|...."    both hands thrown up over the head
 "....|....|.dD."    both hands dropped low in front
-"-"                 a count with no cube
+"-"                 a count with no block
 ```
 
-- One letter per cube: `u` up, `d` down, `l` left, `r` right, `q` up-left, `e` up-right,
+- One letter per block: `u` up, `d` down, `l` left, `r` right, `q` up-left, `e` up-right,
   `z` down-left, `c` down-right, `o` a dot (any way). Lower case is the left hand (red), upper
   case the right hand (blue); `.` is an empty cell. (`tools/show.py` prints levels with the same
   letters.)
@@ -118,7 +118,7 @@ A pose is the grid seen from the player, top row first, four lanes each, rows sp
   punching or pushing forward, or holding a shape (a claw, a fist), is a dot; a snap or flick that
   closes a gesture goes the way the hand flicks (out to the side: `l` or `r`).
 - Count the `u` and `d` letters when the figures are written: the human maps that dance the most
-  (dance-pop songs mapped as dances) cut straight up or down on a tenth to a third of their cubes.
+  (dance-pop songs mapped as dances) cut straight up or down on a tenth to a third of their blocks.
   The build's `move_notes` says so when a moves file's figures cut straight up or down more than
   a third of the time they are danced.
 - The row is the hand's height: over the head the top row, out at shoulder height the middle row
@@ -153,7 +153,7 @@ A figure is a few poses, one per count:
   dance allows it.
 - **Two hands on a count** where the dance moves both arms (thrown up, dropped, a wide sweep, a
   clap, one arm up while the other drops): they become two-hand hits, and a danced part of a
-  human map has as many of them as single cubes. Both hands cutting the same way are laid out side by side
+  human map has as many of them as single blocks. Both hands cutting the same way are laid out side by side
   like one wide blade (both down: next to each other in a row; both down-left: along the other
   diagonal), as human maps have them. Whole-body moves, both arms swinging the same way down to
   one side, are what players feel as the dance; one arm up and out while the other drops down and
@@ -177,7 +177,7 @@ A figure is a few poses, one per count:
   arm high and the other low, crossing in front of the body, is an arm cross: write it two rows
   apart (top and bottom row) and it stays.
 - **Crossed wrists** (the hands crossed in front of the body: crossed wrists, arms folded, a
-  cross-armed pose): write the pose crossed, the left hand's cube right of the
+  cross-armed pose): write the pose crossed, the left hand's block right of the
   right hand's, side by side in the bottom or middle row, both cutting down (or both up):
   `....|....|.Dd.`. From Hard on it is played crossed wherever the figure is danced (official maps
   cross the arms that way), always with both hands (other two-hand poses sometimes become one-hand
@@ -186,7 +186,7 @@ A figure is a few poses, one per count:
 - **Specific to this song.** The figures are what this video's dancers do, not a generic dance:
   a player notices when two songs share their moves.
 - Use the top row and the diagonals freely: easier levels tone them down by themselves.
-- The middle row of the two middle lanes is right in front of the player's eyes: a cube there
+- The middle row of the two middle lanes is right in front of the player's eyes: a block there
   hides what comes next, so every level moves it (a diagonal a lane outward, any other cut to the
   bottom row, now and then the top one). Write arms held in front of the body low, or out to the
   sides, to have the pose played as written.
@@ -209,21 +209,21 @@ A figure is a few poses, one per count:
   little of it was seen) mixes the song's other figures in between.
 - The parts with no section play the figures no section names (or all of them).
 - A part of the song that comes back (the chorus again) plays its earlier figures again,
-  on the same counts, and replays their cubes (the same on Easy and Normal; the same, mirrored or
+  on the same counts, and replays their blocks (the same on Easy and Normal; the same, mirrored or
   turned on harder levels), as human mappers repeat their patterns.
 
 ## 5. How the levels play them
 
 - Every level of the song plays the same figures. The rhythm takes the counts the figures put a
-  pose on first, but stays on the music: a count with no sound under it gets no cube.
-- Easier levels play fewer of the counts, keep the cubes to the spots and cuts they allow, and
+  pose on first, but stays on the music: a count with no sound under it gets no block.
+- Easier levels play fewer of the counts, keep the blocks to the spots and cuts they allow, and
   play a two-hand pose with one hand more often (two hands kept: Easy 30%, Normal 60%, Hard 85%,
   Expert and Expert+ all).
 - Between the counts a danced bar has only what the singing needs (a hook, a sung line's last
   word, a word sung twice) and, on Expert, a few hits on the music's strongest sounds there;
   Expert+ takes as many as its pace needs. Two hits between two counts are one hand's swing
   there and back, so the next pose comes as written; after a single one that hand cuts its next
-  cubes turned over (the same spots, the other way) until a later swing sets it back, and it sits
+  blocks turned over (the same spots, the other way) until a later swing sets it back, and it sits
   out a two-hand pose whose arms move together (the other hand plays it alone), which sets it
   back too.
 - One Saber levels (`--one-saber`) dance the same figures with one saber: on a pose's count it

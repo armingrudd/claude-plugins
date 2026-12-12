@@ -9,7 +9,7 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   instruments: a powerful two-hand hit on every hook, arcs on held notes and flowing on through
   sung lines, bursts on syllables sung again and again, chains on bass hits and flourishes.
   The audio is prepared first: silence at the start trimmed, a short lead-in so the first
-  cube never comes the moment the song starts, and the end 1.5 s after the music is last heard
+  block never comes the moment the song starts, and the end 1.5 s after the music is last heard
   (a fade-out past hearing cut and faded), as the game's own songs end. Lyrics timed badly (lines crammed together,
   squeezed, or all a few seconds off) are flagged, and search results can be compared on the
   song's own voice.
@@ -28,7 +28,7 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   each level's own density. A different remix gets new levels that borrow the old mapper's
   favourite phrases. The old audio waits until you have checked the result.
 - **A lead-in for a song that starts at once**: a song you already have whose music starts the
-  moment it begins (a cube in your face) gets a short silence before the music, and every level
+  moment it begins (a block in your face) gets a short silence before the music, and every level
   moves later by exactly as much, in whole beats, so the mapper's grid stays as it was; the
   lyrics, the preview start and a Cinema video's offset move with it. Levels the plugin generated
   then get their opening beats from the audio, the rest of each kept as it is. Too long a silence
@@ -41,12 +41,12 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
   have a ladder of their own: the plugin's own One Saber level that is too close to another is
   made again between them.
 - **Walls for idle stretches**: a long spoken intro or quiet break gets walls on the beat.
-- **Check / rate** any level, its timing against the music included: cubes with no sound under
+- **Check / rate** any level, its timing against the music included: blocks with no sound under
   them or off the beat, and a level or a stretch of it that drifts early or late.
-- **Fix** a level that drifts out of sync (re-timed, patterns untouched) and cubes off the music,
-  walls in human-made levels that cover cubes or keep you from reaching them (e.g. mod-only wall
-  art that the unmodded game draws across the lanes, a crouch wall over a cube), cubes drawn twice
-  (a copy in the file, in any level), crossovers, hidden cubes, clashing hands and bombs on an
+- **Fix** a level that drifts out of sync (re-timed, patterns untouched) and blocks off the music,
+  walls in human-made levels that cover blocks or keep you from reaching them (e.g. mod-only wall
+  art that the unmodded game draws across the lanes, a crouch wall over a block), blocks drawn twice
+  (a copy in the file, in any level), crossovers, hidden blocks, clashing hands and bombs on an
   arc in older generated levels, arcs that end in the air, and the arcs over the singing a newer
   build gives older generated levels. Every fix can be undone.
 - **Preview and review** any song's levels in 3D with the music, right inside Claude (or
@@ -59,17 +59,17 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 <sub>A made-up demo track mapped by the plugin; rebuilt with `tools/demo/record_demo.py`.</sub>
 
 `preview.py` plays a song's levels (Standard, One Saber, No Arrows and Lawless; not 360°/90°) in 3D
-with the music, in the map's own colours, environment and lights, with sabers cutting every cube. It
+with the music, in the map's own colours, environment and lights, with sabers cutting every block. It
 is made for judging a level before you play it:
 
-- **Problems marked:** flow breaks, cubes in or hidden behind walls, walls on a swing's side, cubes
-  on one spot or drawn twice, bombs on a cube or on a saber's path, crossed or colliding hands,
-  blocked swings, arcs through a cube and, in One Saber levels, cubes hidden on screen behind a
-  nearer cube are marked on the cube and the timeline and listed in the review panel, and so
-  is the timing against the song: cubes with no sound under them or off the beat, and a level or a
+- **Problems marked:** flow breaks, blocks in or hidden behind walls, walls on a swing's side, blocks
+  on one spot or drawn twice, bombs on a block or on a saber's path, crossed or colliding hands,
+  blocked swings, arcs through a block and, in One Saber levels, blocks hidden on screen behind a
+  nearer block are marked on the block and the timeline and listed in the review panel, and so
+  is the timing against the song: blocks with no sound under them or off the beat, and a level or a
   stretch of it out of sync. In human-made levels, rules mappers break on purpose show as quiet
   style notes instead (being out of sync is never style).
-- **Numbers for every level:** the 1-5 rating, problem count, cubes and swings per second,
+- **Numbers for every level:** the 1-5 rating, problem count, blocks and swings per second,
   busiest stretches, note speed, reaction time, cut turns and saber travel.
 - **Sabers and dodging:** the sabers swing through every cut like a player's, so resets and
   long reaches show; the view dodges walls and the sabers ease 0.4 m clear of every bomb they
@@ -92,8 +92,13 @@ the start of the song, ready to play.
 
 ## How a level is built
 
+The base is the community's mapping standard, the [BSMG wiki](https://bsmg.wiki/mapping/)'s mapping,
+audio and lighting guides (retold in `references/mapping-wiki.md`): the generator, the checks and the
+fixers follow it first; the numbers measured from official and human levels and the user's own taste
+build on it (where the taste disagrees with the wiki, the agent asks).
+
 1. **Rhythm.** Hits are chosen on the beat grid, bar by bar: beat 1 first, then 3, then 2
-   and 4, then half and quarter beats, each only where something really sounds, the cube exactly
+   and 4, then half and quarter beats, each only where something really sounds, the block exactly
    on that sound (a faint sound off the beat gets none: it feels out of time). Easy keeps a steady
    pulse, harder levels add the music's syncopation; loud sections get more hits.
 2. **Moves.** The song's own dance: Claude watches the song's official video, reads the dance
@@ -120,22 +125,22 @@ the start of the song, ready to play.
    side by side, like a dance move. With timed lyrics they go where human maps put them: the
    chorus gets more than the verses, a sung line ending on a breath lands on one, and a line's
    first word gets one no more often than the rest of its part. A song in a triplet feel (a
-   shuffle, a 6/8 song) gets its cubes on the thirds of the beat. From Hard on, a few two-hand hits
+   shuffle, a 6/8 song) gets its blocks on the thirds of the beat. From Hard on, a few two-hand hits
    cross the arms the way official maps do (both hands cutting down or up side by side, red right
    of blue), and a dance that crosses its wrists keeps them crossed. A song that fades out ends its
-   cubes where the fade can no longer be heard.
-4. **Spots.** Every cube goes on a spot human mappers use for that hand and swing at that
+   blocks where the fade can no longer be heard.
+4. **Spots.** Every block goes on a spot human mappers use for that hand and swing at that
    difficulty: down cuts in the bottom row, nothing at eye height in the middle below
    Expert, no top row on Easy/Normal, and above that only a few (arms held up tire fast: at
-   most 6% of the cubes on Hard, 10% on Expert, 16% on Expert+).
+   most 6% of the blocks on Hard, 10% on Expert, 16% on Expert+).
 5. **Elements, by the song's character** (as the official maps use them). Arcs where a sound is
    held (with the voice separated, every held note, hook word and sung line ending the level
    follows: one saber follows the voice, the other keeps the beat) and flow arcs from cut to cut
    while the voice sings on or a lead instrument holds its note. A bold lead instrument (a violin,
    a sax) is followed like a second voice where nobody sings: its held notes and phrases get arcs
    too. Chains on drum rolls, hard bass hits and instrument flourishes, cut in one swing; short
-   accent walls on the hardest hits, walls to lean or crouch under with the cubes a few times a
-   minute, and walls in place of cubes where there is no beat; a few bombs away from the sabers.
+   accent walls on the hardest hits, walls to lean or crouch under with the blocks a few times a
+   minute, and walls in place of blocks where there is no beat; a few bombs away from the sabers.
    Rock and dance songs get more chains, walls and bombs, a ballad hardly any.
    The audio is brought to the loudness the game plays its own songs at, and the files are written
    in the newest format the installed game reads (with a v4 song the list shows its length).
@@ -144,9 +149,9 @@ the start of the song, ready to play.
    0.8-0.9 s may join a two-hand hit on a strong beat any way, as in the official maps, and a
    level comes in on the same swing after a rest no more often than human maps of its
    difficulty do), no crossed hands but the crosses official maps play, never hands swinging into
-   each other, never a cube on the side another cube's swing enters from, nothing hidden
-   behind a wall or, in front of the eyes, behind a cube of either colour; in One Saber levels
-   no cube hidden on screen behind a nearer one (the preview's own camera).
+   each other, never a block on the side another block's swing enters from, nothing hidden
+   behind a wall or, in front of the eyes, behind a block of either colour; in One Saber levels
+   no block hidden on screen behind a nearer one (the preview's own camera).
 7. **Note speed.** It climbs a step a level: 10 on Easy, 11 on Normal, 12 on Hard, 14 on Expert,
    17 on Expert+ (the official maps keep 10 up to Hard and step up at Expert). A level made busier
    may go up to the next level's speed but never past it, and a level added to a song never flies
@@ -187,17 +192,17 @@ range:
 | Without it | 48 | 47 | 46 | 48 | 43 |
 
 Most of what is outside is on purpose:
-- **Cubes exactly on their sound**, a few hundredths of a second off the grid, so fewer count as
+- **Blocks exactly on their sound**, a few hundredths of a second off the grid, so fewer count as
   "on a whole beat" on Easy and Normal (official maps sit on the grid) and fewer as "on a half
   beat" on Expert and Expert+.
-- **No cube on a faint sound off the beat** (it feels out of time): where the official Expert+
+- **No block on a faint sound off the beat** (it feels out of time): where the official Expert+
   maps fill the spaces between the beats, the generated Expert+ keeps to the clear hits and the
   sung syllables, and comes out a little sparser (4.2 swings a second, against 5.0; the official
   10th percentile is 4.2).
 - **Note speed climbs a step a level** (10, 11, 12 from Easy to Hard; official maps keep 10),
   and a level made busier may reach the next level's speed: Normal is typically 12, Hard 13.
 - **Fewer crossovers and far reaches** on Expert+ (no quick crossovers is a safety rule), and
-  **no stacked cubes**.
+  **no stacked blocks**.
 
 Still apart from the official maps: a few more straight up cuts on Hard and down cuts on
 Expert+, easy levels that turn back straight a little more often, hands that move a little less
@@ -224,11 +229,11 @@ Generated levels rate a little easier than custom maps with the same label (3.3 
 the 1-5 scale): they follow the official maps' patterns, and custom mappers label harder.
 
 **Timing and arcs over the singing** (built from the audio, the voice separated, nothing
-written): on 12 test songs (60 levels) no cube lands on a faint sound off the beat; without
-that rule 184 did, in 33 of the levels, and the number of cubes is the same within half a
+written): on 12 test songs (60 levels) no block lands on a faint sound off the beat; without
+that rule 184 did, in 33 of the levels, and the number of blocks is the same within half a
 percent. On 10 songs with timed lyrics, the arcs that complete the voice's held notes halve the
 audit's items (`audit.py`: held notes, hook words and sung endings with no arc, arcs that do
-not fit the voice; 28 instead of 58) with the same number of cubes, and songs take about 5%
+not fit the voice; 28 instead of 58) with the same number of blocks, and songs take about 5%
 longer to build.
 
 **The second method, easier levels thinned from the hardest one** (`tools/evaluate.py`,
@@ -251,7 +256,7 @@ the right order 99.8% of the time, exact label 76%.
 **Self-test** (`tools/selftest.py`): builds a whole song from a synthetic drum track and
 checks every level against the rules above, writes it in all three file formats and reads each
 back, and fills a two-level song with the three missing levels and checks their order. It also
-puts cubes where nothing sounds and moves a stretch of a level 50 ms late, and checks that both
+puts blocks where nothing sounds and moves a stretch of a level 50 ms late, and checks that both
 are found and put right (and undone byte for byte), cuts a wall across a lane twice (the second
 run finds nothing), makes an arc over a held note, evens a ladder, swaps in a longer recording
 and gives a song a lead-in (each undone too), runs fixers in turns and checks that `--undo` and
@@ -315,10 +320,10 @@ python merge.py "<CustomLevels>/<song A>" "<CustomLevels>/<song B>" --dry-run
 python merge.py "<CustomLevels>/<song A>" "<CustomLevels>/<song B>"      # merge (undo: unmerge.py)
 python check.py       "<CustomLevels>/<song>"                            # check (timing against the music too)
 python difficulty.py rate "<CustomLevels>/<song>"                        # rate 1-5
-python fix_timing.py  "<CustomLevels>/<song>" --dry-run                  # out of sync, cubes off the music: re-time / move (undo: --undo)
-python fix_walls.py   "<CustomLevels>/<song>" --dry-run                  # walls that cover cubes (undo: --undo)
-python fix_cubes.py   "<CustomLevels>/<song>" --dry-run                  # older generated levels: crossovers, hidden cubes, torn poses (undo: --undo)
-python fix_arcs.py    "<CustomLevels>/<song>" --dry-run                  # arcs that end in the air: end on a cube or go (undo: --undo)
+python fix_timing.py  "<CustomLevels>/<song>" --dry-run                  # out of sync, blocks off the music: re-time / move (undo: --undo)
+python fix_walls.py   "<CustomLevels>/<song>" --dry-run                  # walls that cover blocks (undo: --undo)
+python fix_cubes.py   "<CustomLevels>/<song>" --dry-run                  # older generated levels: crossovers, hidden blocks, torn poses (undo: --undo)
+python fix_arcs.py    "<CustomLevels>/<song>" --dry-run                  # arcs that end in the air: end on a block or go (undo: --undo)
 python fix_arcs.py    "<CustomLevels>/<song>" --follow-voice --dry-run   # older generated levels: arcs over the singing
 python preview.py     "<CustomLevels>/<song>" --serve --open             # watch and review the levels in the browser
 ```
@@ -383,7 +388,7 @@ claude plugin validate --strict .                      # manifest and layout
 claude plugin eval . --scaffold --allow-tools Bash     # behaviour: three cases in evals/ (uses your Claude account)
 ```
 
-The eval cases: adding easier levels to a hard-only song, finding a cube inside a wall,
+The eval cases: adding easier levels to a hard-only song, finding a block inside a wall,
 and staying out of an unrelated request. Their fixture is a tiny synthetic song written
 by each case's `fixture.sh` (no real music). The first two run the scripts, so they need
 a shell that Claude Code can sandbox: run them on macOS, Linux or WSL (on plain Windows
@@ -420,7 +425,7 @@ checkout of this repository:
   follow that song's format.
 - Making levels: Standard, and One Saber when asked for (`--one-saber`: a new song, or added
   to one you have). Checking, rating and fixing levels: Standard and One Saber (walls, arcs, the
-  generated One Saber levels' cubes and their ladder); re-timing, idle walls and new beats after
+  generated One Saber levels' blocks and their ladder); re-timing, idle walls and new beats after
   an audio swap: Standard. The preview also plays No Arrows and Lawless levels. Not supported:
   official/DLC songs, Quest standalone installs.
 
@@ -444,7 +449,7 @@ skills/beat-saber-difficulties/
                          (One Saber levels), elements.py (arcs, chains,
                          bombs, walls), voice_arcs.py (arcs over the singing),
                          sabers.py (the preview's saber motion: bombs against the blades),
-                         timing.py (cubes against the music, drift), create_song.py,
+                         timing.py (blocks against the music, drift), create_song.py,
                          generate.py, merge.py, unmerge.py, check.py, audit.py (sync with the
                          music and the voice), fix_timing.py, fix_walls.py, fix_cubes.py,
                          fix_arcs.py, cover_art.py, restore.py (undo added levels and fixes),
@@ -473,10 +478,15 @@ docs/                    preview.webp (the moving picture above)
 
 The 3D view is built on [three.js](https://threejs.org) by the three.js authors (MIT).
 
+To the [BSMG wiki](https://bsmg.wiki/mapping/) and its contributors: their mapping guides are this
+plugin's baseline, retold in its own words in `references/mapping-wiki.md`.
+
 To the mappers whose levels taught it: nothing of their maps is included here,
 only aggregate numbers. Get custom songs from [BeatSaver](https://beatsaver.com).
 Only map music you have the right to use.
 
 ## License
 
-MIT
+MIT, except `skills/beat-saber-difficulties/references/mapping-wiki.md`: an adaptation of the BSMG
+wiki's mapping documentation (© the BSMG wiki contributors), under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) like the wiki itself.

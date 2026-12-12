@@ -8,7 +8,7 @@ blade's natural path (no bomb dodge) is what a generated bomb keeps clear of, BL
 centre: the song builder places its bombs off it (elements.make_bombs, clear_bomb_paths), check.py and
 the preview mark a generated level's bomb on it, and fix_cubes.py moves an older song's bomb off it.
 In a human-made level the preview marks a bomb only when its sabers cannot get around it even when
-they dodge (the blade is cutting a cube right there). Keep this in step with the page: a change to
+they dodge (the blade is cutting a block right there). Keep this in step with the page: a change to
 the saber motion there is a change here (tools/selftest.py checks the numbers they share; the motion
 itself matched the page's to about a centimetre at every bomb of a song when it was written).
 
@@ -97,7 +97,7 @@ def seg_dist(p, a, b) -> float:
 
 
 def swing_dir(cube, d, th, hand):
-    """The blade's direction in a cut's swing plane: th = 0 points at the cube, th > 0 is turned back
+    """The blade's direction in a cut's swing plane: th = 0 points at the block, th > 0 is turned back
     against the cut (wound up), th < 0 on along it (followed through)."""
     f = norm3((cube[0] - hand[0], cube[1] - hand[1], TIP_Z - hand[2]))
     e = (-d[0], -d[1], 0.0)
@@ -222,7 +222,7 @@ class Blades:
     notes: (t, x, y, colour, direction) in time order; arcs: dicts with t, tt (seconds), c, x, y, d,
     mu, tx, ty, tc, tmu; walls: (t0, t1, x, y, w, h); lights: [t, type, value, ...] in time order;
     bombs: (t, x, y) (only the bomb dodge needs them); onset: page_onset() of the song's audio;
-    duration: the page's (the latest cube or wall end of any level, plus 2 s)."""
+    duration: the page's (the latest block or wall end of any level, plus 2 s)."""
 
     def __init__(self, notes, *, bpm: float, njs: float, arcs=(), walls=(), lights=(), bombs=(), onset=None,
                  duration: float | None = None, dodge: bool = True):
@@ -446,7 +446,7 @@ class Blades:
         for i, a in enumerate(K):
             prev = K[i - 1] if i else None
             nxt = K[i + 1] if i + 1 < len(K) else None
-            if a["k"] == "cut":                             # through the cube: along the cut, at the swing's speed
+            if a["k"] == "cut":                             # through the block: along the cut, at the swing's speed
                 e = (-a["d"][0], -a["d"][1], 0.0)
                 k = dot3(e, a["dir"])
                 e = norm3((e[0] - k * a["dir"][0], e[1] - k * a["dir"][1], e[2] - k * a["dir"][2]))
@@ -654,8 +654,8 @@ class Blades:
 
     # -- the blade (saberRaw) --
     def blade(self, c: int, t: float):
-        """(hand, blade direction, how far the blade is held on a cube being cut 0-1) at t, as the
-        preview draws it before any bomb dodge; None for a hand with no cubes."""
+        """(hand, blade direction, how far the blade is held on a block being cut 0-1) at t, as the
+        preview draws it before any bomb dodge; None for a hand with no blocks."""
         p = self.pose(c, t)
         if p is None:
             return None
@@ -682,7 +682,7 @@ class Blades:
         return hand, u, (fix[3] if fix else 0.0)
 
     def segment(self, c: int, t: float):
-        """The blade from just off the hand to its tip at t ((base, end, held-on-cube weight)), or None."""
+        """The blade from just off the hand to its tip at t ((base, end, held-on-block weight)), or None."""
         b = self.blade(c, t)
         if b is None:
             return None
@@ -731,7 +731,7 @@ class Blades:
 
     def dodged(self, c: int, t: float):
         """The blade as the preview draws it with Dodge on (saberAt): moved aside around bombs, except
-        where it is cutting a cube."""
+        where it is cutting a block."""
         s = self.segment(c, t)
         if s is None or not self.dodge:
             return s
@@ -816,7 +816,7 @@ def _dir(d) -> tuple[float, float]:
 # ---------- from a level ----------
 
 def song_duration(song) -> float:
-    """The page's duration: the latest cube or wall end of any level plus 2 s, or the audio's
+    """The page's duration: the latest block or wall end of any level plus 2 s, or the audio's
     length when that is longer."""
     end = 0.0
     for lv in song.levels:
@@ -863,7 +863,7 @@ def bomb_findings(blades: Blades, bombs, generated: bool) -> list[tuple]:
     """(bomb, metres, hand, why) for each bomb in a blade's way: in a generated level, every bomb its
     blades' natural paths come within BLADE_CLEAR of (the song builder keeps them that far); in a
     human-made level, a bomb the preview's sabers still go through when they dodge (BOMB_TOUCH: a
-    cube cut right there)."""
+    block cut right there)."""
     out = []
     for b in bombs:
         d, c, _ = blades.clearance(b.t, b.x, b.y)

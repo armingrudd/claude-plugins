@@ -1,4 +1,4 @@
-"""Fix arcs that end in the air (no cube of their colour where they end), in any level; with
+"""Fix arcs that end in the air (no block of their colour where they end), in any level; with
 --follow-voice also give a level made from the audio the arcs over the singing a new build gives.
 
 Usage:
@@ -7,26 +7,26 @@ Usage:
 --follow-voice (levels this plugin made from the audio, v3 files, with the song's voice separated
 already and its timed lyrics in .bsmapper/lyrics.lrc): every held note, hook word and sung line
 ending audit.py lists with no arc gets one, as the song builder makes them (voice_arcs.py: one saber
-follows the voice, its cubes there taken out, a landing cube where the singing stops; the other keeps
+follows the voice, its blocks there taken out, a landing block where the singing stops; the other keeps
 the beat), and a hook word's arc that lands before the word stops is made again to where it stops.
-A level is changed only if the audit's items drop, the preview's marks, arcs whose two cubes swing
-the same way and cubes out of time do not grow, and the song's ladder stays in order. Each item it
-leaves as it was is printed, one line each, with each hand's reason (its nearest cube too early or
+A level is changed only if the audit's items drop, the preview's marks, arcs whose two blocks swing
+the same way and blocks out of time do not grow, and the song's ladder stays in order. Each item it
+leaves as it was is printed, one line each, with each hand's reason (its nearest block too early or
 too late for the singing, no sound to land on, no landing cut that turns far enough and swings the
 other way, how many landings a preview mark or the audit refused).
 
-An arc that ends with no cube reads as broken. (One that runs on into another arc of its colour,
-a ribbon of arcs, is fine: the ribbon's last arc needs the cube.) For each one, whichever suits:
-  1. snap  - a cube of its colour sits right there, a hair off (rounding): the arc ends on it.
-  2. land  - the hand's next cube comes within a beat (0.6 s) after the end and the way to it is
+An arc that ends with no block reads as broken. (One that runs on into another arc of its colour,
+a ribbon of arcs, is fine: the ribbon's last arc needs the block.) For each one, whichever suits:
+  1. snap  - a block of its colour sits right there, a hair off (rounding): the arc ends on it.
+  2. land  - the hand's next block comes within a beat (0.6 s) after the end and the way to it is
              clear: the arc runs on to it (mappers often let an arc trail off just past the beat).
-  3. add   - nothing there, but a cube fits: on the map's beat grid (1/4 beat), that hand with no other
-             cube within a quarter second, the spot free (no cube on it or in its swing, no wall),
-             the hand's flow still alternating (the cube before it and after it swing the other
-             way): a cube of its colour at the arc's end, cut the way the arc arrives.
+  3. add   - nothing there, but a block fits: on the map's beat grid (1/4 beat), that hand with no other
+             block within a quarter second, the spot free (no block on it or in its swing, no wall),
+             the hand's flow still alternating (the block before it and after it swing the other
+             way): a block of its colour at the arc's end, cut the way the arc arrives.
   4. drop  - else the arc goes (an arc to nowhere is worse than none).
-In a level this plugin made (*.generated.dat), an arc with a cube in its way (on its curve, or the
-hand's next cube crowding where it lands, as the preview marks) also goes ("crowd"); its cubes stay.
+In a level this plugin made (*.generated.dat), an arc with a block in its way (on its curve, or the
+hand's next block crowding where it lands, as the preview marks) also goes ("crowd"); its blocks stay.
 Works on v3 and v4 level files. Each changed file is first copied to
 <song>/.bsmapper/<file>.before-fix_arcs; --undo puts it back.
 """
@@ -44,11 +44,11 @@ import restore  # noqa: E402
 from bsmap import Note, _row, entry_cells, load_song, swing_parity, v3_to_v4, v4_to_v3, wall_covers  # noqa: E402
 
 SUFFIX = ".before-fix_arcs"
-SNAP_B = 0.05        # beats: a cube this close to the arc's end is its end
-LAND_B = 1.0         # beats (and LAND_S seconds): the hand's next cube this soon after the end: the arc runs on to it
+SNAP_B = 0.05        # beats: a block this close to the arc's end is its end
+LAND_B = 1.0         # beats (and LAND_S seconds): the hand's next block this soon after the end: the arc runs on to it
 LAND_S = 0.6
-ADD_GAP_S = 0.25     # an added cube needs its hand free this long either side
-GRID = 4             # an added cube sits on 1/GRID beat
+ADD_GAP_S = 0.25     # an added block needs its hand free this long either side
+GRID = 4             # an added block sits on 1/GRID beat
 
 
 def _arcs(raw: dict, v4: bool) -> list[dict]:
@@ -59,7 +59,7 @@ def _arcs(raw: dict, v4: bool) -> list[dict]:
         for s in raw.get("arcs", []):
             t = _row(nd, s.get("ti", 0))
             h = _row(nd, s.get("hi", 0))
-            # (an arc has its first cube's colour; its end shape may name another one)
+            # (an arc has its first block's colour; its end shape may name another one)
             out.append({"c": h.get("c", 0), "tb": float(s.get("tb", 0)), "tx": t.get("x", 0), "ty": t.get("y", 0),
                         "tc": t.get("d", 0), "src": s})
     else:
@@ -70,7 +70,7 @@ def _arcs(raw: dict, v4: bool) -> list[dict]:
 
 
 def plan(lvl, song) -> list[tuple]:
-    """[(arc, action, detail)] for every arc of the level that ends with no cube of its colour."""
+    """[(arc, action, detail)] for every arc of the level that ends with no block of its colour."""
     raw, v4 = lvl.raw, lvl.version.startswith("4")
     notes = lvl.notes
     spb = 60.0 / song.bpm
@@ -94,8 +94,8 @@ def plan(lvl, song) -> list[tuple]:
             continue
         out.append((arc, "add" if _fits(arc, lvl, spb) else "drop", None))
     if lvl.generated:
-        # (a level this plugin made promises no marks: an arc with a cube in its way, on its curve
-        # or crowding where it lands, goes; its cubes stay)
+        # (a level this plugin made promises no marks: an arc with a block in its way, on its curve
+        # or crowding where it lands, goes; its blocks stay)
         from elements import arc_path_clear, arc_spots, cube_at
         done = {id(a_["src"]) for a_, _, _ in out}
         nd = (lvl.raw or {}).get("colorNotesData")
@@ -109,7 +109,7 @@ def plan(lvl, song) -> list[tuple]:
 
 
 def _clear(arc, tail, lvl, spb: float) -> bool:
-    """Is the way from the arc's first cube to `tail` clear (nothing on the curve, nothing where it lands)?"""
+    """Is the way from the arc's first block to `tail` clear (nothing on the curve, nothing where it lands)?"""
     import elements as E
     s = arc["src"]
     hb = float(s.get("hb", s.get("b", 0)))
@@ -130,9 +130,9 @@ def _clear(arc, tail, lvl, spb: float) -> bool:
 
 def _fits(arc, lvl, spb: float) -> bool:
     c, tb, x, y, d = arc["c"], arc["tb"], arc["tx"], arc["ty"], arc["tc"]
-    # (on the map's own grid: a map may sit a little off whole beats, its cubes all shifted alike)
+    # (on the map's own grid: a map may sit a little off whole beats, its blocks all shifted alike)
     import numpy as np
-    # (the grid there: a passage can sit off it too, its cubes shifted alike)
+    # (the grid there: a passage can sit off it too, its blocks shifted alike)
     local = [n for n in lvl.notes if abs(n.b - tb) <= 8] or lvl.notes
     offs = np.array([n.b * GRID - round(n.b * GRID) for n in local]) if local else np.zeros(1)
     phase = float(np.median(offs))
@@ -144,7 +144,7 @@ def _fits(arc, lvl, spb: float) -> bool:
     if any(n.c == c for n in near):
         return False                                        # (the hand is busy right there)
     if any((n.x, n.y) == (x, y) for n in lvl.notes if abs(n.t - t) <= 0.5):
-        return False                                        # (a cube on that spot around then)
+        return False                                        # (a block on that spot around then)
     if any((n.x, n.y) in entry_cells(x, y, d) for n in near) or any((x, y) in entry_cells(n.x, n.y, n.d) for n in near):
         return False                                        # (in its swing, or it in another's)
     if any(n.c != c and abs(n.t - t) <= 0.2 and ((c == 0 and x >= n.x) or (c == 1 and x <= n.x)) for n in lvl.notes):
@@ -207,7 +207,7 @@ def apply(lvl, steps) -> dict:
 
 
 def _reparse(song, lvl, data: dict):
-    """The level again from changed JSON (its cubes, bombs and walls re-read, times filled in)."""
+    """The level again from changed JSON (its blocks, bombs and walls re-read, times filled in)."""
     from bsmap import Level, parse_beatmap
     ver, notes, bombs, walls, arcs, chains, _ = parse_beatmap(data)
     lv = Level(lvl.difficulty, lvl.characteristic, lvl.filename, ver, lvl.njs, lvl.offset, notes, bombs, walls,
@@ -265,12 +265,12 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
         if e is not None and VA.no_worse(VA.off_count(lv, arcs, music, grid, sec_of), off):
             refit += 1
             continue
-        if e is not None:                                  # (it left a cube out of time: as it was)
+        if e is not None:                                  # (it left a block out of time: as it was)
             lv.notes.remove(e["added"])
             lv.notes.extend(e["gone"])
             lv.notes.sort(key=lambda o: o.t)
             arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
-            why.append("the new arc would leave a cube out of time")
+            why.append("the new arc would leave a block out of time")
         arcs.append(old)
         arcs.sort(key=lambda s: s["b"])
         missed.append({"kind": "refit", "t0": it["t0"], "t1": it["end"], "why": why})
@@ -282,7 +282,7 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
              "hook_arcs_refit": refit, "cubes_removed": sum(e["removed"] for e in kept), "missed": missed}
     if not kept and not refit:
         return None, stats
-    # the file: the cubes as they are now, the arcs normalised
+    # the file: the blocks as they are now, the arcs normalised
     raw["colorNotes"] = cube_entries(raw.get("colorNotes", []), lv.notes)
     raw["sliders"] = sorted(arcs, key=lambda s: s["b"])
     return raw, stats
@@ -300,10 +300,10 @@ def miss_line(m: dict) -> str:
 
 
 def cube_entries(entries: list[dict], notes: list) -> list[dict]:
-    """A v3 level's cubes as file entries, in beat order: a cube that was in the file keeps its own
-    entry (with all it carries), a new one gets a plain one. An entry is a cube's own only with its
-    cut too: a landing cube can take the spot of a cube taken out for it, on the same beat, with
-    another cut (written with the old entry, the arc's two cubes would swing the same way)."""
+    """A v3 level's blocks as file entries, in beat order: a block that was in the file keeps its own
+    entry (with all it carries), a new one gets a plain one. An entry is a block's own only with its
+    cut too: a landing block can take the spot of a block taken out for it, on the same beat, with
+    another cut (written with the old entry, the arc's two blocks would swing the same way)."""
     key = lambda b, c, x, y, d: (round(float(b), 3), int(c), int(x), int(y), int(d))  # noqa: E731
     by_key = {key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0), o.get("d", 0)): o for o in entries}
     out = []
@@ -333,14 +333,14 @@ def _voice_setup(folder: Path, song):
 
 def _badness(song, lvl, music, grid) -> tuple[int, int, int]:
     """What must not grow: the preview's marks (all of them in a generated level), arcs whose two
-    cubes swing the same way (check.py), and cubes out of time (timing.py)."""
+    blocks swing the same way (check.py), and blocks out of time (timing.py)."""
     import elements as E
     import timing as TM
     from bsmap import arc_ends as ends_of
     from preview import find_problems
     marks = sum(1 for p in find_problems(lvl) if p["sev"] == "error" or lvl.generated)
     same = len(E.same_way_arcs(lvl.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in ends_of(lvl.raw)]))
-    off = len(TM.off_time([n.t for n in lvl.notes], music, grid, TM.spb_of(song), TM.arc_tail_times(lvl)))
+    off = len(TM.off_time(TM.cut_times(lvl.notes), music, grid, TM.spb_of(song), TM.arc_tail_times(lvl)))
     return marks, same, off
 
 
@@ -401,7 +401,7 @@ def main(argv=None):
                     r0, r1 = _ratings(song, followed), _ratings(song, trial)
                     order = lambda r: all(a < b for a, b in zip(r, r[1:]))  # noqa: E731
                     b0, b1 = _badness(song, lvl, music, grid), _badness(song, nl, music, grid)
-                    worse = [f"{k} {x}->{y}" for k, x, y in zip(("preview marks", "same-way arcs", "cubes out of time"), b0, b1) if y > x]
+                    worse = [f"{k} {x}->{y}" for k, x, y in zip(("preview marks", "same-way arcs", "blocks out of time"), b0, b1) if y > x]
                     why = ("the audit would not improve" if st["audit_after"] >= st["audit_before"] else
                            "it would add " + ", ".join(worse) if worse else
                            "the ladder would fall out of order" if order(r0) and not order(r1) else None)

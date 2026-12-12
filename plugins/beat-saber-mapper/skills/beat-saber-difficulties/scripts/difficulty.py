@@ -63,9 +63,9 @@ CROSS = NAMES.index("crossover share")
 def score(m: dict, model: dict | None = None) -> float | None:
     """The level's rating (1 = Easy ... 5 = Expert+) from its metrics (metrics.level_metrics). A One
     Saber level is rated without the crossover share (taken as the model's mean, so it adds nothing):
-    metrics.py counts a blue cube in the left two lanes as crossed arms, and with one saber every
-    cube is blue, so a third to almost half of a One Saber level would count as crossovers (human
-    One Saber levels have 33-45% of their cubes there at every difficulty); one saber cannot cross."""
+    metrics.py counts a blue block in the left two lanes as crossed arms, and with one saber every
+    block is blue, so a third to almost half of a One Saber level would count as crossovers (human
+    One Saber levels have 33-45% of their blocks there at every difficulty); one saber cannot cross."""
     model = model or load_model()
     f = features(m)
     if f is None:

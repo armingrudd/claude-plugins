@@ -1,6 +1,6 @@
-"""Figures: a song's moves as patterns of cubes on the counts of the music, played as they are
+"""Figures: a song's moves as patterns of blocks on the counts of the music, played as they are
 written. A figure is a few poses, one per count (a beat, or half a beat); a pose says where each
-hand's cube is and which way it is cut: where the hand arrives on that count, cut the way the hand
+hand's block is and which way it is cut: where the hand arrives on that count, cut the way the hand
 travels into it (see references/song-moves.md).
 
 A pose is written as the grid seen from the player, top row first, four lanes each:
@@ -9,7 +9,7 @@ A pose is written as the grid seen from the player, top row first, four lanes ea
                        hand (upper case) high on the right cutting up-right: a diagonal stretch
 
     u up, d down, l left, r right, q up-left, e up-right, z down-left, c down-right, o dot;
-    "-" (or "") is a count with no cube.
+    "-" (or "") is a count with no block.
 
 The figures come from the song's music video (its moves file: references/song-moves.md); a
 song without one is built with the general moves of its kind of music instead (placement.py).
@@ -37,7 +37,7 @@ def parity(c: int, d: int) -> str | None:
 
 
 def parse_pose(s: str) -> dict[int, tuple[int, int, int]]:
-    """'...E|....|z...' -> {0: (x, y, d), 1: (x, y, d)} (hand -> cube); '-' -> {}."""
+    """'...E|....|z...' -> {0: (x, y, d), 1: (x, y, d)} (hand -> block); '-' -> {}."""
     s = (s or "").strip()
     if s in ("", "-"):
         return {}
@@ -51,7 +51,7 @@ def parse_pose(s: str) -> dict[int, tuple[int, int, int]]:
                 continue
             c = 0 if ch.islower() else 1
             if c in out:
-                raise ValueError(f"pose {s!r}: two cubes for the {'left' if c == 0 else 'right'} hand")
+                raise ValueError(f"pose {s!r}: two blocks for the {'left' if c == 0 else 'right'} hand")
             out[c] = (x, y, DIR_OF[ch.lower()])
     if 0 in out and 1 in out and out[0][:2] == out[1][:2]:
         raise ValueError(f"pose {s!r}: both hands on one spot")
@@ -63,12 +63,12 @@ def parse_pose(s: str) -> dict[int, tuple[int, int, int]]:
 # other in the outer lane the swing goes to, the hand of that side on top (49 human maps stack
 # four in five of their same-way side pairs in one lane, 94% of those in that outer lane), a
 # diagonal along the other diagonal.
-# (row of the left hand's cube, then of the right hand's: lanes side by side, left hand left)
+# (row of the left hand's block, then of the right hand's: lanes side by side, left hand left)
 BLADE_ROWS = {4: (1, 2), 5: (2, 1), 6: (1, 0), 7: (0, 1)}
 
 
 class CrossedPose(dict):
-    """A pose written with the wrists crossed (the left hand's cube right of the right hand's, in one
+    """A pose written with the wrists crossed (the left hand's block right of the right hand's, in one
     row, both cutting down or both up): laid out side by side like any other, and marked, so that
     placement crosses it again from Hard on where the hands have time (placement.cross_arms)."""
     crossed = True
@@ -160,7 +160,7 @@ class Figure:
 
 def figure_from_spec(name: str, spec: dict) -> Figure:
     """A moves file's figure: {"poses": ["...E|....|z...", ...], "count": 1} (one pose per count
-    of `count` beats; "-" a count with no cube) or {"poses": [[beat, pose], ...]} (poses at their
+    of `count` beats; "-" a count with no block) or {"poses": [[beat, pose], ...]} (poses at their
     beats), with an optional "length" in beats (default: whole bars covering the poses)."""
     poses_in = spec.get("poses") or []
     count = float(spec.get("count", 1.0))
@@ -174,7 +174,7 @@ def figure_from_spec(name: str, spec: dict) -> Figure:
             at, s = i * count, item
         poses.append((at, lined_up(parse_pose(s))))
     if not any(p for _, p in poses):
-        raise ValueError(f"figure {name}: no cubes")
+        raise ValueError(f"figure {name}: no blocks")
     end = max(at for at, _ in poses) + count
     length = float(spec.get("length") or max(4.0, 4.0 * -(-end // 4)))
     if any(at < 0 or at >= length for at, _ in poses):
@@ -279,7 +279,7 @@ def check_moves(choreo: dict) -> list[str]:
                 prev, dot_at = (at, q), None
     # a dance's arms travel up and out, down and across, out to the side: the 49 human maps' most
     # danced levels (dance-pop songs mapped as dances) cut straight up or down on a tenth to a third
-    # of their cubes (the 49 maps' median on Expert: 58%). Each figure counts for the time the
+    # of their blocks (the 49 maps' median on Expert: 58%). Each figure counts for the time the
     # sections dance it (a section's time shared by its figures; all alike when none is named)
     weight = {n: 0.0 for n in cuts}
     for sec in choreo.get("sections") or []:

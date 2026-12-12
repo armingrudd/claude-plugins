@@ -1,4 +1,4 @@
-"""Second-by-second sync audit of a generated song: every cube, double and arc against the music
+"""Second-by-second sync audit of a generated song: every block, double and arc against the music
 and the separated voice.
 
     python scripts/audit.py "<song folder>" [--levels Hard,Expert] [--all] [--source <mp3>] [--json]
@@ -6,12 +6,12 @@ and the separated voice.
 Needs the song's voice separated already (create_song.py does it when Demucs is installed;
 nothing is separated here) and, for the voice checks, its timed lyrics (.bsmapper/lyrics.lrc).
 For each level it lists:
-  - cubes off any sound: a cube moment more than 50 ms from a hit in the mix or a syllable
-    attack of the voice (a double: called out on its own); a steady run of cubes and an arc's
-    landing cube need none, as in check.py (timing.off_time);
+  - blocks off any sound: a block moment more than 50 ms from a hit in the mix or a syllable
+    attack of the voice (a double: called out on its own); a steady run of blocks and an arc's
+    landing block need none, as in check.py (timing.off_time);
   - arcs that do not fit the voice: an arc in a sung line must start where a held note starts
     (or on the hook's hit the word is sung on from), run while the voice sings, and land as the
-    note ends; a flow arc (from a cube to that hand's next cube, cut the other way, 0.4-2.4 s)
+    note ends; a flow arc (from a block to that hand's next block, cut the other way, 0.4-2.4 s)
     passes where the voice sings through it, or outside the lines a lead instrument holds its note
     (elements.flow_fit, as the song builder places them);
   - held notes with no arc (those the level would follow: long enough for it, or the hook's);
@@ -38,11 +38,11 @@ import placement as P  # noqa: E402
 import vocals  # noqa: E402
 from bsmap import arc_ends, load_song  # noqa: E402
 
-OFF_S = 0.05            # a cube this far from every sound is off
+OFF_S = 0.05            # a block this far from every sound is off
 ARC_START_S = 0.12      # an arc starts this close to its held note (or on the hook's hit up to VOICE_WORD_LEAD_S before)
 ARC_SUNG = 0.6          # ... the voice sings at least this share of the time from its start to the note's end
 ARC_END_EARLY_S = 0.15  # ... and it lands no earlier than this before the note ends
-KINDS = ("cubes off any sound", "doubles off any sound", "arcs that do not fit the voice", "held notes with no arc",
+KINDS = ("blocks off any sound", "doubles off any sound", "arcs that do not fit the voice", "held notes with no arc",
          "sung line endings with no arcs", "hook words sung on with no arc", "shouts with no down double")
 WORD = re.compile(r"[^\W_]+")
 
@@ -89,7 +89,7 @@ class Context:
             self.phrases, self.end_arcs = [], []
 
     def landable(self, t1: float) -> bool:
-        """A sound to land an arc's cube on as a held note ends (an arc lands on a cube, and a cube
+        """A sound to land an arc's block on as a held note ends (an arc lands on a block, and a block
         needs a sound under it, in time: where nothing sounds, or only a faint sound off the beat,
         no arc, by design; the song builder and fix_arcs.py land on such a sound only)."""
         s = self.sounds
@@ -138,7 +138,7 @@ def _item(text: str, t0: float, t1: float | None = None, **kw) -> dict:
 
 
 def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, list]:
-    """The audit of one level: ({kind: [item]}, [by-design notes]). notes: the level's cubes (with
+    """The audit of one level: ({kind: [item]}, [by-design notes]). notes: the level's blocks (with
     .t in seconds); arcs: (head s, colour, tail s). An item is {"text", "t0", "t1", ...}: for a
     missing arc the stretch it should cover; for an arc that does not fit, the arc (and "c")."""
     a, voice, lyr, lines, sounds = ctx.a, ctx.voice, ctx.lyr, ctx.lines, ctx.sounds
@@ -147,18 +147,18 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
     by_t: dict = {}
     for n in notes:
         by_t.setdefault(round(n.t, 3), []).append(n)
-    # a cube off every sound, as timing.py judges it when it can: a cube inside a steady run of
-    # cubes (a stream going on through a quiet note) and the cube an arc lands on where its held
+    # a block off every sound, as timing.py judges it when it can: a block inside a steady run of
+    # blocks (a stream going on through a quiet note) and the block an arc lands on where its held
     # note ends need no sound of their own
     silent = None
     if ctx.music is not None and ctx.grid is not None and ctx.spb:
         import timing as TM
-        silent = np.array([o["t"] for o in TM.off_time([n.t for n in notes], ctx.music, ctx.grid, ctx.spb,
+        silent = np.array([o["t"] for o in TM.off_time(TM.cut_times(notes), ctx.music, ctx.grid, ctx.spb,
                                                        [tt for _, _, tt in arcs]) if o["kind"] == "silent"])
     for t, g in sorted(by_t.items()):
         dist = float(np.min(np.abs(sounds - t))) if len(sounds) else 0.0
         if dist > OFF_S and (silent is None or (len(silent) and float(np.min(np.abs(silent - t))) < 0.002)):
-            key = "doubles off any sound" if len(g) == 2 else "cubes off any sound"
+            key = "doubles off any sound" if len(g) == 2 else "blocks off any sound"
             issues[key].append(_item(f"{mmss(t)} ({dist * 1000:.0f} ms from a sound)", t))
     if not voice:
         return issues, by_design
@@ -171,7 +171,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
     hand_t = {c: sorted(n.t for n in notes if n.c == c) for c in (0, 1)}
 
     def flow_arc(th, c, tt) -> bool:
-        """A flow arc (elements.connector_arcs): from a cube to that hand's next cube, cut the other
+        """A flow arc (elements.connector_arcs): from a block to that hand's next block, cut the other
         way, 0.4-2.4 s, the voice singing through it (or a lead holding its note outside the lines)."""
         if not 0.38 <= tt - th <= 2.45:
             return False
@@ -181,7 +181,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             return False
         if E.swing_parity(c, head.d) == E.swing_parity(c, tail.d):
             return False
-        return E.flow_fit(a, th, tt) >= E.CONNECT_FIT - 0.1    # (a little slack: timing fixes move cubes)
+        return E.flow_fit(a, th, tt) >= E.CONNECT_FIT - 0.1    # (a little slack: timing fixes move blocks)
 
     for th, c, tt in arcs:
         if flow_arc(th, c, tt):
@@ -206,7 +206,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             elif tt < st[1] - 0.35 or tt > st[1] + P.ARC_TAIL_SLACK_S + 0.02:
                 misfit(th, c, tt, f"the sung ending runs to {mmss(st[1])}", end=st[1], kind="ending")
             continue
-        # a word sung twice (a pair of doubles, each saber's cube linked to its next): both ends on a sound
+        # a word sung twice (a pair of doubles, each saber's block linked to its next): both ends on a sound
         if any(o[1] != c and abs(o[0] - th) < 0.02 and abs(o[2] - tt) < 0.02 for o in arcs):
             far = max(float(np.min(np.abs(sounds - th))), float(np.min(np.abs(sounds - tt))))
             if far > OFF_S:
@@ -217,7 +217,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
         # held note may start on any strong hit)
         at_hook = (any(abs(th - he) <= 1.5 for he in ctx.hook_est)      # (a lyric estimate: up to a second or so off)
                    or in_hook_line(th, lyr, a.hook_words))              # (... or further, in a long line)
-        # (from a double; or from a single cube where no held note starts: a hook's double made a
+        # (from a double; or from a single block where no held note starts: a hook's double made a
         # single where the level was too busy for two)
         dbl_at = len(by_t.get(round(th, 3), [])) == 2 or any(abs(t - th) < 0.02 and len(g) == 2 for t, g in by_t.items())
         hw = P.hook_word_spans(a, [th]) if at_hook and (dbl_at or h is None) else []
@@ -278,7 +278,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             if sum(1 for t in dbls if abs(t - sp["t0"]) <= 0.6) >= 2 or any(0.12 < abs(t - sp["t0"]) <= 0.35 for t in dbls):
                 by_design.append(f"{mmss(sp['t0'])} held note among powerful doubles (both hands busy)")
             elif not ctx.landable(sp["t1"]):
-                by_design.append(f"{mmss(sp['t0'])} held note where nothing sounds in time as it ends (no cube to land on)")
+                by_design.append(f"{mmss(sp['t0'])} held note where nothing sounds in time as it ends (no block to land on)")
             else:
                 issues["held notes with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
     # a line's sung ending ("my way, oh-ooh"): arcs over most of it (from Normal up)
@@ -310,7 +310,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             if P.hook_in_ending(sp["t0"], sp["t1"], end_arcs):
                 by_design.append(f"{mmss(sp['t0'])} hook word sung on into a line's sung ending (its arc follows the singing)")
             elif not ctx.landable(sp["t1"]):
-                by_design.append(f"{mmss(sp['t0'])} hook word held where nothing sounds in time as it ends (no cube to land on)")
+                by_design.append(f"{mmss(sp['t0'])} hook word held where nothing sounds in time as it ends (no block to land on)")
             else:
                 issues["hook words sung on with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
     # shouts
@@ -339,7 +339,7 @@ def audit(folder: Path, levels: list[str] | None = None, show_all: bool = False,
     total = 0
     out = {"song": song.folder.name, "voice": ctx.voice is not None, "levels": {}}
     if not as_json:
-        print(f"{song.title} - sync audit" + ("" if ctx.voice else " (no separated voice: cube timing only)"))
+        print(f"{song.title} - sync audit" + ("" if ctx.voice else " (no separated voice: block timing only)"))
     for lv in song.levels:
         d = lv.difficulty
         if levels and d not in levels:
@@ -351,7 +351,7 @@ def audit(folder: Path, levels: list[str] | None = None, show_all: bool = False,
         out["levels"][f"{lv.characteristic}/{d}"] = {"items": n_issues, "issues": issues, "by_design": by_design}
         if as_json:
             continue
-        print(f"\n== {d}: {len({round(n.t, 3) for n in lv.notes})} cube moments, {len(arcs)} arcs - {n_issues} items")
+        print(f"\n== {d}: {len({round(n.t, 3) for n in lv.notes})} block moments, {len(arcs)} arcs - {n_issues} items")
         for x in by_design:
             print(f"  (by design) {x}")
         for k, v in issues.items():

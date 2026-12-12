@@ -9,7 +9,7 @@ A look is two things:
 
 - **The environment**: one of the game's environments (the scene around the track): the 51 in
   the table below (the game's other two, Multiplayer and Tutorial, are left out).
-- **The colours**: each hand's cubes, the two light colours (and their brighter "boost"
+- **The colours**: each hand's blocks, the two light colours (and their brighter "boost"
   versions), and the walls. Optional: without them the environment's own palette is used.
 
 Without a look file, `create_song.py` picks one from the audio alone (type of music, major or
@@ -74,16 +74,16 @@ music: `how-levels-are-built.md`, "Lights".
 - **Left and right hand** (`left`, `right`): the most important pair. Take them from the
   video's or the song's two strongest colours, and keep them clearly different (opposite sides
   of the colour wheel are easiest to read: warm against cool). Not too dark, not grey: a
-  player must see each cube at a glance. Tradition is warm on the left and cool on the right;
+  player must see each block at a glance. Tradition is warm on the left and cool on the right;
   break it only when the song's colours ask for it.
 - **Lights** (`lightsLeft`, `lightsRight`): the scene's two light colours; often the hands'
   colours or a step brighter. `boostLeft` / `boostRight` are the second pair the lightshow
   switches to (boost); left out, they are the lights' colours with the hue turned 25°, as bright.
-- **Walls** (`walls`): something that reads as "danger" without looking like a cube: a darker
+- **Walls** (`walls`): something that reads as "danger" without looking like a block: a darker
   shade of a warm colour usually works.
 
 The tool checks every scheme and nudges what would be hard to play (a hand too dark or too grey,
-the two hands too alike, walls that look like cubes); the report's `color_notes` says what it
+the two hands too alike, walls that look like blocks); the report's `color_notes` says what it
 changed.
 
 ## 4. The file
@@ -111,7 +111,7 @@ changed.
 Only `environment` is required. `colors` needs `left` and `right` if given; the rest are made
 from those when left out. Colours are `#rrggbb`. `source`, `observed` and `why` are for the
 user: they show where the look came from. The colours go into the song's Info.dat as its colour
-scheme (a v4 Info.dat marks it for the cubes and walls and for the lights, `overrideNotes` and
+scheme (a v4 Info.dat marks it for the blocks and walls and for the lights, `overrideNotes` and
 `overrideLights`: from Info.dat 4.0.1 on the game uses a scheme's colours only with those). The
 game's white light stays pure white with any scheme.
 

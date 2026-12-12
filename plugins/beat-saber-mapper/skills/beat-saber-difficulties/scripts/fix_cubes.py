@@ -1,28 +1,28 @@
-"""Fix the cube problems check.py reports in levels this plugin generated earlier (before a rule
+"""Fix the block problems check.py reports in levels this plugin generated earlier (before a rule
 existed), without building the level again: the rest of the level stays exactly as it is.
 
 Usage:
     python fix_cubes.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--dry-run] [--undo]
 
 What it changes, with the same passes a new build runs (placement.py):
-  1. A cube right behind a cube of the other colour on the same spot, or behind one of its own
+  1. A block right behind a block of the other colour on the same spot, or behind one of its own
      colour on the spot straight in front of the eyes (the middle row's centre lanes; not one swing
      cutting both), a vision block, moves a lane towards its own hand's side, else to the nearest
      free spot that crosses nothing.
-  2. A cube of one hand on or beyond the other hand's lane right after it (a quick crossover) moves
+  2. A block of one hand on or beyond the other hand's lane right after it (a quick crossover) moves
      back to its own side.
-  3. A cube whose swing enters through another cube turns to a free direction of the same swing,
-     else the other cube steps a lane away. In a One Saber level only a cube arriving with it counts
-     (the cube after it is the saber's next cut, as check.py and the preview judge it).
+  3. A block whose swing enters through another block turns to a free direction of the same swing,
+     else the other block steps a lane away. In a One Saber level only a block arriving with it counts
+     (the block after it is the saber's next cut, as check.py and the preview judge it).
   4. Two-hand hits never end up on one spot or with crossed hands.
   5. A hand cutting the same way again with no time to reset (a flow break, as the preview marks
-     it) gets the cube turned to the closest direction that turns far enough (placement's last
+     it) gets the block turned to the closest direction that turns far enough (placement's last
      flow pass, smooth_turns); where no direction does (a two-hand hit that would swing into the
      other hand) it becomes a dot, and on Easy, which has no dots, the hand's previous cut is turned.
-  6. An arc whose two cubes swing the same way (down, arc, down) gets its first cube turned, or
-     the single cube before it left out (elements.turn_arc_heads, as a new build does); one that
+  6. An arc whose two blocks swing the same way (down, arc, down) gets its first block turned, or
+     the single block before it left out (elements.turn_arc_heads, as a new build does); one that
      can be fixed neither way is taken out (the report's arcs_removed).
-  7. A bomb in the middle or top row where a hand reaches up for a cube in that row a lane from
+  7. A bomb in the middle or top row where a hand reaches up for a block in that row a lane from
      it, up to 1.2 s later (elements.in_reach), is taken out.
   8. A bomb the sabers swing within 0.4 m of, as the preview moves them (the wind-up before a cut,
      the follow-through after it, where a blade waits between cuts: sabers.py), moves to the
@@ -30,34 +30,34 @@ What it changes, with the same passes a new build runs (placement.py):
      else it is taken out. With the song's audio (and its libraries) the swings' strength follows
      the music, as in the preview.
   9. A bomb on an arc's path (the saber following the arc would go through it; the preview's
-     "arcbomb") is taken out; the arc and its cubes stay.
- 10. In a One Saber level, a cube hidden on screen behind a nearer cube for half its time or more
-     (view.py: the preview's camera looks down the lanes, so a middle-row cube hides a bottom-row
+     "arcbomb") is taken out; the arc and its blocks stay.
+ 10. In a One Saber level, a block hidden on screen behind a nearer block for half its time or more
+     (view.py: the preview's camera looks down the lanes, so a middle-row block hides a bottom-row
      one coming soon after it in its lane) moves to another lane of its row where it shows, else
-     the cube in front of it does (view.clear_view, as a new build does).
+     the block in front of it does (view.clear_view, as a new build does).
  11. A two-hand hit cut opposite ways in the top row (one hand up, the other down: a pose with one
      arm turned over, check.py's warning; levels generated before 1.5.3 have it where a hand came
      into a figure on the other swing) is put right where the hands' flow allows: around it, one
-     hand's cubes over a stretch turn over (the same spots, cut the other way), or that hand sits
+     hand's blocks over a stretch turn over (the same spots, cut the other way), or that hand sits
      the pose out and the other plays it alone, as a new build does (turn_torn: the cheapest plan
      of each hand's swings; a flow break is never made, and the hands' same-way repeats and sharp
      turns stay under check.py's limits). It runs on its own: a level with no other problem gets
      only this pass. The level is then checked as check.py checks it: where the repair brings a
-     note or problem the level did not have (cubes sat out leaving it below its density range, or
+     note or problem the level did not have (blocks sat out leaving it below its density range, or
      its new rating as close to a neighbour's in the song's ladder as check.py notes), or a level
      already below that range loses more than 2% of its swings per second, it is done again turning
-     cubes only, else the poses stay (the report's torn_check says why).
-Arcs and chains move with their cubes (an arc's head or tail, a chain's head and its links); an arc
-between two cubes turned over turns with them.
-A cube the passes take out goes back on the nearest spot of its hand's grid where it breaks no rule
-and leaves the flow no worse (a cube taken out of down-up-down leaves down-down); only one with
+     blocks only, else the poses stay (the report's torn_check says why).
+Arcs and chains move with their blocks (an arc's head or tail, a chain's head and its links); an arc
+between two blocks turned over turns with them.
+A block the passes take out goes back on the nearest spot of its hand's grid where it breaks no rule
+and leaves the flow no worse (a block taken out of down-up-down leaves down-down); only one with
 no such spot is taken out, together with an arc or chain that starts or ends on it. A two-hand
 hit left swinging into each other (side by side, a hand cutting towards the other) is parted.
 Walls are not touched: run fix_walls.py --only-generated afterwards if check.py reports walls.
 
 Only *.generated.dat levels, v2 or v3 (human mappers' levels are theirs; there these are warnings).
-One fix runs on every v2 or v3 level, a mapper's too, before the others: a cube drawn twice (the
-same moment, spot, colour and direction: a copy in the file, which the player sees as one cube
+One fix runs on every v2 or v3 level, a mapper's too, before the others: a block drawn twice (the
+same moment, spot, colour and direction: a copy in the file, which the player sees as one block
 and can cut once) loses its copy (the report's copies_removed).
 Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_cubes; --undo puts it back.
 """
@@ -114,9 +114,9 @@ def _bad_doubles(notes, diff: str | None = None) -> list:
 
 def _fix_doubles(notes, diff: str | None = None) -> None:
     """A two-hand hit left crossed or stacked: red to the left of blue, keeping rows. Where a hand
-    cuts a stack (two cubes or more at that moment: one swing), the hands' stacks move as pieces,
-    sideways outward by the fewest lanes in all, so no two cubes ever end up on one spot (moving
-    each crossed pair on its own put one cube of a stack on the other's spot)."""
+    cuts a stack (two blocks or more at that moment: one swing), the hands' stacks move as pieces,
+    sideways outward by the fewest lanes in all, so no two blocks ever end up on one spot (moving
+    each crossed pair on its own put one block of a stack on the other's spot)."""
     by_t: dict = {}
     for n in notes:
         by_t.setdefault(round(n.t, 3), []).append(n)
@@ -153,7 +153,7 @@ def _in_double(notes, n) -> bool:
 
 
 def _move_single(notes, n, diff) -> bool:
-    """Move single cube n to the nearest spot (own side first) that is free around its time and
+    """Move single block n to the nearest spot (own side first) that is free around its time and
     crosses nothing; True if it moved."""
     vw, cw = PL.VISION_S[diff], PL.CROSS_S[diff]
     top = diff not in ("Easy", "Normal")
@@ -172,7 +172,7 @@ def _move_single(notes, n, diff) -> bool:
 
 
 def _clean_around(notes, cubes, diff) -> bool:
-    """No vision block or quick crossover involves any of `cubes`, and no two cubes share a spot."""
+    """No vision block or quick crossover involves any of `blocks`, and no two blocks share a spot."""
     t0, t1 = min(n.t for n in cubes) - 1.0, max(n.t for n in cubes) + 1.0
     near = [n for n in notes if t0 <= n.t <= t1]
     ids = {id(n) for n in cubes}
@@ -184,7 +184,7 @@ def _clean_around(notes, cubes, diff) -> bool:
 
 def _move_double(notes, n, diff) -> bool:
     """Move the two-hand hit n belongs to as one piece (its shape and cut directions stay): a lane
-    sideways, a row up or down, or its two cubes a lane further apart. True if it moved."""
+    sideways, a row up or down, or its two blocks a lane further apart. True if it moved."""
     top = diff not in ("Easy", "Normal")
     pair = [n] + [o for o in notes if o is not n and o.c != n.c and abs(o.t - n.t) <= 0.01][:1]
     if len(pair) < 2:
@@ -206,9 +206,9 @@ def _move_double(notes, n, diff) -> bool:
 
 
 def keep_doubles(notes, diff) -> None:
-    """A vision block or quick crossover that involves a two-hand hit: a single cube in it moves;
+    """A vision block or quick crossover that involves a two-hand hit: a single block in it moves;
     between two doubles, the later double moves as one piece. A strong double keeps its shape
-    (the build's passes would move or drop the later cube, often half of the double)."""
+    (the build's passes would move or drop the later block, often half of the double)."""
     for _ in range(3):
         pairs = PL.vision_blocks(notes, PL.VISION_S[diff]) + PL.crossovers(notes, PL.CROSS_S[diff])
         busy = False
@@ -278,8 +278,8 @@ def _spots(n, diff, home):
 
 
 def rescue(notes, removed, diff, njs, mode: str = "Standard") -> int:
-    """A cube the passes took out goes back on the nearest spot where it breaks no rule and leaves the
-    hand's flow no worse than without it (taking a cube out of a down-up-down can leave down-down).
+    """A block the passes took out goes back on the nearest spot where it breaks no rule and leaves the
+    hand's flow no worse than without it (taking a block out of a down-up-down can leave down-down).
     Returns how many came back."""
     back = 0
     for n, home in removed:
@@ -297,11 +297,11 @@ def rescue(notes, removed, diff, njs, mode: str = "Standard") -> int:
     return back
 
 
-PAIR_MOVE_MAX = 3   # (cells) how far a two-hand hit's cubes may move together, both moves added up
+PAIR_MOVE_MAX = 3   # (cells) how far a two-hand hit's blocks may move together, both moves added up
 
 
 def _move_one(notes, r, b, diff, njs, mode) -> bool:
-    """One cube of the clashing hit to the nearest spot where the hands no longer meet."""
+    """One block of the clashing hit to the nearest spot where the hands no longer meet."""
     for n in (b, r):
         home = (n.x, n.y)
         for x, y in _spots(n, diff, home)[1:]:
@@ -313,7 +313,7 @@ def _move_one(notes, r, b, diff, njs, mode) -> bool:
 
 
 def _move_both(notes, r, b, diff, njs, mode) -> bool:
-    """Both cubes, the smallest moves together that part them: two cubes cutting inwards on the middle
+    """Both blocks, the smallest moves together that part them: two blocks cutting inwards on the middle
     row need one to go up and the other down (moving either alone leaves them a row apart)."""
     hr, hb = (r.x, r.y), (b.x, b.y)
     dist = lambda p, h: abs(p[0] - h[0]) + abs(p[1] - h[1])  # noqa: E731
@@ -329,11 +329,11 @@ def _move_both(notes, r, b, diff, njs, mode) -> bool:
 
 
 def _turn_one(notes, r, b, diff, njs, mode) -> bool:
-    """One cube turned out of the inward set, where no move parts the hit (Easy and Normal have two
-    rows only, so "one high, one low" cannot happen there): of both cubes, the turn that leaves the
+    """One block turned out of the inward set, where no move parts the hit (Easy and Normal have two
+    rows only, so "one high, one low" cannot happen there): of both blocks, the turn that leaves the
     cut closest to the mapper's own, with the hand still flowing (at least 90 degrees from its cut
     before and after, within FLOW_RESET_S); side by side, where turning one leaves the other cutting
-    into it, both turn (two downs side by side, the commonest double). A cube of a stack is left (its
+    into it, both turn (two downs side by side, the commonest double). A block of a stack is left (its
     swing cuts the others)."""
     tries = []
     for n in (r, b):
@@ -372,10 +372,10 @@ def _turn_one(notes, r, b, diff, njs, mode) -> bool:
 
 def part_clashes(notes, diff, njs, mode: str = "Standard") -> None:
     """A two-hand hit left swinging into each other (side by side, a hand cutting towards the other,
-    or both cutting inwards at heights where they meet): one of its cubes moves to the nearest spot
+    or both cutting inwards at heights where they meet): one of its blocks moves to the nearest spot
     where they no longer do (for both cutting inwards: one high and one low, two rows apart); else
-    both move (two inward cubes on one row: one up, one down); else, where no move parts them (Easy
-    and Normal), one cube turns out of the inward set as little as the hand's flow allows (both,
+    both move (two inward blocks on one row: one up, one down); else, where no move parts them (Easy
+    and Normal), one block turns out of the inward set as little as the hand's flow allows (both,
     side by side)."""
     for r, b in _clashes(notes):
         if _clash(r, b) and not _move_one(notes, r, b, diff, njs, mode):
@@ -401,7 +401,7 @@ def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
     kept = {id(n) for n in notes}
     rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs, mode)
     part_clashes(notes, diff, njs, mode)
-    PL.smooth_turns(notes, diff, njs)                      # (parting a two-hand hit can turn a cube)
+    PL.smooth_turns(notes, diff, njs)                      # (parting a two-hand hit can turn a block)
     return notes
 
 
@@ -413,15 +413,15 @@ def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
 # is; then the other hand, around the same pose):
 TORN_UPS, TORN_DOWNS = {0, 4, 5}, {1, 6, 7}
 TORN_ROW_W = (1.0, 3.0, 10.0)     # a pose cut opposite ways in the bottom, middle, top row
-TORN_AROUND_S = 5.0               # (s) how far from a top-row one a hand's cubes may change
-W_TURN, W_SIT = 0.4, 5.0          # a cube turned over; a cube sat out (taken out: the other hand plays the pose alone)
+TORN_AROUND_S = 5.0               # (s) how far from a top-row one a hand's blocks may change
+W_TURN, W_SIT = 0.4, 5.0          # a block turned over; a block sat out (taken out: the other hand plays the pose alone)
 W_BREAK = 1e6                     # a flow break (the same way again within FLOW_RESET_S): never made
 W_SNAP, W_QUICK, W_SLOW = 12.0, 4.0, 1.0   # the same swing again (forehand after forehand) within FLOW_RESET_S,
 #                                   sooner than the difficulty lets a hand reset (placement.RESET_S), later
 W_SHARP = 6.0                     # a sharp turn (check.py's: under 90 degrees within reset_window, 135 within 0.3 s)
 PARITY_S = 2.0                    # (metrics.parity_breaks: the same swing again this soon counts)
-SHARP_PER100 = 2.0                # (check.py notes more sharp turns than this per 100 cubes)
-MOMENT_S = 0.011                  # (s) cubes of both hands this close are one two-hand hit
+SHARP_PER100 = 2.0                # (check.py notes more sharp turns than this per 100 blocks)
+MOMENT_S = 0.011                  # (s) blocks of both hands this close are one two-hand hit
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
 _KEEP, _TURN, _SIT = 0, 1, 2
 
@@ -468,7 +468,7 @@ def _sharp(d0: int, d1: int, dt: float) -> bool:
 
 
 def sharp_per100(notes, diff: str) -> float:
-    """Sharp turns per 100 cubes as check.py counts them: one hand's next cut (dots left out) turning less
+    """Sharp turns per 100 blocks as check.py counts them: one hand's next cut (dots left out) turning less
     than 90 degrees within placement.reset_window, or less than 135 within 0.3 s."""
     reset_s = PL.reset_window(diff) if diff in PL.RESET_S else 1.0
     count = 0
@@ -516,9 +516,9 @@ class _TornHand:
         # (by beat: the passes before this one may have moved a chain's head; the hand cuts one swing there)
         heads = {round(ch.get("b", 0), 3) for ch in chains if ch.get("c", 0) == c}
         head = [any(round(n.b, 3) in heads for n in s) for s in self.sws]
-        # (a chain's head stays: its links point its way; so do a slider's cubes, cut in the swing's order)
+        # (a chain's head stays: its links point its way; so do a slider's blocks, cut in the swing's order)
         pinned = [not free[i] or self.dot[i] or head[i] or s[-1].t - s[0].t > STACK_S for i, s in enumerate(self.sws)]
-        # an arc's two cubes in neighbouring swings turn over together (unless that puts a cube in the
+        # an arc's two blocks in neighbouring swings turn over together (unless that puts a block in the
         # arc's way); any other arc end stays
         self.tied = [False] * n_sw                        # tied[i]: swings i and i+1 do the same
         arc_end = [False] * n_sw
@@ -547,13 +547,13 @@ class _TornHand:
                     pinned[i] = pinned[i + 1] = spread = True
         at = [n.t for n in notes]
         self.can_turn = [not pinned[i] and self._turn_fits(i, notes, at, entry_w, walls) for i in range(n_sw)]
-        # a cube sat out: a single one (no arc's or chain's end), alone or the half of a top-row torn pose
+        # a block sat out: a single one (no arc's or chain's end), alone or the half of a top-row torn pose
         self.can_sit = [sit and free[i] and len(s) == 1 and not self.dot[i] and not arc_end[i] and not head[i]
                         and (self.torn[i][0] >= TORN_ROW_W[2] or not any(abs(o.t - s[0].t) <= MOMENT_S for o in self.mates[i]))
                         for i, s in enumerate(self.sws)]
 
     def _turn_fits(self, i, notes, at, entry_w, walls) -> bool:
-        """Swing i turned over neither has a cube's swing come through another cube or a wall nor the
+        """Swing i turned over neither has a block's swing come through another block or a wall nor the
         hands swing into each other, where they did not before."""
         sw = self.sws[i]
         mine = {id(m) for m in sw}
@@ -576,7 +576,7 @@ class _TornHand:
 
     @staticmethod
     def _blocks(n, d, near, mine) -> int:
-        """Cubes on the side cube n's swing comes from when cut d (bsmap.blocked_entry's rule; the cubes
+        """Blocks on the side block n's swing comes from when cut d (bsmap.blocked_entry's rule; the blocks
         of its own swing turn with it)."""
         cells = entry_cells(n.x, n.y, d)
         count = 0
@@ -676,7 +676,7 @@ class _TornHand:
         return base - cost, {i: a for i, a in plan.items() if a != _KEEP and lo <= i < hi}
 
     def apply(self, notes, plan: dict) -> tuple[int, int]:
-        """Turn over and take out what the plan says; (cubes turned, cubes taken out)."""
+        """Turn over and take out what the plan says; (blocks turned, blocks taken out)."""
         turned, gone = 0, set()
         for i, a in plan.items():
             for n in self.sws[i]:
@@ -691,7 +691,7 @@ class _TornHand:
 
 
 def _arc_linked(sliders) -> set:
-    """(beat, colour) of every arc's end: the cubes of a chain of arcs never block each other (check.py)."""
+    """(beat, colour) of every arc's end: the blocks of a chain of arcs never block each other (check.py)."""
     return {(round(s.get(k, 0), 3), s.get("c", 0)) for s in sliders for k in ("b", "tb")}
 
 
@@ -702,7 +702,7 @@ def _arc_clear(head, tail, notes, linked) -> bool:
 
 
 def _arc_turns_clear(head, tail, cubes, notes, linked) -> bool:
-    """An arc whose two swings (`cubes`) turn over stays clear, or was not before."""
+    """An arc whose two swings (`blocks`) turn over stays clear, or was not before."""
     if not _arc_clear(head, tail, notes, linked):
         return True
     for n in cubes:
@@ -715,7 +715,7 @@ def _arc_turns_clear(head, tail, cubes, notes, linked) -> bool:
 
 
 def arcs_in_the_way(notes, sliders) -> int:
-    """Arcs with a cube in their way, as check.py counts them."""
+    """Arcs with a block in their way, as check.py counts them."""
     linked = _arc_linked(sliders)
     bad = 0
     for s in sliders:
@@ -764,14 +764,14 @@ def _turn_torn_once(notes, diff, entry_w, sliders, chains, walls, scale, sit) ->
 
 def turn_torn(notes, diff, njs, mode, sliders, chains, walls, sit: bool = True) -> tuple[int, int]:
     """Pass 11 (Standard levels): put right the two-hand poses cut opposite ways in the top row, each
-    hand's cubes around them turned over or sat out where that costs least (_TornHand; sit=False: none
-    sat out). `notes` is changed in place (turned cubes' directions, sat-out cubes taken out of the
-    list); sliders and chains as in the level file (arcs' ends turn with their cubes when the file is
+    hand's blocks around them turned over or sat out where that costs least (_TornHand; sit=False: none
+    sat out). `notes` is changed in place (turned blocks' directions, sat-out blocks taken out of the
+    list); sliders and chains as in the level file (arcs' ends turn with their blocks when the file is
     written). Where the result would have more vision blocks, crossovers, blocked swings, flow breaks,
-    hands swinging into each other, same-way arcs, arcs with a cube in their way or cubes swung at
+    hands swinging into each other, same-way arcs, arcs with a block in their way or blocks swung at
     through a wall, the level stays as it was; where it would have more same-swing repeats or sharp
     turns than check.py allows (and than before), those cost more and the plans are made again.
-    Returns (cubes turned over, cubes sat out)."""
+    Returns (blocks turned over, blocks sat out)."""
     if mode != "Standard" or not torn_poses(notes):
         return 0, 0
     notes.sort(key=lambda n: n.t)
@@ -802,7 +802,7 @@ def _key(b, c, x, y):
 
 
 def drop_copies(raw: dict | None) -> tuple[dict | None, int]:
-    """A v2 or v3 level file without the copies of cubes drawn twice (the same moment, spot, colour
+    """A v2 or v3 level file without the copies of blocks drawn twice (the same moment, spot, colour
     and direction; the first stays). Returns (the new level JSON, or None when it has none; how many)."""
     if not raw:
         return None, 0
@@ -844,7 +844,7 @@ def _reparsed(song, lvl, raw: dict):
 
 
 def _view_of(lvl, bpm: float | None):
-    """(njs, half jump s, how far cubes appear) for a One Saber level's view, None for other levels."""
+    """(njs, half jump s, how far blocks appear) for a One Saber level's view, None for other levels."""
     if not bpm or lvl.characteristic != "OneSaber":
         return None
     from bsmap import default_njs
@@ -865,8 +865,8 @@ def _arc_bombs(sliders: list, bombs) -> set:
 
 
 def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict | None, dict]:
-    """A v2 level (a song whose other levels are v2 gets v2 levels): cubes and bombs share _notes;
-    the format has no arcs or chains, so only the cube passes and the bomb rule run."""
+    """A v2 level (a song whose other levels are v2 gets v2 levels): blocks and bombs share _notes;
+    the format has no arcs or chains, so only the block passes and the bomb rule run."""
     raw = json.loads(json.dumps(lvl.raw))
     if raw.get("_sliders"):
         return None, {"skipped": "v2 file with arcs (not handled)"}
@@ -874,7 +874,7 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
     cubes = [o for o in entries if o.get("_type") in (0, 1)]
     by_key = {_key(o.get("_time", 0), o.get("_type"), o.get("_lineIndex", 0), o.get("_lineLayer", 0)): o for o in cubes}
     if len(cubes) != len(lvl.notes) or len(by_key) != len(cubes):
-        return None, {"skipped": "cubes do not match the file"}
+        return None, {"skipped": "blocks do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
             "hidden_in_view", "torn_poses")
     view = _view_of(lvl, bpm)
@@ -885,7 +885,7 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
         return None, stats
     entry_of = {id(n): by_key.get(_key(n.b, n.c, n.x, n.y)) for n in lvl.notes}
     if any(v is None for v in entry_of.values()):
-        return None, {"skipped": "cubes do not match the file"}
+        return None, {"skipped": "blocks do not match the file"}
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
     left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
@@ -925,7 +925,7 @@ def _torn_count(lvl, notes=None) -> int:
 
 def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict | None, dict]:
     """Fix one v2 or v3 level; returns (new level JSON or None if nothing changed, stats). `bpm`: the
-    song's tempo, for a One Saber level's view (pass 10). `torn`: pass 11 in "full", "turn" (no cube
+    song's tempo, for a One Saber level's view (pass 10). `torn`: pass 11 in "full", "turn" (no block
     sat out) or "off"."""
     if lvl.version.startswith("2"):
         return _fix_level_v2(lvl, bpm, torn)
@@ -936,8 +936,8 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
         raw["sliders"] = [{**{k: 0 for k in ARC_FIELDS}, **s} for s in raw["sliders"]]
     src = raw.get("colorNotes", [])
     if len(src) != len(lvl.notes):
-        return None, {"skipped": "cube count does not match the file"}
-    # (pair each cube with its file entry by time, colour and spot: the loader sorts the cubes)
+        return None, {"skipped": "block count does not match the file"}
+    # (pair each block with its file entry by time, colour and spot: the loader sorts the blocks)
     by_key = {_key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0)): o for o in src}
     if len(by_key) == len(src) and all(_key(n.b, n.c, n.x, n.y) in by_key for n in lvl.notes):
         src = [by_key[_key(n.b, n.c, n.x, n.y)] for n in lvl.notes]
@@ -961,14 +961,14 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
     if not others and not turned and not sat_out:
         return None, {**stats, "after": stats["before"]}
     arcs_before = len(raw.get("sliders", []))
-    EL.turn_arc_heads(left, raw.get("sliders", []))         # (an arc's first cube turned, or the one before it left out;
+    EL.turn_arc_heads(left, raw.get("sliders", []))         # (an arc's first block turned, or the one before it left out;
     arcs_removed = arcs_before - len(raw.get("sliders", []))  # an arc neither end of which can turn goes)
     kept = {id(n) for n in left}
-    # a bomb where a hand reaches for its next cube goes (the cubes, not the bombs, are the level)
+    # a bomb where a hand reaches for its next block goes (the blocks, not the bombs, are the level)
     reach = {(round(b.b, 3), b.x, b.y) for b, _ in EL.bombs_in_reach(left, lvl.bombs)}
     raw["bombNotes"] = [o for o in raw.get("bombNotes", []) if (round(float(o.get("b", 0)), 3), o.get("x", 0), o.get("y", 0)) not in reach]
     bombs_left = [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach]
-    # where each cube was -> where it is now (None: taken out)
+    # where each block was -> where it is now (None: taken out)
     moved: dict = {}
     for n in lvl.notes:
         ox, oy, od = old[id(n)]
@@ -1011,7 +1011,7 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
             chains_moved += 1
         chains_out.append(s)
     raw["burstSliders"] = chains_out
-    # a bomb on an arc's path, the arcs as the passes left them, goes (the arc and its cubes stay)
+    # a bomb on an arc's path, the arcs as the passes left them, goes (the arc and its blocks stay)
     on_arcs = _arc_bombs(raw["sliders"], bombs_left)
     raw["bombNotes"] = [o for o in raw.get("bombNotes", []) if (round(float(o.get("b", 0)), 3), o.get("x", 0), o.get("y", 0)) not in on_arcs]
     bombs_left = [b for b in bombs_left if (round(b.b, 3), b.x, b.y) not in on_arcs]
@@ -1092,7 +1092,7 @@ def _check_level(song, lvl) -> dict:
 
 
 def _rating(r: dict) -> float | None:
-    """A level's rating as check.py's ladder takes it (levels with fewer than 2 cubes left out)."""
+    """A level's rating as check.py's ladder takes it (levels with fewer than 2 blocks left out)."""
     import difficulty
     return difficulty.score(r["metrics"]) if r["notes"] >= 2 else None
 
@@ -1141,9 +1141,9 @@ def _ladder_news(song, lvl, r0: float | None, r1: float | None, ratings: dict) -
 
 def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None = None) -> tuple[dict | None, dict]:
     """fix_level, keeping pass 11's changes only where check.py then reports nothing it did not before
-    (a density below the difficulty's usual range, from the cubes sat out, say; or, with the level's new
+    (a density below the difficulty's usual range, from the blocks sat out, say; or, with the level's new
     rating, two neighbours in the song's ladder about the same level) and a density already below that
-    range loses no more than THIN_LOSS of it: else the level is fixed again with no cube sat out, and if
+    range loses no more than THIN_LOSS of it: else the level is fixed again with no block sat out, and if
     that reports something new too, without pass 11 (the report's torn_check: what check.py would have
     reported). `ratings`: (mode, difficulty) -> the rating of each of the song's levels as it is now
     (pass the same dict for all of a song's levels: this level's goes in it). `lvl` is left as it is
@@ -1166,7 +1166,7 @@ def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None 
         if not new:
             r_new = r1
             break
-        why.append(f"{'with' if torn == 'full' else 'without'} cubes sat out: {new[0]}")
+        why.append(f"{'with' if torn == 'full' else 'without'} blocks sat out: {new[0]}")
     if why:
         stats["torn_check"] = why
     if r_new is None:                                       # (no pass 11 kept: the level as it is, or as the other passes left it)
@@ -1199,7 +1199,7 @@ def main(argv=None):
             v4_file = lvl.raw if lvl.version.startswith("4") else None
             if v4_file is not None:                         # (a v4 file: worked on as v3 data, written back as v4)
                 lvl = _reparsed(song, lvl, v4_to_v3(v4_file))
-            copied, twice = drop_copies(lvl.raw)            # (a cube drawn twice: a file error, in any level)
+            copied, twice = drop_copies(lvl.raw)            # (a block drawn twice: a file error, in any level)
             if not lvl.generated:
                 if copied is None:
                     continue

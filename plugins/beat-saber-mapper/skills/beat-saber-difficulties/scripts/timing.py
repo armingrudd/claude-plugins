@@ -1,4 +1,4 @@
-"""When the cubes come against the music: cubes with no sound under them, cubes off the beat on a
+"""When the blocks come against the music: blocks with no sound under them, blocks off the beat on a
 faint sound, and stretches of a level that drift early or late. Used by check.py, preview.py,
 fix_timing.py and the song builder.
 
@@ -7,21 +7,21 @@ vocals.py has it cached already (nothing is separated here), and its sounds are 
 After swap_audio.py --lead-in the sounds heard in the recording before it moved count too
 (carried_sounds): the same music, shifted by whole beats, not whole analysis frames, and encoded
 again, puts some faint hits just under the onset picker's bar (and others just over it), and their
-cubes would read as having no sound under them.
+blocks would read as having no sound under them.
 
-Off-time cubes, in levels made from the audio (they promise every cube on a sound):
+Off-time blocks, in levels made from the audio (they promise every block on a sound):
   - "no sound": no hit of the mix and no syllable attack of the voice within SILENT_S;
   - "off the beat": further than ODD_S from every quarter and third of the mapped beat on the
     tracked beat grid, on a sound weaker than KEEP_PCT of the sounds within SALIENCE_S of it, and
-    not on a syllable the voice attacks (a cube on a sung syllable follows the singing).
-  A cube inside a steady run (the same gap of a quarter, third, half or whole beat before and after
-  it: a stream going on through a quiet note) needs no sound of its own, and an arc's landing cube
+    not on a syllable the voice attacks (a block on a sung syllable follows the singing).
+  A block inside a steady run (the same gap of a quarter, third, half or whole beat before and after
+  it: a stream going on through a quiet note) needs no sound of its own, and an arc's landing block
   comes where its held note ends, so there only its place on the beat counts. Where the tracked
   beat does not fit the song's own clear hits (fewer than GRID_FIT of them on it), only "no sound"
   counts.
 
-Drift, in any level: the lag that lines the level's cubes up best with the music's onset strength,
-over the whole level and stretch by stretch, checked against the cubes' signed distance to the beat
+Drift, in any level: the lag that lines the level's blocks up best with the music's onset strength,
+over the whole level and stretch by stretch, checked against the blocks' signed distance to the beat
 grid. An offset counts only when both measures see it, the same way and big enough (their mean when
 they are within AGREE_S of each other, else the smaller one): either measure alone is fooled now
 and then (a voice ahead of the beat, dense sixteenths, soft attacks). Good human maps sit BIAS_S
@@ -38,7 +38,7 @@ import numpy as np
 
 SOUNDS_FILE = "sounds.json"   # in the song's .bsmapper: the sounds of its recording before a lead-in moved it
 
-# off-time cubes
+# off-time blocks
 SILENT_S = 0.05        # no sound this close: "no sound" (as audit.py: off the music)
 ODD_S = 0.03           # further than this from the grid: off the beat
 KEEP_PCT = 0.85        # ... counts only on a sound weaker than this share of the sounds near it
@@ -60,8 +60,8 @@ WHOLE_MAX_LAG_S = 0.08
 CONF = 1.5             # a window's best lag must stand out this much (standard deviations)
 RUN_WINDOWS = 6        # a stretch: at least this many windows in a row off the level's lag ...
 MIN_SPAN_S = 6.0       # ... and at least this long
-MIN_MOMENTS = 8        # fewer cube moments than this: nothing measured
-WINDOW_CUBES = 14      # windows hold about this many cube moments (6-16 s)
+MIN_MOMENTS = 8        # fewer block moments than this: nothing measured
+WINDOW_CUBES = 14      # windows hold about this many block moments (6-16 s)
 SHARE = 0.8            # a level whose moments are this share of a denser level's shares its timing
 
 
@@ -297,11 +297,26 @@ def grid_of(music: Music, map_bpm: float | None) -> Grid:
     return Grid(music, map_bpm)
 
 
-# ---- off-time cubes ----
+# ---- off-time blocks ----
 
 def moments(times) -> np.ndarray:
-    """The distinct cube moments (s), sorted."""
+    """The distinct block moments (s), sorted."""
     return np.unique(np.round(np.asarray(list(times), dtype=float), 4))
+
+
+def cut_times(notes) -> list[float]:
+    """When the level's swings cut their first block: each hand's blocks within metrics.SWING_MERGE_S
+    of the one before are cut by the same swing (a stack, a slider's dots trailing a hair after its
+    arrow), and only its first block has to be on the sound. What the music is judged against."""
+    from metrics import SWING_MERGE_S
+    out = []
+    for c in (0, 1):
+        last = None
+        for n in sorted((n for n in notes if n.c == c), key=lambda n: n.t):
+            if last is None or n.t - last > SWING_MERGE_S:
+                out.append(n.t)
+            last = n.t
+    return out
 
 
 def steady(T: np.ndarray, k: int, spb: float, grid: Grid, dev: np.ndarray) -> bool:
@@ -316,8 +331,8 @@ def steady(T: np.ndarray, k: int, spb: float, grid: Grid, dev: np.ndarray) -> bo
 
 
 def off_time(times, music: Music, grid: Grid, spb: float, tails=()) -> list[dict]:
-    """Cube moments off the music: [{"t", "kind": "silent" | "offbeat", "sound_ms", "beat_ms"}].
-    times: the level's cube times (s); spb: seconds per mapped beat; tails: times where an arc lands."""
+    """Block moments off the music: [{"t", "kind": "silent" | "offbeat", "sound_ms", "beat_ms"}].
+    times: the level's block times (s); spb: seconds per mapped beat; tails: times where an arc lands."""
     T = moments(times)
     if not len(T) or not len(music.onsets):
         return []
@@ -345,9 +360,9 @@ def off_time(times, music: Music, grid: Grid, spb: float, tails=()) -> list[dict
 
 def for_build(a, beats) -> tuple[Music, Grid]:
     """The song builder's music and grid: its own analysis (with the voice it separated) and the
-    grid check.py judges the cubes' timing on, the beat tracked from the recording, split as finely
+    grid check.py judges the blocks' timing on, the beat tracked from the recording, split as finely
     as the build's beats (a level added to a mapped song can be built on the mapper's grid, which
-    may sit a little off the tracked beat: the cubes are still judged as check.py will judge them).
+    may sit a little off the tracked beat: the blocks are still judged as check.py will judge them).
     Kept on the analysis so every build of the song reuses them."""
     beats = np.asarray(beats, dtype=float)
     key = (len(beats), round(float(beats[0]), 4) if len(beats) else 0.0, round(float(beats[-1]), 4) if len(beats) else 0.0)
@@ -366,8 +381,8 @@ def for_build(a, beats) -> tuple[Music, Grid]:
 
 
 def clear_sound(t: float, music: Music, grid: Grid) -> bool:
-    """A cube on the sound at t is in time: on the beat (or no trusted grid), on a clear sound, or on
-    a syllable the voice attacks (the off_time rule for a cube on a sound)."""
+    """A block on the sound at t is in time: on the beat (or no trusted grid), on a clear sound, or on
+    a syllable the voice attacks (the off_time rule for a block on a sound)."""
     if not grid.trusted or float(grid.dev(t)[0]) <= ODD_S:
         return True
     if len(music.voice_onsets) and float(np.min(np.abs(music.voice_onsets - t))) <= VOICE_S:
@@ -375,9 +390,9 @@ def clear_sound(t: float, music: Music, grid: Grid) -> bool:
     return music.salience(t) >= KEEP_PCT
 
 
-MOVE_S = 0.2           # an off-time cube moves at most this far (and a quarter of the mapped beat) onto a sound in time
-TAIL_SNAP_S = 0.07     # an arc's landing cube (or a first cube) off the beat snaps onto it this far at most
-MIN_GAP_S = 0.07       # a moved cube keeps this far from the cube moments before and after it
+MOVE_S = 0.2           # an off-time block moves at most this far (and a quarter of the mapped beat) onto a sound in time
+TAIL_SNAP_S = 0.07     # an arc's landing block (or a first block) off the beat snaps onto it this far at most
+MIN_GAP_S = 0.07       # a moved block keeps this far from the block moments before and after it
 REACH_S = 0.25         # the second look (fix_options) reaches this far
 
 
@@ -387,8 +402,8 @@ def plan_fixes(times, music: Music, grid: Grid, spb: float, tails=(), heads=()) 
     moments() gives them. A moment moves onto the nearest sound within MOVE_S (and a quarter of the
     mapped beat) that is in time by clear_sound (one on the beat first; a clear hit or a syllable
     the voice attacks off the beat will do), never past or closer than MIN_GAP_S to the moments
-    around it; with none it goes. An arc's landing cube (tails) only snaps onto the beat, and an
-    arc's or chain's first cube (heads) is never taken out (snapped onto the beat when it is off it)."""
+    around it; with none it goes. An arc's landing block (tails) only snaps onto the beat, and an
+    arc's or chain's first block (heads) is never taken out (snapped onto the beat when it is off it)."""
     T = moments(times)
     bad = {o["t"]: o["kind"] for o in off_time(T, music, grid, spb, tails)}
     tails = np.asarray(sorted(tails), dtype=float)
@@ -438,8 +453,8 @@ def fix_options(t: float, times, music: Music, grid: Grid, tails=(), heads=()) -
     way leaves off time (it had none, or it would add a mark): onto a sound in time by clear_sound,
     or onto a grid point (a quarter or third of the mapped beat) with a sound within SILENT_S (in
     time by off_time's rule), up to REACH_S away and never closer than MIN_GAP_S to the moments
-    around it; last, taking it out (None), unless it is an arc's landing cube (tails) or an arc's or
-    chain's first cube (heads)."""
+    around it; last, taking it out (None), unless it is an arc's landing block (tails) or an arc's or
+    chain's first block (heads)."""
     T = moments(times)
     if not len(T):
         return []
@@ -500,7 +515,7 @@ def lag_curve(music: Music, times: np.ndarray, win: float, step: float = 1.0) ->
 
 def _runs(music: Music, T: np.ndarray, cv: list[dict], whole: float, win: float) -> list[dict]:
     """Stretches lagging RUN_LAG_S or more off the level's own lag: found on the window curve, their
-    lag measured on all their cubes at once, their first and last cube found by trying each cube
+    lag measured on all their blocks at once, their first and last block found by trying each block
     near the window edges as the edge and keeping the one where the neighbourhood fits best."""
     if not cv:
         return []
@@ -565,7 +580,7 @@ def _runs(music: Music, T: np.ndarray, cv: list[dict], whole: float, win: float)
             a["t1"] = max(a["t1"], r["t1"])
             a["lag"] = best_lag(music, T[(T >= a["t0"]) & (T <= a["t1"])]) - whole
         elif final and r["t0"] <= final[-1]["t1"]:
-            r["t0"] = final[-1]["t1"] + 1e-3                # (never two corrections on one cube)
+            r["t0"] = final[-1]["t1"] + 1e-3                # (never two corrections on one block)
             final.append(r)
         else:
             final.append(r)
@@ -581,9 +596,9 @@ def agree(a: float, b: float, floor: float) -> float | None:
 
 
 def drift(times, music: Music, grid: Grid) -> dict:
-    """How far a level's cubes are off the music, where both measures agree:
+    """How far a level's blocks are off the music, where both measures agree:
     {"whole": s or None, "stretches": [{"t0", "t1", "lag"}], "measured": bool}. Lags in seconds,
-    + = the cubes come early (the music comes after them), - = late. "whole" is measured from
+    + = the blocks come early (the music comes after them), - = late. "whole" is measured from
     BIAS_S; a stretch's lag from the rest of the level."""
     T = moments(times)
     res = {"whole": None, "stretches": [], "measured": False}
@@ -611,7 +626,7 @@ def drift(times, music: Music, grid: Grid) -> dict:
 # ---- which levels keep whose timing ----
 
 def timing_sources(levels: list) -> dict:
-    """id(level) -> the denser level whose cube moments it shares (SHARE of its moments within
+    """id(level) -> the denser level whose block moments it shares (SHARE of its moments within
     6 ms: a level thinned from it, or the same mapper's): the one it shares the most with, then a
     human-made one, then the densest."""
     tm = {id(lv): moments(n.t for n in lv.notes) for lv in levels}
@@ -653,7 +668,7 @@ def human_timed(levels: list) -> set:
 
 
 def arc_tail_times(lvl) -> list[float]:
-    """Times (s) of the cubes arcs land on (matched by beat and colour)."""
+    """Times (s) of the blocks arcs land on (matched by beat and colour)."""
     from bsmap import arc_ends
     by = {(round(n.b, 3), n.c): n.t for n in lvl.notes}
     out = []

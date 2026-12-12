@@ -16,7 +16,7 @@ other parts as a small file of their sound features (no audio). A voice an older
   - notes: each sung note (start, end, pitch), from the voice's onsets and its pitch;
   - holds: notes the singer holds or glides on (an arc fits: the saber follows the voice);
   - runs: one syllable sung again and again quickly ("to-o-o-o", "na-na-na"): an arced burst
-    fits (one saber, a cube per syllable, linked by arcs).
+    fits (one saber, a block per syllable, linked by arcs).
 """
 from __future__ import annotations
 

@@ -1,28 +1,28 @@
 """Put levels back in time with the music: a level or a stretch of it that comes early or late is
-re-timed, and in levels made from the audio every cube with no sound under it (or off the beat on a
+re-timed, and in levels made from the audio every block with no sound under it (or off the beat on a
 faint sound) moves onto a sound in time. timing.py measures; check.py and the preview report it.
 
 Usage:
     python fix_timing.py <song folder> [<song folder> ...] [--levels Hard,Expert] [--dry-run] [--undo]
 
 1. Drift (any level: being in time is no matter of style): where both timing measures agree that the
-   whole level, or a stretch of it, comes early or late, every object in it (cubes, bombs, walls,
+   whole level, or a stretch of it, comes early or late, every object in it (blocks, bombs, walls,
    arcs, chains; in v2 and v3 files the level's lights too) moves by the measured lag, so the patterns
    stay exactly as the mapper made them. A stretch's correction reaches EDGE_S past its first and last
-   cube (a wall or a light right at its edge goes with it). A level thinned from another (sharing its
-   cube moments) takes that level's correction.
-2. Off-time cubes (levels made from the audio): each moves onto the nearest sound in time within
+   block (a wall or a light right at its edge goes with it). A level thinned from another (sharing its
+   block moments) takes that level's correction.
+2. Off-time blocks (levels made from the audio): each moves onto the nearest sound in time within
    0.2 s (timing.plan_fixes: one on the beat first, else a clear hit or a sung syllable), else it is
-   taken out, with an arc or chain that starts or ends on it. An arc's landing cube only snaps onto
-   the beat; an arc's or chain's first cube is never taken out. Arcs and chains move with their
-   cubes. Then fix_cubes.py's passes smooth what a removal left (a flow break, ...), an arc left with
-   a cube in its way goes (its cubes stay), and a wall a moved or turned cube now stands beside or
+   taken out, with an arc or chain that starts or ends on it. An arc's landing block only snaps onto
+   the beat; an arc's or chain's first block is never taken out. Arcs and chains move with their
+   blocks. Then fix_cubes.py's passes smooth what a removal left (a flow break, ...), an arc left with
+   a block in its way goes (its blocks stay), and a wall a moved or turned block now stands beside or
    behind is cut around it as fix_walls.py cuts it (walls are scenery in a generated level).
-   A cube still off time after that (its way had none, or would add a mark) gets a second look
+   A block still off time after that (its way had none, or would add a mark) gets a second look
    (timing.fix_options), smallest change first: onto another sound in time, or onto a grid point (a
    quarter or third of the mapped beat) with a sound within 50 ms, up to 0.25 s away; else taken out.
    The first way that puts it right and adds no mark is kept.
-3. Bombs (levels made from the audio): a moved or removed cube can leave a bomb where a saber now
+3. Bombs (levels made from the audio): a moved or removed block can leave a bomb where a saber now
    swings; in every level changed here such a bomb moves to a free cell or goes, as fix_cubes.py's
    pass 8 does (elements.clear_bomb_paths).
 A level is changed only when its timing gets better and nothing else gets worse: the preview's marks
@@ -143,9 +143,9 @@ def retime_raw(raw: dict, song, lvl, whole: float, stretches: list) -> dict:
 
 
 def move_cubes(raw: dict, moves: dict, drops: set) -> dict:
-    """The level file with the cubes at the beats in `moves` ({beat: new beat}, both rounded to 3)
-    moved and those at the beats in `drops` taken out, arcs and chains following their cubes (an arc
-    or chain that starts or ends on a cube taken out goes)."""
+    """The level file with the blocks at the beats in `moves` ({beat: new beat}, both rounded to 3)
+    moved and those at the beats in `drops` taken out, arcs and chains following their blocks (an arc
+    or chain that starts or ends on a block taken out goes)."""
     raw = copy.deepcopy(raw)
     k = lambda b: round(float(b), 3)  # noqa: E731
     major = _version_of(raw).split(".")[0]
@@ -224,9 +224,9 @@ def level_from(song, lvl, raw: dict) -> Level:
 
 
 def smooth(song, lvl) -> Level:
-    """fix_cubes.py's passes on a level a removal left, then an arc left with a cube in its way goes
-    (its cubes stay), and in a generated level a wall now beside or right before a cube is cut around
-    it (fix_walls.fix_level: the cube moved, so the wall makes way). A v4 level is worked on as v3
+    """fix_cubes.py's passes on a level a removal left, then an arc left with a block in its way goes
+    (its blocks stay), and in a generated level a wall now beside or right before a block is cut around
+    it (fix_walls.fix_level: the block moved, so the wall makes way). A v4 level is worked on as v3
     data and comes back as v4."""
     import fix_cubes
     import fix_walls
@@ -281,7 +281,7 @@ def in_order(r: list[float]) -> bool:
     return all(a < b for a, b in zip(r, r[1:]))
 
 
-# ---- off-time cubes ----
+# ---- off-time blocks ----
 
 def _apply_plan(song, lv, moves_t: dict, drops_t: set) -> tuple[Level, int, int]:
     """The level with the planned moves and drops (moments in seconds) made, smoothed."""
@@ -292,20 +292,33 @@ def _apply_plan(song, lv, moves_t: dict, drops_t: set) -> tuple[Level, int, int]
     keys = sorted(beat_of)
 
     def cube(t: float):
-        """The cube moment a planned moment stands for (timing's moments are rounded by numpy, which
-        can differ from round() in the 4th decimal: a lookup by value would miss the cube)."""
+        """The block moment a planned moment stands for (timing's moments are rounded by numpy, which
+        can differ from round() in the 4th decimal: a lookup by value would miss the block)."""
         i = bisect.bisect_left(keys, t)
         k = min((keys[j] for j in (i - 1, i) if 0 <= j < len(keys)), key=lambda x: abs(x - t), default=None)
         return k if k is not None and abs(k - t) <= 0.0015 else None
     mv, dp = {}, set()
+    from metrics import SWING_MERGE_S
+
+    def trailing(k: float) -> list[float]:
+        """The beats of the blocks the same swing cuts after the moment k (a slider's dots)."""
+        hands = {n.c for n in lv.notes if abs(n.t - k) <= 0.0015}
+        out, last = [], {c: k for c in hands}
+        for n in sorted((n for n in lv.notes if n.c in hands and k + 0.0015 < n.t <= k + 4 * SWING_MERGE_S), key=lambda n: n.t):
+            if n.t - last[n.c] <= SWING_MERGE_S:
+                out.append(n.b)
+                last[n.c] = n.t
+        return out
     for t, nt in moves_t.items():
         k = cube(t)
         if k is not None:
-            mv[round(beat_of[k], 3)] = round(beat_of[k] + (nt - k) * bps(beat_of[k]), 4)
+            shift = (nt - k) * bps(beat_of[k])
+            for b in [beat_of[k]] + trailing(k):
+                mv[round(b, 3)] = round(b + shift, 4)
     for t in drops_t:
         k = cube(t)
         if k is not None:
-            dp.add(round(beat_of[k], 3))
+            dp |= {round(b, 3) for b in [beat_of[k]] + trailing(k)}
     if not mv and not dp:
         return lv, 0, 0
     out = level_from(song, lv, move_cubes(lv.raw, mv, dp))
@@ -314,22 +327,22 @@ def _apply_plan(song, lv, moves_t: dict, drops_t: set) -> tuple[Level, int, int]
 
 
 def _off_count(song, lv, music, grid, spb) -> int:
-    return len(TM.off_time([n.t for n in lv.notes], music, grid, spb, TM.arc_tail_times(lv)))
+    return len(TM.off_time(TM.cut_times(lv.notes), music, grid, spb, TM.arc_tail_times(lv)))
 
 
 def _heads(lv) -> list[float]:
-    """The moments of the cubes an arc or a chain starts on (never taken out)."""
+    """The moments of the blocks an arc or a chain starts on (never taken out)."""
     by = {(round(n.b, 3), n.c): n.t for n in lv.notes}
     heads = [by[(round(hb, 3), c)] for hb, c, _ in arc_ends(lv.raw) if (round(hb, 3), c) in by]
     return heads + [n.t for n in lv.notes if (round(n.b, 3), n.c) in _chain_heads(lv.raw)]
 
 
 def fix_off_time(song, lv, music, grid, spb) -> tuple[Level, int, int]:
-    """The level with its off-time cubes put right (timing.plan_fixes): all at once when that adds
+    """The level with its off-time blocks put right (timing.plan_fixes): all at once when that adds
     no mark, else one moment at a time, each kept only if it adds none. Then a second look at each
     moment still off time (timing.fix_options, smallest change first): the first way that puts it
     right and adds no mark is kept."""
-    moves_t, drops_t, _ = TM.plan_fixes([n.t for n in lv.notes], music, grid, spb, TM.arc_tail_times(lv), _heads(lv))
+    moves_t, drops_t, _ = TM.plan_fixes(TM.cut_times(lv.notes), music, grid, spb, TM.arc_tail_times(lv), _heads(lv))
     cur, done_m, done_d = lv, 0, 0
     if moves_t or drops_t:
         other0 = marks(lv, None)[1]
@@ -343,9 +356,9 @@ def fix_off_time(song, lv, music, grid, spb) -> tuple[Level, int, int]:
                 if (m or d) and marks(trial, None)[1] <= marks(cur, None)[1] \
                         and _off_count(song, trial, music, grid, spb) < _off_count(song, cur, music, grid, spb):
                     cur, done_m, done_d = trial, done_m + m, done_d + d
-    for o in TM.off_time([n.t for n in cur.notes], music, grid, spb, TM.arc_tail_times(cur)):
+    for o in TM.off_time(TM.cut_times(cur.notes), music, grid, spb, TM.arc_tail_times(cur)):
         off_now, marks_now = _off_count(song, cur, music, grid, spb), marks(cur, None)[1]
-        for nt in TM.fix_options(o["t"], [n.t for n in cur.notes], music, grid, TM.arc_tail_times(cur), _heads(cur)):
+        for nt in TM.fix_options(o["t"], TM.cut_times(cur.notes), music, grid, TM.arc_tail_times(cur), _heads(cur)):
             trial, m, d = _apply_plan(song, cur, {o["t"]: nt} if nt is not None else {}, {o["t"]} if nt is None else set())
             if (m or d) and marks(trial, None)[1] <= marks_now and _off_count(song, trial, music, grid, spb) < off_now:
                 cur, done_m, done_d = trial, done_m + m, done_d + d
@@ -395,11 +408,11 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
                 + [f"{TM.mmss(x['t0'])}-{TM.mmss(x['t1'])} {TM.describe_lag(x['lag'])}" for x in dr["stretches"]]))
             if inherited:
                 break
-            dr = TM.drift([n.t for n in cur.notes], music, grid)
+            dr = TM.drift(TM.cut_times(cur.notes), music, grid)
         if tf["off_time"] and lv.generated and id(lv) not in ht:
             cur, nm, nd = fix_off_time(song, cur, music, grid, spb)
             if nm or nd:
-                what.append(f"{nm} cube moments moved onto a sound in time, {nd} taken out")
+                what.append(f"{nm} block moments moved onto a sound in time, {nd} taken out")
         if not what:
             continue
         music_tf = timing_findings(song, cur, music, grid, lv.generated and id(lv) not in ht)
@@ -419,7 +432,7 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
         report.append(rec)
         if ok:
             changed[lv.filename] = cur
-    # a cube moved or taken out can leave a bomb where a saber now swings (sabers.py): in each changed
+    # a block moved or taken out can leave a bomb where a saber now swings (sabers.py): in each changed
     # level made by this tool such a bomb moves to a free cell or goes, as fix_cubes.py's pass 8 does
     hear = None
     for fn, lv in list(changed.items()):

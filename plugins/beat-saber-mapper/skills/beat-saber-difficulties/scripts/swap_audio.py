@@ -275,7 +275,7 @@ def _span(o: dict, bpm: float) -> tuple[float, float]:
     if "_headTime" in o:
         return o["_headTime"] * k, o.get("_tailTime", o["_headTime"]) * k
     b = o.get("b", 0)
-    end = o.get("tb", b + (max(o.get("d", 0), 0) if "w" in o else 0))   # (a wall's d is its length, a cube's its cut)
+    end = o.get("tb", b + (max(o.get("d", 0), 0) if "w" in o else 0))   # (a wall's d is its length, a block's its cut)
     return b * k, end * k
 
 
@@ -380,7 +380,7 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     import math
     off = lambda d, dens: abs(math.log(max(gen_nps[d], 0.05) / dens))   # noqa: E731
     # up the ladder, each level takes a harder fill than the one below when one is close
-    # enough (within 25%), so two levels don't get the same cubes there
+    # enough (within 25%), so two levels don't get the same blocks there
     picks, last = {}, -1
     for lv in sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes),
                      key=lambda lv: DIFF_RANK[lv.difficulty]):
@@ -431,7 +431,7 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
 
 def refill(folder: Path, gaps: list[tuple[float, float]], dry_run: bool = False) -> dict:
     """Make the filled parts of a swapped song again: everything generated inside the gaps
-    (cubes, bombs, walls, arcs, chains, lights) is taken out and generated anew on the
+    (blocks, bombs, walls, arcs, chains, lights) is taken out and generated anew on the
     song's beat grid. For a song whose audio was already swapped (and its old audio deleted)."""
     import audio as A_
     song = load_song(folder)
@@ -601,8 +601,8 @@ def remake(folder: Path, src: Path, keep_style: bool = True, dry_run: bool = Fal
 
 
 def timing_check(folder: Path, gaps, a=None) -> dict:
-    """How far each level's cubes are from the music, in the moved part and in the filled part
-    (signed median, ms; + = the sound comes after the cube). The two should match: a filled
+    """How far each level's blocks are from the music, in the moved part and in the filled part
+    (signed median, ms; + = the sound comes after the block). The two should match: a filled
     part off the beat while the moved part is on it means the fill's grid was wrong."""
     import numpy as np
     song = load_song(folder)
@@ -782,7 +782,7 @@ def level_timing(song, old_a, report: dict) -> dict:
 
 def object_span(song, timing_of: dict) -> tuple[float, float] | None:
     """(the first object, where the last one ends) in seconds of the song's audio, over every level:
-    cubes, bombs and walls (lights do not count). None when no level has any."""
+    blocks, bombs and walls (lights do not count). None when no level has any."""
     lo = hi = None
     for lv in song.levels:
         tm, ch = timing_of.get(lv.filename, song), lv.bpm_changes
@@ -799,7 +799,7 @@ def move_levels(song, folder: Path, f, timing_of: dict) -> tuple[dict, dict]:
     """Every level (all modes, lights included) and v4 lightshow file with each object moved to
     f(its time): seconds on the old recording to seconds on the new one, None where the new one
     does not have it (the object is dropped); one tempo from here on.
-    Returns ({file: level JSON}, {level file: (cubes kept, cubes dropped)})."""
+    Returns ({file: level JSON}, {level file: (blocks kept, blocks dropped)})."""
     v4 = song.info_version.startswith("4")
 
     def to_new(beat):
@@ -921,7 +921,7 @@ def _write_moved(folder, song, files, audio_src, f, duration, report, extra, mov
 
 
 def level_problems(folder: Path, report: dict) -> None:
-    """Each level's cubes now and the preview's problems in it, into report["levels"]."""
+    """Each level's blocks now and the preview's problems in it, into report["levels"]."""
     import preview
     for lv in load_song(folder).levels:
         name = lv.difficulty if lv.characteristic == "Standard" else f"{lv.characteristic}-{lv.difficulty}"
@@ -936,7 +936,7 @@ def level_problems(folder: Path, report: dict) -> None:
 # ---------------------------------------------------------------------------
 OPENING_GAP_BEATS = 1.0    # a filled opening ends at least this long before the level's own first object
 JOIN_CHECK_S = 2.0         # (the preview's problems are compared up to this far past that object)
-OPENING_KEYS = ("_notes", "colorNotes", "sliders", "burstSliders")   # cubes, arcs and chains
+OPENING_KEYS = ("_notes", "colorNotes", "sliders", "burstSliders")   # blocks, arcs and chains
 
 
 def _with_raw(song, lv, raw: dict):
@@ -949,7 +949,7 @@ def _with_raw(song, lv, raw: dict):
 
 
 def generated_levels(song) -> list:
-    """The song's Standard levels this plugin made (generated), with cubes."""
+    """The song's Standard levels this plugin made (generated), with blocks."""
     return [lv for lv in song.levels if lv.characteristic == "Standard" and lv.generated and lv.notes]
 
 
@@ -976,7 +976,7 @@ def _join_flows(lv, first: float, diff: str) -> bool:
 
 
 def _v4_add(raw: dict, data: dict, pick: dict) -> dict:
-    """A copy of the v4 level raw with the picked cubes, arcs and chains of the v4 level data added
+    """A copy of the v4 level raw with the picked blocks, arcs and chains of the v4 level data added
     (their rows copied into raw's tables)."""
     out = copy.deepcopy(raw)
 
@@ -1005,10 +1005,10 @@ def fill_openings(folder: Path) -> dict:
     """After a lead-in, the generated levels (this plugin's, made while the song had none) leave out
     the music's first seconds. Each gets its opening from the audio, the rest of the level staying as
     it is: from the level create_song.py --into --replace would make now (the same beat grid, moves,
-    lyrics and tuning), its cubes, arcs and chains up to OPENING_GAP_BEATS before the level's own
+    lyrics and tuning), its blocks, arcs and chains up to OPENING_GAP_BEATS before the level's own
     first object; the last of them are left out until each hand flows into the level's own first cut
     as in a generated level (_join_flows) and the join has no problem the level did not have
-    (crossovers, hidden cubes...). Human-made levels are not touched. Returns {difficulty: what was
+    (crossovers, hidden blocks...). Human-made levels are not touched. Returns {difficulty: what was
     added}."""
     import create_song as CS
     import elements as E
@@ -1294,7 +1294,7 @@ def lead_in(folder: Path, dry_run: bool = False, fill: bool = True, src: Path | 
         report["lyrics"] = "moved" if lyr else "none"
         # the sounds the checks heard in the old recording move with it (timing.carried_sounds): the
         # same music, shifted by whole beats, not whole analysis frames, and encoded again, puts some
-        # faint hits just under the onset picker's bar, and cubes on them would read as on no sound
+        # faint hits just under the onset picker's bar, and blocks on them would read as on no sound
         import timing as TM
         old_music = TM.music_of(old_audio)
         if old_music is not None:

@@ -1,13 +1,13 @@
 # What everything in a Beat Saber level is called
 
 Use these names with the user, and say what you mean when a word could be read two ways
-(players often call any rapid run of cubes a "chain").
+(players often call any rapid run of blocks a "chain").
 
 ## Things in a level
 
 | Name | What it is |
 |---|---|
-| **Note** (block, cube) | The basic box to cut, red (left saber) or blue (right saber). |
+| **Note** (block, block) | The basic box to cut, red (left saber) or blue (right saber). |
 | **Arrow / directional note** | A note with an arrow: cut it in that direction (up, down, left, right or a diagonal). |
 | **Dot note** | A note with a dot: cut it from any direction. |
 | **Bomb** | A spiky ball: do not touch it with a saber. |
@@ -50,8 +50,8 @@ Use these names with the user, and say what you mean when a word could be read t
 | **Vision block** | A note, bomb or wall right in front of the eyes that hides what comes after it. |
 | **NPS / swings per second** | How busy a level is. |
 | **Emphasis** | Matching how strong a hit feels to how strong the sound is (doubles, down cuts, bigger swings for big sounds). |
-| **In sync / out of sync** | Cubes arriving exactly with the sounds they are cut to. "Out of sync" (or "offset", "the notes are late"): a whole level or a stretch of it comes early or late against the music; players feel about 30 ms. check.py measures it, `fix_timing.py` re-times it. |
-| **Off the beat** | A cube between the beats on a faint sound, on neither the beat nor anything heard clearly: it feels out of time (a clear hit or a sung syllable between the beats is fine). |
+| **In sync / out of sync** | Blocks arriving exactly with the sounds they are cut to. "Out of sync" (or "offset", "the notes are late"): a whole level or a stretch of it comes early or late against the music; players feel about 30 ms. check.py measures it, `fix_timing.py` re-times it. |
+| **Off the beat** | A block between the beats on a faint sound, on neither the beat nor anything heard clearly: it feels out of time (a clear hit or a sung syllable between the beats is fine). |
 
 ## A song's levels
 
@@ -61,5 +61,5 @@ Use these names with the user, and say what you mean when a word could be read t
 | **Difficulty spread** (ladder) | How a song's levels step up from Easy to Expert+; the tools here call it the ladder (`ladder.py` evens it out). |
 | **Difficulty label** | A level's own name in the song list, shown instead of the difficulty's. |
 | **Characteristic** (mode) | Standard (two sabers), One Saber, No Arrows, 360° and 90° in the game; mods add more (Lawless, Lightshow). The generator makes Standard levels and, when asked, One Saber ones. |
-| **Lead-in** | The quiet before the music and the first cube, so nothing comes at once when the song starts. |
-| **Outro** (tail) | The end of the song after its last cube; a *quiet tail* is silence or an unheard fade after the last sound. |
+| **Lead-in** | The quiet before the music and the first block, so nothing comes at once when the song starts. |
+| **Outro** (tail) | The end of the song after its last block; a *quiet tail* is silence or an unheard fade after the last sound. |

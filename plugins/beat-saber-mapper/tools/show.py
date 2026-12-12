@@ -2,9 +2,9 @@
 
     python tools/show.py "<song folder>" Hard [--from 16] [--bars 8]
 
-Each hit moment is one small grid (3 rows x 4 lanes). Red (left hand) cubes are lower-case,
+Each hit moment is one small grid (3 rows x 4 lanes). Red (left hand) blocks are lower-case,
 blue (right hand) upper-case: d/D down, u/U up, l/L left, r/R right, and for diagonals
-q/Q up-left, e/E up-right, z/Z down-left, c/C down-right; o/O is a dot, * a bomb, and ? a cube
+q/Q up-left, e/E up-right, z/Z down-left, c/C down-right; o/O is a dot, * a bomb, and ? a block
 with a direction the game does not know.
 """
 from __future__ import annotations
@@ -47,7 +47,7 @@ def main(argv=None):
     print(f"{song.folder.name} - {lv.difficulty} ({lv.filename}), beats {start:g}-{end:g}")
     keys = sorted(moments)
     if not keys:
-        print("no cubes or bombs in these beats" if lv.notes or lv.bombs else "the level has no cubes or bombs")
+        print("no blocks or bombs in these beats" if lv.notes or lv.bombs else "the level has no blocks or bombs")
     for i in range(0, len(keys), 12):
         row = keys[i:i + 12]
         print("  ".join(f"{b:6.2f}" for b in row))

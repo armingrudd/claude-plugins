@@ -173,7 +173,7 @@ def song_twins(a: A.Audio, beats, bar: int) -> dict[int, tuple[int, float]]:
 
 
 # ---------------------------------------------------------------------------
-# a part that comes back plays its cubes again
+# a part that comes back plays its blocks again
 # ---------------------------------------------------------------------------
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
 REST_S = 2.0        # a hand that rested this long comes back on a forehand (down)
@@ -195,17 +195,17 @@ def _widest_gap(times) -> float:
 
 
 def _around(notes, lo: float, hi: float) -> list[float]:
-    """The times of the last cube before lo and the first after hi (those there are)."""
+    """The times of the last block before lo and the first after hi (those there are)."""
     before = max((n.t for n in notes if n.t < lo - 0.01), default=None)
     after = min((n.t for n in notes if n.t > hi + 0.01), default=None)
     return [t for t in (before, after) if t is not None]
 
 
 def _turns(notes: list, c: int, rest_for, after=None, stop=None) -> list[list]:
-    """Hand c's cubes that turn over so it swings down, up, down...: runs of cubes turned one after
-    another ([[cube, ...], ...]; a stack's cubes with the cube they are cut with). after: (time,
-    swing) the hand swings on from, and then only its cubes after that time, up to where it rests
-    (rest_for(t) before t) or stop(cube); without it the whole level, a cube after a rest starting
+    """Hand c's blocks that turn over so it swings down, up, down...: runs of blocks turned one after
+    another ([[block, ...], ...]; a stack's blocks with the block they are cut with). after: (time,
+    swing) the hand swings on from, and then only its blocks after that time, up to where it rests
+    (rest_for(t) before t) or stop(block); without it the whole level, a block after a rest starting
     afresh. A dot is a swing too, the one the flow needs (the other way from the hand's swing
     before it), as check.py counts the flow: the cut after it swings the other way from it."""
     from bsmap import FLIP, swing_parity
@@ -240,12 +240,12 @@ def _turns(notes: list, c: int, rest_for, after=None, stop=None) -> list[list]:
 
 
 def _tearing(runs: list, notes: list, ignore=frozenset()):
-    """The first (run, cube) among these runs of cubes to turn over whose turn would have the hands
+    """The first (run, block) among these runs of blocks to turn over whose turn would have the hands
     cut a two-hand pose the other way: the hands cut it moving together (on the same swing, or the
-    same way: a sideways pair) and the other hand's cube there is not turned with it. Human maps
+    same way: a sideways pair) and the other hand's block there is not turned with it. Human maps
     hardly ever have the hands cut opposite ways side by side above the bottom row (under 1 in 100
     two-hand hits in the top row); a hand that cannot cut such a pose with the other one sits it out,
-    as the generator's figures have it. None when no turn would (cubes in `ignore` are not asked)."""
+    as the generator's figures have it. None when no turn would (blocks in `ignore` are not asked)."""
     from bsmap import swing_parity
     pts = sorted((n.t, i) for i, n in enumerate(notes) if n.d != 8)
     ts = [t for t, _ in pts]
@@ -265,7 +265,7 @@ def _tearing(runs: list, notes: list, ignore=frozenset()):
 
 
 def _swing_before(notes: list, n) -> list:
-    """The cubes of the swing hand n.c cuts just before cube n (a stack's cubes together; a dot is
+    """The blocks of the swing hand n.c cuts just before block n (a stack's blocks together; a dot is
     a swing too), or [] when the hand cuts nothing before it."""
     mine = [x for x in notes if x.c == n.c and x.t < n.t - 0.02]
     if not mine:
@@ -278,22 +278,22 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
                 at: dict, honor: float = 1.0, pos_of: dict | None = None, angle_turn: dict | None = None,
                 spans: list | None = None, keep_times=(), rest_s: float = 0.9, min_any: float = 0.0,
                 sound_at=None, must_rest_s: float | None = None, hole_s: float | None = None) -> int:
-    """Every bar that plays an earlier bar again (twins) gets that bar's finished cubes, on that
+    """Every bar that plays an earlier bar again (twins) gets that bar's finished blocks, on that
     bar's rhythm where this bar has a sound in the same places (`at`: bar -> {sixteenth: time}; a
     place with none there: `sound_at(beat position)`, a time on the music there or None):
     the same, or mirrored or turned (`variants`, chosen by how the hands arrive). A hand arriving
-    on the other swing (less than rest_s after its cube before: a hand that rested longer may come
-    in either way; on a hook or the final hit, `keep_times`, must_rest_s when given) has its cubes
+    on the other swing (less than rest_s after its block before: a hand that rested longer may come
+    in either way; on a hook or the final hit, `keep_times`, must_rest_s when given) has its blocks
     before the copy turned over (back to where it rested), so the copy stays as it was; where those
-    belong to another copy, its first cube in this one goes (a single cube is turned over). The
-    cubes after a copy are turned to follow it right away, so a later copy of those bars plays them
-    as the level will. No hand turns its cube of a two-hand pose the hands cut moving together
-    while the other hand's stays (the hands would cut it opposite ways): its cubes before the copy
-    stay and the last of them goes, the first of its cubes after the copy that would turn goes (a
-    hook's: the copy's last cube of that hand goes instead), and a copy that would turn one hand's
+    belong to another copy, its first block in this one goes (a single block is turned over). The
+    blocks after a copy are turned to follow it right away, so a later copy of those bars plays them
+    as the level will. No hand turns its block of a two-hand pose the hands cut moving together
+    while the other hand's stays (the hands would cut it opposite ways): its blocks before the copy
+    stay and the last of them goes, the first of its blocks after the copy that would turn goes (a
+    hook's: the copy's last block of that hand goes instead), and a copy that would turn one hand's
     poses stays as it was. A bar whose hook or last hit the
     earlier bar did not have, a copy that would make a hand hit too fast, or one that would leave
-    hole_s or more without cubes where this bar has them (the earlier bar rests where this one
+    hole_s or more without blocks where this bar has them (the earlier bar rests where this one
     plays), stays as it was. Changes
     `notes` in place; returns the number of bars replayed (mend_flow then mends the flow where it
     is still broken)."""
@@ -320,7 +320,7 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
     by_bar: dict[int, list] = {}
     for n in notes:
         by_bar.setdefault(k_of(n), []).append(n)
-    copied: set = set()                                     # ids of cubes in copies
+    copied: set = set()                                     # ids of blocks in copies
     done, variant_of = 0, {}
     for k in sorted(twins):
         src = twins[k][0]
@@ -338,7 +338,7 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
         ts = [times[o] for o in sorted(times)]
         if any(b_ - a_ < 0.03 for a_, b_ in zip(ts, ts[1:])):
             continue                                        # (two of its hits on one sound here)
-        # the singing decides the cubes of a hook and of the song's final hit: this bar's stay unless the earlier
+        # the singing decides the blocks of a hook and of the song's final hit: this bar's stay unless the earlier
         # bar had them in the same places
         src_keep = {off(n, src) for n in S if round(n.t, 2) in keep}
         if any(round(n.t, 2) in keep and off(n, k) not in src_keep for n in K):
@@ -387,10 +387,10 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
         if best is None or (rng.random() >= honor and variant_of.get(k - 1) is None):
             continue
         _, v, cubes, flips = best
-        # a hand arriving on the other swing: its cubes since it last rested are turned over (not
+        # a hand arriving on the other swing: its blocks since it last rested are turned over (not
         # this copy's), unless one of them belongs to another copy or is a hook's, or turning them
         # would have the hands cut a two-hand pose they move together the other way (the other
-        # hand's cube there not turned with it)
+        # hand's block there not turned with it)
         to_turn, drops = [], []
         stretches = {}
         for c in sorted(flips):
@@ -409,14 +409,14 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
             if turnable[c]:
                 to_turn += stretch
             elif id(stretch[0]) not in copied and round(stretch[0].t, 2) not in keep:
-                # (the hand's cubes before lead into another copy, or into a pose: its last one
+                # (the hand's blocks before lead into another copy, or into a pose: its last one
                 # goes, so the hand comes in on the swing this copy starts with)
                 drops.append(stretch[0])
         turn_in = {n.c for n in to_turn + drops}
-        # a hand still arriving on the other swing (its cubes before belong to another copy, or a
-        # hook's): its first cube in this copy goes, so the rest of the copy, and the copies after
-        # it along the part, stay as they were (turning the hand's cubes over would carry on through
-        # every copy after it); a hand with a single cube here, a hook's or one a voice arc starts
+        # a hand still arriving on the other swing (its blocks before belong to another copy, or a
+        # hook's): its first block in this copy goes, so the rest of the copy, and the copies after
+        # it along the part, stay as they were (turning the hand's blocks over would carry on through
+        # every copy after it); a hand with a single block here, a hook's or one a voice arc starts
         # from has it turned over
         skip = set()
         for c in sorted(flips - turn_in):
@@ -424,7 +424,7 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
             if len(mine) >= 2 and round(mine[0][0], 2) not in keep \
                     and not any(abs(sp.get("t0", -9) - mine[0][0]) < 0.02 for sp in spans or []):
                 skip.add(id(mine[0]))
-        # (a hand whose cubes in the copy would be turned over, the other hand's not, would cut the
+        # (a hand whose blocks in the copy would be turned over, the other hand's not, would cut the
         # copy's poses the other way: the bar stays as it was)
         turned = {c for c in flips - turn_in if not any(id(w) in skip for w in cubes if w[1] == c)}
         if turned:
@@ -432,7 +432,7 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
             if _tearing([[n for n in as_cubes if n.c in turned]], as_cubes) is not None:
                 continue
         if hole_s is not None and K:
-            # (the copy as it will be played, the cubes that go included, against the bar as it is)
+            # (the copy as it will be played, the blocks that go included, against the bar as it is)
             lo, hi = min(min(n.t for n in K), t0), max(max(n.t for n in K), t1)
             kept = [n for n in others if all(n is not o for o in drops)]
             w_new = _widest_gap([z[0] for z in cubes if id(z) not in skip] + _around(kept, lo, hi))
@@ -464,13 +464,13 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
         by_bar[k] = new
         variant_of[k] = v
         done += 1
-        # the cubes after the copy swing on from it (as mend_flow would turn them later), so
+        # the blocks after the copy swing on from it (as mend_flow would turn them later), so
         # a later copy of the bars after this one copies them as they will be played. Where a
-        # hand's turned cubes would have the hands cut a two-hand pose they move together the other
+        # hand's turned blocks would have the hands cut a two-hand pose they move together the other
         # way, the first of them goes instead, so the hand comes in on the swing it has (a hook's,
-        # the last hit's or one a voice arc starts from stays: then the pose's own cube goes, the
+        # the last hit's or one a voice arc starts from stays: then the pose's own block goes, the
         # hand sitting it out; both of them a hook's: the hand's swing just before them goes, the
-        # copy's last cube of that hand, so it arrives on the swing they need and none turns)
+        # copy's last block of that hand, so it arrives on the swing they need and none turns)
         def follow():
             alive = {id(x) for x in notes}
             lasts = {c: max((n for n in new if n.c == c and n.d != 8 and id(n) in alive), key=lambda n: n.t, default=None)
@@ -503,7 +503,7 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
         for run in follow():
             for n in run:
                 n.d = FLIP[n.d]
-        # a voice arc starting here follows the hand that now has the cube
+        # a voice arc starting here follows the hand that now has the block
         for sp in spans or []:
             if t0 - 0.02 <= sp.get("t0", -9) <= t1 + 0.02 and sp.get("c") in (0, 1):
                 has = {n_.c for n_ in new if abs(n_.t - sp["t0"]) < 0.02 and n_.d != 8}
@@ -514,16 +514,16 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
 
 
 def mend_flow(notes: list, rest_s: float, keep_times=(), must_rest_s: float | None = None) -> int:
-    """Each hand swings down, up, down...: a cube on the same swing as the hand's cube before it
+    """Each hand swings down, up, down...: a block on the same swing as the hand's block before it
     (less than rest_s apart: a hand that rested longer may reset; a hook or the final hit,
     `keep_times`, after must_rest_s when given) is turned over, and so on until the hand rests (a
-    stack's cubes with the cube they are cut with; a dot is a swing too, the one the flow needs, as
+    stack's blocks with the block they are cut with; a dot is a swing too, the one the flow needs, as
     check.py counts it). Where a turn would have the hands cut a two-hand pose they move together
-    the other way (the other hand's cube there not turned with it), the first cube of the hand's
+    the other way (the other hand's block there not turned with it), the first block of the hand's
     turned run goes instead, so the hand comes in on the swing it has (a hook's or the final hit's
-    stays: then the pose's own cube goes, the hand sitting it out; both of them a hook's: the hand's
+    stays: then the pose's own block goes, the hand sitting it out; both of them a hook's: the hand's
     swing just before the run goes, so it arrives on the swing the run has and none turns).
-    Returns how many cubes were turned or went."""
+    Returns how many blocks were turned or went."""
     from bsmap import FLIP
     keep = {round(float(t), 2) for t in keep_times}
 
@@ -564,11 +564,11 @@ def limit_resets(notes: list, rest_s: float, cap: float, keep_times=()) -> int:
     the easier levels do that now and then; a level that does it so often that its flow breaks (as
     check.py counts them: the same swing again within FLOW_WINDOW_S, a dot taken as the swing the
     flow needs) come to more than `cap` per 100 swings turns some of those resets back: a lone
-    cube's (a two-hand hit coming down together on a strong beat stays, as human Easy maps play it;
+    block's (a two-hand hit coming down together on a strong beat stays, as human Easy maps play it;
     a hook's and the final hit's stay), each time the one that takes away the most breaks (a hand
-    chopping the same way bar after bar first), with the cubes after it that would then swing the
+    chopping the same way bar after bar first), with the blocks after it that would then swing the
     same way too soon, until the level is under the cap or no turn helps. Never turns a two-hand
-    pose's cube against the other hand's. Changes `notes` in place; returns how many cubes turned."""
+    pose's block against the other hand's. Changes `notes` in place; returns how many blocks turned."""
     from bsmap import FLIP, swing_parity
     from metrics import parity_breaks, swing_dir, swings
     keep = {round(float(t), 2) for t in keep_times}

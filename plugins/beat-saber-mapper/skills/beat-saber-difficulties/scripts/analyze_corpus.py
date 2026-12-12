@@ -176,8 +176,8 @@ def _mirror_cube(q):
 
 
 def moments_of(lvl) -> list[tuple[float, tuple]]:
-    """(beat, cubes) per hit moment; cubes = ((c, x, y, d), ...) sorted by hand. Moments with
-    dots, stacks or more than one cube per hand come out as None (they break a sequence)."""
+    """(beat, blocks) per hit moment; blocks = ((c, x, y, d), ...) sorted by hand. Moments with
+    dots, stacks or more than one block per hand come out as None (they break a sequence)."""
     out, cur = [], []
     for n in sorted(lvl.notes, key=lambda n: n.t):
         if cur and n.t - cur[0].t > 0.02:

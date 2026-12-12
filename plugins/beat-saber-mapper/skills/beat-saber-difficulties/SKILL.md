@@ -10,7 +10,18 @@ metadata:
 
 # Beat Saber difficulties
 
-What it does, all built on what human mappers do: measured from 826 hand-made levels of
+**The base: the mapping wiki.** The BSMG wiki's mapping, audio and lighting standards (and the
+guides and videos it links) are this plugin's baseline and top priority: the generator, the checks,
+the fixers and your own reviews follow them first. `references/mapping-wiki.md` holds them in our own
+words with links to every page; read it before explaining or judging a level or changing how levels
+are made. Where the user's own taste disagrees with the wiki, ask the user. Write and speak the wiki's
+words (blocks, walls, arcs, chains, forehand, parity...), and the user's own words when talking to
+the user (see the memories: they may say "cubes" and "chain" for a burst). One word differs on purpose:
+in this plugin the **hook** is the song's catchiest sung line (its hook words, hook arcs); the wiki's
+glossary uses "hook" for a one-hand pattern (an up then a down cut one lane apart). Say "the song's
+hook" when it could be misread.
+
+What it does, built on that base and on what human mappers do: measured from 826 hand-made levels of
 189 songs (official Beat Games maps and custom maps, with their audio; see
 `references/difficulty-rules.md`):
 
@@ -22,13 +33,13 @@ What it does, all built on what human mappers do: measured from 826 hand-made le
 | Only when asked for it: an easier level that stays close to the mapper's own notes | `generate.py` (section C) |
 | Several maps of the same song, wants one song | `merge.py` (section D; undo: `unmerge.py`) |
 | A level to rate / check | `check.py`, `difficulty.py rate` (section E) |
-| A level that feels out of sync ("the cubes come late in the chorus"), or cubes check.py finds with no sound under them or off the beat | `fix_timing.py` (section E; undo: `--undo`) |
-| Cubes inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
-| An older generated song that check.py or the preview flags (crossovers, hidden cubes, blocked swings, flow breaks, bombs on a saber's path or an arc, two hands cutting opposite ways in the top row); cubes drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
-| Arcs that end in the air (no cube of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
+| A level that feels out of sync ("the blocks come late in the chorus"), or blocks check.py finds with no sound under them or off the beat | `fix_timing.py` (section E; undo: `--undo`) |
+| Blocks inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
+| An older generated song that check.py or the preview flags (crossovers, hidden blocks, blocked swings, flow breaks, bombs on a saber's path or an arc, two hands cutting opposite ways in the top row); blocks drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
+| Arcs that end in the air (no block of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
 | To see / play a song's levels without the game, or to review what was generated | `preview.py` (section F) |
 | Their own copy of a song's audio (bought, ripped) to put under a custom song; a longer or different version | `swap_audio.py` (section G; undo: `--undo`) |
-| A song that starts at once (a cube in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
+| A song that starts at once (a block in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
 | A song whose levels are too alike ("Easy feels like Hard", "Hard and Expert are the same", a squeezed ladder) | `ladder.py` (section H; undo: `--undo`) |
 | A long stretch with nothing to do (a spoken intro, a quiet break) | `idle_walls.py` (section I; undo: `--undo`) |
 | Custom songs quieter or louder than the game's own, no length in the song list, a long quiet ending after the music (waiting for the song to end), or a custom song they cannot tell from the game's own copy of it | `upgrade_song.py` (section J; undo: `--undo`) |
@@ -96,6 +107,9 @@ both as no: no update, no video.
   new beats work on Standard levels only.
 - Only map audio the user has the right to use; don't help redistribute
   copyrighted songs.
+- Generated levels are made by a program: if the user ever uploads one to BeatSaver, it must be
+  declared AI-assisted (maps uploaded as human-made are deleted); such maps are hidden from the default
+  search and never curated. Songs for the user's own game need no upload (they go into CustomLevels).
 
 ## Setup
 
@@ -119,7 +133,7 @@ caches (separated voices, word times) in `%LOCALAPPDATA%/beat-saber-mapper` or
 installed, the generator splits the song into its voice and its instruments and follows them:
 where each sung note starts, notes the singer holds (an arc: one saber follows the voice while
 the other keeps the beat), syllables sung again and again ("to-o-o-o": an arced burst, one saber
-cutting a cube on each syllable as fast as it is sung, the cubes linked by arcs), flow arcs from
+cutting a block on each syllable as fast as it is sung, the blocks linked by arcs), flow arcs from
 one cut to the next while the voice sings on or a lead instrument holds its note, chains on bass
 hits and instrument flourishes, more of them on harder levels. Two separators, both large
 installs (PyTorch), so ask the user before installing either:
@@ -163,12 +177,16 @@ the user to close it.
 3. **Build** with `create_song.py`. Build into a folder of your own first when the user
    wants to approve each song, and copy the song folder into `CustomLevels` once they do.
 4. **Check, audit and preview** (sections E and F): `check.py` (timing against the music
-   included) and `audit.py`; fix what they list (`fix_timing.py` for cubes with no sound under
-   them), look at the levels yourself, then show them to the user and ask them to play one.
+   included) and `audit.py`; fix what they list (`fix_timing.py` for blocks with no sound under
+   them), look at the levels yourself, then show them to the user and ask them to play one, once,
+   in practice mode, and say what felt off (first impressions find what repeats hide). Review in the
+   wiki's order: timing first, then blocks with no sound, dangerous patterns, vision blocks, parity
+   breaks, representation and emphasis, unfair patterns, difficulty spikes, awkward patterns, fun
+   (`references/mapping-wiki.md`, "Judging, testing and publishing"); report findings in that order.
 
-**The audio is prepared first** (built in): official songs start their first cube about 2 s in
+**The audio is prepared first** (built in): official songs start their first block about 2 s in
 and end about a second after the music is last heard. So the silence at the song's start is cut
-down to 2 s, a song whose music starts at once gets a short silent lead-in (no cube in the player's
+down to 2 s, a song whose music starts at once gets a short silent lead-in (no block in the player's
 face the moment the song starts), and the song ends 1.5 s after its music is last heard (30 dB
 under the level it mostly plays at): the silence after that is cut, and a quiet tail (a fade-out
 going on past hearing, a long ring or a noise after the last note) is cut and faded out over those
@@ -192,7 +210,7 @@ python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lr
 ```
 Each level is built on its own from the audio, with that difficulty's own targets: rhythm
 from the music's strong beats, moves bar by bar, two-hand hits on the strongest ones, every
-cube on a sound, arcs and arced bursts on the voice. `references/how-levels-are-built.md`
+block on a sound, arcs and arced bursts on the voice. `references/how-levels-are-built.md`
 has every rule; read it to explain a level, not to run anything. `--derived` instead builds
 Expert+ and thins it; `--style standard` uses only patterns common to human maps (no moves);
 `--no-elements` leaves out arcs, chains and bombs. `--instrumental` for a song with no singing
@@ -201,7 +219,7 @@ or a sax for a voice, and with this the generator follows it as the song's lead 
 through (kept with the song for later builds). `--mark-custom` ends the song's subtitle with
 "[Custom]": for a song that is also one of the game's own songs (section J). **One Saber levels only on request**: a new song
 gets Standard levels only; pass `--one-saber` only when the user asks for One Saber levels. It adds
-them (every cube for one saber, flowing as human One Saber levels do; how-levels-are-built.md, "One
+them (every block for one saber, flowing as human One Saber levels do; how-levels-are-built.md, "One
 Saber levels"), built with the same moves, lyrics and voice; the report's `one_saber` lists them.
 
 **Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`) and which
@@ -213,10 +231,14 @@ get arcs as the voice's do, how-levels-are-built.md); what the audio prep did
 instrument holds its notes, and the factors for arcs, chains, walls and bombs, as official maps use
 them: arcs where there is singing or a held lead, chains and walls mostly in rock, hip-hop and dance
 songs, bombs mostly in electronic songs, hardly any of them in a ballad); each level's rating;
-`density_catch_up` and `ladder_evened` when present; `feel` when it is a triplet feel (cubes on the
-thirds of the beat: a shuffle, a 6/8 song); `move_notes` (figures to redesign) when present. When even the top level is short of cubes
+`density_catch_up` and `ladder_evened` when present; per level `multi_hits` (stacks, windows and
+towers the hard hits got: the wiki's bigger hits for bigger sounds), `sliders` and `njs_dips`, and
+`njs_events` when the NJS dips in calm passages (format 4.1 only: the blocks float a little slower
+there; ScoreSaber would not rank such a level); `long_intro` when the first thing to hit comes after a
+long intro (the wiki suggests trimming it; no script cuts music: ask the user); `feel` when it is a triplet feel (blocks on the
+thirds of the beat: a shuffle, a 6/8 song); `move_notes` (figures to redesign) when present. When even the top level is short of blocks
 (Expert+ "feels like Expert" by density), the song has no more sounds for it and Expert+ differs by
-speed (NJS): say so rather than filling it with cubes on no sound.
+speed (NJS): say so rather than filling it with blocks on no sound.
 
 - **The song's timed lyrics** (do this with the moves for any song with singing): look the
   song up on lrclib.net, a free public lyrics database, by artist, title and length only:
@@ -310,8 +332,8 @@ speed (NJS): say so rather than filling it with cubes on no sound.
   carried by an arc from the first to the second (strong, not the strongest). A word it is not sure
   of gets no double rather than a wrong one. Lyrics in other scripts are romanized for it.
   `python scripts/align.py "<song>"` lists every word's time.
-- **Words**: players often say "chain" for any rapid run of cubes. In the game a chain is one
-  arrow cube with a trail of slices cut in one swing; rapid separate cubes are a burst (short) or
+- **Words**: players often say "chain" for any rapid run of blocks. In the game a chain is one
+  arrow block with a trail of slices cut in one swing; rapid separate blocks are a burst (short) or
   a stream (long). When a user's word could mean either, ask or show both; see
   references/elements.md for the names of everything in a level.
 - Title/artist come from the file's tags or an "Artist - Title" file name; pass them if neither has
@@ -326,7 +348,7 @@ speed (NJS): say so rather than filling it with cubes on no sound.
   anything: `swap_audio.py "<song folder>" --retempo`.
   Do not halve (or double) the tracked tempo on your own because the beat fit scores the
   other reading slightly higher: a song with a fast, driving hi-hat or snare is felt at the fast
-  pulse, and at half the tempo its cubes follow the syncopated sixteenths and feel slow and
+  pulse, and at half the tempo its blocks follow the syncopated sixteenths and feel slow and
   on the wrong beats. Keep the tracker's reading and let the user's ear decide.
 - `--hook-offset S`: when the user hears the hook's doubles land early (or late) against the
   singing, move the hook and the words placed after it by S seconds (later for S > 0). The hook
@@ -364,7 +386,7 @@ python scripts/create_song.py --into "<song folder>" [--difficulties Hard,Expert
   spots, elements), on the beat tracked from the audio, the beat `check.py` judges timing by
   (none of the mapper's notes are used). The mapper's own grid is used only where it lands on
   the song's hits clearly more often, as on a song whose tempo changes (the report's
-  `beat_grid` says which): a mapper's grid sits where their cubes sit, often a little after the
+  `beat_grid` says which): a mapper's grid sits where their blocks sit, often a little after the
   hits, and some are typed a hair off the recording's tempo or set for another edit of it.
   A song with a **tempo map** (`BPMInfo.dat`, v4 `AudioData.dat`): the new levels follow it, and
   a v3 level also carries its tempos as its own BPM events, as the official editor writes them.
@@ -376,17 +398,17 @@ python scripts/create_song.py --into "<song folder>" [--difficulties Hard,Expert
 - Read the report: each new level has `rated` (1 = Easy ... 5 = Expert+) and `in_order`.
   If `in_order` is false (the neighbours are too close, or a human "Expert" is already at
   the limit of what is playable), tell the user which level and why. A level's `density`, when
-  present, says it plays fewer cubes than the song's own easier level (or more than its harder
-  one) and why: most often the song has no more clear sounds for cubes, so it is harder by its
+  present, says it plays fewer blocks than the song's own easier level (or more than its harder
+  one) and why: most often the song has no more clear sounds for blocks, so it is harder by its
   speed. Tell the user.
 - **`ladder_advice`** in the report (the dry run too): the song's own levels are off their labels
   (a "Normal" that plays like a Hard, a human "Expert" that rates like an Expert+, two levels the
   same), so the new levels are squeezed between them as labelled. Tell the user and offer
   `ladder.py` (section H) instead: it relabels or sets those aside and makes the rest evenly.
 - A level whose slot is taken is left alone even if it is empty (some mappers put a
-  lightshow with no cubes in the Easy slot). Say so; replace it only if the user asks.
+  lightshow with no blocks in the Easy slot). Say so; replace it only if the user asks.
 - **No lead-in** (the report's `lead_in`): the song's music starts at once, so the new levels
-  leave out its first 2 s or so (a cube the moment the song starts would hit the player in the
+  leave out its first 2 s or so (a block the moment the song starts would hit the player in the
   face). Offer `swap_audio.py "<song folder>" --lead-in` (section G; with the user's own copy of
   the audio when they have one): silence before the music,
   every level, the mapper's too, moved later by exactly as much, and the generated levels given
@@ -422,7 +444,7 @@ python scripts/generate.py "<song folder>" [--targets Easy,Normal] [--source Exp
 ```
 - Default: every missing difficulty below the hardest level. Never overwrites a human
   level; `--replace` only rebuilds its own `*.generated.dat` files.
-- The cubes it keeps follow the rules of every generated level: one the harder level could put
+- The blocks it keeps follow the rules of every generated level: one the harder level could put
   right behind or across another at its faster pace moves a lane, as `fix_cubes.py` would move it
   (with `--no-audio`, without numpy, they stay where the mapper put them).
 - Backs up Info.dat to `<song>/.bsmapper/`; `restore.py "<song folder>"` undoes.
@@ -463,24 +485,32 @@ python scripts/difficulty.py rate "<song folder>" # 1 = Easy ... 5 = Expert+, co
 python scripts/audit.py "<song folder>"           # second-by-second sync audit (--json: as data; --source: see below)
 python scripts/sabers.py "<song folder>"           # every bomb's distance to the blades, as the preview swings and dodges them
 ```
-Besides the numbers per difficulty (`references/difficulty-rules.md`), check.py reports: a cube
+Besides the numbers per difficulty (`references/difficulty-rules.md`), check.py tests the mapping
+wiki's and the ranking criteria's hard limits (`references/mapping-wiki.md`): multi-note hits (across
+the swing, pointing different ways, a dot beside an arrow; none on Easy, two blocks at most on Normal
+and Hard; sliders by the criteria), NJS events (within 25% of the base, smooth where blocks are in
+view, no quick rises), walls (negative sizes, under 15 ms, over both middle lanes too low to crouch
+under), arrows turned off their direction, bombs on one spot under 20 ms apart, more than five arcs at
+once for a hand, red blocks in a One Saber level, objects outside the song, a hot start (under 1.5 s)
+and a short outro (2 s or less after the last thing to hit: a note), and, for the whole song, a long
+intro (a note). Generated levels must pass them; in a human level they are notes. It also reports: a block
 drawn twice (the same moment, spot, colour and direction: a copy in the file, which the player sees
-as one cube) as a PROBLEM in any level, a mapper's too (`fix_cubes.py` takes the copies out); a cube
+as one block) as a PROBLEM in any level, a mapper's too (`fix_cubes.py` takes the copies out); a block
 right behind another on the same spot, of the other colour, or of its own colour straight in front
 of the eyes (the middle row's two centre lanes; not when one swing cuts both); in One Saber levels,
-a cube hidden on screen behind a nearer cube for half its time there or more (the preview's own
+a block hidden on screen behind a nearer block for half its time there or more (the preview's own
 camera: one saber keeps to a few lanes and the eye looks down them; human One Saber levels have 2
-such cubes in 7,690). In a human-made level these are notes (the mapper's choice), except the copy.
+such blocks in 7,690). In a human-made level these are notes (the mapper's choice), except the copy.
 Without `--levels` it also notes each ladder, Standard and One Saber, where two levels are out of
 order or about the same level (rated as `difficulty.py rate` rates them, One Saber levels without the
 crossover share); offer `ladder.py` (section H) for those.
 **Timing against the music** (check.py, from the song's audio and its separated voice when cached;
-`timing.py`): in a level made from the audio, a cube with no sound under it (no hit or syllable
-within 50 ms, outside a steady run of cubes) or off the beat on a faint sound (more than 30 ms off
+`timing.py`): in a level made from the audio, a block with no sound under it (no hit or syllable
+within 50 ms, outside a steady run of blocks) or off the beat on a faint sound (more than 30 ms off
 the beat grid's quarters and thirds, weaker than most sounds around it, and not a syllable the
 voice attacks) is a PROBLEM; in any level, so a human-made one too, a whole level or a stretch of
-it that comes early or late is a PROBLEM when two measures agree (the lag that lines the cubes up
-with the music, and the cubes' distance to the beat grid; either alone is fooled now and then by
+it that comes early or late is a PROBLEM when two measures agree (the lag that lines the blocks up
+with the music, and the blocks' distance to the beat grid; either alone is fooled now and then by
 a voice ahead of the beat or dense sixteenths). Good human maps sit about 10 ms after the
 detected hits, so offsets are measured from there. Players feel 30 ms; a level "going out of
 sync in the middle" is a drifting stretch. `fix_timing.py` puts it right (dry run first):
@@ -488,25 +518,25 @@ sync in the middle" is a drifting stretch. `fix_timing.py` puts it right (dry ru
 python scripts/fix_timing.py "<song folder>" --dry-run   # what it would re-time or move
 python scripts/fix_timing.py "<song folder>"             # then for real (undo: --undo)
 ```
-It re-times a drifting level or stretch as a whole (every cube, bomb, wall, arc and chain, and
+It re-times a drifting level or stretch as a whole (every block, bomb, wall, arc and chain, and
 in v2/v3 files its lights, by the measured lag, so the patterns stay exactly as mapped; a level
 thinned from it takes the same correction), and in levels made from the audio moves each off-time
-cube onto the nearest sound in time within 0.2 s (one on the beat first, else a clear hit or a
-sung syllable) or takes it out (an arc's landing cube only snaps onto the beat; an arc's or
-chain's first cube is never taken out), then smooths the flow as fix_cubes does and cuts a wall a
-moved cube now stands beside. A cube still off time after that gets a second look, smallest
+block onto the nearest sound in time within 0.2 s (one on the beat first, else a clear hit or a
+sung syllable) or takes it out (an arc's landing block only snaps onto the beat; an arc's or
+chain's first block is never taken out), then smooths the flow as fix_cubes does and cuts a wall a
+moved block now stands beside. A block still off time after that gets a second look, smallest
 change first: onto another sound in time, or onto a beat (a quarter or third) with a sound within
-50 ms, up to 0.25 s away, else taken out. A bomb a moved cube leaves on a saber's path moves to a
+50 ms, up to 0.25 s away, else taken out. A bomb a moved block leaves on a saber's path moves to a
 free cell or goes, as in fix_cubes. A level is changed only when its timing gets better and nothing
 else gets worse (the preview's marks, the ladder's order); what it cannot do it says. Re-timing a
 human-made level needs the user's OK, like any change to their levels.
-**Audit every generated song before showing it** (`audit.py`): it checks every cube and double
+**Audit every generated song before showing it** (`audit.py`): it checks every block and double
 against the music and the separated voice (within 50 ms of a hit or a syllable attack; a steady run
-of cubes and an arc's landing cube need none, as in check.py), every arc against the voice (it
+of blocks and an arc's landing block need none, as in check.py), every arc against the voice (it
 starts where a held note starts or on the hook's hit the word is sung on from, the voice sings under
-it, it lands as the note ends on a cube; one on a hook's hit that ends before the word is sung, over
+it, it lands as the note ends on a block; one on a hook's hit that ends before the word is sung, over
 silence or over an instrument's run left in the voice stem, is listed with when the word starts; a
-flow arc, from a cube to that hand's next cube cut the
+flow arc, from a block to that hand's next block cut the
 other way, passes where the voice sings through it or, outside the sung lines, a lead instrument
 holds its note), every held note the level should follow (one that ends where no sound is in time to
 land on gets no arc, by design), and every shouted one-word line (a down double on the shout, also
@@ -515,50 +545,50 @@ start was not changed (no `shift_s` in its `audio_prep`) you may pass the record
 converting it for the game changes which hits a detector finds a little. Where the prep cut or
 padded the start, the recording is not on the song's timeline, and `--source` is ignored (it says
 so). Fix what it lists before asking the user to play; held notes among powerful doubles show as "by
-design". Users notice arcs that start or end off the voice and cubes off the beat at once, and stop
+design". Users notice arcs that start or end off the voice and blocks off the beat at once, and stop
 reviewing. Mention problems in the user's human-made levels; fix them only when the user asks. For
 "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall art
-(Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts walls a cube
-passes through or is hidden behind, walls right beside a cube on the side its swing comes from, and
-walls that keep the player from a cube (a crouch wall over a middle- or top-row cube, a one-lane wall in
-a middle lane with the cube in its lane or beyond it), each just around that cube, so check.py and
-the preview find none of these left (a wall one row high hides only the cubes in its row). It never
-touches cubes, and it backs each file up first. Levels this plugin generated are left alone unless
+(Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts walls a block
+passes through or is hidden behind, walls right beside a block on the side its swing comes from, and
+walls that keep the player from a block (a crouch wall over a middle- or top-row block, a one-lane wall in
+a middle lane with the block in its lane or beyond it), each just around that block, so check.py and
+the preview find none of these left (a wall one row high hides only the blocks in its row). It never
+touches blocks, and it backs each file up first. Levels this plugin generated are left alone unless
 `--generated` (those too) or `--only-generated` (only those).
 ```
 python scripts/fix_walls.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_walls.py "<song folder>" --undo      # put the original level files back
 ```
-For an older **generated** song that `check.py` or the preview flags for quick crossovers, cubes
-hidden behind another (vision blocks), swings blocked by another cube, flow breaks, arcs whose two
-cubes swing the same way, bombs on a saber's path or on an arc's, One Saber cubes hidden on
+For an older **generated** song that `check.py` or the preview flags for quick crossovers, blocks
+hidden behind another (vision blocks), swings blocked by another block, flow breaks, arcs whose two
+blocks swing the same way, bombs on a saber's path or on an arc's, One Saber blocks hidden on
 screen, or two-hand hits cutting opposite ways in the top row, use `fix_cubes.py` (dry run first)
 instead of building it again: an approved song stays the song the user liked. A two-hand hit cut
 opposite ways in the top row (a pose with one hand turned over: a figure come into on the other
-swing, in songs generated before 1.5.3) is put right around it: over a few seconds one hand's cubes
+swing, in songs generated before 1.5.3) is put right around it: over a few seconds one hand's blocks
 turn over (the same spots, cut the other way; an arc between two of them turns too), or that hand
 sits the pose out and the other plays it alone, whichever costs the flow least. It never makes a
 flow break and keeps the hands' same-way repeats and sharp turns within check.py's limits; the
 level is checked again as check.py checks it, and where the repair would bring a note or problem it
 did not have (a ladder note too: two neighbouring levels about the same level), or cost a level
-already below its density range more than 2% of its swings, it turns cubes only, else leaves those
+already below its density range more than 2% of its swings, it turns blocks only, else leaves those
 poses (the report's `torn_turned`, `torn_sat_out`, `torn_check`). A
 bomb on a saber's path moves to the nearest free cell at the same moment, or goes; a bomb on an
 arc's path goes (bombs are only decoration in a generated level; the arc stays).
-A One Saber cube hidden behind a nearer one moves to another lane of its row where it shows, else
-the cube in front of it does (never into, behind or beside a wall). A cube drawn twice loses its
+A One Saber block hidden behind a nearer one moves to another lane of its row where it shows, else
+the block in front of it does (never into, behind or beside a wall). A block drawn twice loses its
 copy in every level, a mapper's too: that is a file error, not style (the report's
 `copies_removed`). It runs the same passes a new build runs, but keeps two-hand hits whole: a single
-cube in the way of a double moves, and between two doubles the later one moves as one piece (shape,
-row and cut directions kept). Arcs and chains move with their cubes; an arc whose two cubes swing
-the same way and cannot be turned is taken out (its cubes stay; the report's `arcs_removed`). A cube
+block in the way of a double moves, and between two doubles the later one moves as one piece (shape,
+row and cut directions kept). Arcs and chains move with their blocks; an arc whose two blocks swing
+the same way and cannot be turned is taken out (its blocks stay; the report's `arcs_removed`). A block
 the passes take out goes back on the nearest spot of its hand's grid that breaks no rule and leaves
 the flow no worse (taking the up out of down-up-down leaves down-down); only one with no such spot
 is taken out (it says how many). A two-hand hit whose hands swing into each other is parted: one
-cube moves, else both (two cubes cutting inwards on one row: one up, one down), else, on Easy and
+block moves, else both (two blocks cutting inwards on one row: one up, one down), else, on Easy and
 Normal, whose two rows leave no room for that, the smallest turn out of the inward cut that keeps
-the hand's flow (both cubes, side by side). A stack (two cubes of one hand at one moment) is one
-swing: it blocks nothing of its own and moves whole. v2, v3 and v4 files. Moved cubes may
+the hand's flow (both blocks, side by side). A stack (two blocks of one hand at one moment) is one
+swing: it blocks nothing of its own and moves whole. v2, v3 and v4 files. Moved blocks may
 land by a wall, so run `fix_walls.py --only-generated` after it (it leaves every human level as it
 is: hidden and swing-side walls there are the mapper's style) and check again. Changing an approved song needs the
 user's OK.
@@ -567,27 +597,27 @@ python scripts/fix_cubes.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_walls.py "<song folder>" --only-generated --keep-mod-walls
 python scripts/fix_cubes.py "<song folder>" --undo      # put the levels back as they were
 ```
-Arcs that end with no cube of their colour read as broken (check.py reports them; in a
+Arcs that end with no block of their colour read as broken (check.py reports them; in a
 human-made level as a note). `fix_arcs.py` (dry run first, any level, v3 and v4) ends each on a
-cube or takes it out, whichever suits: a cube a hair off (rounding) becomes its end; the hand's
-next cube within a beat, the way to it clear, becomes its end (mappers let arcs trail off just
-past the beat); else a cube is added at its end where one fits (on the map's beat grid, read
-from its own cubes there; the hand free, the spot free, the flow still alternating); else the arc
+block or takes it out, whichever suits: a block a hair off (rounding) becomes its end; the hand's
+next block within a beat, the way to it clear, becomes its end (mappers let arcs trail off just
+past the beat); else a block is added at its end where one fits (on the map's beat grid, read
+from its own blocks there; the hand free, the spot free, the flow still alternating); else the arc
 goes. An arc that runs on into another arc of its colour (a ribbon of arcs) is fine; dropping a
 ribbon's last arc is redone until the ribbon lands or goes. In v4 files an arc has its first
-cube's colour (its end shape may name another). In a level this plugin made it also takes out an
-arc with a cube in its way (on its curve, or the hand's next cube crowding where it lands: the
-preview's "arc" mark); its cubes stay. Changing a human-made level needs the user's OK.
+block's colour (its end shape may name another). In a level this plugin made it also takes out an
+arc with a block in its way (on its curve, or the hand's next block crowding where it lands: the
+preview's "arc" mark); its blocks stay. Changing a human-made level needs the user's OK.
 With `--follow-voice` (levels made from the audio, v3 and v4 files, the voice separated already and the
 song's timed lyrics in `.bsmapper/lyrics.lrc`) it also gives every held note, hook word and sung
 line ending the audit lists with no arc the arc a new build gives it (`voice_arcs.py`: that
-hand's cubes there make way, at most six, and a landing cube goes on a sound where the singing
+hand's blocks there make way, at most six, and a landing block goes on a sound where the singing
 stops; the other hand keeps the beat), and makes a hook word's arc that lands before the word
 stops again to where it stops. A level is changed only if the audit's items drop and nothing
-gets worse (preview marks, same-way arcs, cubes out of time, the ladder). Each item it leaves
-without an arc is printed with each hand's reason (its cube too early or too late for the
+gets worse (preview marks, same-way arcs, blocks out of time, the ladder). Each item it leaves
+without an arc is printed with each hand's reason (its block too early or too late for the
 singing, no landing cut that turns far enough and swings the other way, the audit's items not
-dropping...): tell the user which stay and why. It takes cubes out of an approved song: ask
+dropping...): tell the user which stay and why. It takes blocks out of an approved song: ask
 first.
 ```
 python scripts/fix_arcs.py "<song folder>" --dry-run   # then without --dry-run
@@ -642,30 +672,30 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
   option on, hit sounds on, and the page opens on Hard (or the level nearest to it) at the start
   of the song; change these only when the user asks (`--difficulty`, or address settings such as
   `&sabers=0`).
-- Marked: flow breaks (a hand must cut the same way, < 90° apart, within 0.75 s), cubes in
-  walls, two cubes on one spot, bombs on a cube, hands swinging into each other, crossed
-  hands, a swing blocked by another cube, cubes hidden behind a wall, a wall on the side a
-  cube's swing comes from, cubes a wall keeps out of reach, arcs curving through a cube; bombs
+- Marked: flow breaks (a hand must cut the same way, < 90° apart, within 0.75 s), blocks in
+  walls, two blocks on one spot, bombs on a block, hands swinging into each other, crossed
+  hands, a swing blocked by another block, blocks hidden behind a wall, a wall on the side a
+  block's swing comes from, blocks a wall keeps out of reach, arcs curving through a block; bombs
   on a saber's path (`sabers.py` moves the sabers exactly as the page does: in a generated level
   a bomb a blade swings within 0.4 m of, winding up, cutting, following through or waiting
-  between cuts; in a human one a bomb the sabers cannot get around even dodging, a cube cut
+  between cuts; in a human one a bomb the sabers cannot get around even dodging, a block cut
   right there); and
-  the timing against the song (as check.py: cubes with no sound under them or off the beat on
+  the timing against the song (as check.py: blocks with no sound under them or off the beat on
   a faint sound in levels made from the audio, a level or stretch early or late in any level).
   With Dodge on the sabers ease aside around every bomb they can, keeping 0.4 m from its centre
   (its spikes reach 0.3 m). An older generated song with bombs on a saber's path: `fix_cubes.py`
   moves each to a free cell at the same moment, or takes it out.
-  **Severity**: a cube in a wall, two cubes on one spot, a bomb on a cube and anything out of
+  **Severity**: a block in a wall, two blocks on one spot, a bomb on a block and anything out of
   time are problems in any level; everything else is a problem in a
   generated level (it promises the strict rules) but only a **style note** in a human one,
   where mappers break those rules on purpose (Y hides style notes). Say it that way to
   the user: a human level full of style notes is not a broken level. Generated levels
-  should have no marks; a rare flow break on a very busy Expert+ is a cube where every
-  direction that turns far enough would block another cube or clash with the other hand.
+  should have no marks; a rare flow break on a very busy Expert+ is a block where every
+  direction that turns far enough would block another block or clash with the other hand.
 
 **Reviewing your own levels** (open the served URL in your browser pane). Three tools are for
 you only, not shown to the user (no switch, no key): **hand paths** (each hand's line to its
-next cube: long reaches, crossovers, zig-zags), the **contact sheet** (the next 12 hit moments
+next block: long reaches, crossovers, zig-zags), the **contact sheet** (the next 12 hit moments
 in one picture) and the **loop** (play a stretch again and again):
 - Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`), `&compare=Expert`, `&strip=12`
   (contact sheet from that moment), `&sabers=0` (sabers off), `&paths=1`, `&loop=60-68` (seconds),
@@ -706,15 +736,15 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
   preview start and a Cinema video's offset (`cinema-video.json`) move by exactly as much, and the
   voice separated from the old audio moves with it, as do the sounds heard in it
   (`.bsmapper/sounds.json`: the moved audio, analysed again, misses a few faint hits, and the checks
-  would call their cubes off the music). The report gives `lead_in_s` (in beats: `lead_in_beats`),
+  would call their blocks off the music). The report gives `lead_in_s` (in beats: `lead_in_beats`),
   where the music and the first object start now, and each level's problems (the same as before). It
   changes the mapper's levels too (only their timing): ask the user first. The generated levels
   (this plugin's, made while the song had no lead-in) leave out the music's first seconds; they then
-  get their **opening from the audio, the rest of each level kept as it is**: the cubes, arcs and
+  get their **opening from the audio, the rest of each level kept as it is**: the blocks, arcs and
   chains of the level `create_song.py --into --replace` would make now, up to a beat before the
   level's own first object, the last of them left out until each hand flows on into the level's own
-  cubes as in a generated level and the join has no problem the level did not have (the report's
-  `opening`: cubes added per level, none where none fit). `--no-fill` leaves the openings empty;
+  blocks as in a generated level and the join has no problem the level did not have (the report's
+  `opening`: blocks added per level, none where none fit). `--no-fill` leaves the openings empty;
   building the levels again (`--into --replace`) is the other way, but it changes their whole
   layout: only when the user asks. The old audio and files wait as after a swap: check the song,
   then `--finish` (or `--undo`). The song's audio is encoded once more (Ogg Vorbis, quality ~0.7).
@@ -783,17 +813,19 @@ python scripts/ladder.py "<song folder>" --undo
 python scripts/idle_walls.py "<song folder>" --dry-run [--min-gap 8] [--levels Easy,Hard]
 python scripts/idle_walls.py "<song folder>"            # --undo puts the files back
 ```
-Stretches of 8+ seconds with no cubes (a spoken intro, a break; not the song's end) get walls
-on the bars of the level's own grid, leaving the last two beats before the cubes clear: a side
+Stretches of 8+ seconds with no blocks (a spoken intro, a break; not the song's end) get walls
+on the bars of the level's own grid, leaving the last two beats before the blocks clear: a side
 wall every other bar on Easy, one per bar on Normal (now and then a corridor), side and centre
-walls on Hard, plus a crouch wall every fourth bar on Expert and Expert+. Silent bars stay empty;
+walls on Hard, plus a crouch wall every fourth bar on Expert and Expert+ (the centre and crouch
+walls a little after their beat, crouches short and 3 s apart at least, as the mapping wiki asks:
+the body follows the music a moment later). Silent bars stay empty;
 stretches the mapper already filled with walls (a quarter of the time or more) are left alone, and
 new walls keep clear of the mapper's own. v2, v3 and v4 levels without tempo changes.
 
 Levels the generator builds have this built in, following the music: a stretch with no beat to
 play (no drums, no singing, weak beats or hardly any sound) gets walls on its sounds instead of
-cubes, the song's loudest eight bars show the beat with walls beside the track, and a stretch of
-8 s or more still left without cubes while the music sounds (a held chord) gets this tool's walls
+blocks, the song's loudest eight bars show the beat with walls beside the track, and a stretch of
+8 s or more still left without blocks while the music sounds (a held chord) gets this tool's walls
 (`how-levels-are-built.md`, walls). This tool is for human maps and for songs built before that.
 
 ## J. Older custom songs: loudness, length, quiet endings, and a mark for songs the game has too
@@ -845,6 +877,9 @@ now in the game and how to undo it.
 
 ## What the rules are based on
 
+`references/mapping-wiki.md`: **the base**: the BSMG wiki's mapping, audio and lighting standards
+and the guides and videos it links, in our own words, with where the plugin applies each and where it
+knowingly differs (an adaptation under CC BY-NC-SA 4.0, credited there; the rest of the plugin is MIT);
 `references/mapping-research.md`: mapping guides and ranking criteria (with links), the
 official Beat Games maps compared with custom maps, and BeatSaver player ratings;
 `references/difficulty-rules.md`: the numbers per difficulty;

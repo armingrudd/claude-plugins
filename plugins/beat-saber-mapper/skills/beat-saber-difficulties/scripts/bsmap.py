@@ -6,7 +6,7 @@ Only the standard library is used here.
 
 The formats in short:
   v2  Info.dat: _difficultyBeatmapSets[] (one per mode) with _difficultyBeatmaps[].
-      Level: _notes (type 0/1 cube, 3 bomb), _obstacles, _events (lights) in one file.
+      Level: _notes (type 0/1 block, 3 bomb), _obstacles, _events (lights) in one file.
   v3  Same Info.dat. Level: colorNotes, bombNotes, obstacles, sliders (arcs), burstSliders
       (chains), bpmEvents (tempo changes, per level), basicBeatmapEvents (lights).
   v4  Info.dat: song{}, audio{}, one flat difficultyBeatmaps[] list; every level names its
@@ -15,7 +15,7 @@ The formats in short:
       r, index i) pointing into a table of shapes (colorNotesData: x, y, c, d, a). The same
       for bombNotes/bombNotesData, obstacles/obstaclesData (d = length in beats, w, h),
       arcs/arcsData (head and tail beats hb/tb, hi/ti = indices into colorNotesData,
-      ai -> {m, tm, a}), chains/chainsData (hb, tb, i = head cube, ci -> {tx, ty, c = links,
+      ai -> {m, tm, a}), chains/chainsData (hb, tb, i = head block, ci -> {tx, ty, c = links,
       s = squish}). Lights live in the lightshow file (basicEvents/basicEventsData).
       Tempo lives in AudioData.dat: bpmData regions {si, ei (sample range), sb, eb (beat
       range)}, shared by all levels.
@@ -63,7 +63,7 @@ DIR_VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 
 
 
 def entry_cells(x: int, y: int, d: int) -> set[tuple[int, int]]:
-    """Grid cells the saber passes through just before cutting a cube at (x, y) in direction d:
+    """Grid cells the saber passes through just before cutting a block at (x, y) in direction d:
     the side the swing enters from. A down cut enters from above, a left cut from the right;
     a diagonal from the corner and its two neighbours. Dots have no fixed side."""
     if d not in DIR_VEC:
@@ -75,27 +75,27 @@ def entry_cells(x: int, y: int, d: int) -> set[tuple[int, int]]:
     return {(cx, cy) for cx, cy in cells if 0 <= cx <= 3 and 0 <= cy <= 2}
 
 
-ENTRY_EPS = 0.001   # (s) a cube exactly a window behind counts the same as built and as read back from the file
+ENTRY_EPS = 0.001   # (s) a block exactly a window behind counts the same as built and as read back from the file
 
 
 def entry_window(njs: float) -> float:
-    """How long after a cube another cube still counts as being in the way of its swing (s).
-    Cubes that arrive together always count; a cube that follows counts while it is within
+    """How long after a block another block still counts as being in the way of its swing (s).
+    Blocks that arrive together always count; a block that follows counts while it is within
     about 2.4 m (0.2 s at the easy levels' speed, less on fast levels), that far behind
-    included (a builder's times and the file's rounded beats differ by a hair). Cubes that came
+    included (a builder's times and the file's rounded beats differ by a hair). Blocks that came
     earlier never count: they have been cut already."""
     return (0.2 if not njs or njs <= 12 else max(0.1, 2.4 / njs)) + ENTRY_EPS
 
 
 def mode_entry_window(characteristic: str, njs: float) -> float:
-    """entry_window for a level of this mode. With one saber only a cube arriving with it counts:
-    the cube after it is the one the saber cuts next, and swinging on from a cube to one beside or
+    """entry_window for a level of this mode. With one saber only a block arriving with it counts:
+    the block after it is the one the saber cuts next, and swinging on from a block to one beside or
     above it, 1/8 beat later, is how One Saber levels move (a human One Saber Expert does it about
-    once every eight cubes)."""
+    once every eight blocks)."""
     return 0.02 if characteristic == "OneSaber" else entry_window(njs)
 
 
-STACK_S = 0.02   # (s) cubes of one hand this close are one moment
+STACK_S = 0.02   # (s) blocks of one hand this close are one moment
 
 
 # Crossed arms on a two-hand hit (red right of blue), as official maps cross them: 1.5% of their Hard
@@ -108,7 +108,7 @@ ARM_DOWN, ARM_UP = {1, 6, 7}, {0, 4, 5}
 
 
 def arm_cross(r, b) -> bool:
-    """Is red cube r with blue cube b, one two-hand hit with red right of blue, a cross official maps
+    """Is red block r with blue block b, one two-hand hit with red right of blue, a cross official maps
     play (see ARM_DOWN)? False for a pair that is not crossed."""
     if r.x <= b.x:
         return False
@@ -121,13 +121,14 @@ def arm_cross(r, b) -> bool:
 
 
 def stack_mates(a, b) -> bool:
-    """Two cubes of one hand at one moment, cut the same way (or one of them a dot): a stack, which
-    one swing cuts (mappers use them; the generator makes none). Neither is in the other's way."""
+    """Two blocks of one hand at one moment, cut the same way (or one of them a dot): a stack, which
+    one swing cuts (mappers use them; the generator puts them on hard hits: multihits.py). Neither
+    is in the other's way."""
     return a.c == b.c and abs(a.t - b.t) <= STACK_S and (a.d == b.d or a.d == 8 or b.d == 8)
 
 
 def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
-    """Pairs (a, b) where cube b sits on the side cube a's swing enters from, arriving with a
+    """Pairs (a, b) where block b sits on the side block a's swing enters from, arriving with a
     or up to `window` seconds after it (b not a's stack-mate: the same swing cuts both)."""
     out = []
     srt = sorted(notes, key=lambda n: n.t)
@@ -142,9 +143,9 @@ def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
 
 
 def clear_entry_sides(notes: list, window: float = 0.2) -> int:
-    """Fix cubes whose swing would enter through another cube: first try another direction
+    """Fix blocks whose swing would enter through another block: first try another direction
     with the same forehand/backhand (so the hand's flow is unchanged) whose entry side is free,
-    else move the other cube one lane away. Returns how many were fixed."""
+    else move the other block one lane away. Returns how many were fixed."""
     fixed = 0
     srt = sorted(notes, key=lambda n: n.t)
     for _ in range(8):
@@ -210,21 +211,21 @@ def wall_covers(w: Wall, x: int, y: int) -> bool:
     return x0 <= x < x1 and y0 <= y < y1
 
 
-WALL_HIDE_S = 1.0   # (s) a cube coming this soon after a wall in its cell is hidden behind it
-WALL_REACH_S = 0.2  # (s) a wall this close in time to a cube can keep the player from reaching it
+WALL_HIDE_S = 1.0   # (s) a block coming this soon after a wall in its cell is hidden behind it
+WALL_REACH_S = 0.2  # (s) a wall this close in time to a block can keep the player from reaching it
 
 
 def wall_hides(w: Wall, n) -> bool:
-    """Is cube n hidden behind floor wall w: in the wall's lanes and rows (a wall one row high hides
-    a bottom-row cube; the player sees a cube higher up over it), arriving up to WALL_HIDE_S after
+    """Is block n hidden behind floor wall w: in the wall's lanes and rows (a wall one row high hides
+    a bottom-row block; the player sees a block higher up over it), arriving up to WALL_HIDE_S after
     the wall has passed? (fix_walls.py cuts such a wall.)"""
     return w.y == 0 and w.w < 4 and w.t_end < n.t <= w.t_end + WALL_HIDE_S and wall_covers(w, n.x, n.y)
 
 
 def wall_keeps_out(w: Wall, n) -> bool:
-    """Does wall w keep the player from reaching cube n, the two meeting within WALL_REACH_S: a crouch
-    wall (three lanes wide or more, from the top row down) over a cube in the middle or top row, or a
-    one-lane wall in a middle lane with the cube in its lane or beyond it? (fix_walls.py cuts it.)"""
+    """Does wall w keep the player from reaching block n, the two meeting within WALL_REACH_S: a crouch
+    wall (three lanes wide or more, from the top row down) over a block in the middle or top row, or a
+    one-lane wall in a middle lane with the block in its lane or beyond it? (fix_walls.py cuts it.)"""
     if not (w.t - WALL_REACH_S <= n.t <= w.t_end + WALL_REACH_S):
         return False
     return (w.y >= 2 and w.w >= 3 and n.y >= 1) or \
@@ -529,7 +530,7 @@ def arc_ends(data: dict) -> list[tuple[float, int, float]]:
 
 def arc_end_spots(data: dict) -> list[tuple[float, int, float, tuple[int, int], tuple[int, int]]]:
     """arc_ends with where each arc starts and lands on the grid: (head beat, colour, tail beat,
-    (head x, y), (tail x, y)). An arc's end cube is the cube of its colour there at that beat (with a
+    (head x, y), (tail x, y)). An arc's end block is the block of its colour there at that beat (with a
     stack or a pair of dots at an end, the one at the arc's own spot)."""
     major = _version_of(data).split(".")[0]
     if major == "2":
@@ -614,7 +615,7 @@ def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: fl
 
 
 def object_end(song: "Song") -> float | None:
-    """Where the last object of the song's levels ends, in seconds of its audio: a cube, a bomb, the
+    """Where the last object of the song's levels ends, in seconds of its audio: a block, a bomb, the
     end of a wall, the tail of an arc or a chain (every level its Info.dat lists). None when it has none."""
     ends: list[float] = []
     for lv in song.levels:

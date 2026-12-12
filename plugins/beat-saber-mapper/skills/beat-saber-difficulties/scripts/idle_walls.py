@@ -1,4 +1,4 @@
-"""Fill long stretches without cubes (a spoken intro, a quiet break) with walls on the beat, so
+"""Fill long stretches without blocks (a spoken intro, a quiet break) with walls on the beat, so
 the player dodges and leans instead of waiting.
 
 Usage:
@@ -6,14 +6,16 @@ Usage:
     python idle_walls.py "<song folder>" --undo
 
 What it does, per Standard level (v2, v3 and v4 files):
-  1. Finds stretches of at least --min-gap seconds with no cubes or bombs: the start of the
-     song before the first cube, and breaks between cubes (not the end of the song).
-  2. Counts the bars back from the cube that ends the stretch, so the walls fall on the bars
-     the level's own beat grid sets, and leaves the last 2 beats before that cube clear (at
-     least 1 s: a wall hides the cubes in its lanes that long after it passes, as check.py says).
+  1. Finds stretches of at least --min-gap seconds with no blocks or bombs: the start of the
+     song before the first block, and breaks between blocks (not the end of the song).
+  2. Counts the bars back from the block that ends the stretch, so the walls fall on the bars
+     the level's own beat grid sets, and leaves the last 2 beats before that block clear (at
+     least 1 s: a wall hides the blocks in its lanes that long after it passes, as check.py says).
   3. Places walls bar by bar, as the difficulty allows: Easy a side wall every other bar;
      Normal one every bar (sometimes both sides, a corridor); Hard a side wall and a centre
-     wall (lean) per bar; Expert and Expert+ also a crouch wall every fourth bar. Bars where the
+     wall (lean) per bar; Expert and Expert+ also a crouch wall every fourth bar. The walls the
+     player moves for come a little after their beat, crouches are short and kept apart, as the
+     mapping wiki asks (music_walls.py's LEAN_LAG, DUCK_LAG, DUCK_MAX_S, DUCK_GAP_S). Bars where the
      music is silent stay empty. Stretches the mapper already filled with walls (a quarter of the
      time or more) are left alone, and new walls keep clear of the mapper's own.
   4. Backs up each changed file to .bsmapper/<file>.before-idle_walls (restore.py or --undo puts it
@@ -33,8 +35,8 @@ from bsmap import load_song, v3_to_v4, v4_to_v3  # noqa: E402
 
 SUFFIX = ".before-idle_walls"   # the level file as it was before this tool (restore.py, --undo)
 LEAD_S = 2.5        # no walls in the first seconds of the song
-CLEAR_BEATS = 2.0   # beats kept clear before the cube that ends the stretch ...
-CLEAR_S = 1.05      # ... and at least this long (check.py: a wall hides the cubes in its lanes for 1 s after it)
+CLEAR_BEATS = 2.0   # beats kept clear before the block that ends the stretch ...
+CLEAR_S = 1.05      # ... and at least this long (check.py: a wall hides the blocks in its lanes for 1 s after it)
 
 # per bar: (beat in the bar, kind, lane side, length in beats); "alt" = left/right in turn,
 # "opp" = the other side than this bar's side wall
@@ -68,6 +70,11 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
     gaps += [(p[0], p, q) for p, q in zip(objs, objs[1:]) if q[0] - p[0] >= min_gap]
     pat = PATTERNS.get(lvl.difficulty, PATTERNS["Hard"])
     out, filled = [], []
+    # (the body follows the music a moment later: a lean or crouch wall comes a little after its beat;
+    # a crouch is short and DUCK_GAP_S from any other)
+    import music_walls as MW
+    lag = {"centre": MW.lag_beats(bpm, MW.LEAN_LAG), "duck": MW.lag_beats(bpm, MW.DUCK_LAG)}
+    ducks = [w.t for w in lvl.walls if MW._crouch(w)]
     loud_ref = a.loudness(0, a.duration) if a else None
     for g0, prev, (t_end, b_end) in gaps:
         if t_end - g0 < min_gap:
@@ -95,14 +102,18 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
                 continue
             for off, kind, s, d in pat[i % len(pat)]:
                 sd = side if s == "alt" else ("R" if side == "L" else "L") if s == "opp" else s
-                b = bb + off
-                d = min(d, last_b - b)
-                if d < 0.5:
+                b = bb + off + lag.get(kind, 0.0)
+                want = min(d, MW.DUCK_MAX_S / spb) if kind == "duck" else d
+                d = min(want, last_b - b)
+                if d < min(0.5, want):
                     continue
                 t0w, t1w = b * spb, (b + d) * spb
                 if any(t0w < w.t_end + 0.3 and w.t < t1w + 0.3 for w in lvl.walls):   # clear of the mapper's walls
                     continue
+                if kind == "duck" and any(abs(t0w - x) < MW.DUCK_GAP_S for x in ducks):
+                    continue
                 out.append(wall(kind, sd, b, d, v2))
+                ducks += [t0w] if kind == "duck" else []
                 added += 1
             if any(s == "alt" for _, _, s, _ in pat[i % len(pat)]):
                 side = "R" if side == "L" else "L"
@@ -114,14 +125,15 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
 def level_walls(lvl, bpm: float, a, min_gap: float = 8.0) -> list:
     """For the song builder (create_song.add_elements): the walls plan() gives a level it built, as
     Wall objects (the level is on a plain grid from 0 s). A stretch of min_gap seconds that a new
-    level leaves without cubes while the music still sounds (a held chord or a riser, nothing to
+    level leaves without blocks while the music still sounds (a held chord or a riser, nothing to
     cut) gets walls too."""
     from types import SimpleNamespace as NS
     from bsmap import Wall
     spb = 60.0 / bpm
     lv = NS(version="3.3.0", difficulty=lvl.difficulty,          # times from the beats (whatever .t holds yet)
             notes=[NS(b=n.b, t=n.b * spb) for n in lvl.notes], bombs=[NS(b=o.b, t=o.b * spb) for o in lvl.bombs],
-            walls=[NS(t=w.b * spb, t_end=(w.b + max(w.d, 0.0)) * spb) for w in lvl.walls])
+            walls=[NS(t=w.b * spb, t_end=(w.b + max(w.d, 0.0)) * spb, x=w.x, y=w.y, w=w.w, h=w.h, d=w.d)
+                   for w in lvl.walls])
     walls, _ = plan(NS(bpm=bpm, song_offset=0.0), lv, a, min_gap)
     return [Wall(w["b"], w["x"], w["y"], w["d"], w["w"], w["h"], w["b"] * spb, (w["b"] + w["d"]) * spb) for w in walls]
 
@@ -129,7 +141,7 @@ def level_walls(lvl, bpm: float, a, min_gap: float = 8.0) -> list:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("song")
-    ap.add_argument("--min-gap", type=float, default=8.0, help="seconds without cubes that count as idle (default 8)")
+    ap.add_argument("--min-gap", type=float, default=8.0, help="seconds without blocks that count as idle (default 8)")
     ap.add_argument("--levels", help="comma list of difficulties (default: every Standard level)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--undo", action="store_true", help="put back the level files this tool changed")

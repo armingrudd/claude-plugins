@@ -12,23 +12,23 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   triangle frame tunnels, crossing lasers over open space, spiral stairs, ray fans, open sky, a
   spooky graveyard, a concert stage). These are the plugin's own shapes after the game's look, not
   copies of its art; the review panel names the environment and family, and
-  `preview.environment("NiceEnvironment")` shows the level in another one (null: back). Cubes are
+  `preview.environment("NiceEnvironment")` shows the level in another one (null: back). Blocks are
   glossy and glowing, rise and turn into place as they come and split with sparks when cut; arcs,
   chains, bombs and walls glow; sabers are neon tubes with a trail, as in the game. E switches to
   the plain look (contact sheets always use it). Also: a level dropdown (Standard levels first, then
   One Saber, No Arrows and Lawless ones in their own sections, played with one saber where the mode
   has one; 360°/90° levels are not shown) with each level's 1-5 rating, a ⚠ count of problems and a
-  · count of style notes; a review panel with stats (cubes per second, busiest 16/8/4 beats, swings
+  · count of style notes; a review panel with stats (blocks per second, busiest 16/8/4 beats, swings
   per second, speed, reaction time, cut turns: degrees a cut turns from swinging straight back, part
   of the rating; saber travel: lanes and rows the hands move a second, for comparison) and the
-  **problems list** (click one to jump there); problem cubes pulse yellow and are marked on the
+  **problems list** (click one to jump there); problem blocks pulse yellow and are marked on the
   timeline. Besides the playing rules the review measures each level's timing against the song
-  (`timing.py`, as check.py does): cubes with no sound under them and cubes off the beat on a faint
+  (`timing.py`, as check.py does): blocks with no sound under them and blocks off the beat on a faint
   sound (in levels made from the audio), and a level or a stretch of it that comes early or late (in
   any level: both an error); the first page of a song takes a few seconds longer while its audio is
   measured. **Sabers** (H): both blades swing through every cut (as real players move: the hands
   close to the body and the blade turning about the hand, from raised against the cut, through the
-  cube, to along it; between cuts it stays where the last cut left it, and relaxes low and forward
+  block, to along it; between cuts it stays where the last cut left it, and relaxes low and forward
   in pauses; on an arc the blade follows the arc from its head to its tail. Hard on strong beats:
   raised past upright, a late whip, a lunge, a rebound and a dip of the body; lighter, shorter
   swings on soft ones; the strength comes from the song's audio and the map's accents,
@@ -51,5 +51,5 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   reach 0.3 m), the hand moves the blade aside in the cutting plane the smallest way that keeps all
   of it 0.4 m off (16 ways round, the way away from the bomb first), easing in and out over a
   quarter second (the body stays; a cluster of bombs is one thing to keep clear of, and a blade
-  cutting a cube close by stays on its cube: that bomb is marked). `sabers.py` moves the sabers the
+  cutting a block close by stays on its block: that bomb is marked). `sabers.py` moves the sabers the
   same way in Python, so check.py, fix_cubes.py and the song builder see what the page shows.

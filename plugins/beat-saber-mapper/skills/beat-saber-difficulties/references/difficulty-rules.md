@@ -33,15 +33,15 @@ A **swing** is one hit with one hand. Notes of the same hand that are less than 
 | Wall-seconds per minute | 5.8 | 5.5 | 4.9 | 4.7 | 4.1 |
 | Notes inside walls | never | never | never | never | never |
 
-## Where cubes go (official maps)
+## Where blocks go (official maps)
 
 - **Down cuts sit in the bottom row**: 99% on Easy, Normal and Hard, 97% Expert, 92% Expert+.
   Up cuts start in the bottom row 71% of the time on Easy, 73% Normal, 67% Hard, 55% Expert
   and 36% Expert+; the rest sit in the middle row (and the top row on
   the hardest levels). Sideways cuts live in the middle row of the outer lanes.
-- **Eye height in the two middle lanes is almost never used** (2-3% of cubes at any
-  difficulty): a cube there hides what comes next.
-- **The inner bottom spots are home**: the two inner lanes hold 64% of the cubes on Easy,
+- **Eye height in the two middle lanes is almost never used** (2-3% of blocks at any
+  difficulty): a block there hides what comes next.
+- **The inner bottom spots are home**: the two inner lanes hold 64% of the blocks on Easy,
   falling to 53% on Expert+ (outer lanes: 36% to 47%).
 - **A hand stays within reach**: no 3-lane jumps on Easy/Normal, 2% of swings on Expert,
   8% on Expert+. On Easy a hand stays on the same spot for 30% of swings, on Expert+ 10%.
@@ -96,33 +96,33 @@ forehand. Human maps break this 0-2 times per 100 swings. On Easy and Normal the
 mostly both hands coming down together on a strong beat after a rest; the generator does
 the same (only when the hand has rested 0.8 s on Easy or 0.9 s on Normal), and otherwise only
 rarely on a very busy Expert+, where every direction that turns far enough would block another
-cube or clash with the other hand.
+block or clash with the other hand.
 
 ## Rating difficulty across mappers
 
 Mappers disagree on labels: the same density can be "Normal" for one and "Hard" for another. A
 linear model (`difficulty-model.json`, fitted on the labelled levels) rates any level on 1 = Easy
 ... 5 = Expert+ from nine factors: swings per second, swings in the busiest 4 seconds, the fastest
-same-hand gap, reaction time, note speed, the share of cubes between the beats, diagonals,
+same-hand gap, reaction time, note speed, the share of blocks between the beats, diagonals,
 crossovers and turn strain. Turn strain is how far a hand's next cut turns away from swinging
 straight back (down then up 0°, down then right 90°, down then down 180°; cuts more than 1.5 s apart
 left out): the wrist work of "tech" levels, hard at a modest density. Tested song by song on songs
 it was not fitted on, it orders the levels of a song correctly 99.8% of the time; its rounded rating
 equals the mapper's label 76% of the time (the rest is mapper disagreement, mostly ±1). Strongest
-factors: density, note speed, crossovers. How far the sabers travel between cubes was tried too and
+factors: density, note speed, crossovers. How far the sabers travel between blocks was tried too and
 left out: in human maps harder levels do not move further per cut, they cut more often (already
 counted).
 
 One Saber levels are rated by the same model without the crossover share (taken as the model's
-mean, so it adds nothing): it counts a blue cube in the left two lanes as crossed arms, and with
-one saber every cube is blue, so a third to almost half of a One Saber level would count (human One
-Saber levels have 33-45% of their cubes there at every difficulty), while one saber cannot cross.
+mean, so it adds nothing): it counts a blue block in the left two lanes as crossed arms, and with
+one saber every block is blue, so a third to almost half of a One Saber level would count (human One
+Saber levels have 33-45% of their blocks there at every difficulty), while one saber cannot cross.
 With it, a generated One Saber Easy rated like the song's Normal. A song's One Saber levels form a
 ladder of their own (`ladder.py`, check.py's ladder notes).
 
 ## Reading note for anyone re-measuring
 
-Official level files leave out every field whose value is 0. A cube without a direction
+Official level files leave out every field whose value is 0. A block without a direction
 field is an **up** cut (direction 0), not a dot; a wall without a width has width 0.
 `bsmap.py` reads them that way. (An earlier version read missing directions as dots, which
 made official maps look as if they had no up cuts and 30% dots.)

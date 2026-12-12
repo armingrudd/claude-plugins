@@ -14,7 +14,8 @@ How it works (numbers come from references/corpus-stats.json):
      enough apart for the target difficulty.
   4. Re-plan the swing directions so each hand alternates forehand/backhand,
      and simplify directions/positions (no diagonals or crossovers on Easy).
-  5. Keep walls only where they never cover a note; drop bombs, arcs, chains.
+  5. Keep walls only where they never cover a note or stand beside one on the side its swing
+     comes from; drop bombs, arcs, chains.
   6. Copy the lighting, write the new level files and add them to Info.dat.
 
 The original files are backed up to <song>/.bsmapper/ first; restore.py undoes.
@@ -228,7 +229,7 @@ def choose_swings(song: Song, src: Level, tg: dict, audio, metric=None) -> list[
 
 
 def tidy_notes(notes: list[Note], diff: str, njs: float) -> list[Note]:
-    """The rules every generated level keeps, on a level thinned from a harder one: a cube the harder
+    """The rules every generated level keeps, on a level thinned from a harder one: a block the harder
     level could put close behind or across another (its pace allows it) goes where this level's
     slower pace allows it, with the passes a new build and fix_cubes.py run (vision, crossovers,
     blocked swings, two-hand hits, then the last flow pass). Needs each note's time (n.t). Without
@@ -326,7 +327,7 @@ def plan_notes(chosen: list[list[Note]], diff: str, tg: dict) -> list[Note]:
                 if r.y == b.y and b.x - r.x == 1:
                     r.d = {3: 1, 5: 0, 7: 1}.get(r.d, r.d)
                     b.d = {2: 1, 4: 0, 6: 1}.get(b.d, b.d)
-    # never a cube on the side another cube's swing enters from
+    # never a block on the side another block's swing enters from
     from bsmap import clear_entry_sides, entry_window
     clear_entry_sides(out, entry_window(tg["njs"]))
     # ...and that fix must not create hands swinging into each other: check two-hand hits again
@@ -344,6 +345,7 @@ def plan_notes(chosen: list[list[Note]], diff: str, tg: dict) -> list[Note]:
 # step 5: walls
 # ---------------------------------------------------------------------------
 def choose_walls(src: Level, notes: list[Note], diff: str, tg: dict) -> list[Wall]:
+    import elements as E
     keep: list[Wall] = []
     budget = tg["wall_sec_per_min"] * (max(src.notes[-1].t - src.notes[0].t, 60) / 60.0)
     used = 0.0
@@ -366,7 +368,8 @@ def choose_walls(src: Level, notes: list[Note], diff: str, tg: dict) -> list[Wal
         else:
             lanes, rows = set(range(w.x, w.x + w.w)), {0, 1, 2}
         blocked = any(w.t - 0.4 <= n.t <= w.t_end + 1.0 and n.x in lanes and n.y in rows for n in notes)
-        if blocked:
+        # nor right beside a block on the side its (re-planned) swing comes from (check.py's rule)
+        if blocked or E.wall_entry_blocks(notes, [w]):
             continue
         if used + dur > budget:
             continue

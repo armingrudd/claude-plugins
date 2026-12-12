@@ -1,33 +1,33 @@
-"""What the player sees of the cubes flying in: the preview page's own camera and grid
-(preview_page.html, preview_gl.js: lanes 0.6 m apart, rows at 0.8 / 1.35 / 1.9 m, cubes 0.44 m, the
-eye 1.7 m high and 2.3 m behind the cutting plane, pitched 0.11 rad down; a cube appears half a jump
+"""What the player sees of the blocks flying in: the preview page's own camera and grid
+(preview_page.html, preview_gl.js: lanes 0.6 m apart, rows at 0.8 / 1.35 / 1.9 m, blocks 0.44 m, the
+eye 1.7 m high and 2.3 m behind the cutting plane, pitched 0.11 rad down; a block appears half a jump
 away, grows in over the first 12% of its way and rises from 0.35 m into its row over the first 35%).
-A cube is hidden while its centre (its arrow) lies inside the face of a nearer cube not yet cut.
+A block is hidden while its centre (its arrow) lies inside the face of a nearer block not yet cut.
 
 Used for One Saber levels (one_saber.py, check.py, the preview, fix_cubes.py). With one saber every
-cube comes down the same few lanes, and the eye looks down them: a middle-row cube hides a bottom-row
-cube coming 0.3-0.5 s after it in its lane, and a cube on a spot hides the next one there for a while
-even past the vision window (placement.vision_blocks). Human One Saber levels have 2 cubes in 7,690
+block comes down the same few lanes, and the eye looks down them: a middle-row block hides a bottom-row
+block coming 0.3-0.5 s after it in its lane, and a block on a spot hides the next one there for a while
+even past the vision window (placement.vision_blocks). Human One Saber levels have 2 blocks in 7,690
 hidden for half their time on screen or more, leaving out quick chops on one bottom-row spot (the
-second cube right behind the first, as mappers use them; 7 more)."""
+second block right behind the first, as mappers use them; 7 more)."""
 from __future__ import annotations
 
 import bisect
 import math
 from collections import Counter
 
-LANE_W, ROW_H, ROW0, HALF = 0.6, 0.55, 0.8, 0.22      # (m) lanes, rows, the bottom row's height, half a cube
-CAM_Y, CAM_Z, PITCH, FLOOR_Y = 1.7, -2.3, 0.11, 0.35  # the eye's height, how far behind, its pitch; cubes rise from FLOOR_Y
+LANE_W, ROW_H, ROW0, HALF = 0.6, 0.55, 0.8, 0.22      # (m) lanes, rows, the bottom row's height, half a block
+CAM_Y, CAM_Z, PITCH, FLOOR_Y = 1.7, -2.3, 0.11, 0.35  # the eye's height, how far behind, its pitch; blocks rise from FLOOR_Y
 _CP, _SP = math.cos(PITCH), math.sin(PITCH)
-STEPS = 24            # moments looked at over a cube's time on screen
+STEPS = 24            # moments looked at over a block's time on screen
 CUT_LEAD_S = 0.1      # (its last 0.1 s is left out: the saber is on it)
-HIDDEN_SHARE = 0.5    # a cube behind a nearer one this share of its time on screen or more is hidden
-CLEAR_SHARE = 0.25    # a cube moved to be seen is hidden less than this
-NEAR_BEFORE_S, NEAR_AFTER_S = 1.0, 1.5   # a move must hide no cube this close before / after it more than before
+HIDDEN_SHARE = 0.5    # a block behind a nearer one this share of its time on screen or more is hidden
+CLEAR_SHARE = 0.25    # a block moved to be seen is hidden less than this
+NEAR_BEFORE_S, NEAR_AFTER_S = 1.0, 1.5   # a move must hide no block this close before / after it more than before
 
 
 def jump(bpm: float, njs: float, offset: float) -> tuple[float, float]:
-    """(half jump in seconds: how long a cube is on screen; how far away it appears, m) for a level."""
+    """(half jump in seconds: how long a block is on screen; how far away it appears, m) for a level."""
     from bsmap import half_jump_beats
     hj = half_jump_beats(bpm, njs, offset) * 60.0 / bpm
     return hj, hj * njs
@@ -39,7 +39,7 @@ def _rise(z: float, far: float) -> float:
 
 
 def _proj(n, t: float, njs: float, far: float):
-    """Where cube n shows at moment t: (screen x, screen y, half its size on screen, its distance),
+    """Where block n shows at moment t: (screen x, screen y, half its size on screen, its distance),
     or None while it is not on screen."""
     z = (n.t - t) * njs
     if z <= 0 or z > far:
@@ -54,8 +54,8 @@ def _proj(n, t: float, njs: float, far: float):
 
 
 class Sight:
-    """The cubes of one level as the player sees them (sorted by time; keep `ns` and `times` in step
-    after moving a cube: they hold the cubes themselves, so a move is seen at once)."""
+    """The blocks of one level as the player sees them (sorted by time; keep `ns` and `times` in step
+    after moving a block: they hold the blocks themselves, so a move is seen at once)."""
 
     def __init__(self, notes, njs: float, hj: float, far: float):
         self.ns = sorted(notes, key=lambda n: n.t)
@@ -63,7 +63,7 @@ class Sight:
         self.njs, self.hj, self.far = njs, hj, far
 
     def hiders(self, m) -> list:
-        """At each of STEPS moments of m's time on screen, the nearer cube hiding its arrow (or None)."""
+        """At each of STEPS moments of m's time on screen, the nearer block hiding its arrow (or None)."""
         t0, t1 = m.t - self.hj, m.t - CUT_LEAD_S
         if t1 <= t0:
             return []
@@ -85,12 +85,12 @@ class Sight:
         return out
 
     def share(self, m) -> float:
-        """The share of m's time on screen its arrow is hidden behind a nearer cube."""
+        """The share of m's time on screen its arrow is hidden behind a nearer block."""
         h = self.hiders(m)
         return sum(o is not None for o in h) / STEPS if h else 0.0
 
     def front(self, m):
-        """The nearer cube that hides m the longest (None: none does)."""
+        """The nearer block that hides m the longest (None: none does)."""
         c = Counter(id(o) for o in self.hiders(m) if o is not None)
         if not c:
             return None
@@ -99,9 +99,9 @@ class Sight:
 
 
 def hidden_cubes(notes, njs: float, hj: float, far: float, limit: float = HIDDEN_SHARE) -> list:
-    """(cube, share, the cube in front) for each cube hidden behind a nearer one for `limit` of its
-    time on screen or more, in time order. Not a cube cut by the same swing as the one in front
-    (metrics.swings: a stack, a burst), nor the second of two quick cubes on one bottom-row spot (a
+    """(block, share, the block in front) for each block hidden behind a nearer one for `limit` of its
+    time on screen or more, in time order. Not a block cut by the same swing as the one in front
+    (metrics.swings: a stack, a burst), nor the second of two quick blocks on one bottom-row spot (a
     chop on one spot, as mappers use them)."""
     from metrics import swings
     sight = Sight(notes, njs, hj, far)
@@ -121,7 +121,7 @@ def hidden_cubes(notes, njs: float, hj: float, far: float, limit: float = HIDDEN
 
 
 def level_hidden(lvl, bpm: float, limit: float = HIDDEN_SHARE) -> list:
-    """hidden_cubes() for a level whose cubes are timed (song.timeline), at the song's tempo."""
+    """hidden_cubes() for a level whose blocks are timed (song.timeline), at the song's tempo."""
     from bsmap import default_njs
     njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
     hj, far = jump(bpm, njs, lvl.offset)
@@ -129,14 +129,14 @@ def level_hidden(lvl, bpm: float, limit: float = HIDDEN_SHARE) -> list:
 
 
 def clear_view(notes, diff: str, njs: float, hj: float, far: float, mode: str = "OneSaber", walls=()) -> int:
-    """Each cube hidden_cubes() lists moves to another lane of its row where it shows (hidden less
-    than CLEAR_SHARE), the nearest lane first; where none does, the cube in front of it moves so. A
-    move counts only where no other cube is on that spot within the level's vision window, no swing
-    then enters through another cube (bsmap.blocked_entry), there is no new vision block, and no cube
+    """Each block hidden_cubes() lists moves to another lane of its row where it shows (hidden less
+    than CLEAR_SHARE), the nearest lane first; where none does, the block in front of it moves so. A
+    move counts only where no other block is on that spot within the level's vision window, no swing
+    then enters through another block (bsmap.blocked_entry), there is no new vision block, and no block
     from NEAR_BEFORE_S before to NEAR_AFTER_S after it is hidden more than before (or than
-    CLEAR_SHARE), and, with the level's `walls`, the cube is in no wall, hidden behind none, kept out
-    of reach by none and has none on the side its swing comes from. Cubes of a stack (two or more of
-    one hand at one moment) stay. Directions never change. Returns how many cubes moved."""
+    CLEAR_SHARE), and, with the level's `walls`, the block is in no wall, hidden behind none, kept out
+    of reach by none and has none on the side its swing comes from. Blocks of a stack (two or more of
+    one hand at one moment) stay. Directions never change. Returns how many blocks moved."""
     import placement as PL
     from bsmap import blocked_entry, mode_entry_window
     vw = PL.VISION_S.get(diff, 0.3)
@@ -156,7 +156,7 @@ def clear_view(notes, diff: str, njs: float, hj: float, far: float, mode: str = 
 
 
 def _walls_ok(c, walls) -> bool:
-    """Cube c, where it is now, is in no wall, hidden behind none, kept out of reach by none, and has
+    """Block c, where it is now, is in no wall, hidden behind none, kept out of reach by none, and has
     none on the side its swing comes from (what check.py and the preview mark)."""
     if not walls:
         return True
@@ -169,7 +169,7 @@ def _walls_ok(c, walls) -> bool:
 
 
 def _move_lane(notes, sight, c, m, vw, win, PL, blocked_entry, walls=()) -> bool:
-    """Move cube c to the nearest other lane of its row where m shows and nothing gets worse."""
+    """Move block c to the nearest other lane of its row where m shows and nothing gets worse."""
     near = [p for p in sight.ns if c.t - NEAR_BEFORE_S - 1.0 <= p.t <= c.t + NEAR_AFTER_S + 1.0]
     judged = [p for p in near if c.t - NEAR_BEFORE_S <= p.t <= c.t + NEAR_AFTER_S and p is not m]
     before = {id(p): sight.share(p) for p in judged}

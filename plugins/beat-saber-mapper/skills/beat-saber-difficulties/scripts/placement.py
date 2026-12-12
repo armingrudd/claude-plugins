@@ -1,4 +1,4 @@
-"""Audio -> cubes: which moments get a hit, which hand, which way, where.
+"""Audio -> blocks: which moments get a hit, which hand, which way, where.
 
 How a level is built (each difficulty on its own, with its own random seed):
 
@@ -14,11 +14,11 @@ How a level is built (each difficulty on its own, with its own random seed):
    both hands at once: on the very strongest both swing
    the same way; the rest use other two-hand shapes human maps use (more of those on harder
    levels). A song move's own two-hand step is used when it fits.
-4. Spots. Every cube is put on a spot human mappers use for that hand and swing at that
+4. Spots. Every block is put on a spot human mappers use for that hand and swing at that
    difficulty, the one closest to what the move asks for (e.g. down cuts sit in the bottom
    row, like 96-100% of them do in official maps), within the hand's reach.
-5. Safety. Never crossed hands, never hands swinging into each other, never a cube on the
-   side another cube's swing enters from; no top row on Easy/Normal, no cubes at eye height
+5. Safety. Never crossed hands, never hands swinging into each other, never a block on the
+   side another block's swing enters from; no top row on Easy/Normal, no blocks at eye height
    in the two middle lanes below Expert (they hide what comes next).
 """
 from __future__ import annotations
@@ -91,7 +91,7 @@ ACCENT_SING = 0.7        # how much a sung note starting on the beat counts towa
 # hit about half the time: Normal 0.37-0.54, Hard 0.43-0.55, Expert 0.55-0.59, Expert+ 0.49-0.76
 # (Easy about 0.2, as the accents already give); a line running straight on into more hits far
 # less often (0.14-0.32). A line sung again (a chorus line) more often than a verse line. The
-# doubles inside a sung run give way to them: there human maps keep single cubes, the hands
+# doubles inside a sung run give way to them: there human maps keep single blocks, the hands
 # taking turns (alternating singles at 8th-note steps: 56% Hard, 54% Expert, 44% Expert+).
 LINE_END_GAP_S = 0.5
 # (of the line ends that can be played as one: a hand still on its way from the hit before can not)
@@ -148,7 +148,7 @@ DIAG_KEEP = {"Easy": 0.0, "Normal": 0.15, "Hard": 0.5, "Expert": 1.0, "ExpertPlu
 POSE_DIAG_KEEP = {"Easy": 0.0, "Normal": 0.3, "Hard": 0.85, "Expert": 1.0, "ExpertPlus": 1.0}
 # share of bars that play an idiom from human maps (the rest: the song's own / its music type's moves)
 IDIOM_SHARE = {"Easy": 0.45, "Normal": 0.4, "Hard": 0.4, "Expert": 0.45, "ExpertPlus": 0.45}
-# how strongly a cube is pulled to the most-used spots for its swing (easy levels: strongly, so
+# how strongly a block is pulled to the most-used spots for its swing (easy levels: strongly, so
 # they look familiar; hard levels: weakly, so the moves keep their own shape and variety)
 POPULAR_PULL = {"Easy": 0.35, "Normal": 0.3, "Hard": 0.22, "Expert": 0.3, "ExpertPlus": 0.3}
 # A hand that has rested this long can start a swing either way (human Easy maps do this all
@@ -156,12 +156,12 @@ POPULAR_PULL = {"Easy": 0.35, "Normal": 0.3, "Hard": 0.22, "Expert": 0.3, "Exper
 RESET_S = {"Easy": 0.8, "Normal": 0.9, "Hard": 1.2, "Expert": 1.6, "ExpertPlus": 2.0}
 # ... but not so often that the level's flow breaks (check.py's count: the same swing again within
 # 2 s) go past this share of what check.py lets the difficulty have (the human maps' upper quartile):
-# a level built past it turns back its lone cubes' resets (choreo.limit_resets)
+# a level built past it turns back its lone blocks' resets (choreo.limit_resets)
 RESET_CAP_SHARE = 0.9
 # when a move's swing does not fit the hand's flow: how often it is simply reversed (keeps the
 # move's line); otherwise the swing human maps most often make after the hand's last one
 FLIP_SHARE = {"Easy": 0.1, "Normal": 0.1, "Hard": 0.4, "Expert": 0.5, "ExpertPlus": 0.5}
-# Expert and Expert+ spread their cubes over the whole grid (a hand stays on its spot for only
+# Expert and Expert+ spread their blocks over the whole grid (a hand stays on its spot for only
 # 10% of swings on Expert+, against 30% on Easy): there the spot is drawn from where human maps
 # put that swing, near what the move asks for (this wide, in cells), instead of the nearest one.
 SPREAD = {"Expert": 1.0, "ExpertPlus": 2.0}
@@ -173,7 +173,7 @@ SHIFT = {"Easy": (0.0, 0.0), "Normal": (0.15, 0.0), "Hard": (0.45, 0.0), "Expert
 # official maps: after a one-hand hit, the next one-hand hit is the SAME hand this often (a hand
 # doing down-up on its own while the other rests)
 SAME_HAND_SHARE = {"Easy": 0.36, "Normal": 0.36, "Hard": 0.33, "Expert": 0.27, "ExpertPlus": 0.26}
-# The song's figures (figures.py) are played as written: each pose's cubes where the figure puts
+# The song's figures (figures.py) are played as written: each pose's blocks where the figure puts
 # them. A two-hand pose (both arms moving in the video's dance) stays two hands this share of the
 # time (the rest: one hand, the hands taking turns). A human map that dances its song (two
 # levels measured against the video's dance) keeps both arms on most counts: half of its
@@ -194,8 +194,8 @@ POSE_DOUBLE_KEEP = {"Easy": 0.3, "Normal": 0.6, "Hard": 0.85, "Expert": 1.0, "Ex
 DANCE_FILL = {"Easy": 0.0, "Normal": 0.0, "Hard": 0.0, "Expert": 0.4, "ExpertPlus": 2.0}
 DANCE_HOLE_S = 1.9        # ... and a stretch this long with no hit while the music plays on gets one (fill_holes)
 # The hardest levels keep their pace between the figure's counts: where both hands are wanted by the
-# next pose, a hand whose next cube is not one of a same-way pair still swings in between, and its
-# next cubes come turned over (the same spots and lines, cut the other way); a pose whose arms move
+# next pose, a hand whose next block is not one of a same-way pair still swings in between, and its
+# next blocks come turned over (the same spots and lines, cut the other way); a pose whose arms move
 # together it sits out (torn_hand), the other hand playing it alone. Easier levels leave the hit out
 # and play the pose as written.
 BETWEEN_TURNS = {"Easy": False, "Normal": False, "Hard": False, "Expert": True, "ExpertPlus": True}
@@ -204,10 +204,10 @@ POSE_TOL = 0.3           # a hit this close to a pose's count (beats) plays that
 
 # A part of the song that comes back (the chorus again, a repeated riff: choreo.song_twins) gets the
 # pattern it had before, as human mappers repeat theirs (their levels play 40-80% of their
-# bars as an earlier bar, the same or mirrored): on Easy and Normal the same cubes, on harder levels
+# bars as an earlier bar, the same or mirrored): on Easy and Normal the same blocks, on harder levels
 # the same or mirrored (the other hand, the opposite side) or turned to other angles, so it reads as the
 # same part. The variant is the one the hands arrive set up for; a hand arriving on the other swing
-# plays its cubes turned over (down for up). The chance a repeated part replays its bar (harder
+# plays its blocks turned over (down for up). The chance a repeated part replays its bar (harder
 # levels play a few repeats fresh, as human ones vary more):
 REPEAT_HONOR = {"Easy": 1.0, "Normal": 1.0, "Hard": 0.95, "Expert": 0.9, "ExpertPlus": 0.85}
 REPEAT_VARIANTS = {"Easy": ("same",), "Normal": ("same",), "Hard": ("same", "mirror"),
@@ -219,7 +219,7 @@ ANGLE_TURN = {0: {0: 4, 1: 6, 4: 0, 5: 0, 6: 1, 7: 1}, 1: {0: 5, 1: 7, 4: 0, 5: 
 # How strong a hit feels. Players feel a downswing (the hand comes from above, the body dips
 # into it) as the strongest cut, an upswing as weaker, a sideways cut as weak and a dot as the
 # weakest (mapping guides: forehands are the comfortable swings to put emphasis on, dots lower
-# the intensity). Two cubes hit together feel strongest side by side in the middle, on one row,
+# the intensity). Two blocks hit together feel strongest side by side in the middle, on one row,
 # cut the same way; a sideways pair on different rows and columns feels weak.
 SWING_POWER = {1: 1.0, 6: 0.85, 7: 0.85, 0: 0.7, 4: 0.6, 5: 0.6, 2: 0.45, 3: 0.45, 8: 0.3}
 POWER_PULL = 4.0          # how strongly a strong moment's two-hand shape is drawn to a powerful one
@@ -231,16 +231,16 @@ FINAL_LOOK_S = 8.0        # the song's final hit is searched this far from its l
 PREP_S = 0.5              # the hits this close before a powerful double set the hands up for it
 # ... and where both hands are set up already, the hardest levels play on: one hand cuts the hit and
 # swings back on a sound in between, arriving set up as before (human Expert and Expert+ maps play
-# half their same-way doubles half a beat or less after the cube before, Hard a quarter: as ours)
+# half their same-way doubles half a beat or less after the block before, Hard a quarter: as ours)
 PREP_SWING_BACK = {"Easy": False, "Normal": False, "Hard": False, "Expert": True, "ExpertPlus": True}
 FLIP_PAR = {"fore": "back", "back": "fore"}
 MUST_RESET_S = 0.9        # a hook or the last hit: a hand that rested this long resets and comes down
-REPLAY_REST_MAX_S = 0.9   # the hands rest to replay a bar's cubes only when they cut this recently
-EMPTY_REST_S = 2.0        # a rest before a big hit that would leave this long without cubes is filled (nor may a bar played again leave it)
+REPLAY_REST_MAX_S = 0.9   # the hands rest to replay a bar's blocks only when they cut this recently
+EMPTY_REST_S = 2.0        # a rest before a big hit that would leave this long without blocks is filled (nor may a bar played again leave it)
 PREP_MAX_S = 1.0          # ... never longer (a longer breath before it is an empty stretch on Easy)
-FINAL_CLEAR_S = 0.45      # a breath before the finale: no other cube this close before it
+FINAL_CLEAR_S = 0.45      # a breath before the finale: no other block this close before it
 END_LOUD = 0.5            # the music has stopped where it is quieter than this share of its usual loudness
-FINAL_TAIL_S = 1.5        # weaker sounds this close after the final hit are its ringing: no cubes there
+FINAL_TAIL_S = 1.5        # weaker sounds this close after the final hit are its ringing: no blocks there
 FINALE_S = 1.6            # the strong beats this close before the final hit are its finale (powerful doubles)
 FINALE_SHARE = 0.45       # ... at least this hard (share of the hardest hit of the last seconds)
 # A song that fades out: past the point where its music, over a second, lies this far under its body
@@ -256,14 +256,14 @@ def swing_power(d: int, x: int, y: int) -> float:
 
 
 def pair_power(l: tuple, r: tuple) -> float:
-    """How strong a two-hand hit feels. l, r = (x, y, d) of the left and right hand's cubes."""
+    """How strong a two-hand hit feels. l, r = (x, y, d) of the left and right hand's blocks."""
     (xl, yl, dl), (xr, yr, dr) = l, r
     p = 0.5 * (swing_power(dl, xl, yl) + swing_power(dr, xr, yr))
     p += 0.1 if dl == dr else 0.0                          # one motion, both arms
     p += 0.1 if yl == yr else -0.15 * abs(yl - yr)         # one row; mixed rows feel scattered
     p += 0.05 if (xl, xr) == (1, 2) or xl + xr == 3 else -0.1   # centred (or symmetric) vs both on one side
     return p
-CELL_MIN_P = 0.04         # a spot must hold at least this share of that hand+swing's cubes in human maps
+CELL_MIN_P = 0.04         # a spot must hold at least this share of that hand+swing's blocks in human maps
 
 
 def load_library() -> dict:
@@ -277,10 +277,10 @@ def pose_diag_kept(salt: int, key: str, diff: str) -> bool:
 
 
 def lone_spot(pose: dict, c: int, x: int, y: int) -> tuple[int, int]:
-    """Where hand c plays alone its cube of a two-hand pose. A sideways pair stacked in one lane
+    """Where hand c plays alone its block of a two-hand pose. A sideways pair stacked in one lane
     (figures.lined_up: both hands cutting left, or right, one above the other in the outer lane the
     swing goes to) is for both hands swinging over together: the hand from the far side, playing
-    it alone, cuts in its own inner lane (no higher than the middle row), so the other hand's cubes
+    it alone, cuts in its own inner lane (no higher than the middle row), so the other hand's blocks
     around it neither cross it nor hide behind it. Anything else stays where it is."""
     if len(pose) != 2:
         return x, y
@@ -291,9 +291,9 @@ def lone_spot(pose: dict, c: int, x: int, y: int) -> tuple[int, int]:
 
 
 def flow_parity(c: int, cubes) -> str | None:
-    """The swing hand c's cubes (in time order) leave it on: its last cut's, a dot being the swing the
+    """The swing hand c's blocks (in time order) leave it on: its last cut's, a dot being the swing the
     flow needs (the other way from the swing before it), as check.py counts the flow; None before
-    its first cut. A stack's cubes are one swing."""
+    its first cut. A stack's blocks are one swing."""
     p, t0 = None, None
     for n in cubes:
         if t0 is not None and n.t - t0 < 0.02:
@@ -353,7 +353,7 @@ def quick_turn_s(diff: str) -> float:
 
 def turn_needed(dt: float, quick_s: float = 0.0, window: float = TURN_WINDOW_S) -> float:
     """Degrees a hand must turn between two cuts dt seconds apart (0 = any). With quick_s 0
-    only the hard rule (90 degrees: anything less is a flow break) applies; single cubes also
+    only the hard rule (90 degrees: anything less is a flow break) applies; single blocks also
     get the softer 135 degrees when quick. Past `window` the hand has had time to reset."""
     if dt > window:
         return 0.0
@@ -384,7 +384,7 @@ def comfortable_dir(c: int, prev: int | None, d: int, dt: float, quick_s: float 
 
 
 def _clashes(red_xy, red_d: int, blue_xy, blue_d: int) -> bool:
-    """Two cubes hit together whose swings run into each other (side by side and one swings
+    """Two blocks hit together whose swings run into each other (side by side and one swings
     toward the other, or both swing toward each other at heights where they meet)."""
     return ((red_xy[1] == blue_xy[1] and blue_xy[0] - red_xy[0] == 1 and (red_d in TOWARD_OTHER[0] or blue_d in TOWARD_OTHER[1]))
             or _inward(red_xy[1], red_d, blue_xy[1], blue_d))
@@ -395,13 +395,13 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
     1 s apart (a flow break: the hand has to wind back), nor less than 135 degrees between cuts
     less than QUICK_S apart where it can. The passes that keep two-hand hits apart and swings
     unblocked, the two-hand shapes and the dance's poses can leave such a turn; this turns the
-    cube to the closest direction on the same forehand/backhand side that turns far enough, does
-    not swing into the other hand, does not enter through another cube and, if it can, also suits
+    block to the closest direction on the same forehand/backhand side that turns far enough, does
+    not swing into the other hand, does not enter through another block and, if it can, also suits
     the hand's next cut. A two-hand hit that went the same way keeps doing so when the other hand
     can turn too. Returns how many swings were turned. Where no direction turns 90 degrees without
-    blocking or clashing (a cube sits on the side the turn would enter from), the swing becomes a
+    blocking or clashing (a block sits on the side the turn would enter from), the swing becomes a
     dot, which the hand hits whichever way it is already moving; never on Easy, which has no dots:
-    there the hand's previous cut is turned instead (with its two-hand hit's other cube when that
+    there the hand's previous cut is turned instead (with its two-hand hit's other block when that
     went the same way), so the hit stays as it is (a song's final down hit). A quick turn of 90
     degrees or more with no better way stays."""
     quick_s, win = QUICK_S, reset_window(diff)
@@ -431,8 +431,8 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
         return (p.d, p.t) if p is not None else (None, None)
 
     def fits(sw, o, others):
-        """Can the cubes of swing `sw` be cut in direction o without blocking or clashing?
-        others: cubes that change together with sw (left out of the checks against sw)."""
+        """Can the blocks of swing `sw` be cut in direction o without blocking or clashing?
+        others: blocks that change together with sw (left out of the checks against sw)."""
         group = set(map(id, sw)) | set(map(id, others))
         for n in sw:
             near = {(m.x, m.y) for m in srt if id(m) not in group and -0.02 <= m.t - n.t <= window}
@@ -462,7 +462,7 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
     def turn_before(sws, i) -> bool:
         """(Easy, no dots) swing i can turn no way: the hand's previous swing is turned instead, to the
         closest direction that flows from the cut before it and into swing i, blocking and clashing
-        with nothing; its two-hand hit's other cube turns with it when it went the same way (and its
+        with nothing; its two-hand hit's other block turns with it when it went the same way (and its
         own hand still flows). False when no direction does."""
         pv = sws[i - 1]
         pd = pv[-1].d
@@ -565,8 +565,8 @@ def bar_phase(a: A.Audio, beats, mapper_grid: bool = False) -> int:
     return int(np.argmax(score))
 
 
-SYNC_S = 0.05             # a cube's moment is at most this far from a sound in the mix or the voice
-OFFBEAT_ONSET_S = 0.04    # a cube between the beats needs a hit this close ...
+SYNC_S = 0.05             # a block's moment is at most this far from a sound in the mix or the voice
+OFFBEAT_ONSET_S = 0.04    # a block between the beats needs a hit this close ...
 OFFBEAT_SUNG = 0.4        # ... or a syllable starting this clearly (audio.sing)
 OFFBEAT_HALF_PCT = 0.85   # ... (an eighth: or the onset strength clearly raised there, in the song's top 15%)
 GROOVE_STRONG = 0.7     # a sixteenth the song keeps hitting this hard (1 = its hardest) counts like a beat
@@ -579,8 +579,8 @@ TRIPLET_OVER = 3.0      # share of them all there, and this many times as many a
 
 def beat_division(a: A.Audio, beats) -> int:
     """How the song splits its beat: 4 (sixteenths, most songs) or 3 (a triplet feel: a shuffle, a
-    6/8 or 12/8 song, whose sounds between the beats fall on its thirds). The grid of places a cube
-    can go follows it, as human maps of such songs put their cubes on the thirds."""
+    6/8 or 12/8 song, whose sounds between the beats fall on its thirds). The grid of places a block
+    can go follows it, as human maps of such songs put their blocks on the thirds."""
     bts = np.asarray(beats, dtype=float)
     key = (len(bts), round(float(bts[0]), 3) if len(bts) else 0.0)
     got = getattr(a, "_division", None)
@@ -638,10 +638,10 @@ def groove_profile(a: A.Audio, beats, bar: int = 0) -> np.ndarray:
     return out
 
 
-# No cube sooner than this (official maps: the first cube 1.9-4 s in). A new song's audio gets a
+# No block sooner than this (official maps: the first block 1.9-4 s in). A new song's audio gets a
 # lead-in so its music starts at 2 s (its first beat, a hair sooner by the analysis frames, still
 # counts); a song that already has levels keeps its audio as it is (they are timed to it), so this
-# keeps its new levels from opening with a cube in the player's face, leaving out its opening beats
+# keeps its new levels from opening with a block in the player's face, leaving out its opening beats
 # until swap_audio.py --lead-in gives it a lead-in too (create_song's report says so: lead_in).
 FIRST_CUBE_S = 1.9
 
@@ -682,14 +682,14 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
                                                             # (a loud chorus hides it in the mix)
         if not heard or pct < min(need, 0.3) or a.loudness(t - 0.1, t + 0.1) < 0.05:
             continue
-        # every cube on something heard: a hit in the mix or a syllable the voice attacks, this
+        # every block on something heard: a hit in the mix or a syllable the voice attacks, this
         # close (a beat of the grid with nothing sounding on it feels out of sync)
         va = getattr(a, "voice_attacks", None)
         if a.nearest_onset(t) > SYNC_S and (va is None or not len(va) or float(np.min(np.abs(va - t))) > SYNC_S):
             continue
         spare = False
         if not whole and not in_groove and a.nearest_onset(t) > OFFBEAT_ONSET_S and not (half and pct >= OFFBEAT_HALF_PCT):
-            # between the beats, a cube needs a real hit there or the voice starting a syllable
+            # between the beats, a block needs a real hit there or the voice starting a syllable
             # (a held guitar or pad keeps the loudness up without anything to cut to). Set aside:
             # a word the chorus line places there (its template) still gets it
             sing0, syll = getattr(a, "sing", None), getattr(a, "syll", None)
@@ -705,14 +705,14 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
         # a singer often leans into the beat: the word starts a little before it and lands on it
         ibi = A.beat_time(beats, pos + 1) - t
         lead = float(sing[a.frame(t - (0.035 if in_groove else 0.3 * ibi)):a.frame(t + 0.035) + 1].max()) if sing is not None else 0.0
-        # the cube goes exactly on that sound, not on the beat grid near it (a band's hits drift
+        # the block goes exactly on that sound, not on the beat grid near it (a band's hits drift
         # from a strict grid by a few tens of milliseconds, which players feel)
         t_on = t
         if a.nearest_onset(t) <= SYNC_S and len(a.onsets):
             t_on = float(a.onsets[int(np.argmin(np.abs(a.onsets - t)))])
         elif va is not None and len(va) and float(np.min(np.abs(va - t))) <= SYNC_S:
             t_on = float(va[int(np.argmin(np.abs(va - t)))])
-        # ... but a faint sound off the beat, neither a clear hit nor a syllable, gets no cube: one
+        # ... but a faint sound off the beat, neither a clear hit nor a syllable, gets no block: one
         # there is on neither the beat nor anything the player hears clearly, and feels out of time
         if abs(t_on - t) > TM.ODD_S and len(beats) > 1 and not TM.clear_sound(t_on, *TM.for_build(a, beats)):
             continue
@@ -1123,7 +1123,7 @@ def shout_on_voice(moms: list[dict], a: A.Audio, m: dict, vs: float, off: float 
     _voice_start), moved by off (--hook-offset), when that is SHOUT_OFF_S or more before or after m:
     the voice's attack there (or up to SHOUT_ATTACK_S before it: a word's consonant comes before the
     pitched note), a moment made there if none is that close (a copy of m: as strong; m stays a plain
-    hit); with no attack heard there, the moment nearest it within SHOUT_SNAP_S; else m (a cube needs
+    hit); with no attack heard there, the moment nearest it within SHOUT_SNAP_S; else m (a block needs
     a sound under it)."""
     target = vs + off
     if abs(target - m["t"]) < SHOUT_OFF_S:
@@ -1405,18 +1405,18 @@ ECHO_MATCH = 0.8          # a stretch sounding this much like the song's ending 
 ECHO_EXTRA_BEATS = 4      # ... its strong hits are powerful doubles up to this many beats past the figure
 
 
-# A cube right behind a cube of the other colour on the same spot is hidden by it until late: the
+# A block right behind a block of the other colour on the same spot is hidden by it until late: the
 # player cannot read its arrow (a vision block). Human maps almost never do it within this long
-# (per 100 cubes within 0.45 s: Hard 0.5, Expert+ 2; within 0.2 s none).
+# (per 100 blocks within 0.45 s: Hard 0.5, Expert+ 2; within 0.2 s none).
 VISION_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}
-# On the spot straight in front of the eyes (the middle row's two centre lanes) a cube hides the
+# On the spot straight in front of the eyes (the middle row's two centre lanes) a block hides the
 # next one there of its own colour too, until it is cut (unless one swing cuts both: a stack, a
-# burst, metrics.swings). Human One Saber levels have none in 7,690 cubes.
+# burst, metrics.swings). Human One Saber levels have none in 7,690 blocks.
 EYE_SPOTS = {(1, 1), (2, 1)}
 
 
 def vision_blocks(notes, window: float) -> list:
-    """(front, hidden) pairs: a cube on the same spot within `window` s after another, of the other
+    """(front, hidden) pairs: a block on the same spot within `window` s after another, of the other
     colour, or of the same colour on a spot straight in front of the eyes (EYE_SPOTS) and not cut
     by the same swing."""
     ns = sorted(notes, key=lambda n: n.t)
@@ -1438,17 +1438,17 @@ def vision_blocks(notes, window: float) -> list:
     return out
 
 
-# A quick crossover: right after one hand's cube, the other hand's cube in its lane or beyond (the
+# A quick crossover: right after one hand's block, the other hand's block in its lane or beyond (the
 # left hand on or right of the right hand's lane, or the other way round), so the arms must cross. Human maps
 # have none on Easy and Normal and few fast ones on harder levels; within these windows the
 # generator has none. Both hands moving over together is no crossover (a sway: both left, then
-# both right, each pair stacked on its side): the first hand has a cube of its own at the second's
+# both right, each pair stacked on its side): the first hand has a block of its own at the second's
 # time, on its own side of it.
 CROSS_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.35, "Expert": 0.2, "ExpertPlus": 0.15}
 
 
 def crossovers(notes, window: float) -> list:
-    """(first, second) pairs of cubes of the two hands within `window` s whose lanes cross."""
+    """(first, second) pairs of blocks of the two hands within `window` s whose lanes cross."""
     ns = sorted(notes, key=lambda n: n.t)
     out = []
     for i, n in enumerate(ns):
@@ -1466,7 +1466,7 @@ def crossovers(notes, window: float) -> list:
 
 
 def _crosses(notes, n, x, window: float) -> bool:
-    """Would cube n on lane x cross a cube of the other hand within `window` s?"""
+    """Would block n on lane x cross a block of the other hand within `window` s?"""
     for o in notes:
         if o is n or o.c == n.c or abs(o.t - n.t) > window:
             continue
@@ -1476,7 +1476,7 @@ def _crosses(notes, n, x, window: float) -> bool:
 
 
 def clear_crossings(notes, diff: str) -> int:
-    """Move the later cube of each quick crossover back to its own hand's side (same row, else a
+    """Move the later block of each quick crossover back to its own hand's side (same row, else a
     row up or down), to a spot free and uncrossed around that time; with none, leave it out.
     Returns how many moved or left out."""
     w, vw = CROSS_S[diff], VISION_S[diff]
@@ -1509,9 +1509,9 @@ def clear_crossings(notes, diff: str) -> int:
 
 
 def clear_vision(notes, diff: str) -> int:
-    """Move each hidden cube one lane towards its own hand's side (else the other way, a row up
+    """Move each hidden block one lane towards its own hand's side (else the other way, a row up
     or down, or two lanes over) to a spot free around that time; one with no free spot is left
-    out (a cube fewer beats one the player cannot read). Returns how many moved or left out."""
+    out (a block fewer beats one the player cannot read). Returns how many moved or left out."""
     w = VISION_S[diff]
     top = diff not in ("Easy", "Normal")
     moved = 0
@@ -1537,27 +1537,27 @@ def clear_vision(notes, diff: str) -> int:
 
 
 # Arms held up tire fast (the blood drains from them). Official maps keep the top row for up cuts and
-# a few accents: Hard 1.7% of cubes, Expert 4.7%, Expert+ 17% (human custom maps 16-24%; generated
-# levels before 1.6 20-25%, a hand up for up to 28 cubes in a row). A level keeps at most this share
-# of its cubes in the top row, and in its two outer corners (arms up and out), and a hand no more
-# than TOP_RUN top-row cubes in a row; up cuts, and arms-up poses danced on strong moments, stay up
+# a few accents: Hard 1.7% of blocks, Expert 4.7%, Expert+ 17% (human custom maps 16-24%; generated
+# levels before 1.6 20-25%, a hand up for up to 28 blocks in a row). A level keeps at most this share
+# of its blocks in the top row, and in its two outer corners (arms up and out), and a hand no more
+# than TOP_RUN top-row blocks in a row; up cuts, and arms-up poses danced on strong moments, stay up
 # first. Easy and Normal have no top row at all.
 TOP_CAP = {"Hard": 0.06, "Expert": 0.10, "ExpertPlus": 0.16}
 CORNER_CAP = {"Hard": 0.02, "Expert": 0.04, "ExpertPlus": 0.06}
 TOP_RUN = {"Hard": 2, "Expert": 2, "ExpertPlus": 3}
 TOP_KEEP = {0: 3.0, 4: 2.0, 5: 2.0, 8: 1.0, 2: 0.8, 3: 0.8, 6: 0.3, 7: 0.3, 1: 0.0}   # (by cut: how natural up there)
-TOP_QUICK_S = 0.3         # a hand with a cube this close before or after it comes down one row only
+TOP_QUICK_S = 0.3         # a hand with a block this close before or after it comes down one row only
 
 
 def top_row_counts(notes) -> tuple[int, int]:
-    """(cubes in the top row, of them in its outer corners)."""
+    """(blocks in the top row, of them in its outer corners)."""
     top = [n for n in notes if n.y == 2]
     return len(top), sum(1 for n in top if n.x in (0, 3))
 
 
 def top_runs(notes, longest: int) -> list[list[Note]]:
-    """Each hand's runs of more than `longest` top-row cubes in a row (its cubes in time order; a stack
-    or a burst, cubes of one swing, counts once)."""
+    """Each hand's runs of more than `longest` top-row blocks in a row (its blocks in time order; a stack
+    or a burst, blocks of one swing, counts once)."""
     out = []
     for c in (0, 1):
         run: list = []
@@ -1580,12 +1580,12 @@ def top_runs(notes, longest: int) -> list[list[Note]]:
 
 
 def limit_top_row(notes: list[Note], diff: str, strong: set) -> int:
-    """Bring top-row cubes down (a down cut to the bottom row, where official maps cut it; others a row)
-    until the level keeps no more than TOP_CAP of its cubes in the top row, CORNER_CAP in its outer
+    """Bring top-row blocks down (a down cut to the bottom row, where official maps cut it; others a row)
+    until the level keeps no more than TOP_CAP of its blocks in the top row, CORNER_CAP in its outer
     corners, and no hand more than TOP_RUN in a row. `strong`: the rounded times of the level's strong
-    moments (a pose of both hands up there stays up the longest). A cube comes down only to a spot that
+    moments (a pose of both hands up there stays up the longest). A block comes down only to a spot that
     is free, hides nothing, crosses no hand and leaves a two-hand hit's hands clear of each other; a
-    pose of both hands up comes down together. Returns how many cubes came down."""
+    pose of both hands up comes down together. Returns how many blocks came down."""
     if diff not in TOP_CAP or len(notes) < 20:
         return 0
     vw = VISION_S[diff]
@@ -1601,8 +1601,8 @@ def limit_top_row(notes: list[Note], diff: str, strong: set) -> int:
         return any(SWING_MERGE_S < abs(o.t - n.t) < TOP_QUICK_S for o in near)
 
     def group(n) -> list:
-        """n with what comes down with it: the other hand's top-row cube at that moment (a pose of
-        both arms up), or the other hand's cube right under it (a side stack keeps its order)"""
+        """n with what comes down with it: the other hand's top-row block at that moment (a pose of
+        both arms up), or the other hand's block right under it (a side stack keeps its order)"""
         at = by_t[round(n.t, 3)]
         g = [o for o in at if o.y == 2]
         if len(g) == 2 and {o.c for o in g} == {0, 1}:
@@ -1617,14 +1617,14 @@ def limit_top_row(notes: list[Note], diff: str, strong: set) -> int:
         return v - 0.5 * sum(1 for o in g if o.x in (0, 3)) / len(g)
 
     def fits(o, y, moving) -> bool:
-        """o can sit in row y of its lane (a cube keeps its lane here: no crossing changes)"""
+        """o can sit in row y of its lane (a block keeps its lane here: no crossing changes)"""
         if y < 0 or (o.x in (1, 2) and y == 1 and diff == "Hard"):
             return False                                        # (eye height straight ahead, below Expert)
         for p_ in notes:
             if p_ is o or any(p_ is q for q in moving) or abs(p_.t - o.t) > vw or (p_.x, p_.y) != (o.x, y):
                 continue
             if abs(p_.t - o.t) <= 0.02 or p_.c != o.c or (o.x, y) in EYE_SPOTS:
-                return False                                    # (taken, or it would hide or be hidden by that cube)
+                return False                                    # (taken, or it would hide or be hidden by that block)
         return True
 
     def pair_ok(g, rows) -> bool:
@@ -1640,7 +1640,7 @@ def limit_top_row(notes: list[Note], diff: str, strong: set) -> int:
 
     def bring_down(g) -> int:
         """move the group down (two rows for a down cut where it can, else one); how many of its
-        cubes left the top row (0: it stays)"""
+        blocks left the top row (0: it stays)"""
         drops = (2, 1) if all(o.d in (1, 6, 7) for o in g) else (1, 2)
         for dy in drops:
             if dy == 2 and any(quick(o) for o in g):
@@ -1654,7 +1654,7 @@ def limit_top_row(notes: list[Note], diff: str, strong: set) -> int:
         return 0
 
     lowered = 0
-    # 1. no hand up too long: in each long run, the cubes that belong up the least come down first
+    # 1. no hand up too long: in each long run, the blocks that belong up the least come down first
     for _ in range(3):
         runs = top_runs(notes, TOP_RUN[diff])
         if not runs:
@@ -1694,16 +1694,16 @@ def limit_top_row(notes: list[Note], diff: str, strong: set) -> int:
 # of Expert, 8.8% of Expert+ (next to none on Easy and Normal), most often both hands cutting down
 # side by side with the lanes swapped (red right of blue), then both up; mostly one at a time, now
 # and then two in a row, and the hands come into the cross and leave it with time to spare (their
-# own cubes 0.3-0.5 s away at the median). Generated levels cross a little under that share, on
+# own blocks 0.3-0.5 s away at the median). Generated levels cross a little under that share, on
 # strong moments where a two-hand hit already cuts both down (or both up) side by side; a dance
 # figure written with crossed wrists (a moves file's crossed pose) keeps its cross, a run of them too.
 ARM_CROSS_SHARE = {"Hard": 0.012, "Expert": 0.025, "ExpertPlus": 0.06}
-ARM_CROSS_GAP_S = {"Hard": 0.5, "Expert": 0.4, "ExpertPlus": 0.3}    # each hand's own cubes this far away
+ARM_CROSS_GAP_S = {"Hard": 0.5, "Expert": 0.4, "ExpertPlus": 0.3}    # each hand's own blocks this far away
 ARM_CROSS_APART_BEATS = 4.0     # crossed hits (not a figure's) this far apart at least
 
 
 def _pairs_at(notes) -> list:
-    """(red, blue) of each two-hand hit of one cube a hand."""
+    """(red, blue) of each two-hand hit of one block a hand."""
     by_t: dict = {}
     for n in notes:
         by_t.setdefault(round(n.t, 3), []).append(n)
@@ -1720,7 +1720,7 @@ def cross_arms(notes: list[Note], diff: str, rank: dict, designed, njs: float, b
     crossed pose (`designed`: their times), then, with `rank` (rounded time -> strength of the strong
     moments), the strongest up to the share. A pair cutting both down (or both up) side by side in
     the bottom or middle row swaps its lanes, where both hands have ARM_CROSS_GAP_S around it and the
-    cross leaves no quick crossover, hidden cube or blocked swing. Returns how many it crossed."""
+    cross leaves no quick crossover, hidden block or blocked swing. Returns how many it crossed."""
     if diff not in ARM_CROSS_SHARE or not notes:
         return 0
     by_t: dict = {}
@@ -1878,18 +1878,18 @@ def mark_final_hit(moms: list[dict], a: A.Audio, faded: float | None = None) -> 
         if finale[0]["t"] - FINAL_CLEAR_S < m["t"] < finale[0]["t"]:
             m["sing"] = min(m.get("sing", 0.0), SUNG_ENTRY - 0.05)
             m["sing_lead"] = min(m.get("sing_lead", 0.0), SUNG_ENTRY - 0.05)
-    # the song ends on its final hit: the weaker sounds left after it (a last ringing second) get no cube
+    # the song ends on its final hit: the weaker sounds left after it (a last ringing second) get no block
     return hit["t"]
 
 
 # The voice (when it was separated): a note it holds gets an arc (one saber follows the voice
 # while the other keeps the beat); a run of re-sung syllables ("to-o-o-o") an arced burst: ONE
-# saber cuts a cube on each syllable, as quickly as they are sung (a burst), the cubes linked by
+# saber cuts a block on each syllable, as quickly as they are sung (a burst), the blocks linked by
 # arcs (continuing the arc of a note held just before), while the other saber rests on them.
 # Harder levels take shorter holds and runs, and faster syllables (VOICE_RUN_GAP_S).
 VOICE_ARC_MIN_S = {"Easy": 0.9, "Normal": 0.7, "Hard": 0.55, "Expert": 0.5, "ExpertPlus": 0.5}
 VOICE_BURST_MIN = {"Easy": None, "Normal": 4, "Hard": 3, "Expert": 3, "ExpertPlus": 3}
-# an arced burst's cubes at least this far apart (one hand, faster than its usual pace: it is
+# an arced burst's blocks at least this far apart (one hand, faster than its usual pace: it is
 # carried along the arcs from one syllable to the next)
 VOICE_RUN_GAP_S = {"Normal": 0.3, "Hard": 0.2, "Expert": 0.125, "ExpertPlus": 0.11}
 VOICE_BURST_PICK = 3.0    # how strongly the rhythm takes an arc run's syllables (before other sounds in the bar)
@@ -1920,13 +1920,13 @@ VOICE_HOLD_LEAD_S = 0.2   # ... a held note also on a hit this much before it (i
 # at most this many per minute (the longest holds and runs first): the voice is followed where
 # it truly stands out, not everywhere
 # A lead instrument's held notes and phrases where nobody sings (lead.py: a violin's bow stroke, a sax)
-# are followed like the voice's held notes: an arc from the cube where it starts to the one where it
+# are followed like the voice's held notes: an arc from the block where it starts to the one where it
 # ends, the other hand keeping the beat; at most this many a minute the lead plays (official violin
 # maps: 18-35 arcs a minute in all, flow arcs included), the longest first
 LEAD_ARCS_PER_MIN = {"Easy": 4.0, "Normal": 6.0, "Hard": 9.0, "Expert": 11.0, "ExpertPlus": 12.0}
 LEAD_ARC_MIN_S = {"Easy": 1.0, "Normal": 0.8, "Hard": 0.6, "Expert": 0.55, "ExpertPlus": 0.5}
 # (a hand following the lead rests meanwhile: a level built busier because it came out short of
-# cubes, the density catch-up, follows this share fewer of them for each step; its cubes come first)
+# blocks, the density catch-up, follows this share fewer of them for each step; its blocks come first)
 LEAD_PUSH_CUT = 0.35
 VOICE_ARCS_PER_MIN = {"Easy": 3.5, "Normal": 4.5, "Hard": 7.5, "Expert": 8.0, "ExpertPlus": 9.5}   # (human maps: the median arcs a minute)
 VOICE_BURSTS_PER_MIN = {"Easy": 0.0, "Normal": 1.5, "Hard": 3.0, "Expert": 3.5, "ExpertPlus": 4.0}
@@ -1946,7 +1946,7 @@ def mark_rolls(moms: list[dict], a: A.Audio) -> None:
 
 def voice_spans(a: A.Audio, diff: str, every: bool = False) -> list[dict]:
     """The voice's held notes this level follows with an arc: {kind: arc, t0, t1, n}. every:
-    all it may follow, best first (the level takes as many as it can start on a cube)."""
+    all it may follow, best first (the level takes as many as it can start on a block)."""
     v = getattr(a, "voice", None)
     if v is None:
         return []
@@ -2028,7 +2028,7 @@ def lead_cap(a: A.Audio, diff: str, push: float = 0.0) -> int:
 def mark_voice_holds(moms: list[dict], a: A.Audio, diff: str, push: float = 0.0) -> int:
     """The moments the voice's held notes start on (those this level follows with an arc), and a
     lead instrument's (lead_spans): the rhythm takes them like an arced burst's syllables, so each
-    arc has its cube to start from. Marks m["hold"]; returns how many."""
+    arc has its block to start from. Marks m["hold"]; returns how many."""
     k = 0
     cap = int(round(1.5 * VOICE_ARCS_PER_MIN[diff] * max(0.5, a.duration / 60.0)))
     for sp in voice_spans(a, diff, every=True)[:cap] + lead_spans(a, diff)[:int(1.5 * lead_cap(a, diff, push) + 0.5)]:
@@ -2039,7 +2039,7 @@ def mark_voice_holds(moms: list[dict], a: A.Audio, diff: str, push: float = 0.0)
             if sp.get("hookline") and not sp.get("shout") and not is_priority(m0):
                 m0["phrase"] = True                         # (the hook word held out: its hit is always taken)
             k += 1
-            # ... and where it ends, so the arc has a cube to land on: the hit nearest the note's
+            # ... and where it ends, so the arc has a block to land on: the hit nearest the note's
             # end that is a real sound (the next syllable's attack, a drum)
             end = [m for m in moms if -0.12 <= m["t"] - sp["t1"] <= ARC_TAIL_SLACK_S]
             if end:
@@ -2280,7 +2280,7 @@ def line_end_arcs(a: A.Audio, earliest: bool = False) -> list:
 
 def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, bar: int = 0) -> int:
     """A run of re-sung syllables ("to-o-o-o", "na-na-na"): the moments its syllables are sung on
-    (as many as one hand can play: hand_gap apart) are an arc run's cubes, which the rhythm takes
+    (as many as one hand can play: hand_gap apart) are an arc run's blocks, which the rhythm takes
     first. Marks them m["burst"] and m["run"] (the run's number). Returns how many runs."""
     v = getattr(a, "voice", None)
     need = VOICE_BURST_MIN[diff]
@@ -2363,7 +2363,7 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
         if st:
             m0 = min(st, key=lambda m: abs(m["t"] - t0_))
         else:
-            # no hit right there: a cube exactly where the exclamation starts (the voice's attack)
+            # no hit right there: a block exactly where the exclamation starts (the voice's attack)
             ref = min(moms, key=lambda m: abs(m["t"] - t0_))
             nb = sorted(moms, key=lambda m: abs(m["t"] - t0_))[:2]
             ibi = abs(nb[1]["t"] - nb[0]["t"]) / max(1e-6, abs(nb[1]["pos"] - nb[0]["pos"])) if len(nb) > 1 and nb[1]["pos"] != nb[0]["pos"] else 0.5
@@ -2382,8 +2382,8 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
         end_m = [m for m in near_end if not m.get("lyric") and m["t"] <= t1_ + 0.15 and not crowded(m)] or \
                 [m for m in near_end if abs(m["t"] - t1_) <= 0.15 and not crowded(m)] or entry or near_end
         if not end_m:
-            # no hit where the singing stops (the band holds off): a cube on the voice's own last
-            # attack there, so the arc lands on a cube and not in the air
+            # no hit where the singing stops (the band holds off): a block on the voice's own last
+            # attack there, so the arc lands on a block and not in the air
             va_ = getattr(a, "voice_attacks", None)
             land = [float(x) for x in (va_ if va_ is not None else []) if t1_ - 0.25 <= x <= t1_ + 0.1 and x - m0["t"] >= 0.4]
             if land:
@@ -2434,7 +2434,7 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
             near = [m for m in moms if abs(m["t"] - n["t"]) <= VOICE_SNAP_S and not m.get("run") and clear_of_prio(m)
                     and (va_ is None or not len(va_) or float(np.min(np.abs(va_ - m["t"]))) <= SYNC_S)]
             if not near:
-                continue                                    # (a burst's cube goes on the syllable's attack)
+                continue                                    # (a burst's block goes on the syllable's attack)
             m = min(near, key=lambda m: abs(m["t"] - n["t"]))
             if m["t"] - last >= gap:
                 got.append(m)
@@ -2564,11 +2564,11 @@ def ease_peaks(notes: list, cap, keep, spans, weight=None) -> list:
     """Two-hand hits one after another (an ending's figure, the doubles that set the hands up for a
     run of powerful ones, a bar played again) can make PEAK_S busier than the busiest human maps of
     the difficulty (cap: swings a second, their 90th percentile; check.py's "busiest 4 s"). Where
-    they do, one hand leaves out two of its cubes in a row, each half of a two-hand hit, so its cuts
+    they do, one hand leaves out two of its blocks in a row, each half of a two-hand hit, so its cuts
     still alternate and the other hand plays on: the lightest such pair first (weight: time ->
     sortable, lighter first; of pairs as light, the hand that gave up fewer, so both hands rest in
     turn), never on the song's most important hits (keep: times) or inside a followed span (an arc,
-    a burst). Removes them from notes; returns the cubes taken out."""
+    a burst). Removes them from notes; returns the blocks taken out."""
     gone: list = []
     if not cap:
         return gone
@@ -2740,14 +2740,14 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
         max_off = int((1.0 - whole_share) * quota + 0.5)
         got, off = [], 0
         # each two beats of the window get their share: the best moments must not all pile into
-        # one part of it while the music plays on in the rest (a stretch with no cubes)
+        # one part of it while the music plays on in the rest (a stretch with no blocks)
         per_bar = [0, 0, 0, 0]
         bar_cap = max(1, math.ceil(BAR_SHARE_MAX * quota))
         loud_bars = [any(x["pct"] >= 0.8 and int((x["pos"] - bar - 8 * k) // 2) == h for x in wins[k]) for h in range(4)]
         was = was_for(k)
         if was:
             # a part played again takes the hit places it had: as many hits, and a place its
-            # first time had keeps its cube even where this time the sound there is set aside
+            # first time had keeps its block even where this time the sound there is set aside
             quota = max(int(0.8 * quota), min(len(was), int(1.25 * quota) + 1))
             have = {off_in(k, m) for m in wins[k]}
             wins[k] = wins[k] + [m for m in (getattr(a, "spare_moments", None) or [])
@@ -2823,7 +2823,7 @@ def pick_rhythm(moms: list[dict], a: A.Audio, diff: str, sps: float, min_gap: fl
 
 def repeat_rhythm(chosen: list[dict], moms: list[dict], a: A.Audio, bar: int, twins: dict, min_gap: float) -> list[dict]:
     """A bar that plays an earlier bar again (choreo.song_twins) takes that bar's hit places, where
-    it has a sound there: the part comes back with its rhythm, so its cubes can come back too. The
+    it has a sound there: the part comes back with its rhythm, so its blocks can come back too. The
     bar's own hook words, sung endings, pairs and bursts stay (the singing decides those)."""
     if not twins:
         return chosen
@@ -2883,8 +2883,8 @@ def _mirror_steps(steps: list[dict]) -> list[dict]:
 
 
 def _first_parities(steps: list[dict]) -> dict:
-    """Forehand/backhand each hand needs for its first cube of the pattern, {hand: parity};
-    {"bad": True} when a hand's cubes do not alternate (such a pattern is not used)."""
+    """Forehand/backhand each hand needs for its first block of the pattern, {hand: parity};
+    {"bad": True} when a hand's blocks do not alternate (such a pattern is not used)."""
     first, last = {}, {}
     for s in steps:
         for c, x, y, d in _hands(s):
@@ -2948,7 +2948,7 @@ class Vocabulary:
 
     def cell_ok(self, x: int, y: int, c: int | None = None) -> bool:
         if y == 2 and self.diff in ("Easy", "Normal"):
-            return False                                    # high cubes hide the next ones
+            return False                                    # high blocks hide the next ones
         if c is not None and self.diff in ("Easy", "Normal") and x == (3 if c == 0 else 0):
             return False                                    # a hand never goes to the far lane on easy levels
         if x in (1, 2) and y == 1 and self.diff in ("Easy", "Normal", "Hard"):
@@ -3002,9 +3002,9 @@ class Vocabulary:
 # the level
 # ---------------------------------------------------------------------------
 def on_the_music(notes: list[Note], a: A.Audio, beats, bpm: float) -> bool:
-    """Every cube moment on the music (timing.plan_fixes): an off-time one moves onto a sound in
+    """Every block moment on the music (timing.plan_fixes): an off-time one moves onto a sound in
     time (one on the beat first, else a clear hit or a sung syllable), else it goes; where a hook
-    word stops (its arc lands there) a cube only snaps onto the beat. Returns whether anything
+    word stops (its arc lands there) a block only snaps onto the beat. Returns whether anything
     changed."""
     if len(beats) < 2 or not notes:
         return False
@@ -3050,13 +3050,13 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     mark_voice_runs(moms, a, diff, tg["min_hand_gap"], bar)
     mark_voice_holds(moms, a, diff, tg.get("push", 0.0))
     # a hook word sung on from its hit ("Go!", "to-mor-rooow"): the hit where it stops is
-    # always taken, so its arc has a cube to land on
+    # always taken, so its arc has a block to land on
     a.hook_ends = {}
     for sp in (hook_word_spans(a, [m["t"] for m in moms if m.get("lyric") == "hook"]) if diff != "Easy" else []):
         end = [m for m in moms if -0.3 <= m["t"] - sp["t1"] <= 0.2 and m["t"] - sp["t0"] >= 0.4 and not is_priority(m)]
         if not end:
-            # no hit where the voice stops (a quiet part, the band holding off): a cube on the
-            # voice's own last attack there, so the arc lands on a cube and not in the air
+            # no hit where the voice stops (a quiet part, the band holding off): a block on the
+            # voice's own last attack there, so the arc lands on a block and not in the air
             va_ = getattr(a, "voice_attacks", None)
             land = [float(x) for x in (va_ if va_ is not None else []) if -0.3 <= x - sp["t1"] <= 0.1 and x - sp["t0"] >= 0.4]
             if land:
@@ -3083,7 +3083,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     if stop is not None:
         moms = [m for m in moms if m["t"] <= stop + 0.05]         # nothing in the quiet after the music
         a.spare_moments = [m for m in (getattr(a, "spare_moments", None) or []) if m["t"] <= stop + 0.05]
-    # a stretch with no beat to play (no drums, no singing, weak and uneven beats): no cubes there
+    # a stretch with no beat to play (no drums, no singing, weak and uneven beats): no blocks there
     # but the song's most important hits; walls follow its sounds instead (music_walls.py), and
     # the rest of the level keeps its pace
     quiet_spans = MW.beatless_spans(a, beats, bar)
@@ -3121,7 +3121,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             if p_ and fb["phase"] <= at < fb["phase"] + 4:
                 counts.setdefault(k_ // 2, set()).add(grid_off((k_ % 2) * 4 + at - fb["phase"]))
     # a song danced with two arms at once (its own figures' two-hand poses) has as many two-hand
-    # hits as they make, and as many fewer moments: the cubes stay as many as the level wants
+    # hits as they make, and as many fewer moments: the blocks stay as many as the level wants
     fig_dbl = 0.0
     dance_bars = {k_ for k_, fb in fig_bars.items() if not figs[fb["fig"]].by_hit}
     if dance_bars:
@@ -3209,8 +3209,8 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     pos_of: dict = {}
 
     def landing_arc(c, t):
-        """Is hand c coming off an arc it followed from its last cube, landing at t? (Following an
-        arc is no rest: the landing cube swings the other way, never a reset.)"""
+        """Is hand c coming off an arc it followed from its last block, landing at t? (Following an
+        arc is no rest: the landing block swings the other way, never a reset.)"""
         return any(f["kind"] == "arc" and f.get("c") == c and abs(f["t0"] - last_t[c]) < 0.02 and t <= f["t1"] + 0.45
                    for f in followed)
 
@@ -3222,7 +3222,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     # the voice's holds and runs: the first hand that hits where one starts follows it (an arc
     # or a chain) and rests until it ends; the other hand keeps the beat meanwhile
     # the voice's held notes, best first, as many as this level follows (each starting on a
-    # cube; one that has none gives its place to the next)
+    # block; one that has none gives its place to the next)
     span_at = {}
     arc_taken: list = []
     arc_cap = int(round(VOICE_ARCS_PER_MIN[diff] * max(0.5, a.duration / 60.0)))
@@ -3304,7 +3304,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         if (id(m) in span_at and span_at[id(m)].get("kind") == "arc") or landing:
             xy = (min(xy[0], 1), xy[1]) if c == 0 else (max(xy[0], 2), xy[1])
         # while the other saber follows the voice on an arc, this one keeps to its own side of the
-        # track (its cubes would be in the arc's way)
+        # track (its blocks would be in the arc's way)
         if any(f["kind"] == "arc" and f.get("c") == 1 - c and f["t0"] < m["t"] < f["t1"] for f in followed):
             lane = (last_xy[1 - c] or ((1, 0) if c == 1 else (2, 0)))[0]     # (the arc's hand's lane)
             xy = (max(0, min(xy[0], 1, lane - 1)), xy[1]) if c == 0 else (min(3, max(xy[0], 2, lane + 1)), xy[1])
@@ -3322,7 +3322,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return n
 
     def realize(c, x, y, d, t, par=None, punch=0.0):
-        """A move's cube for this hand, bent to the hand's flow and put on a spot mappers use.
+        """A move's block for this hand, bent to the hand's flow and put on a spot mappers use.
         A strong hit (punch: its rank among the level's hits) cuts straight down or up."""
         if d in STRAIGHT and rng.random() >= DIAG_KEEP[diff]:
             # (a diagonal straightened: to its sideways half now and then, as the official easy
@@ -3360,7 +3360,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return pl, pr
 
     def tidy_pair(p0, p1):
-        """Two cubes at one moment (left hand first): never crossed, on one spot, or swinging into each other."""
+        """Two blocks at one moment (left hand first): never crossed, on one spot, or swinging into each other."""
         (c0, d0, (x0, y0)), (c1, d1, (x1, y1)) = p0, p1
         if x0 > x1 or (x0, y0) == (x1, y1):
             x0, x1 = min(x0, x1, 1), max(x0, x1, 2)
@@ -3430,7 +3430,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         # every hook and every hit of the finale is a powerful double, whatever the share; an
         # ordinary double just before one gives way to it (its hands are set up for the big hit)
         first = [i for i, m in enumerate(chosen) if m.get("finale") or m.get("stab") or m.get("lyric") == "hook"]
-        for i, m in enumerate(chosen):                      # an arced burst's syllables are one hand's cubes
+        for i, m in enumerate(chosen):                      # an arced burst's syllables are one hand's blocks
             if m.get("run") and i not in first:
                 accent_ids.discard(i)
                 very_ids.discard(i)
@@ -3448,7 +3448,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         # a sung line ending on a breath: its last hit is a double (LINE_END_DOUBLE of them, the
         # strongest first; the strongest of those the same-way kind). For each new one the weakest
         # ordinary double inside a run of hits (another hit within LINE_END_GAP_S on both sides)
-        # becomes a single cube: the inside of a line keeps the hands taking turns
+        # becomes a single block: the inside of a line keeps the hands taking turns
         ends = sorted(line_end_moments(chosen, a, tg["min_hand_gap"]), reverse=True)
         ends = [i for _, i in ends[:int(round(LINE_END_DOUBLE.get(diff, 0.0) * len(ends)))]
                 if not chosen[i].get("run")]
@@ -3479,7 +3479,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                     very_ids.discard(i)
         # a double is two swings: a run of doubles on every beat (an ending's figure, a chorus of
         # stabs) can make a 4 s stretch busier than the busiest human maps of this difficulty. Where
-        # it does, the lightest doubles there become single cubes, the song's last hit never
+        # it does, the lightest doubles there become single blocks, the song's last hit never
         cap = (stats.get("difficulty", {}).get(diff, {}).get("peak_sps_4s") or {}).get("p90")
         if cap and accent_ids:
             ts_ = [m["t"] for m in chosen]
@@ -3506,7 +3506,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         # the official maps put nearly every two-hand hit on a whole beat on the easy levels (99%
         # on Easy down to 83% on Expert+): off-beat doubles (a sung entrance or a hard hit on a
         # groove's offbeat, a stab between the beats) beyond OFFBEAT_DOUBLE_MAX of the level's
-        # doubles become single cubes, the weakest first and the ending's figure's stabs last.
+        # doubles become single blocks, the weakest first and the ending's figure's stabs last.
         # Hooks, the finale and a word sung twice stay doubles wherever they are sung; from Hard on a
         # sung line's end too (human maps double a line ending on a breath off the beat as often)
         keep_off = {i for i in accent_ids if chosen[i].get("final") or chosen[i].get("finale") or chosen[i].get("pair")
@@ -3534,7 +3534,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         fits = [s for s in voc.shapes if swing_parity(0, s["L"][2]) == pl and swing_parity(1, s["R"][2]) == pr]
 
         def reachable(s):
-            """Each hand can get to its cube in time, and turns far enough from its last cut."""
+            """Each hand can get to its block in time, and turns far enough from its last cut."""
             for c, key in ((0, "L"), (1, "R")):
                 dt = t - last_t[c]
                 if last_xy[c] is not None and dt < 0.6:
@@ -3622,8 +3622,8 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return it["steps"]
 
     def set_up_for(tpl_bar, variant, t):
-        """How many hands arrive set up for an earlier bar's cubes played as `variant` (each hand's
-        first cube there on the swing the hand is due)."""
+        """How many hands arrive set up for an earlier bar's blocks played as `variant` (each hand's
+        first block there on the swing the hand is due)."""
         firsts = {}
         for off in sorted(tpl_bar):
             for c, d, _ in varied(tpl_bar[off], variant):
@@ -3640,7 +3640,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         if tw is not None and tw[0] in plans and memory.get(tw[0]) and k not in fig_bars:
             # (a bar dancing a figure plays it again through the figure itself: fig_bars)
             # the part comes back: the bar it plays again, bar by bar along the part (the same, or a
-            # variant the hands arrive set up for; a hand arriving the other way turns its cubes over)
+            # variant the hands arrive set up for; a hand arriving the other way turns its blocks over)
             src = tw[0]
             prev = plans.get(k - 1)
             go_on = prev is not None and prev.get("copy_of") == src - 1 and prev.get("variant") is not None
@@ -3746,9 +3746,9 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return pose_diag_kept(fig_salt, key, diff)
 
     def fig_cube(c, x, y, d, t, st, keep=None):
-        """A pose's cube for hand c as written; a hand arriving on the other swing cuts it (and the
+        """A pose's block for hand c as written; a hand arriving on the other swing cuts it (and the
         figure's next ones) the other way. Easier levels keep to the spots and cuts they allow
-        (keep: whether its diagonal stays one, decided for the whole pose; None: for this cube)."""
+        (keep: whether its diagonal stays one, decided for the whole pose; None: for this block)."""
         if keep is None:
             keep = diag_kept(f"{c}:{x}:{y}:{d}")
         if d != 8:
@@ -3760,10 +3760,10 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return fig_spot(c, x, y, d, keep)
 
     def fig_spot(c, x, y, d, keep=None):
-        """A figure's cube on a spot and cut the level allows (Spots.cell_ok: no top row on Easy
+        """A figure's block on a spot and cut the level allows (Spots.cell_ok: no top row on Easy
         and Normal, no far lane for a hand there; a diagonal straightened unless kept, see
         diag_kept) and, on every level, out of the view's middle: human maps keep 2-4% of their
-        cubes at eye height in the two middle lanes, where a dance's poses (arms in front of the
+        blocks at eye height in the two middle lanes, where a dance's poses (arms in front of the
         body) would put a seventh of them."""
         easy = diff in ("Easy", "Normal")
         if d in STRAIGHT and not (diag_kept(f"{c}:{x}:{y}:{d}") if keep is None else keep):
@@ -3774,7 +3774,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             x = 2 if c == 0 else 1
         if x in (1, 2) and y == 1:
             # (a diagonal a lane outward, keeping a two-hand blade's shape, unless that is the
-            # hand's far lane on an easy level; any other cube down or up a row, to the one human
+            # hand's far lane on an easy level; any other block down or up a row, to the one human
             # maps of this difficulty put that cut in more often in that lane: the bottom row for
             # nearly every cut, an up cut in its own hand's inner lane on Expert+ the top row)
             out = 0 if x == 1 else 3
@@ -3796,7 +3796,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return bool(nxt) and len(nxt[0]) == 2 and nxt[0][0][2] == nxt[0][1][2] in (2, 3)
 
     def fig_pair(cubes, t, st, j=None):
-        """A two-hand pose's cubes [[c, d, (x, y)], ...] as played (j: the pose's index in its
+        """A two-hand pose's blocks [[c, d, (x, y)], ...] as played (j: the pose's index in its
         figure). A sideways pair (both hands swinging left, or right: one a forehand, the other a
         backhand) is played as written when the hands come in on those swings, stacked in the
         outer lane the swing goes to (FG.lined_up), and on the opposite side when both come in
@@ -3805,7 +3805,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         where the figure sways on (its next pose a sideways pair too), as written, so the hand set
         up for it plays it alone and the sway after it comes as written; else that way diagonally,
         down or up as they come in (laid out as one blade): the swing to that side stays whole.
-        Any other pose: each hand's cube by fig_cube. Both hands' diagonals stay or go together."""
+        Any other pose: each hand's block by fig_cube. Both hands' diagonals stay or go together."""
         (c0, x0, y0, d0), (c1, x1, y1, d1) = cubes
         keep = diag_kept(f"{c0}:{x0}:{y0}:{d0}|{c1}:{x1}:{y1}:{d1}")
         side_pair = d0 == d1 and d0 in (2, 3) and diff != "Easy"
@@ -3826,7 +3826,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         return out
 
     def fig_next_need(plan, m):
-        """The figure's next pose after this hit: hand -> the swing its cube needs, as the figure
+        """The figure's next pose after this hit: hand -> the swing its block needs, as the figure
         plays it now (None for a dot)."""
         pose, st = fig_next_pose(plan, m)
         return {c: swing_parity(c, FLIP[d] if st["flip"][c] else d) if d != 8 else None
@@ -3914,9 +3914,9 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             single["last"] = None
 
     def varied(tpl, variant):
-        """An earlier bar's cubes at one moment, played again: the same, mirrored (other hand,
+        """An earlier bar's blocks at one moment, played again: the same, mirrored (other hand,
         other side) or turned to other angles (same forehand/backhand); (variant, hands) turns the
-        given hands' cubes over as well (down for up: a hand that arrives on the other swing)."""
+        given hands' blocks over as well (down for up: a hand that arrives on the other swing)."""
         flip = frozenset()
         if isinstance(variant, tuple):
             variant, flip = variant
@@ -3963,7 +3963,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     for j in sorted(very_ids):
         i = j - 1
         # (the hit right before it always, except where it is far back on a sparse level: there it
-        # stays a cube, so the level does not go quiet for long before the big hit)
+        # stays a block, so the level does not go quiet for long before the big hit)
         while i >= 0 and i not in very_ids and ((i == j - 1 and chosen[j]["t"] - chosen[i]["t"] <= PREP_MAX_S + 0.5)
                                                 or chosen[j]["t"] - chosen[i]["t"] <= prep_s):
             before_very.setdefault(i, j)
@@ -3993,7 +3993,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         time for it; the others rest. Returns True when this moment is done."""
         nonlocal prepped
         want = want or {0: "fore", 1: "fore"}
-        # a hand that cut too recently to swing once more here: its last cube, an ordinary single
+        # a hand that cut too recently to swing once more here: its last block, an ordinary single
         # one just before, gives way, so the hand arrives set up for the big hit
         Tm = next((x for x in chosen if abs(x["t"] - T) < 1e-6), None)
         must = Tm is None or is_priority(Tm) or bool(Tm.get("final"))   # the hook, the finale, the ending's figure
@@ -4011,7 +4011,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             if not single or t - n.t > PREP_MAX_S or any(f["t0"] - 0.02 <= n.t <= f["t1"] + 0.02 for f in followed) \
                     or any(abs(n.t - vt) < 0.02 for vt in very_times) \
                     or any(x.get("phrase") and abs(x["t"] - n.t) < 0.02 for x in chosen):
-                continue                                    # (nor a sung ending's arc's first or last cube)
+                continue                                    # (nor a sung ending's arc's first or last block)
             notes.remove(n)
             pos_of.pop(id(n), None)
             prev = mine[-2] if len(mine) > 1 else None
@@ -4022,7 +4022,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             ok[c] = t - last_t[c] >= tg["min_hand_gap"] and t >= busy_until[c]
         need = [c for c, w in want.items() if parity_for(c, T) != w and ok[c] and T - t >= tg["min_hand_gap"]]
         placed = []
-        # both hands already set up: resting here would leave the music without cubes for long
+        # both hands already set up: resting here would leave the music without blocks for long
         # (a sparse level, a slow song), and the hardest levels play on anyway (PREP_SWING_BACK).
         # Then one hand cuts here and swings back on a heard sound in between, arriving as set up
         # as before
@@ -4058,7 +4058,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 return True
             # neither, before a hit both hands come down on (a hook, the ending): a hand set up for
             # it touches a dot here. A dot needs no swing back, so the hand still comes down on
-            # the big hit and the music does not go on without cubes
+            # the big hit and the music does not go on without blocks
             dots = [c for c in (0, 1) if rest and must and ok[c] and want.get(c) == "fore" and T - t >= g]
             if dots:
                 c = min(dots, key=lambda h: last_t[h])
@@ -4087,7 +4087,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         prepped += 1
         return True
 
-    fig_cubes = 0                                           # cubes placed as a figure's pose
+    fig_cubes = 0                                           # blocks placed as a figure's pose
     designed: list[float] = []                              # hits a figure plays from a crossed pose (cross_arms)
 
     def note_cross(cubes, t, pose=None):
@@ -4099,13 +4099,13 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         t = m["t"]
         ok = {c: t - last_t[c] >= tg["min_hand_gap"] and t >= busy_until[c] for c in (0, 1)}
         # a hand following a held note on an arc cuts the hit where the note ends: the arc lands
-        # on that cube (a hit by the other hand alone there would leave the arc with no end)
+        # on that block (a hit by the other hand alone there would leave the arc with no end)
         due = [f["c"] for f in followed if f["kind"] == "arc" and f.get("c") in (0, 1)
                and f["t1"] - 0.1 <= t <= f["t1"] + ARC_TAIL_SLACK_S and last_t[f["c"]] <= f["t0"] + 0.01]
         must_ = i in before_very and (is_priority(chosen[before_very[i]]) or bool(chosen[before_very[i]].get("final")))
         if due and ok[due[0]] and i not in accent_ids and not m.get("run") and i not in finale_left \
                 and (not must_ or parity_for(due[0], t) == "back"):    # (a hook's or the last hit's hands stay set up)
-            # the arc's hand takes this hit itself, a single cube on its own swing
+            # the arc's hand takes this hit itself, a single block on its own swing
             c = due[0]
             x0, y0 = last_xy[c] if last_xy[c] is not None else ((1, 0) if c == 0 else (2, 0))
             d, xy = realize(c, x0, y0, 1 if parity_for(c, t) == "fore" else 0, t, parity_for(c, t))
@@ -4205,7 +4205,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         tpl = memory.get(plan["copy_of"], {}).get(off) if plan["copy_of"] is not None else None
         flip = set()
         if tpl is not None:
-            # a hand that arrives on the other swing than in the earlier bar plays its cubes there
+            # a hand that arrives on the other swing than in the earlier bar plays its blocks there
             # turned over (decided where the hand first plays in the bar)
             seen = plan.get("seen", set())
             flip = {c for c in plan.get("flip", ()) if c in seen}
@@ -4228,7 +4228,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             g_ = tg["min_hand_gap"]
             for c in (0, 1):
                 if t < busy_until[c]:
-                    continue                                # (a hand following an arc gets no prep cube in its way)
+                    continue                                # (a hand following an arc gets no prep block in its way)
                 if parity_for(c, t) == "back" and t - last_t[c] >= 2 * g_ + 0.05:
                     gap_ = [x for x in moms if last_t[c] + g_ <= x["t"] <= t - g_ and a.nearest_onset(x["t"]) <= 0.02
                             and not any(abs(x["t"] - y["t"]) < 0.05 for y in chosen)]
@@ -4348,7 +4348,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 crossed_ = diff in ARM_CROSS_SHARE and getattr(pose, "crossed", False)
                 if len(hands) == 2 and (st["f"].by_hit or not (keep_double(plan, j) or crossed_)):
                     # one hand: the one that did not hit last (the hands take turns; a hand that
-                    # arrives on the other swing cuts its lone cube turned over). After a two-hand
+                    # arrives on the other swing cuts its lone block turned over). After a two-hand
                     # hit, or at the start, the one set up for its cut (it plays it as written),
                     # else the one that rested longer. Giving every pose to the hand set up for it
                     # would have one hand play pose after pose on the easier levels: human Easy
@@ -4394,7 +4394,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             # a hit between the figure's counts: a hand that would arrive at the next pose on the
             # other swing swings once more here, so the pose comes as written (both: a two-hand
             # swing); else a hand the next pose leaves free (the one that did not hit last) swings
-            # back toward where its next cube is (first a hand the figure plays turned over: the
+            # back toward where its next block is (first a hand the figure plays turned over: the
             # swing sets it back to the figure's own cuts). Two hits in a row between the counts
             # are one hand's swing there and back, so the next pose still comes as written (the
             # second is that hand's: it arrives on the other swing). Otherwise the hit is left out:
@@ -4493,9 +4493,9 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     notes.sort(key=lambda n: (n.b, n.c))
     hits_placed = len({round(n.t, 3) for n in notes})
     # final safety passes over two-hand hits: never crossed, never swinging into each other,
-    # never a cube on the side another cube's swing enters from
+    # never a block on the side another block's swing enters from
     def no_clash():
-        by_t: dict = {}                                     # (afresh: the passes move and remove cubes)
+        by_t: dict = {}                                     # (afresh: the passes move and remove blocks)
         for n in notes:
             by_t.setdefault(round(n.t, 3), []).append(n)
         for grp in by_t.values():
@@ -4506,7 +4506,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 if (r.x > b.x and not (diff in ARM_CROSS_SHARE and arm_cross(r, b))) or (r.x, r.y) == (b.x, b.y):
                     r.x, b.x = min(r.x, b.x, 1), max(r.x, b.x, 2)   # (a cross official maps play stays: cross_arms)
                 if r.y == b.y and b.x - r.x == 1 and not (r.d in TOWARD_OTHER[0] and b.d in TOWARD_OTHER[1]):
-                    # side by side, one swinging toward the other: that cube steps a lane outward
+                    # side by side, one swinging toward the other: that block steps a lane outward
                     # when the spot is free (its direction, which the flow chose, stays)
                     n, x = (r, r.x - 1) if r.d in TOWARD_OTHER[0] else (b, b.x + 1) if b.d in TOWARD_OTHER[1] else (None, None)
                     if n is not None and 0 <= x <= 3 and not any(
@@ -4527,21 +4527,21 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         if diff == "Easy":
             for n in notes:
                 n.d = STRAIGHT.get(n.d, n.d)
-        smooth_turns(notes, diff, tg["njs"])               # the passes above may have turned cubes
-        for _ in range(3):                                  # a turned cube never swings into the other
-            no_clash()                                      # hand nor enters through another cube
+        smooth_turns(notes, diff, tg["njs"])               # the passes above may have turned blocks
+        for _ in range(3):                                  # a turned block never swings into the other
+            no_clash()                                      # hand nor enters through another block
             if not clear_entry_sides(notes, entry_window(tg["njs"])):
                 break
     safety()
     # a dance figure's crossed wrists crossed again (the passes above lay every pair out uncrossed);
     # bars played again below copy them
     arm_crossed = cross_arms(notes, diff, {}, designed, tg["njs"], 60.0 / bpm)
-    # every cube on the music: one a later step left with no sound under it, or off the beat on a
+    # every block on the music: one a later step left with no sound under it, or off the beat on a
     # faint sound (timing.py, as check.py judges it), moves onto a sound in time or goes; a hook
-    # word's landing cube only snaps onto the beat. Then the safety passes again.
+    # word's landing block only snaps onto the beat. Then the safety passes again.
     if on_the_music(notes, a, beats, bpm):
         safety()
-    # a part that comes back plays its finished cubes again; then the flow is mended where the
+    # a part that comes back plays its finished blocks again; then the flow is mended where the
     # copies meet the bars around them, and the safety passes run once more
     music_, grid_ = TM.for_build(a, beats)
     cand_at: dict = {}
@@ -4553,7 +4553,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     beat_idx = np.arange(len(beats), dtype=float)
 
     def sound_at(pos):
-        # a place in a bar played again where the rhythm took no hit: a cube there is still on the
+        # a place in a bar played again where the rhythm took no hit: a block there is still on the
         # music when a sound lies this close to its beat (timing.off_time's rule, as check.py judges
         # it): on that sound when it is in time, else on the beat, as check.py's grid has it (the
         # build's beat can sit a little off it); neither: the bar stays as it was
@@ -4564,11 +4564,11 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         if TM.clear_sound(s_, music_, grid_):
             return s_
         return tg_ if TM.clear_sound(tg_, music_, grid_) else None
-    # (a bar dancing a figure comes back through its figure, and then plays the finished cubes
+    # (a bar dancing a figure comes back through its figure, and then plays the finished blocks
     # too, where its plan copies the earlier bar's: the dance's moves repeat as human mappers repeat them;
     # a hand may come into a copy on either swing after the rest it needs for that anywhere in the
     # level, RESET_S, on a hook or the final hit MUST_RESET_S; a copy that would leave the music
-    # without cubes for EMPTY_REST_S where the bar has them stays as it was)
+    # without blocks for EMPTY_REST_S where the bar has them stays as it was)
     must_times = [m["t"] for m in chosen if is_priority(m) or m.get("final")]
     replayed_bars = choreo.replay_bars(notes, beats, bar, {k: v for k, v in twins.items()
                                                            if k not in fig_bars or fig_bars[k].get("copy_of") == v[0]},
@@ -4579,7 +4579,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     # the flow is mended (where the copies meet the bars around them, and where a dot, the swing
     # the flow needs as check.py counts it, left the cut after it the same way); a level that still
     # comes in on the same swing after a rest more often than human maps of its difficulty do turns
-    # some of its lone cubes back; then the safety passes once more
+    # some of its lone blocks back; then the safety passes once more
     if stop is not None:                                    # (a fade-out often repeats the chorus: none of its
         for n in [n for n in notes if n.t > stop + 0.05]:   # bars played again past the music's end)
             notes.remove(n)
@@ -4590,7 +4590,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     if replayed_bars or mended or eased:
         safety()
     # the top row kept for up cuts and the poses danced on strong moments (TOP_CAP): arms held up tire
-    # fast; then the safety passes again (they may move a cube, never up for this)
+    # fast; then the safety passes again (they may move a block, never up for this)
     strong_t = {round(m["t"], 2) for m in chosen if m.get("stab") or m.get("finale") or m.get("final")
                 or is_priority(m) or m["pct"] >= 0.9}
     top_lowered = 0

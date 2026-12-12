@@ -3,7 +3,7 @@ a sax, a flute, a synth or guitar lead), its notes, held notes and phrases, foll
 
 In many songs the violin is a second voice: as bold and as melodic as the singer, often taking over
 where the singing stops. Official maps of violin songs run arcs along its phrases, 18-35 a minute on
-Hard and up (one long arc over a held note or a bow stroke, or arcs from cube to cube along one hand
+Hard and up (one long arc over a held note or a bow stroke, or arcs from block to block along one hand
 while the other keeps the beat, the hands taking turns by phrase). No separator has a violin model,
 but Demucs puts a lead instrument in its "other" part, and much of a solo violin in its voice part:
 their pitch where one clear tone plays (vocals.py keeps it with the parts) is the line, where nobody

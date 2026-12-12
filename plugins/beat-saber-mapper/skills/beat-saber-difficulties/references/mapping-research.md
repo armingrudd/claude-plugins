@@ -9,6 +9,9 @@ Three sources, used together by the generator:
 
 ## 1. Guides and criteria
 
+The full set of the BSMG wiki's standards, the base of the plugin, is in `mapping-wiki.md`; this part
+is the short summary the generator was first built on.
+
 Sources: BSMG mapping wiki ([basic](https://bsmg.wiki/mapping/basic-mapping.html),
 [intermediate](https://bsmg.wiki/mapping/intermediate-mapping.html),
 [downmapping](https://bsmg.wiki/mapping/downmapping.html),

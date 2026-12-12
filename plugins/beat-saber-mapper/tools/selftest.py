@@ -14,21 +14,21 @@ starts at once (swap_audio.py --lead-in), the plugin's version check and update 
 restore.py and the fixers' --undo keeping the order of the changes (and the song's own records),
 the scores merge.py and unmerge.py move (made-up player data), and the footprint check refusing a
 folder with no songs, and mapper_moves.py on a made-up human level; a song's own figures (a
-made-up moves file: poses, sections, the bars' plan, the cubes placed as its poses) and One Saber
+made-up moves file: poses, sections, the bars' plan, the blocks placed as its poses) and One Saber
 levels (every kind of cut on a dance of down and up cuts), the sung lines' rules (chorus, verse, line ends and starts, made-up syllables), the triplet
 feel, saved lyrics and moves moved by the audio's lead-in, the busiest 4 s eased, check.py's sharp
 turns after a rest, the beat grid --into builds on and judges by, levels thinned from a harder one
 tidied, and a song's missing levels filled in order of rating and density; the rules check.py, the
-preview and the fixers share, on made-up cubes and walls (a cube drawn twice, stacks, the same colour in
+preview and the fixers share, on made-up blocks and walls (a block drawn twice, stacks, the same colour in
 front of the eyes, flicks, two hands cutting inwards, arc ends, walls one row high, crouch walls, a wall
-just gone, One Saber cubes hidden on screen), the type of music set by hand, lyrics in presentation
+just gone, One Saber blocks hidden on screen), the type of music set by hand, lyrics in presentation
 forms, the levels' labels, cover_art.py under python -I, bombs on an arc's path, copies in a mapper's
 level, two hands cutting opposite ways in the top row turned back (fix_cubes.py, its arc with them),
 and One Saber levels' own ladder (built calmer under a level too close, check.py's note,
 ladder.py making one again and --undo); the format each game version gets (and a stop to ask when
 no game is found), the game's loudness, upgrade_song.py (length, [Custom], loudness, --undo), a lead
 instrument's line on made-up parts, the top row's caps, crossed arms (a dance's crossed wrists
-too), no cubes after a fade-out, and walls to lean away from or crouch under. Not covered: merging itself (it needs two recordings of one
+too), no blocks after a fade-out, and walls to lean away from or crouch under. Not covered: merging itself (it needs two recordings of one
 song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
@@ -112,7 +112,7 @@ def preview_checks(song, fmt: str) -> list[str]:
             fails.append(f"preview ({fmt}): {lv.difficulty} is missing")
             continue
         if (len(pl["notes"]), len(pl["bombs"]), len(pl["arcs"]), len(pl["chains"])) != (len(lv.notes), len(lv.bombs), lv.arcs, lv.chains):
-            fails.append(f"preview ({fmt}) {lv.difficulty}: cubes, bombs, arcs or chains missing from the page")
+            fails.append(f"preview ({fmt}) {lv.difficulty}: blocks, bombs, arcs or chains missing from the page")
         if pl["rated"] is None:
             fails.append(f"preview ({fmt}) {lv.difficulty}: no rating")
         # the page lights the scene with the level's own lightshow (a generated song has one,
@@ -264,7 +264,7 @@ def swap_checks(song, tmp: Path) -> list[str]:
                 ol = next(x for x in old.levels if x.difficulty == lv.difficulty)
                 moved = [n.t for n in lv.notes if n.t < old.levels[0].notes[-1].t]
                 if ol.notes and abs(min(moved) - min(n.t for n in ol.notes) - 1.5) > 0.03:
-                    fails.append(f"swap {lv.difficulty}: the first cube did not move by 1.5 s")
+                    fails.append(f"swap {lv.difficulty}: the first block did not move by 1.5 s")
                 if r["levels"][lv.difficulty]["problems"]:
                     fails.append(f"swap {lv.difficulty}: {r['levels'][lv.difficulty]['problems']} problems")
             if not r["filled_s"] or not any(v["notes_filled"] for v in r["levels"].values()):
@@ -326,7 +326,7 @@ def tempo_map_checks(song, tmp: Path) -> list[str]:
 
 
 def idle_wall_checks(song, tmp: Path) -> list[str]:
-    """idle_walls.py: a level with 16 s of nothing gets walls there, clear of every cube."""
+    """idle_walls.py: a level with 16 s of nothing gets walls there, clear of every block."""
     import shutil
     import idle_walls
     import preview
@@ -346,10 +346,29 @@ def idle_wall_checks(song, tmp: Path) -> list[str]:
     lv = next(x for x in load_song(f).levels if x.difficulty == "Hard")
     inside = [w for w in lv.walls if 20 <= w.t <= 36]
     if len(inside) < 4:
-        fails.append(f"idle walls: only {len(inside)} walls in a 16 s stretch with no cubes")
+        fails.append(f"idle walls: only {len(inside)} walls in a 16 s stretch with no blocks")
     probs = [p for p in preview.find_problems(lv) if p["sev"] == "error"]
     if probs:
         fails.append(f"idle walls: {len(probs)} problems after adding walls, e.g. {probs[0]['text']}")
+    # a made-up Expert level with 40 s of nothing: the walls the player moves for come a little after
+    # their beat (the mapping wiki), crouches are short and DUCK_GAP_S apart
+    import music_walls as MW
+    from bsmap import Level
+    for bpm in (120.0, 170.0):
+        ns = [_cube(t, 1 + i % 2, 0, i % 2, 1, bpm) for i, t in enumerate([2.0 + 0.5 * k for k in range(16)] + [60.0 + 0.5 * k for k in range(16)])]
+        ex = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0, ns)
+        ws = idle_walls.level_walls(ex, bpm, None)
+        ducks = sorted((w for w in ws if MW._crouch(w)), key=lambda w: w.t)
+        leans = [w for w in ws if MW._moving(w) and not MW._crouch(w)]
+        if not ducks or not leans:
+            fails.append(f"idle walls at {bpm:g} BPM: no crouch or lean walls in 40 s of nothing ({len(ws)} walls)")
+        for w, lag in [(w, MW.lag_beats(bpm, MW.DUCK_LAG)) for w in ducks] + [(w, MW.lag_beats(bpm, MW.LEAN_LAG)) for w in leans]:
+            if abs((w.b - lag) - round(w.b - lag)) > 1e-3:
+                fails.append(f"idle walls at {bpm:g} BPM: a wall at beat {w.b:g} is not {lag:.3f} beats after a beat")
+                break
+        if any(w.t_end - w.t > MW.DUCK_MAX_S + 1e-6 for w in ducks) or                 any(y.t - x.t < MW.DUCK_GAP_S for x, y in zip(ducks, ducks[1:])):
+            fails.append(f"idle walls at {bpm:g} BPM: crouch walls longer than {MW.DUCK_MAX_S} s or closer than {MW.DUCK_GAP_S} s: "
+                         f"{[(round(w.t, 2), round(w.t_end - w.t, 2)) for w in ducks]}")
     print(f"idle walls: {len(inside)} walls in the empty stretch" if not fails else "idle walls: FAILED")
     return fails
 
@@ -402,13 +421,13 @@ def _copy_song(song, tmp: Path, name: str) -> Path:
 
 
 def timing_checks(song, tmp: Path) -> list[str]:
-    """timing.py through check.py and fix_timing.py: cubes put where nothing sounds are found and
+    """timing.py through check.py and fix_timing.py: blocks put where nothing sounds are found and
     put right, a stretch of a human-made level moved 50 ms late is found and re-timed, and --undo
     puts each file back byte for byte."""
     import fix_timing
     fails = []
     stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
-    # 1. two cubes off the grid where nothing sounds (the quiet stretch: kicks on every other beat only)
+    # 1. two blocks off the grid where nothing sounds (the quiet stretch: kicks on every other beat only)
     f = _copy_song(song, tmp, "offtime")
     fn = next(lv.filename for lv in song.levels if lv.difficulty == "Hard")
     raw = json.loads((f / fn).read_text(encoding="utf-8"))
@@ -422,15 +441,15 @@ def timing_checks(song, tmp: Path) -> list[str]:
     before_bytes = (f / fn).read_bytes()
     p0 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p]
     if added and not p0:
-        fails.append("timing: cubes put where nothing sounds are not found by check.py")
+        fails.append("timing: blocks put where nothing sounds are not found by check.py")
     fix_timing.main([str(f)])
     p1 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p or "off the beat" in p]
     if p1:
-        fails.append(f"fix_timing: cubes with no sound left after it: {p1}")
+        fails.append(f"fix_timing: blocks with no sound left after it: {p1}")
     fix_timing.main([str(f), "--undo"])
     if (f / fn).read_bytes() != before_bytes:
         fails.append("fix_timing --undo: the level file is not back as it was")
-    # 2. a human-made level whose cubes from 20 to 45 s come 50 ms late (0.1 beat at 120 BPM)
+    # 2. a human-made level whose blocks from 20 to 45 s come 50 ms late (0.1 beat at 120 BPM)
     f = _copy_song(song, tmp, "drift")
     src = next(lv for lv in song.levels if lv.difficulty == "Expert")
     raw = json.loads((f / src.filename).read_text(encoding="utf-8"))
@@ -455,7 +474,7 @@ def timing_checks(song, tmp: Path) -> list[str]:
     p1 = [p for p in _check(load_song(f), "Expert", stats) if " late " in p or " early " in p]
     if p1:
         fails.append(f"fix_timing: the late stretch is still there after it: {p1}")
-    print(f"timing: off-time cubes found {len(p0) > 0 and added}, drift found {p0[:1]}, fixed: {not p1}")
+    print(f"timing: off-time blocks found {len(p0) > 0 and added}, drift found {p0[:1]}, fixed: {not p1}")
     return fails
 
 
@@ -515,9 +534,9 @@ def shout_checks() -> list[str]:
 
 def audit_timing_checks(song) -> list[str]:
     """audit.py judges timing as check.py does: a steady run through a quiet beat and an arc's
-    landing cube need no sound of their own, a lone cube with none is listed; an arc lands only on a
+    landing block need no sound of their own, a lone block with none is listed; an arc lands only on a
     sound in time; a shout sung straight on from the note before is found where it starts; and
-    fix_timing.py cuts a wall a cube is left beside."""
+    fix_timing.py cuts a wall a block is left beside."""
     import copy
     import types
     import audio
@@ -538,9 +557,9 @@ def audit_timing_checks(song) -> list[str]:
     notes = [Note(0.0, 1 if k % 2 == 0 else 2, 0, k % 2, 1, 0, k * beat) for k in (64, 65, 66, 67, 68)]
     notes += [Note(0.0, 1, 0, 0, 1, 0, 70.26 * beat), Note(0.0, 2, 0, 1, 1, 0, 73.0 * beat)]
     issues, _ = audit.level_items(ctx, notes, [(72.0 * beat, 1, 73.0 * beat)], "Hard")
-    off = sorted(round(it["t0"], 2) for it in issues["cubes off any sound"] + issues["doubles off any sound"])
+    off = sorted(round(it["t0"], 2) for it in issues["blocks off any sound"] + issues["doubles off any sound"])
     if off != [round(70.26 * beat, 2)]:
-        fails.append(f"audit: cubes off any sound {off} (want only the lone cube at {70.26 * beat:.2f} s)")
+        fails.append(f"audit: blocks off any sound {off} (want only the lone block at {70.26 * beat:.2f} s)")
     real = TM.clear_sound
     TM.clear_sound = lambda *a_, **k_: False
     try:
@@ -560,7 +579,7 @@ def audit_timing_checks(song) -> list[str]:
     lv = next(x for x in song.levels if x.difficulty == "Hard")
     n = next((n for n in lv.notes if n.d in (2, 3) and entry_cells(n.x, n.y, n.d)), None)
     if n is None:
-        fails.append("fix_timing walls: no sideways cube to test with")
+        fails.append("fix_timing walls: no sideways block to test with")
         return fails
     cx, _cy = sorted(entry_cells(n.x, n.y, n.d))[0]
     raw = copy.deepcopy(lv.raw)
@@ -571,7 +590,7 @@ def audit_timing_checks(song) -> list[str]:
     else:
         lv3 = FT.smooth(song, lv2)
         if E.wall_entry_blocks(lv3.notes, lv3.walls):
-            fails.append("fix_timing: a wall beside a cube's swing is left after it")
+            fails.append("fix_timing: a wall beside a block's swing is left after it")
     print(f"audit timing: off-sound {off}, voice start ok, wall cut ok: {not fails}")
     return fails
 
@@ -689,7 +708,7 @@ def _check(song, diff: str, stats: dict) -> list[str]:
 
 
 def wall_cut_checks(song, tmp: Path) -> list[str]:
-    """fix_walls.py cuts a wall that covers cubes, and a second run finds no wall left to cut."""
+    """fix_walls.py cuts a wall that covers blocks, and a second run finds no wall left to cut."""
     import contextlib
     import io
     import fix_walls
@@ -705,7 +724,7 @@ def wall_cut_checks(song, tmp: Path) -> list[str]:
         fix_walls.main([str(f), "--generated", "--dry-run"])
     fails = []
     if "walls_cut" not in first.getvalue():
-        fails.append("fix_walls: a wall across a lane of cubes was not cut")
+        fails.append("fix_walls: a wall across a lane of blocks was not cut")
     if second.getvalue().strip():
         fails.append(f"fix_walls: a second run still finds cuts: {second.getvalue().strip()[:200]}")
     return fails
@@ -730,7 +749,7 @@ def page_code_checks() -> list[str]:
 
 def blade_time_checks(wav: Path) -> list[str]:
     """The song builder judges its bombs on the sabers as check.py and the page move them, from the times
-    the level file holds (a cube's beat is written to 4 decimals): how hard each cut is swung is ranked
+    the level file holds (a block's beat is written to 4 decimals): how hard each cut is swung is ranked
     against all the level's cuts, and a ten-thousandth of a second can change that rank."""
     import contextlib
     import io
@@ -749,20 +768,20 @@ def blade_time_checks(wav: Path) -> list[str]:
     off = sum(1 for n in lv.notes if round(n.t, 4) != round(round(n.b, 4) * 60.0 / bpm, 4))
     if mine.notes != theirs.notes or sorted(mine.walls) != sorted(theirs.walls) \
             or [(s["t"], s["tt"]) for s in mine.arcs] != [(s["t"], s["tt"]) for s in theirs.arcs]:
-        fails.append("bombs: the build's sabers do not move as check.py's (cube, wall or arc times differ)")
+        fails.append("bombs: the build's sabers do not move as check.py's (block, wall or arc times differ)")
     if [k["s"] for c in (0, 1) for k in mine.cuts[c]] != [k["s"] for c in (0, 1) for k in theirs.cuts[c]]:
         fails.append("bombs: the build ranks how hard its cuts are swung differently from check.py")
-    print(f"bombs: the build's sabers are check.py's ({off} of {len(lv.notes)} cubes a hair off their written time)"
+    print(f"bombs: the build's sabers are check.py's ({off} of {len(lv.notes)} blocks a hair off their written time)"
           if not fails else "bombs: FAILED")
     return fails
 
 
 def voice_arc_more_checks(song) -> list[str]:
-    """voice_arcs.try_span takes the arcs audit.py takes, on a level of a few cubes over the test song's
-    beats: a held note with no cube where it starts gets its arc from the hand's cube 0.4 s before
+    """voice_arcs.try_span takes the arcs audit.py takes, on a level of a few blocks over the test song's
+    beats: a held note with no block where it starts gets its arc from the hand's block 0.4 s before
     while the voice sings on into it (not over silence); a sung ending's arc never starts where the
     audit would not count it (0.12 s before it, or so late it cannot cover three quarters of it); an arc the
-    caller refuses is taken back and another landing tried; and a next cube that leaves no landing cut
+    caller refuses is taken back and another landing tried; and a next block that leaves no landing cut
     a turn from both gives way."""
     import audio
     import timing as TM
@@ -776,22 +795,22 @@ def voice_arc_more_checks(song) -> list[str]:
     beat_of = lambda t: t * bpb  # noqa: E731
 
     def level(red):
-        # (the right hand keeps the beat on its own side; the left hand's cubes as given)
+        # (the right hand keeps the beat on its own side; the left hand's blocks as given)
         blue = [Note(round(t * bpb, 4), 3, 0, 1, 1 if k % 2 == 0 else 0, 0, t) for k, t in enumerate((39.5, 41.0, 41.5, 42.5, 43.0))]
         red_ = [Note(round(t * bpb, 4), 1, 0, 0, d, 0, t) for t, d in red]
         return Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 14.0, 0.0, sorted(blue + red_, key=lambda n: n.t), [], [])
 
     def span(lv, kind, t0, t1, **kw):
         return VA.try_span(lv, [], [], kind, t0, t1, music, grid, beat_of, [], **kw)
-    # a held note 40.4-42.0 s, the left hand's cube 0.4 s before it (down), its next at 44.0 s
+    # a held note 40.4-42.0 s, the left hand's block 0.4 s before it (down), its next at 44.0 s
     red = [(40.0, 1), (44.0, 1)]
     e = span(level(red), "held", 40.4, 42.0, sung=lambda x, y: 1.0)
     if e is None or abs(e["head"] - 40.0) > 1e-3:
-        fails.append(f"voice arcs: a held note with the voice sung on into it got no arc from the cube 0.4 s before ({e})")
+        fails.append(f"voice arcs: a held note with the voice sung on into it got no arc from the block 0.4 s before ({e})")
     if span(level(red), "held", 40.4, 42.0, sung=lambda x, y: 0.0) is not None:
         fails.append("voice arcs: a held note's arc starts 0.4 s early over silence")
-    # a cube 0.12 s before a sung ending (the audit counts from 0.1 s), or 0.22 s into one 0.8 s long
-    # (so late it cannot cover three quarters of it), starts no arc (the right hand's cube may start one)
+    # a block 0.12 s before a sung ending (the audit counts from 0.1 s), or 0.22 s into one 0.8 s long
+    # (so late it cannot cover three quarters of it), starts no arc (the right hand's block may start one)
     for t_head, t0, t1 in ((40.0, 40.12, 41.72), (39.8, 39.58, 40.38)):
         e = span(level([(t_head, 1), (44.0, 1)]), "ending", t0, t1)
         if e is not None and (e["head"] < t0 - 0.1 or min(t1, e["land"]) - max(t0, e["head"]) < 0.75 * (t1 - t0)):
@@ -801,17 +820,17 @@ def voice_arc_more_checks(song) -> list[str]:
     e = span(level(red), "held", 40.0, 42.0, accept=lambda: calls.append(1) or len(calls) > 1)
     if e is None or len(calls) < 2:
         fails.append(f"voice arcs: a refused arc was not followed by another try ({len(calls)} tries)")
-    # the left hand's next cube 0.5 s after the landing cuts up: no landing cut turns from both the
-    # first cube (down) and it, so it gives way
+    # the left hand's next block 0.5 s after the landing cuts up: no landing cut turns from both the
+    # first block (down) and it, so it gives way
     e = span(level([(40.0, 1), (42.5, 0), (44.5, 1)]), "held", 40.0, 42.0)
     if e is None or not any(abs(n.t - 42.5) < 1e-3 for n in e["gone"]):
-        fails.append("voice arcs: a next cube that leaves no landing cut did not give way")
-    # a landing cut 135 degrees from the first cube's can be the same swing (the right hand's up-left
-    # cut, then a right cut: both backhands): never offered; with the hand's next cube (down) 0.31 s
-    # on, no cut is left, so that cube gives way
+        fails.append("voice arcs: a next block that leaves no landing cut did not give way")
+    # a landing cut 135 degrees from the first block's can be the same swing (the right hand's up-left
+    # cut, then a right cut: both backhands): never offered; with the hand's next block (down) 0.31 s
+    # on, no cut is left, so that block gives way
     if VA.cuts_for(4, 1, 0.31) != [3] or VA.cuts_for(4, 1, 0.31, 1, 2.0) != []:
-        fails.append(f"voice arcs: a landing cut on the first cube's swing offered: {VA.cuts_for(4, 1, 0.31, 1, 2.0)}")
-    # no arc: each hand's reason, in words (the left hand's cube 0.15 s after the note starts, the
+        fails.append(f"voice arcs: a landing cut on the first block's swing offered: {VA.cuts_for(4, 1, 0.31, 1, 2.0)}")
+    # no arc: each hand's reason, in words (the left hand's block 0.15 s after the note starts, the
     # right hand's 0.5 s before it)
     why: list = []
     e = span(level([(40.15, 1), (44.0, 1)]), "held", 40.0, 42.0, why=why)
@@ -823,15 +842,15 @@ def voice_arc_more_checks(song) -> list[str]:
     if line != "no arc over the held note at 1:34.60-1:35.21: left hand: a; right hand: b":
         fails.append(f"voice arcs: fix_arcs' line for an item left as it was: {line}")
     print("voice arcs: a held note's arc from 0.4 s before over singing; a sung ending's arc only where the audit "
-          "counts it; another landing after a refused one; a next cube in the way gives way; no landing on the "
-          "first cube's swing; each hand's reason for no arc" if not fails
+          "counts it; another landing after a refused one; a next block in the way gives way; no landing on the "
+          "first block's swing; each hand's reason for no arc" if not fails
           else "voice arcs (more): FAILED")
     return fails
 
 
 def voice_arc_checks(song) -> list[str]:
-    """voice_arcs.complete on a held note the audit lists (a stand-in audit): one hand's cubes over it
-    give way to an arc from its first cube to a landing cube on a sound near where the note ends."""
+    """voice_arcs.complete on a held note the audit lists (a stand-in audit): one hand's blocks over it
+    give way to an arc from its first block to a landing block on a sound near where the note ends."""
     import audio
     import timing as TM
     import voice_arcs as VA
@@ -869,13 +888,13 @@ def voice_arc_checks(song) -> list[str]:
     head = next(n for n in lv.notes if abs(n.t - t0) < 1e-6 and n.c == 0)
     land = e["added"]
     if not (t1 - 0.32 <= land.t <= t1 + 0.65) or abs(float(music.nearest(land.t)[0]) - land.t) > TM.SILENT_S:
-        fails.append(f"voice arcs: the landing cube at {land.t:.2f} s is not on a sound near the note's end ({t1:.2f} s)")
+        fails.append(f"voice arcs: the landing block at {land.t:.2f} s is not on a sound near the note's end ({t1:.2f} s)")
     if e["removed"] > VA.MAX_REMOVE or any(n.c == 0 and t0 < n.t < land.t for n in lv.notes):
-        fails.append("voice arcs: the hand still has cubes under its arc, or more than allowed were taken out")
+        fails.append("voice arcs: the hand still has blocks under its arc, or more than allowed were taken out")
     if VA.angle(head.d, land.d) < 135:
-        fails.append("voice arcs: the landing cube does not turn far enough from the arc's first cube")
-    # a landing spot crossing the other hand's cube there in another row is not used (the preview marks
-    # a crossing in one row only, check.py any in a generated level): with a right-hand cube in the top
+        fails.append("voice arcs: the landing block does not turn far enough from the arc's first block")
+    # a landing spot crossing the other hand's block there in another row is not used (the preview marks
+    # a crossing in one row only, check.py any in a generated level): with a right-hand block in the top
     # row of the lane left of the first spot tried, the arc lands on another spot
     import copy
     real_spots = VA.spots
@@ -899,9 +918,9 @@ def voice_arc_checks(song) -> list[str]:
     if land2 is None:
         fails.append("voice arcs: no arc made where one landing spot crosses the other hand")
     elif any(abs(o.t - land2.t) <= 0.02 and o.c != land2.c and (land2.x > o.x if land2.c == 0 else land2.x < o.x) for o in lv2.notes):
-        fails.append(f"voice arcs: the landing cube ({land2.x}, {land2.y}) crosses the other hand's cube there")
-    print(f"voice arcs: one arc {t0:.2f}-{land.t:.2f} s, {e['removed']} cubes of that hand taken out; with the other "
-          f"hand's cube in the way it lands on {(land2.x, land2.y) if land2 else None}")
+        fails.append(f"voice arcs: the landing block ({land2.x}, {land2.y}) crosses the other hand's block there")
+    print(f"voice arcs: one arc {t0:.2f}-{land.t:.2f} s, {e['removed']} blocks of that hand taken out; with the other "
+          f"hand's block in the way it lands on {(land2.x, land2.y) if land2 else None}")
     return fails
 
 
@@ -1181,9 +1200,9 @@ def _blade_spot(song, lv):
 
 
 def fix_timing_more_checks(song, tmp: Path) -> list[str]:
-    """fix_timing.py's second look and its bombs: a planned moment a hair off its cube's own (numpy
-    rounds the 4th decimal its own way) still finds the cube; fix_options lists its ways nearest first,
-    taking out last and never for an arc's first cube; a bomb on a saber's path in a level it changes
+    """fix_timing.py's second look and its bombs: a planned moment a hair off its block's own (numpy
+    rounds the 4th decimal its own way) still finds the block; fix_options lists its ways nearest first,
+    taking out last and never for an arc's first block; a bomb on a saber's path in a level it changes
     moves off it."""
     import contextlib
     import io
@@ -1196,7 +1215,7 @@ def fix_timing_more_checks(song, tmp: Path) -> list[str]:
     m = FT._apply_plan(song, lv, {round(n0.t, 4) + 0.0004: n0.t + 0.05}, set())[1]
     m2 = FT._apply_plan(song, lv, {round(n0.t, 4) + 0.01: n0.t + 0.05}, set())[1]
     if m != 1 or m2 != 0:
-        fails.append(f"fix_timing: a planned moment 0.4 ms off its cube moved {m} cubes (want 1), one 10 ms off {m2} (want 0)")
+        fails.append(f"fix_timing: a planned moment 0.4 ms off its block moved {m} blocks (want 1), one 10 ms off {m2} (want 0)")
     music = TM.music_of(song.folder / song.song_file)
     grid = TM.grid_of(music, song.bpm)
     ts = [n.t for n in lv.notes]
@@ -1207,12 +1226,12 @@ def fix_timing_more_checks(song, tmp: Path) -> list[str]:
             fails.append(f"fix_options at {t:.3f}: not nearest first within reach, taking out last: {opts}")
             break
         if None in TM.fix_options(t, ts, music, grid, heads=(t,)):
-            fails.append("fix_options: an arc's first cube may be taken out")
+            fails.append("fix_options: an arc's first block may be taken out")
             break
     # a level fix_timing changes, with a bomb where a blade swings
     f = _copy_song(song, tmp, "fix-timing-bombs")
     raw = json.loads((f / lv.filename).read_text(encoding="utf-8"))
-    for b in (65.26, 69.26):                                 # (cubes where nothing sounds, as in timing_checks)
+    for b in (65.26, 69.26):                                 # (blocks where nothing sounds, as in timing_checks)
         if not any(abs(float(o.get("b", 0)) - b) < 1.0 and o.get("c", 0) == 0 for o in raw["colorNotes"]):
             raw["colorNotes"].append({"b": b, "x": 1, "y": 0, "c": 0, "d": 1, "a": 0})
     spot = _blade_spot(song, lv)
@@ -1239,10 +1258,10 @@ def lead_in_checks(song, tmp: Path) -> list[str]:
     """swap_audio.py --lead-in on a song whose music starts at once (the test song with its first
     1.5 s cut off and every object 1.5 s earlier, as a downloaded map can be): create_song.py --into
     says it has no lead-in; silence is added in whole beats so the music starts about 2 s in; every
-    cube moves by exactly that, the lyrics, the preview start and a Cinema video's offset with it; no
+    block moves by exactly that, the lyrics, the preview start and a Cinema video's offset with it; no
     level gets a problem; a write that fails half way and --undo leave every file as it was; --into
     waits while it is pending; made from another copy of the recording instead, it is the same lead-in
-    with the copy's audio, and another edit of it is refused; the generated levels (with no cube in the music's first 2 s, as made
+    with the copy's audio, and another edit of it is refused; the generated levels (with no block in the music's first 2 s, as made
     without a lead-in) get their opening from the audio and keep the rest as it was, a mapper's level
     only moves; once finished, a second run finds nothing to change. The voices the lead-ins carry
     over into the voice cache (vocals.carry_over: voice, parts, note) and the word times aligned on
@@ -1336,9 +1355,9 @@ def _lead_in_run(song, tmp: Path) -> list[str]:
     for lv in new.levels:
         t1, b1 = sorted(n.t for n in lv.notes), sorted(n.b for n in lv.notes)
         if len(t1) != len(t0[lv.filename]) or any(abs(a + shift - b) > 5e-4 for a, b in zip(t0[lv.filename], t1)):
-            fails.append(f"lead-in {lv.difficulty}: the cubes did not move by {shift} s")
+            fails.append(f"lead-in {lv.difficulty}: the blocks did not move by {shift} s")
         if any(abs(b - a - beats) > 1e-3 for a, b in zip(b0[lv.filename], b1)):
-            fails.append(f"lead-in {lv.difficulty}: the cubes did not move by whole beats")
+            fails.append(f"lead-in {lv.difficulty}: the blocks did not move by whole beats")
         if r["levels"][lv.difficulty]["problems"]:
             fails.append(f"lead-in {lv.difficulty}: {r['levels'][lv.difficulty]['problems']} problems")
     if (f / ".bsmapper" / "lyrics.lrc").read_text(encoding="utf-8") != create_song.move_lrc(lrc, lambda t: t + shift):
@@ -1352,11 +1371,11 @@ def _lead_in_run(song, tmp: Path) -> list[str]:
         fails.append("lead-in: audio_prep.json does not say how far the song moved")
     if TM.carried_sounds(f / "song.egg") is None:
         fails.append("lead-in: the sounds heard in the old recording did not move with it (.bsmapper/sounds.json)")
-    else:                                        # (the same music: no cube on no sound that was on one)
+    else:                                        # (the same music: no block on no sound that was on one)
         silent1 = {k: [round(t - shift, 3) for t in v] for k, v in _silent_cubes(new, TM.music_of(f / "song.egg")).items()}
         more = {k: [t for t in v if all(abs(t - b) > 0.002 for b in silent0.get(k, []))] for k, v in silent1.items()}
         if any(more.values()):
-            fails.append(f"lead-in: cubes on a sound before it now on none: {more}")
+            fails.append(f"lead-in: blocks on a sound before it now on none: {more}")
     try:
         create_song.main(["--into", str(f), "--difficulties", "Easy", "--dry-run"])
         fails.append("create_song --into: built on a song whose lead-in waits")
@@ -1376,9 +1395,9 @@ def _lead_in_run(song, tmp: Path) -> list[str]:
     again = SA.lead_in(f, dry_run=True)
     if "nothing to change" not in str(again.get("lead_in")) or SA.pending_dir(f).exists():
         fails.append(f"lead-in: after --finish, a second run: {again.get('lead_in', again.get('lead_in_s'))}")
-    print(f"lead-in: {shift:.3f} s ({beats} beats), every cube moved by it, lyrics/preview/video too, undone, "
+    print(f"lead-in: {shift:.3f} s ({beats} beats), every block moved by it, lyrics/preview/video too, undone, "
           f"the same made from another copy of the recording (another edit refused), "
-          f"generated openings filled ({filled} cubes, the mapper's level only moved), finished"
+          f"generated openings filled ({filled} blocks, the mapper's level only moved), finished"
           if not fails else "lead-in: FAILED")
     return fails
 
@@ -1387,7 +1406,7 @@ def _lead_in_copy_checks(f: Path, tmp: Path, y, sr: int, shift: float, t0: dict,
     """--lead-in from another copy of the song's recording (y: the file its audio was made from),
     here 0.3 s later, quieter and with half a second muted (the new audio is set to the game's
     loudness, so the mute, not the level, shows its source): it lines up to the sample, the lead-in
-    and every cube's move are the ones made from the song's own audio, the new audio is the copy's
+    and every block's move are the ones made from the song's own audio, the new audio is the copy's
     (silent where the copy is muted), audio_prep.json names the copy and how far the song moved from it, and
     --undo puts every file back. Another edit of it (3.3 s cut out of its middle) is refused and
     changes nothing."""
@@ -1409,7 +1428,7 @@ def _lead_in_copy_checks(f: Path, tmp: Path, y, sr: int, shift: float, t0: dict,
     for lv in load_song(f).levels:
         t1 = sorted(n.t for n in lv.notes)
         if len(t1) != len(t0[lv.filename]) or any(abs(a + shift - b) > 5e-4 for a, b in zip(t0[lv.filename], t1)):
-            fails.append(f"lead-in from a copy {lv.difficulty}: the cubes did not move by {shift} s")
+            fails.append(f"lead-in from a copy {lv.difficulty}: the blocks did not move by {shift} s")
     new, _ = sf.read(str(f / "song.egg"), dtype="float32", always_2d=True)
     i, g = int(round(shift * sr)), int(0.05 * sr)
     rms = lambda z: float(np.sqrt(np.mean(z ** 2))) if len(z) else 0.0     # noqa: E731
@@ -1438,7 +1457,7 @@ def _lead_in_copy_checks(f: Path, tmp: Path, y, sr: int, shift: float, t0: dict,
 
 
 def _silent_cubes(song, music) -> dict:
-    """{generated level file: times of its cubes with no sound under them (timing.off_time)}."""
+    """{generated level file: times of its blocks with no sound under them (timing.off_time)}."""
     import timing as TM
     if music is None:
         return {}
@@ -1449,9 +1468,9 @@ def _silent_cubes(song, music) -> dict:
 
 
 def _opening_checks(f: Path, r: dict, t0: dict, shift: float, beat: float, fails: list) -> int:
-    """After a lead-in with fill: each generated level has new cubes only in its opening (from about
-    2 s to a beat before its own first object), its own cubes moved as they were, and no problem; the
-    mapper's level only moved. Returns the cubes added."""
+    """After a lead-in with fill: each generated level has new blocks only in its opening (from about
+    2 s to a beat before its own first object), its own blocks moved as they were, and no problem; the
+    mapper's level only moved. Returns the blocks added."""
     import swap_audio as SA
     op = r.get("opening")
     if not isinstance(op, dict):
@@ -1474,16 +1493,16 @@ def _opening_checks(f: Path, r: dict, t0: dict, shift: float, beat: float, fails
         added, kept = [x for x in ts if x < own], [x for x in ts if x >= own]
         total += len(added)
         if len(added) != e.get("cubes") or len(kept) != len(old) or any(abs(a - b) > 5e-4 for a, b in zip(old, kept)):
-            fails.append(f"lead-in opening {lv.difficulty}: {len(added)} cubes added ({e.get('cubes')} said), "
-                         f"own cubes {len(old)} -> {len(kept)}")
+            fails.append(f"lead-in opening {lv.difficulty}: {len(added)} blocks added ({e.get('cubes')} said), "
+                         f"own blocks {len(old)} -> {len(kept)}")
         if added and (added[0] < 1.85 or added[-1] > e["own_first_s"] - beat + 0.01):
-            fails.append(f"lead-in opening {lv.difficulty}: cubes at {added[0]:.2f}-{added[-1]:.2f} s, outside the opening")
+            fails.append(f"lead-in opening {lv.difficulty}: blocks at {added[0]:.2f}-{added[-1]:.2f} s, outside the opening")
         if added and not SA._join_flows(lv, own, lv.difficulty):
-            fails.append(f"lead-in opening {lv.difficulty}: a hand cuts the same way again into the level's own cubes")
+            fails.append(f"lead-in opening {lv.difficulty}: a hand cuts the same way again into the level's own blocks")
         if r["levels"][lv.difficulty]["problems"]:
             fails.append(f"lead-in opening {lv.difficulty}: {r['levels'][lv.difficulty]['problems']} problems")
     if not total:
-        fails.append(f"lead-in opening: no generated level got cubes in its opening: {op}")
+        fails.append(f"lead-in opening: no generated level got blocks in its opening: {op}")
     return total
 
 
@@ -1905,7 +1924,7 @@ def hole_checks() -> list[str]:
     """No empty stretches: a stretch of 2 s with no hit gets its strongest sound near the middle,
     kept clear of a hook by as much as asked, in every bar or in the bars asked (a quiet stretch,
     with no strong sound, stays as it is); a bar played again whose copy would leave 2 s without
-    cubes stays as it was."""
+    blocks stays as it was."""
     import random
     import choreo
     import placement as P
@@ -1924,7 +1943,7 @@ def hole_checks() -> list[str]:
     if (got != [0.0, 1.0, 2.0] or hook != [0.0, 0.5, 2.0] or still != [0.0, 2.0] or every != [0.0, 1.0, 2.0]
             or quiet != [0.0, 2.0]):
         fails.append(f"holes: a stretch not filled on its strongest sound, clear of a hook: {got} {hook} {still} {every} {quiet}")
-    # 120 BPM, bars of 2 s: bar 3 plays bar 1 again, but bar 1 has a single cube where bar 3 has four;
+    # 120 BPM, bars of 2 s: bar 3 plays bar 1 again, but bar 1 has a single block where bar 3 has four;
     # the copy would leave 2.5 s empty before bar 4
     def level():
         spec = [(2.0, 0, 1), (5.0, 0, 0), (5.5, 1, 0), (6.0, 0, 1), (6.5, 1, 1), (7.0, 0, 0), (7.5, 1, 0), (8.5, 0, 1)]
@@ -1936,7 +1955,7 @@ def hole_checks() -> list[str]:
         done = choreo.replay_bars(ns, beats, 0, {3: (1, 0.9)}, ("same",), 0.2, random.Random(1), 120.0, {}, hole_s=hole_s)
         runs.append((done, sorted(n.t for n in ns if 5.9 < n.t < 8.0)))
     if runs != [(1, [6.0]), (0, [6.0, 6.5, 7.0, 7.5])]:
-        fails.append(f"holes: a bar's copy leaving 2 s without cubes not kept as it was: {runs}")
+        fails.append(f"holes: a bar's copy leaving 2 s without blocks not kept as it was: {runs}")
     print("holes: empty stretches filled, quiet ones left, a copy that would empty one kept as it was" if not fails
           else "holes: FAILED")
     return fails
@@ -1945,7 +1964,7 @@ def hole_checks() -> list[str]:
 def music_wall_checks() -> list[str]:
     """music_walls.py: a stretch with no beat (soft knocks at no steady beat before the drums come
     in) found, and nothing in the drums; its walls on its sounds, in the lanes and clear of the
-    cubes, a wall to lean away from or crouch under on Expert and none on Easy; the beat beside the
+    blocks, a wall to lean away from or crouch under on Expert and none on Easy; the beat beside the
     track outside the grid, eight bars once; a v2 file leaves those out."""
     import audio as A
     import elements as E
@@ -1980,7 +1999,7 @@ def music_wall_checks() -> list[str]:
         ws = MW.span_walls(notes, a, BPM, diff, spans, 1)
         dodge = [w for w in ws if w.x in (1, 2) or w.w == 4]
         if not ws or any(not 0 <= w.x <= 3 or w.x + w.w > 4 for w in ws)                 or any(w.t < spans[0][0] or w.t_end > min(spans[0][1], first - MW.CLEAR_S) + 1e-6 for w in ws):
-            fails.append(f"music walls: {diff}'s walls of the stretch outside it, the lanes or the cubes' room: "
+            fails.append(f"music walls: {diff}'s walls of the stretch outside it, the lanes or the blocks' room: "
                          f"{[(round(w.t, 2), w.x, w.w) for w in ws]}")
         if (diff == "Easy") == bool(dodge):
             fails.append(f"music walls: {diff} has {len(dodge)} walls to lean away from or crouch under")
@@ -2059,7 +2078,7 @@ def sung_line_checks(tmp: Path) -> list[str]:
 
 def moves_one_saber_checks(wav: Path, song, tmp: Path) -> list[str]:
     """A new song with its own figures (a moves file) and One Saber levels: the figures are danced
-    (cubes placed as their poses, none left at eye height in the middle lanes), the One Saber levels
+    (blocks placed as their poses, none left at eye height in the middle lanes), the One Saber levels
     are one saber's, the saved moves file's sections moved by the audio's lead-in, and check.py finds
     nothing wrong in either mode."""
     import contextlib
@@ -2087,7 +2106,7 @@ def moves_one_saber_checks(wav: Path, song, tmp: Path) -> list[str]:
     if sorted(one) != ["Expert", "Normal"]:
         fails.append(f"one saber: levels {sorted(one)}, not Normal and Expert")
     if any(n.c != 1 for lv in one.values() for n in lv.notes) or not all(lv.notes for lv in one.values()):
-        fails.append("one saber: a cube that is not the one saber's (or a level with none)")
+        fails.append("one saber: a block that is not the one saber's (or a level with none)")
     # (the preview and fix_cubes judge them as check.py does: nothing marked, nothing to change)
     import fix_cubes as FC
     import preview as PV
@@ -2110,13 +2129,13 @@ def moves_one_saber_checks(wav: Path, song, tmp: Path) -> list[str]:
                                                choreo=dict(SELFTEST_MOVES), info={})
     st = getattr(lv_["Expert"], "stats_note", {}) or {}
     if st.get("figure_cubes", 0) < 0.3 * len(lv_["Expert"].notes):
-        fails.append(f"moves: only {st.get('figure_cubes', 0)} of {len(lv_['Expert'].notes)} cubes placed as the figures' poses")
+        fails.append(f"moves: only {st.get('figure_cubes', 0)} of {len(lv_['Expert'].notes)} blocks placed as the figures' poses")
     # (two of the made-up poses hold an arm at eye height in a middle lane: out of the view's middle,
-    # human maps keep 2-4% of their cubes there)
+    # human maps keep 2-4% of their blocks there)
     eye = sum(1 for n in lv_["Expert"].notes if n.x in (1, 2) and n.y == 1) / max(len(lv_["Expert"].notes), 1)
     if eye > 0.05:
-        fails.append(f"moves: {eye:.0%} of the Expert cubes at eye height in the middle lanes (poses there kept as written)")
-    print(f"moves and one saber: {st.get('figure_cubes', 0)} of {len(lv_['Expert'].notes)} Expert cubes from the figures, "
+        fails.append(f"moves: {eye:.0%} of the Expert blocks at eye height in the middle lanes (poses there kept as written)")
+    print(f"moves and one saber: {st.get('figure_cubes', 0)} of {len(lv_['Expert'].notes)} Expert blocks from the figures, "
           f"One Saber {', '.join(f'{d} {len(lv.notes)}' for d, lv in sorted(one.items()))}" if not fails else "moves and one saber: FAILED")
     return fails
 
@@ -2173,8 +2192,8 @@ def figure_in_step_checks(wav: Path) -> list[str]:
 
 def replay_pose_checks() -> list[str]:
     """The passes that mend the flow after the figures never have the hands cut a pose opposite ways
-    either: where a hand's cube on the same swing as its cube before is half of a two-hand pose the
-    hands cut together, mend_flow does not turn it (and the hand's cubes after it) over, the cube
+    either: where a hand's block on the same swing as its block before is half of a two-hand pose the
+    hands cut together, mend_flow does not turn it (and the hand's blocks after it) over, the block
     goes and the hand comes in on the swing it has; a bar played again that leaves a hand on the
     other swing for the pose right after it does the same; a stack turns over whole."""
     import random
@@ -2208,7 +2227,7 @@ def replay_pose_checks() -> list[str]:
                               random.Random(1), 120.0, {3: {2.0: 7.0}}, rest_s=1.2)
     after = shown([n for n in ns if n.t > 7.9])
     if done != 1 or after != "8.0bd 8.5ru 8.5bu 9.0rd":
-        fails.append(f"replay poses: the cubes after a bar played again cut a pose opposite ways ({done} bars): {after}")
+        fails.append(f"replay poses: the blocks after a bar played again cut a pose opposite ways ({done} bars): {after}")
     print("replay poses: the flow mended after a bar played again without cutting a pose opposite ways"
           if not fails else "replay poses: FAILED")
     return fails
@@ -2217,9 +2236,9 @@ def replay_pose_checks() -> list[str]:
 def flow_dot_reset_checks() -> list[str]:
     """The hand flow as check.py counts it: a dot is a swing, the one the flow needs (mend_flow
     leaves down, dot, down as it is, and turns down, dot, up); a pose the hands cut together on a
-    hook (a keep) is never torn, the hand's swing before it goes instead (mend_flow, and the cubes
+    hook (a keep) is never torn, the hand's swing before it goes instead (mend_flow, and the blocks
     after a bar played again, replay_bars); a level whose resets break the flow too often has some
-    lone cubes turned back, under the cap, a keep's cube never (limit_resets); a figure whose cut
+    lone blocks turned back, under the cap, a keep's block never (limit_resets); a figure whose cut
     after a dot swings the same way as the dot gets a note (figures.check_moves), one cut the
     other way none."""
     import random
@@ -2247,7 +2266,7 @@ def flow_dot_reset_checks() -> list[str]:
     if shown(ns) != "0.5rd 0.5bd 1.0ru 1.0bu":
         fails.append(f"flow: mend_flow tore a hook's pose (or turned a keep): {shown(ns)}")
     # bar 3 plays bar 1 again and leaves red on a down cut (7.0) before bar 4's pose, a hook's: the
-    # copy's last red cube goes and the pose stays as both hands cut it
+    # copy's last red block goes and the pose stays as both hands cut it
     spec = [(2.0, 0, 1), (2.5, 0, 0), (3.0, 0, 1), (2.0, 1, 1), (2.5, 1, 0),
             (6.0, 0, 1), (6.5, 0, 0), (6.0, 1, 1), (6.5, 1, 0), (7.0, 1, 1),
             (8.0, 0, 1), (8.0, 1, 1), (8.5, 0, 0), (8.5, 1, 0), (9.0, 0, 1)]
@@ -2258,7 +2277,7 @@ def flow_dot_reset_checks() -> list[str]:
     if done != 1 or after != "6.0rd 6.0bd 6.5ru 6.5bu 8.0rd 8.0bd 8.5ru 8.5bu 9.0rd":
         fails.append(f"flow: a bar played again before a hook's pose tore it ({done} bars): {after}")
     # red chops down every second (each a reset after a rest), blue alternates: 47.5 breaks per 100
-    # swings; capped at 10, lone red cubes turn back, red's cube at 5.0 (a keep) stays down
+    # swings; capped at 10, lone red blocks turn back, red's block at 5.0 (a keep) stays down
     ns = [cube(float(k), 0, 1) for k in range(20)] + [cube(k + 0.5, 1, 1 if k % 2 == 0 else 0) for k in range(20)]
     turned = choreo.limit_resets(ns, 0.8, 10.0, keep_times=[5.0])
     sws = swings(ns)
@@ -2397,8 +2416,8 @@ def one_saber_dance_checks() -> list[str]:
 
 def one_saber_blocked_rule_checks() -> list[str]:
     """One Saber levels have their own rule for blocked swings, the same in check.py, the preview and
-    fix_cubes: the saber's next cube right above it, 1/8 beat later, is where its swing flows on to
-    (as human One Saber levels play it), while a cube arriving with it, cut another way, still blocks
+    fix_cubes: the saber's next block right above it, 1/8 beat later, is where its swing flows on to
+    (as human One Saber levels play it), while a block arriving with it, cut another way, still blocks
     it (a stack, cut the same way, is one swing: cube_rule_checks). A Standard
     level keeps the two-hand rule. The saber resets (cuts the same way twice) only after the rest the
     preview's flow rule allows."""
@@ -2426,20 +2445,20 @@ def one_saber_blocked_rule_checks() -> list[str]:
     if any(s < PV.FLOW_RESET_S for s in OS.REPLAY_RESET_S.values()):
         fails.append(f"one saber: the saber resets after {min(OS.REPLAY_RESET_S.values())} s, sooner than the preview's "
                      f"flow rule allows ({PV.FLOW_RESET_S} s)")
-    print("one saber rules: the saber's next cube is no block, a cube arriving with it is (Standard unchanged); "
+    print("one saber rules: the saber's next block is no block, a block arriving with it is (Standard unchanged); "
           "resets as the preview allows" if not fails else "one saber rules: FAILED")
     return fails
 
 
 def level_rule_checks(wav: Path) -> list[str]:
     """The busiest 4 s eased (placement.ease_peaks): a run of two-hand hits busier than the cap
-    loses two cubes in a row of one hand at a time, the hands taking turns, so each hand's cuts
+    loses two blocks in a row of one hand at a time, the hands taking turns, so each hand's cuts
     still alternate, never a kept hit, nothing in a followed span and nothing under the cap.
     check.py's sharp turns: on Easy a hand that rested 0.85 s may cut the same way again, on Hard
     not. --into builds on the tracked beat unless the mapper's grid fits the song clearly better
-    (create_song.keep_mapper_grid), and the builder judges every cube's timing on check.py's grid
+    (create_song.keep_mapper_grid), and the builder judges every block's timing on check.py's grid
     whatever grid it builds on (timing.for_build). A level thinned from a harder one keeps the rules
-    of a generated level (generate.tidy_notes: no quick crossover, no cube hidden behind another).
+    of a generated level (generate.tidy_notes: no quick crossover, no block hidden behind another).
     A level added to a song with a tempo map (BPMInfo.dat) plays where it was built, read by the map
     or by its own BPM events (create_song.on_tempo_map)."""
     import copy
@@ -2474,7 +2493,7 @@ def level_rule_checks(wav: Path) -> list[str]:
                  ((doubles(16), [1.0 + 0.25 * i for i in range(16)], []), (doubles(16), [], [{"t0": 0.0, "t1": 9.0}]),
                   (doubles(8, 0.5), [], []))] + [len(P.ease_peaks(doubles(16), None, [], []))]
     if busiest(ns) > 20 or len(gone) != 12 or not alternate or per_hand != [6, 6] or untouched != [0, 0, 0, 0]:
-        fails.append(f"busiest 4 s: not eased as promised: {busiest(ns)} swings left, {len(gone)} cubes out "
+        fails.append(f"busiest 4 s: not eased as promised: {busiest(ns)} swings left, {len(gone)} blocks out "
                      f"({per_hand} per hand), cuts alternate {alternate}, kept/spans/under the cap/no cap lost {untouched}")
     # sharp turns: one hand cutting down again 0.85 s after its last down cut
     song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", BPM, "song.egg", 0.0)
@@ -2491,7 +2510,7 @@ def level_rule_checks(wav: Path) -> list[str]:
     if warned != {"Easy": False, "Hard": True}:
         fails.append(f"sharp turns: a same-way cut after a rest of 0.85 s judged wrong (warned: {warned})")
     # a mapper's grid on the beat (no better than the tracked beat), and one an eighth of a beat off
-    # it: both songs are built on the tracked beat; built on a grid 20 ms late, the cubes are still
+    # it: both songs are built on the tracked beat; built on a grid 20 ms late, the blocks are still
     # judged on check.py's grid
     import timing as TM
     a = audio.analyze(wav)
@@ -2505,16 +2524,16 @@ def level_rule_checks(wav: Path) -> list[str]:
     checked = TM.grid_of(TM.music_of(wav), BPM).dev(probe)
     if np.abs(judged - checked).max() > 0.012:
         fails.append(f"--into grid: the builder judges timing off check.py's grid (up to {1000 * np.abs(judged - checked).max():.0f} ms apart)")
-    # thinned from a harder level: the right hand's cube on the left 0.1 s after the left hand's,
-    # and a blue cube right behind a red one on the same spot
+    # thinned from a harder level: the right hand's block on the left 0.1 s after the left hand's,
+    # and a blue block right behind a red one on the same spot
     thin = [Note(2.0, 1, 0, 0, 1, 0, 1.0), Note(2.2, 0, 1, 1, 1, 0, 1.1),
             Note(4.0, 1, 0, 0, 0, 0, 2.0), Note(4.2, 1, 0, 1, 0, 0, 2.1), Note(6.0, 1, 0, 0, 1, 0, 3.0)]
     before = (len(P.crossovers(thin, P.CROSS_S["Hard"])), len(P.vision_blocks(thin, P.VISION_S["Hard"])))
     after_ = tidy_notes(thin, "Hard", 12.0)
     after = (len(P.crossovers(after_, P.CROSS_S["Hard"])), len(P.vision_blocks(after_, P.VISION_S["Hard"])))
     if not all(before) or any(after) or len(after_) != 5:
-        fails.append(f"thinned level: a quick crossover or a hidden cube left (before {before}, after {after}, "
-                     f"{len(after_)} cubes of 5)")
+        fails.append(f"thinned level: a quick crossover or a hidden block left (before {before}, after {after}, "
+                     f"{len(after_)} blocks of 5)")
     # a song with a tempo map (BPMInfo.dat): new levels move onto its beat numbers and carry its
     # tempos as their own BPM events, so both readings give the times they were built on
     from bsmap import parse_beatmap
@@ -2531,19 +2550,19 @@ def level_rule_checks(wav: Path) -> list[str]:
     by_events = [tm.beat_to_sec(n.b, changes) for n in n3]
     by_map = [tm.beat_to_sec(n.b) for n in n3]
     if max(abs(x - y) for x, y in zip(by_events, plain)) > 0.002 or max(abs(x - y) for x, y in zip(by_map, plain)) > 0.002             or lv3.raw["sliders"][0]["b"] != 2.0:
-        fails.append(f"tempo map: new cubes not where they were built ({plain} s; by the level's events {by_events}, "
+        fails.append(f"tempo map: new blocks not where they were built ({plain} s; by the level's events {by_events}, "
                      f"by the map {by_map})")
     got2 = create_song.on_tempo_map(create_song.level_data(lv3, "v2", np.arange(0.0, 40.0, 0.5), aw, 120.0), tm, 120.0)
     by_map2 = [tm.beat_to_sec(n.b) for n in parse_beatmap(got2)[1]]
     if max(abs(x - y) for x, y in zip(by_map2, plain)) > 0.002:
-        fails.append(f"tempo map: a v2 level's cubes not where they were built ({plain} s; by the map {by_map2})")
+        fails.append(f"tempo map: a v2 level's blocks not where they were built ({plain} s; by the map {by_map2})")
     print("level rules: busiest 4 s eased, sharp turns after a rest, the beat grid, thinned levels tidied, the tempo map"
           if not fails else "level rules: FAILED")
     return fails
 
 
 def _cube(t: float, x: int, y: int, c: int, d: int, bpm: float = 120.0):
-    """A cube at t seconds (its beat at `bpm`), for the rule checks below."""
+    """A block at t seconds (its beat at `bpm`), for the rule checks below."""
     from bsmap import Note
     n = Note(t * bpm / 60.0, x, y, c, d)
     n.t = t
@@ -2559,12 +2578,12 @@ def _wall(t0: float, t1: float, x: int, y: int, w: int, h: int, bpm: float = 120
 
 
 def cube_rule_checks() -> list[str]:
-    """The rules fix_cubes, check.py and the preview share, on made-up cubes: a cube drawn twice is a
+    """The rules fix_cubes, check.py and the preview share, on made-up blocks: a block drawn twice is a
     copy (taken out of any level, a mapper's too); a stack (one hand, one moment, one swing) is not in
-    its own swing's way and moves whole when hands cross; a cube right behind one of its own colour on
+    its own swing's way and moves whole when hands cross; a block right behind one of its own colour on
     the spot in front of the eyes is a vision block (not one swing cutting both, nor lower down); a
-    flick is followed on from the way it leaves; two hands cutting inwards are parted on Easy (a cube
-    turned: two rows only) and on the middle row (one up, one down); an arc's end is the cube on its
+    flick is followed on from the way it leaves; two hands cutting inwards are parted on Easy (a block
+    turned: two rows only) and on the middle row (one up, one down); an arc's end is the block on its
     spot; ratings of One Saber levels leave out the crossover share."""
     import difficulty
     import elements as EL
@@ -2572,30 +2591,30 @@ def cube_rule_checks() -> list[str]:
     import placement as PL
     from bsmap import arc_end_spots, blocked_entry
     fails = []
-    # a cube drawn twice: the copy goes, in v3 and v2 files (bombs are not cubes)
+    # a block drawn twice: the copy goes, in v3 and v2 files (bombs are not blocks)
     raw3 = {"version": "3.3.0", "colorNotes": [{"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1}] * 2 + [{"b": 5.0, "x": 2, "y": 0, "c": 1, "d": 1}]}
     raw2 = {"_version": "2.6.0", "_notes": [{"_time": 4.0, "_lineIndex": 1, "_lineLayer": 0, "_type": 0, "_cutDirection": 1}] * 2
             + [{"_time": 6.0, "_lineIndex": 0, "_lineLayer": 2, "_type": 3, "_cutDirection": 0}] * 2}
     (o3, n3), (o2, n2) = FC.drop_copies(raw3), FC.drop_copies(raw2)
     if n3 != 1 or len(o3["colorNotes"]) != 2 or n2 != 1 or len(o2["_notes"]) != 3 or FC.drop_copies(o3) != (None, 0):
         fails.append(f"copies: drop_copies took out {n3} (v3) and {n2} (v2), not one copy each")
-    # a stack is not in its own swing's way; a cube of the other hand there is
+    # a stack is not in its own swing's way; a block of the other hand there is
     stack = [_cube(10.0, 1, 0, 0, 1), _cube(10.0, 1, 1, 0, 1)]
     if blocked_entry(stack) or not blocked_entry([_cube(10.0, 1, 0, 0, 1), _cube(10.0, 1, 1, 1, 1)]):
-        fails.append("stacks: a stack counted as blocking its own swing, or a cube of the other hand above a down cut not")
-    # a stack crossed with the other hand moves whole: no two cubes on one spot afterwards (moving
+        fails.append("stacks: a stack counted as blocking its own swing, or a block of the other hand above a down cut not")
+    # a stack crossed with the other hand moves whole: no two blocks on one spot afterwards (moving
     # each crossed pair on its own put the red (1, 0) on the red (0, 0): a copy)
     crossed = [_cube(12.0, 0, 0, 0, 1), _cube(12.0, 1, 0, 0, 1), _cube(12.0, 0, 1, 1, 1)]
     FC._fix_doubles(crossed)
     spots = [(n.x, n.y) for n in crossed]
     if len(set(spots)) != 3 or FC._bad_doubles(crossed):
-        fails.append(f"stacks: a crossed stack fixed into {spots} (two cubes on one spot, or still crossed)")
+        fails.append(f"stacks: a crossed stack fixed into {spots} (two blocks on one spot, or still crossed)")
     # vision: the same colour on the spot in front of the eyes (not one swing, not lower down)
     win = PL.VISION_S["Expert"]
     if len(PL.vision_blocks([_cube(10.0, 1, 1, 0, 1), _cube(10.25, 1, 1, 0, 0)], win)) != 1 \
             or PL.vision_blocks([_cube(10.0, 1, 0, 0, 1), _cube(10.25, 1, 0, 0, 0)], win) \
             or PL.vision_blocks([_cube(10.0, 1, 1, 0, 1), _cube(10.05, 1, 1, 0, 1)], win):
-        fails.append("vision: a cube behind one of its own colour in front of the eyes not caught (or caught lower down, "
+        fails.append("vision: a block behind one of its own colour in front of the eyes not caught (or caught lower down, "
                      "or within one swing)")
     # a flick (up, then down-left 1/8 beat later: one swing) is followed on from the way it leaves
     flick = [_cube(10.0, 1, 0, 0, 0), _cube(10.0625, 0, 1, 0, 6), _cube(10.5, 1, 0, 0, 5)]
@@ -2606,30 +2625,238 @@ def cube_rule_checks() -> list[str]:
         pair = [_cube(20.0, *red, 0, 3), _cube(20.0, *blue, 1, 2)]
         FC.part_clashes(pair, diff, 14.0)
         if FC._clashes(pair):
-            fails.append(f"clashes: two inward cubes at {red} and {blue} on {diff} still swing into each other")
+            fails.append(f"clashes: two inward blocks at {red} and {blue} on {diff} still swing into each other")
         if diff == "Expert" and [n.d for n in pair] != [3, 2]:
-            fails.append("clashes: on the middle row the cubes were turned instead of moved apart")
-    # an arc's end is the cube on its spot when the moment has two of its colour
+            fails.append("clashes: on the middle row the blocks were turned instead of moved apart")
+    # an arc's end is the block on its spot when the moment has two of its colour
     two = [_cube(5.0, 1, 0, 0, 1), _cube(5.0, 1, 1, 0, 1)]
     if EL.cube_at(two, 10.0, 0, spot=(1, 1)) is not two[1] or \
             arc_end_spots({"version": "3.3.0", "sliders": [{"b": 10, "c": 0, "x": 1, "y": 1, "tb": 12, "tx": 2, "ty": 0}]}) \
             != [(10.0, 0, 12.0, (1, 1), (2, 0))]:
-        fails.append("arcs: an arc's end not matched to the cube on its spot")
-    # One Saber ratings leave out the crossover share (every cube blue: the left lanes are no crossing)
+        fails.append("arcs: an arc's end not matched to the block on its spot")
+    # One Saber ratings leave out the crossover share (every block blue: the left lanes are no crossing)
     m = {"sps": 2.0, "peak_sps_4s": 3.0, "hand_gap_p5_s": 0.3, "reaction_ms": 700, "njs": 14.0, "lane_cross_frac": 0.0}
     one = [difficulty.score({**m, "lane_cross_frac": f, "characteristic": "OneSaber"}) for f in (0.0, 0.45)]
     std = [difficulty.score({**m, "lane_cross_frac": f}) for f in (0.0, 0.45)]
     if abs(one[0] - one[1]) > 1e-9 or abs(std[0] - std[1]) < 1e-3:
         fails.append(f"ratings: the crossover share moves a One Saber rating ({one}) or no longer a Standard one ({std})")
-    print("cube rules: copies, stacks, own-colour vision, flicks, inward hands, arc ends, One Saber ratings"
-          if not fails else "cube rules: FAILED")
+    print("block rules: copies, stacks, own-colour vision, flicks, inward hands, arc ends, One Saber ratings"
+          if not fails else "block rules: FAILED")
+    return fails
+
+
+class _HitAudio:
+    """A made-up song's loudness for multihits: hard hits at `strong` (s), soft ones elsewhere."""
+
+    def __init__(self, strong):
+        self.strong = list(strong)
+
+    def strength(self, t: float, win: float = 0.035) -> float:
+        return 1.0 if any(abs(t - x) <= win for x in self.strong) else 0.3
+
+    def percentile(self, t: float, win: float = 0.035) -> float:
+        return 0.999 if self.strength(t, win) >= 1.0 else 0.5
+
+    def loudness(self, t0: float, t1: float) -> float:
+        return 0.5
+
+
+def multi_hit_checks() -> list[str]:
+    """Multi-note hits (multihits.py) on made-up blocks: the shapes (stack, window and tower along the
+    cut; side by side across it; arrows pointing different ways), the ranking criteria's slider rules,
+    the generator's stacks and windows (none on Easy, two blocks in the low rows on Normal and Hard,
+    only on the hardest hits, nothing check.py counts added), chains written as sliders in v2, and
+    timing judged by each swing's first block (a slider's dots trail it)."""
+    import multihits as MH
+    import placement as PL
+    import timing as TM
+    from bsmap import STACK_S, Level, blocked_entry
+    fails = []
+    shapes = {"stack": [_cube(1, 1, 1, 0, 1), _cube(1, 1, 0, 0, 1)], "stack ": [_cube(1, 0, 0, 0, 2), _cube(1, 1, 0, 0, 2)],
+              "stack  ": [_cube(1, 1, 1, 0, 6), _cube(1, 0, 0, 0, 6)], "window": [_cube(1, 1, 2, 0, 1), _cube(1, 1, 0, 0, 1)],
+              "tower": [_cube(1, 1, 0, 0, 0), _cube(1, 1, 1, 0, 0), _cube(1, 1, 2, 0, 0)],
+              "across": [_cube(1, 1, 0, 0, 1), _cube(1, 2, 0, 0, 1)], "awkward": [_cube(1, 1, 1, 0, 1), _cube(1, 1, 0, 0, 6)]}
+    for want, g in shapes.items():
+        if MH.shape(g) != want.strip():
+            fails.append(f"multi-note hits: {[(n.x, n.y, n.d) for n in g]} read as {MH.shape(g)}, not {want.strip()}")
+    if not MH.clutter([_cube(1, 1, 1, 0, 1), _cube(1, 1, 0, 0, 8)]) or MH.clutter(shapes["stack"])             or MH.clutter([_cube(1, 1, 1, 0, 1), _cube(1.016, 1, 0, 0, 8)]):
+        fails.append("multi-note hits: a dot beside an arrow not taken for visual clutter (or a stack, or a slider's "
+                     "first dot 16 ms after its arrow, taken for it)")
+    # sliders: an arrow, then dots a hair apart along one line; bends and mixed spacing break the rules
+    k = 1 / 16 * 0.5                                         # (1/16 beat at 120 BPM, in seconds)
+
+    def slider(cells, gaps=None, dirs=None):
+        ts = [10.0]
+        for g in gaps or [k] * (len(cells) - 1):
+            ts.append(ts[-1] + g)
+        return [_cube(t, x, y, 0, d) for t, (x, y), d in zip(ts, cells, dirs or [1] + [8] * (len(cells) - 1))]
+    cases = {"clean": (slider([(1, 2), (1, 1), (1, 0)]), set()),
+             "bend": (slider([(0, 2), (0, 1), (1, 1)]), {"a bend over 45 degrees"}),
+             "spacing": (slider([(1, 2), (1, 1), (1, 0)], gaps=[k, 2 * k]), {"mixed spacing"}),
+             "arrow": (slider([(1, 2), (1, 1), (1, 0)], dirs=[8, 8, 1]), {"an arrow after a dot"})}
+    for name, (ns, want) in cases.items():
+        runs = MH.sliders(ns, 120.0)
+        got = set(MH.slider_faults(runs[0], 120.0)) if runs else {"not found"}
+        if got != want:
+            fails.append(f"sliders ({name}): faults {sorted(got)}, not {sorted(want)}")
+    # the generator: hard hits on every eighth block of a two-minute level, each hand every other beat
+    beat = 0.5
+    strong, notes = [], []
+    for i, b in enumerate(range(8, 248)):
+        c = b % 2
+        n = _cube(b * beat, 0 if c == 0 else 3, 0, c, 1 if (b // 2) % 2 == 0 else 0)
+        notes.append(n)
+        if i % 8 == 0:
+            strong.append(n.t)
+    a = _HitAudio(strong)
+    beats = np.arange(0.0, 130.0, beat)
+    made = {}
+    for diff in ("Easy", "Normal", "Hard", "Expert", "ExpertPlus"):
+        lv = Level(diff, "Standard", f"{diff}Standard.generated.dat", "3.3.0", 14.0, 0.0,
+                   [_cube(n.t, n.x, n.y, n.c, n.d) for n in notes])
+        before = (len(PL.vision_blocks(lv.notes, PL.VISION_S[diff])), len(PL.crossovers(lv.notes, PL.CROSS_S[diff])),
+                  len(blocked_entry(lv.notes)))
+        got = MH.add_multi_hits(lv, a, beats, 120.0, [], [])
+        made[diff] = got
+        hits = MH.groups(lv.notes)
+        kinds = {MH.shape(g) for g in hits}
+        after = (len(PL.vision_blocks(lv.notes, PL.VISION_S[diff])), len(PL.crossovers(lv.notes, PL.CROSS_S[diff])),
+                 len(blocked_entry(lv.notes)))
+        if diff == "Easy" and hits:
+            fails.append(f"multi-note hits on Easy: {got}")
+        if diff in ("Normal", "Hard") and (kinds - {"stack"} or any(n.y == 2 or (n.x, n.y) in MH.EYE_SPOTS for g in hits for n in g)):
+            fails.append(f"multi-note hits on {diff}: {sorted(kinds)}, or a block in the top row or in front of the eyes")
+        if kinds - {"stack", "window", "tower"}:
+            fails.append(f"multi-note hits on {diff}: shapes {sorted(kinds)}")
+        if any(min(abs(g[0].t - x) for x in strong) > 0.01 for g in hits):
+            fails.append(f"multi-note hits on {diff}: one on a soft hit")
+        if after != before:
+            fails.append(f"multi-note hits on {diff}: vision blocks, crossovers or blocked swings {before} -> {after}")
+        if sum(got.values()) > round(MH.STACKS_PER_MIN.get(diff, 0) * 2) + round(MH.WINDOWS_PER_MIN.get(diff, 0) * 2) + 1:
+            fails.append(f"multi-note hits on {diff}: {got}, more than it takes a minute")
+    if not made["Hard"] or not made["ExpertPlus"]:
+        fails.append(f"multi-note hits: none made on Hard or Expert+ ({made})")
+    # v2: a chain becomes a slider (its head, then dots a hair apart along its cut; two blocks on Hard)
+    for diff, want in (("Hard", 1), ("Expert", 2)):
+        head = _cube(20.0, 0, 2, 0, 1)
+        lv = Level(diff, "Standard", f"{diff}Standard.generated.dat", "2.6.0", 14.0, 0.0, [head, _cube(21.0, 0, 0, 0, 0)])
+        lv.raw = {"burstSliders": [{"b": head.b, "x": 0, "y": 2, "c": 0, "d": 1, "tb": head.b + 1 / 24, "tx": 0, "ty": 0,
+                                    "sc": 5, "s": 1.0}]}
+        n = MH.chains_as_sliders(lv, 120.0)
+        dots = [m for m in lv.notes if m.d == 8]
+        runs = MH.sliders(lv.notes, 120.0)
+        if n != 1 or len(dots) != want or not runs or MH.slider_faults(runs[0], 120.0) \
+                or [(m.x, m.y) for m in dots] != [(0, 1), (0, 0)][:want]:
+            fails.append(f"v2 sliders on {diff}: {n} made, dots {[(m.x, m.y, round(m.b - head.b, 4)) for m in dots]}")
+        if sorted(TM.cut_times(lv.notes)) != [20.0, 21.0]:
+            fails.append(f"v2 sliders: the timing judges a slider's dots too ({TM.cut_times(lv.notes)})")
+    for bpm in (200.0, 260.0):                              # (fast: the dots still further apart than one moment)
+        head = _cube(20.0, 0, 2, 0, 1, bpm)
+        lv = Level("Expert", "Standard", "ExpertStandard.generated.dat", "2.6.0", 18.0, 0.0, [head, _cube(21.0, 0, 0, 0, 0, bpm)])
+        lv.raw = {"burstSliders": [{"b": head.b, "x": 0, "y": 2, "c": 0, "d": 1, "tb": head.b + 1 / 8, "tx": 0, "ty": 0,
+                                    "sc": 5, "s": 1.0}]}
+        MH.chains_as_sliders(lv, bpm)
+        ts = sorted(m.t for m in lv.notes if m.c == 0 and m.t < 20.5)
+        runs = MH.sliders(lv.notes, bpm)
+        if len(ts) < 2 or min(y - x for x, y in zip(ts, ts[1:])) <= STACK_S or not runs                 or any(MH.clutter(g) for g in MH.groups(lv.notes)):
+            fails.append(f"v2 sliders at {bpm:g} BPM: dots {[round((t - 20.0) * 1000, 1) for t in ts]} ms after the head")
+    print("multi-note hits: shapes, slider rules, stacks and windows on the hard hits, chains as sliders in v2"
+          if not fails else "multi-note hits: FAILED")
+    return fails
+
+
+def generate_wall_checks() -> list[str]:
+    """generate.py keeps a human level's walls only where none covers a block or stands beside one on
+    the side its swing comes from (check.py's rule)."""
+    import elements as E
+    import generate
+    from bsmap import Level, Wall
+    fails = []
+    right = _cube(10.0, 1, 0, 0, 3)                        # (a right cut in lane 1: its swing comes from lane 0)
+    src = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0, [_cube(0.0, 3, 0, 1, 1), right, _cube(70.0, 3, 0, 1, 1)])
+    beside = Wall(19.6, 0, 0, 0.8, 1, 5, 9.8, 10.2)        # (lane 0, beside the cut's start)
+    apart = Wall(60.0, 0, 0, 2.0, 1, 5, 30.0, 31.0)
+    src.walls = [beside, apart]
+    kept = generate.choose_walls(src, [right], "Hard", {"wall_sec_per_min": 60.0})
+    if beside in kept or apart not in kept or E.wall_entry_blocks([right], kept):
+        fails.append(f"generate walls: kept {[(w.t, w.x) for w in kept]} (a wall beside a swing's start must go, one apart stay)")
+    print("generate walls: none beside a swing's start" if not fails else "generate walls: FAILED")
+    return fails
+
+
+def njs_event_checks(song4=None) -> list[str]:
+    """NJS events (njs_events.py) on made-up blocks: a calm passage of an Expert level gets one gentle
+    dip (within the wiki's 25% of the base NJS, eased, back up after it), Normal levels and a level
+    with no calm passage get none; the events are written into v4.1 files only and read back; the
+    check finds a sudden change, a quick rise and a dip too deep; and check.py reports them in a v4
+    song (song4), and none for a gentle dip."""
+    import elements as E
+    import njs_events as NE
+    import timing as TM
+    from bsmap import Level, half_jump_beats
+    fails = []
+
+    class Calm:
+        """quiet from 40 to 60 s"""
+        def loudness(self, t0: float, t1: float) -> float:
+            return 0.3 if 40.0 <= (t0 + t1) / 2 < 60.0 else 1.0
+    notes, t, i = [], 2.0, 0
+    while t < 100.0:
+        notes.append(_cube(t, 1 if i % 2 == 0 else 2, 0, i % 2, 1 if (i // 2) % 2 == 0 else 0))
+        t += 1.5 if 40.0 <= t < 60.0 else 0.5
+        i += 1
+    times = TM.cut_times(notes)
+    hj = half_jump_beats(120.0, 16.0, 0.0) * 0.5
+    lv = Level("Expert", "Standard", "ExpertStandard.generated.dat", "4.1.0", 16.0, 0.0, notes)
+    ev = NE.plan(lv, Calm(), 120.0, hj, times)
+    rows = [(x["t"], x["p"], x["e"], x["d"]) for x in ev]
+    pieces = NE.curve(rows)
+    low = min((x["d"] for x in ev), default=0.0)
+    if not ev or not -0.25 * 16 <= low < 0 or abs(NE.offset_at(pieces, 50.0) - low) > 1e-9             or NE.offset_at(pieces, 20.0) or NE.offset_at(pieces, 80.0):
+        fails.append(f"NJS events: the calm passage's dip is {rows}")
+    if NE.faults(rows, 16.0, hj, times):
+        fails.append(f"NJS events: the planned dip breaks the wiki's rules: {NE.faults(rows, 16.0, hj, times)}")
+    flat = type("Flat", (), {"loudness": lambda self, t0, t1: 1.0})()
+    if NE.plan(Level("Normal", "Standard", "NormalStandard.generated.dat", "4.1.0", 10.0, 0.0, notes), Calm(), 120.0, hj, times)             or NE.plan(lv, flat, 120.0, hj, [n.t for n in notes if not 40.0 <= n.t < 60.0] + [41.0 + k * 0.5 for k in range(38)]):
+        fails.append("NJS events: a dip on Normal, or in a level with no calm passage")
+    # written into v4.1 files only, read back the same
+    data = json.loads(json.dumps(E.beatmap_v4(notes, [], [], [], [], "4.1.0", NE.as_beats(ev, lambda s_: s_ * 2.0))))
+    back = [(b / 2.0, p_, e_, d_) for b, p_, e_, d_ in NE.read(data)]
+    if [(round(a_, 3),) + tuple(r) for a_, *r in back] != [(round(a_, 3),) + tuple(r) for a_, *r in rows]             or "njsEvents" in E.beatmap_v4(notes, [], [], [], [], "4.0.0", NE.as_beats(ev, lambda s_: s_ * 2.0)):
+        fails.append("NJS events: not written into a v4.1 file and read back the same (or written into a 4.0 one)")
+    # the check: a sudden change with blocks in view, a quick rise, a dip too deep
+    got = " | ".join(NE.faults([(0.0, 0, -1, 0.0), (50.0, 0, -1, -6.0), (52.0, 1, -1, 0.0), (52.2, 0, 0, 0.0)], 16.0, hj,
+                               [10.0, 50.3, 52.3]))
+    if not all(w in got for w in ("sudden", "backwards", "more than 25%")):
+        fails.append(f"NJS events: the check missed a fault: {got}")
+    if song4 is not None:                           # (check.py on a v4 song with events in a level file)
+        lv4 = next(x for x in song4.levels if x.difficulty == "Hard")
+        f = song4.folder / lv4.filename
+        before = f.read_text(encoding="utf-8")
+        raw = json.loads(before)
+        if not str(raw.get("version", "")).startswith("4.1"):
+            fails.append(f"NJS events: the v4 song's levels are {raw.get('version')}, not 4.1")
+        else:
+            t_mid = song4.beat_to_sec(sorted(n.b for n in lv4.notes)[len(lv4.notes) // 2])
+            for name, evs, want in (("gentle", [(0.0, 0, -1, 0.0), (t_mid - 2, 1, -1, 0.0), (t_mid, 0, 3, -1.0),
+                                                (t_mid + 4, 1, -1, 0.0), (t_mid + 8, 0, 3, 0.0)], 0),
+                                    ("sudden", [(0.0, 0, -1, 0.0), (t_mid, 0, -1, -5.0)], 1)):
+                ev4 = [{"b": round(song4.sec_to_beat(x[0]), 4), "p": x[1], "e": x[2], "d": x[3]} for x in evs]
+                jd = E._Table()
+                raw["njsEvents"] = [{"b": x["b"], "i": jd.add(p=x["p"], e=x["e"], d=x["d"])} for x in ev4]
+                raw["njsEventData"] = jd.rows
+                f.write_text(json.dumps(raw), encoding="utf-8")
+                if (check.main([str(song4.folder), "--json"]) != 0) != bool(want):
+                    fails.append(f"NJS events: check.py {'missed' if want else 'reported'} the {name} NJS events")
+            f.write_text(before, encoding="utf-8")
+    print("NJS events: a gentle dip in a calm passage, written in v4.1 only, faults found" if not fails else "NJS events: FAILED")
     return fails
 
 
 def wall_rule_checks() -> list[str]:
     """Walls, the same rule in check.py, the preview and fix_walls: a wall one row high hides only the
-    cubes in its row; a crouch wall keeps the player from a middle-row cube under it (fix_walls cuts it
-    there); a wall gone just before a cube on its swing's side still counts as beside it (fix_walls'
+    blocks in its row; a crouch wall keeps the player from a middle-row block under it (fix_walls cuts it
+    there); a wall gone just before a block on its swing's side still counts as beside it (fix_walls'
     window)."""
     import elements as EL
     import fix_walls
@@ -2637,15 +2864,15 @@ def wall_rule_checks() -> list[str]:
     fails = []
     low = _wall(4.0, 5.0, 1, 0, 1, 1)
     if not wall_hides(low, _cube(5.5, 1, 0, 0, 1)) or wall_hides(low, _cube(5.5, 1, 2, 0, 1)):
-        fails.append("walls: a wall one row high hides a top-row cube after it, or not a bottom-row one")
+        fails.append("walls: a wall one row high hides a top-row block after it, or not a bottom-row one")
     duck, mid = _wall(4.0, 5.0, 0, 2, 4, 3), _wall(4.0, 5.0, 1, 0, 1, 5)
     if not wall_keeps_out(duck, _cube(4.5, 1, 1, 0, 1)) or wall_keeps_out(duck, _cube(4.5, 1, 0, 0, 1)) \
             or not wall_keeps_out(mid, _cube(4.5, 0, 0, 0, 1)) or wall_keeps_out(mid, _cube(4.5, 3, 0, 1, 1)):
         fails.append("walls: wall_keeps_out misjudges a crouch wall or a one-lane middle wall")
     if not EL.wall_entry_blocks([_cube(6.0, 2, 0, 1, 3)], [_wall(5.0, 5.85, 1, 0, 1, 1)]) \
             or abs(EL.WALL_ENTRY_PAD_S - (fix_walls.SIDE_S - fix_walls.EDGE_S)) > 1e-9:
-        fails.append("walls: a wall gone 0.15 s before a cube on its swing's side is not marked (fix_walls cuts it)")
-    # fix_walls cuts a crouch wall around the middle-row cube under it, and leaves none in the way
+        fails.append("walls: a wall gone 0.15 s before a block on its swing's side is not marked (fix_walls cuts it)")
+    # fix_walls cuts a crouch wall around the middle-row block under it, and leaves none in the way
     song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", 120.0, "song.egg", 0.0)
     raw = {"version": "3.3.0", "colorNotes": [{"b": 9.0, "x": 1, "y": 1, "c": 0, "d": 1}],
            "obstacles": [{"b": 8.0, "x": 0, "y": 2, "d": 2.0, "w": 4, "h": 3}]}
@@ -2656,32 +2883,32 @@ def wall_rule_checks() -> list[str]:
                   parse_beatmap({**raw, "obstacles": out or []})[3], raw=raw)
     song.timeline(after)
     if not st.get("walls_cut_for_reach") or any(wall_keeps_out(w, n) for w in after.walls for n in after.notes):
-        fails.append(f"walls: fix_walls left a crouch wall over a middle-row cube ({st})")
+        fails.append(f"walls: fix_walls left a crouch wall over a middle-row block ({st})")
     print("wall rules: height, out of reach, just gone" if not fails else "wall rules: FAILED")
     return fails
 
 
 def one_saber_view_checks() -> list[str]:
-    """One Saber levels as the preview's camera sees them: a bottom-row cube coming 0.4 s after a
-    middle-row cube in its lane is hidden behind it, view.clear_view moves one of them to a lane where
-    both show, and one_saber.mend moves a cube cut back on the spot in front of the eyes a lane over
-    (towards the next cube), not a row (where the first one would still hide it)."""
+    """One Saber levels as the preview's camera sees them: a bottom-row block coming 0.4 s after a
+    middle-row block in its lane is hidden behind it, view.clear_view moves one of them to a lane where
+    both show, and one_saber.mend moves a block cut back on the spot in front of the eyes a lane over
+    (towards the next block), not a row (where the first one would still hide it)."""
     import one_saber as OS
     import view as VW
     fails = []
     hj, far = VW.jump(120.0, 16.0, 0.0)
     ns = [_cube(10.0, 1, 1, 1, 1), _cube(10.4, 1, 0, 1, 0)]
     if len(VW.hidden_cubes(ns, 16.0, hj, far)) != 1:
-        fails.append(f"view: a bottom-row cube 0.4 s behind a middle-row one in its lane not found hidden "
+        fails.append(f"view: a bottom-row block 0.4 s behind a middle-row one in its lane not found hidden "
                      f"({[round(VW.Sight(ns, 16.0, hj, far).share(n), 2) for n in ns]})")
     elif VW.clear_view(ns, "Expert", 16.0, hj, far) != 1 or VW.hidden_cubes(ns, 16.0, hj, far):
-        fails.append("view: clear_view did not move the hidden cube (or the one in front) where both show")
+        fails.append("view: clear_view did not move the hidden block (or the one in front) where both show")
     eye = [_cube(10.0, 1, 1, 1, 1), _cube(10.2, 1, 1, 1, 0), _cube(10.6, 3, 0, 1, 1)]
     OS.mend(eye, "Expert")
     if (eye[1].x, eye[1].y) != (2, 1):
-        fails.append(f"one saber: a cube cut back on the spot in front of the eyes went to {(eye[1].x, eye[1].y)}, not a lane "
-                     f"towards the next cube")
-    print("one saber view: hidden cubes found and moved, cut-backs moved a lane" if not fails else "one saber view: FAILED")
+        fails.append(f"one saber: a block cut back on the spot in front of the eyes went to {(eye[1].x, eye[1].y)}, not a lane "
+                     f"towards the next block")
+    print("one saber view: hidden blocks found and moved, cut-backs moved a lane" if not fails else "one saber view: FAILED")
     return fails
 
 
@@ -2746,8 +2973,8 @@ def file_rule_checks(song, tmp: Path) -> list[str]:
 
 
 def fix_cubes_more_checks(tmp: Path) -> list[str]:
-    """fix_cubes.py on made-up levels: a bomb on an arc's path goes (the arc and its cubes stay); a
-    cube drawn twice loses its copy in a mapper's level too (--undo puts it back), and check.py
+    """fix_cubes.py on made-up levels: a bomb on an arc's path goes (the arc and its blocks stay); a
+    block drawn twice loses its copy in a mapper's level too (--undo puts it back), and check.py
     reports it."""
     import contextlib
     import io
@@ -2787,12 +3014,12 @@ def fix_cubes_more_checks(tmp: Path) -> list[str]:
     s0 = load_song(f)
     probs = check.check_level(s0, s0.levels[0], json.loads(check.STATS_PATH.read_text(encoding="utf-8")), None)["problems"]
     if not any("drawn twice" in p for p in probs):
-        fails.append(f"copies: check.py does not report a cube drawn twice ({probs})")
+        fails.append(f"copies: check.py does not report a block drawn twice ({probs})")
     with contextlib.redirect_stdout(io.StringIO()):
         FC.main([str(f)])
     now = json.loads((f / "NormalStandard.dat").read_text(encoding="utf-8"))
     if len(now["colorNotes"]) != 2:
-        fails.append(f"copies: fix_cubes left {len(now['colorNotes'])} cubes in a mapper's level with a copy (2 expected)")
+        fails.append(f"copies: fix_cubes left {len(now['colorNotes'])} blocks in a mapper's level with a copy (2 expected)")
     with contextlib.redirect_stdout(io.StringIO()):
         FC.main([str(f), "--undo"])
     if (f / "NormalStandard.dat").read_bytes() != before:
@@ -2803,10 +3030,10 @@ def fix_cubes_more_checks(tmp: Path) -> list[str]:
 
 def torn_pose_fix_checks() -> list[str]:
     """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
-    cuts with it, rests 2.5 s and comes back on the other swing, so its next six cubes are cut opposite
+    cuts with it, rests 2.5 s and comes back on the other swing, so its next six blocks are cut opposite
     to red's, two of them in a top-row pose both hands cut, and an arc joins two of them. Blue's six
-    cubes turn over (none sat out, red's flow kept), the arc turns with them, no pose is cut opposite
-    ways and no rule breaks; with no cube sat out allowed it turns them the same; a level with no torn
+    blocks turn over (none sat out, red's flow kept), the arc turns with them, no pose is cut opposite
+    ways and no rule breaks; with no block sat out allowed it turns them the same; a level with no torn
     pose is left as it is."""
     import fix_cubes as FC
     from bsmap import Level, parse_beatmap
@@ -2832,12 +3059,12 @@ def torn_pose_fix_checks() -> list[str]:
         wrong = [b for b in range(10, 16) if cut.get((float(b), 1)) != cut.get((float(b), 0))]
         if st.get("before", {}).get("torn_poses") != 2 or st.get("after", {}).get("torn_poses") != 0 or wrong \
                 or st.get("torn_turned") != 6 or st.get("torn_sat_out") or len(data["colorNotes"]) != len(red) + len(blue):
-            fails.append(f"torn poses ({torn}): blue's cubes after its rest not turned over to cut with red (beats {wrong}; {st})")
+            fails.append(f"torn poses ({torn}): blue's blocks after its rest not turned over to cut with red (beats {wrong}; {st})")
         if any(v for k, v in st.get("after", {}).items()):
             fails.append(f"torn poses ({torn}): a rule broken after the repair ({st['after']})")
         s = data["sliders"][0] if data.get("sliders") else {}
         if (s.get("d"), s.get("tc")) != (1, 0):
-            fails.append(f"torn poses ({torn}): the arc between two cubes turned over did not turn with them ({s})")
+            fails.append(f"torn poses ({torn}): the arc between two blocks turned over did not turn with them ({s})")
     data, st = FC.fix_level(level(red + blue[:4], []))
     if data is not None:
         fails.append(f"torn poses: a level with no torn pose was changed ({st})")
@@ -3078,7 +3305,7 @@ def upgrade_checks(song, tmp: Path) -> list[str]:
             U.main([str(f), *args])
 
     def problems() -> dict:
-        """check.py's problems by level and kind, with how many cubes each has"""
+        """check.py's problems by level and kind, with how many blocks each has"""
         import re
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -3227,7 +3454,7 @@ def crossed_figure_checks(wav: Path) -> list[str]:
 
 def fade_end_checks(wav: Path, tmp: Path) -> list[str]:
     """A song that fades out (the drum track faded 60 dB over its last 22 s, through a loud part):
-    placement.audible_end finds where it has faded FADE_CUT_DB under its body, and no level maps a cube
+    placement.audible_end finds where it has faded FADE_CUT_DB under its body, and no level maps a block
     after that (no final hit inside the fade either); the track as it is stops rather than fades (its
     music ends where it stops, not seconds before)."""
     import contextlib
@@ -3255,17 +3482,17 @@ def fade_end_checks(wav: Path, tmp: Path) -> list[str]:
         for d, lv in sorted(lv_.items()):
             late = [round(n.t, 2) for n in lv.notes if n.t > end + 0.3]
             if late:
-                fails.append(f"fade-out: {d} has cubes after the song faded out of hearing at {end:.1f} s: {late[:4]}")
-    print(f"fade-out: no cubes after it fades out of hearing ({end and round(end, 1)} s)" if not fails
+                fails.append(f"fade-out: {d} has blocks after the song faded out of hearing at {end:.1f} s: {late[:4]}")
+    print(f"fade-out: no blocks after it fades out of hearing ({end and round(end, 1)} s)" if not fails
           else "fade-out: FAILED")
     return fails
 
 
 def move_wall_checks() -> list[str]:
-    """music_walls.move_walls on made-up cubes in the bottom row, a minute of them, a gap now and then:
-    one hand a beat on one side of the track or the other, walls to lean away from with the cubes on
+    """music_walls.move_walls on made-up blocks in the bottom row, a minute of them, a gap now and then:
+    one hand a beat on one side of the track or the other, walls to lean away from with the blocks on
     their free side; both hands in the middle lanes, from Hard on walls to crouch under. No more than MOVE_RATE a minute and
-    DUCK_SHARE of them crouch walls, none on a cube; Easy and Normal crouch under none."""
+    DUCK_SHARE of them crouch walls, none on a block; Easy and Normal crouch under none."""
     import audio as A
     import music_walls as MW
     from bsmap import Note, wall_covers
@@ -3301,10 +3528,29 @@ def move_wall_checks() -> list[str]:
             inside = [(round(n.t, 2), n.x, n.y) for w in ws for n in notes
                       if w.t - 0.02 <= n.t <= w.t_end and wall_covers(w, n.x, n.y)]
             if inside:
-                fails.append(f"move walls: {diff} has cubes inside its walls: {inside[:4]}")
+                fails.append(f"move walls: {diff} has blocks inside its walls: {inside[:4]}")
+            # timed for the body: each wall a little after its sound (a lean LEAN_LAG, a crouch DUCK_LAG
+            # after a beat or half beat), a crouch short and DUCK_GAP_S from the next, with a down cut in
+            # the bottom row on its sound; Easy and Normal lean only where no block is near
+            grid = sorted(set(float(x) for x in beats) | {(float(x) + float(y)) / 2 for x, y in zip(beats, beats[1:])})
+            for w in ws:
+                lag = MW.lag_beats(BPM, MW.DUCK_LAG if w.w == 4 else MW.LEAN_LAG) * beat
+                if min(abs(w.t - lag - g) for g in grid) > 0.01:
+                    fails.append(f"move walls: a {diff} wall at {w.t:.2f} s is not {lag:.3f} s after a beat")
+                    break
+            dt = sorted(w.t for w in ducks)
+            if any(y - x < MW.DUCK_GAP_S for x, y in zip(dt, dt[1:])) or any(w.t_end - w.t > MW.DUCK_MAX_S + 1e-6 for w in ducks):
+                fails.append(f"move walls: {diff} crouch walls closer than {MW.DUCK_GAP_S} s or longer than {MW.DUCK_MAX_S} s")
+            for w in ducks:
+                on = [n for n in notes if abs(n.t - (w.t - MW.lag_beats(BPM, MW.DUCK_LAG) * beat)) <= MW.WITH_S]
+                if not on or any(n.d not in MW.DOWN_CUTS or n.y for n in on):
+                    fails.append(f"move walls: a {diff} crouch wall at {w.t:.2f} s with no down cut in the bottom row on its sound")
+                    break
+            if diff in ("Easy", "Normal") and any(abs(n.t - w.t) <= MW.GAP_CLEAR_S for w in ws for n in notes):
+                fails.append(f"move walls: a {diff} lean wall with blocks (the wiki: only where nothing is to hit)")
     if not got["sides Expert"][1] or not got["middle Expert"][2] or not got["middle ExpertPlus"][2]:
-        fails.append(f"move walls: no lean with the cubes on Expert, or no crouch wall on Expert/Expert+ ({got})")
-    print("move walls: leans with the cubes, crouch walls from Hard on, as many as each level takes" if not fails
+        fails.append(f"move walls: no lean with the blocks on Expert, or no crouch wall on Expert/Expert+ ({got})")
+    print("move walls: leans with the blocks, crouch walls from Hard on, as many as each level takes" if not fails
           else "move walls: FAILED")
     return fails
 
@@ -3532,17 +3778,17 @@ def main() -> int:
             if d != "ExpertPlus" and downs and sum(n.y == 0 for n in downs) / len(downs) < (0.7 if d == "Expert" else 0.9):
                 fails.append(f"{d}: only {sum(n.y == 0 for n in downs) / len(downs):.0%} of down cuts in the bottom row")
             if d in ("Easy", "Normal") and any(n.y == 2 for n in notes):
-                fails.append(f"{d}: cubes in the top row")
+                fails.append(f"{d}: blocks in the top row")
             if d in ("Easy", "Normal") and any(n.x == (3 if n.c == 0 else 0) for n in notes):
                 fails.append(f"{d}: a hand in the far lane")
-            # (arms up tire fast: at most TOP_CAP of the cubes in the top row, CORNER_CAP in its outer
+            # (arms up tire fast: at most TOP_CAP of the blocks in the top row, CORNER_CAP in its outer
             # corners, TOP_RUN up there in a row; arms crossed only from Hard on, as official maps cross)
             import placement as P_
             from bsmap import arm_cross
             if d in P_.TOP_CAP:
                 top_, corners_ = P_.top_row_counts(notes)
                 if top_ > P_.TOP_CAP[d] * len(notes) + 1 or corners_ > P_.CORNER_CAP[d] * len(notes) + 1                         or P_.top_runs(notes, P_.TOP_RUN[d]):
-                    fails.append(f"{d}: arms up too much: {top_} of {len(notes)} cubes in the top row, {corners_} in its corners")
+                    fails.append(f"{d}: arms up too much: {top_} of {len(notes)} blocks in the top row, {corners_} in its corners")
             crossed_, pairs_ = _crossed(notes)
             if crossed_ and (d not in P_.ARM_CROSS_SHARE or any(not arm_cross(r_, b_) for r_, b_ in crossed_)
                              or len(crossed_) > 2 * P_.ARM_CROSS_SHARE[d] * pairs_ + 1):
@@ -3568,7 +3814,7 @@ def main() -> int:
             prev_sps = m.get("sps", 0)
             print(f"{d:10} {len(notes):4} notes  {m.get('sps', 0):.2f} swings/s  on a sound {m.get('onset_hit_frac', 0):.0%}  "
                   f"arcs {lv.arcs} chains {lv.chains} bombs {len(lv.bombs)} walls {len(lv.walls)}")
-        # the same song in the other two formats: the same cubes, and nothing for the checker to complain about
+        # the same song in the other two formats: the same blocks, and nothing for the checker to complain about
         base = {lv.difficulty: sorted((round(n.t, 3), n.x, n.y, n.c, n.d) for n in lv.notes) for lv in song.levels}
         for fmt in ("v2", "v4"):
             out2 = Path(tmp) / fmt
@@ -3576,11 +3822,14 @@ def main() -> int:
             create_song.main([str(wav), "--out", str(out2), "--seed", "1", "--format", fmt])
             other = load_song(next(out2.iterdir()))
             got = {lv.difficulty: sorted((round(n.t, 3), n.x, n.y, n.c, n.d) for n in lv.notes) for lv in other.levels}
+            if fmt == "v2":     # (v2 writes each chain as a slider: dots trailing the chain's head, one swing)
+                got = {d: [x for x in v if x[4] != 8 or not any(y[3] == x[3] and y[4] != 8 and 0 < x[0] - y[0] <= 0.07 for y in v)]
+                       for d, v in got.items()}
             same = sorted(got) == sorted(base) and all(
                 len(got[d]) == len(base[d]) and all(abs(x[0] - y[0]) <= 0.002 and x[1:] == y[1:] for x, y in zip(got[d], base[d]))
                 for d in base)                               # (v4 stores beats to 4 decimals: up to ~1 ms apart)
             if not same:
-                fails.append(f"format {fmt}: the cubes differ from the v3 song")
+                fails.append(f"format {fmt}: the blocks differ from the v3 song")
             want_major = fmt[1]
             if any(not lv.version.startswith(want_major) for lv in other.levels) or other.info_version.startswith("4") != (fmt == "v4"):
                 fails.append(f"format {fmt}: files were written in another format")
@@ -3595,6 +3844,8 @@ def main() -> int:
                 fails.append(f"format {fmt}: check.py reports problems")
             print(f"format {fmt}: {len(other.levels)} levels read back")
             fails += preview_checks(other, fmt)
+            if fmt == "v4":
+                fails += njs_event_checks(other)
         fails += preview_checks(song, "v3")
         fails += serve_checks(song)
         fails += look_checks(song, wav, Path(tmp))
@@ -3656,8 +3907,8 @@ def main() -> int:
                             ("Bridge over the water", False), ("Intro to the night", False), ("Repeat after me", False)):
             if bool(create_song.SECTION_LABEL.match(lab_)) != want_:
                 fails.append(f"lyrics: {lab_!r} {'not ' if want_ else ''}taken for a section label")
-        # bombs: never in the middle or top row where a hand reaches up for a cube in that row soon
-        # after; low bombs beside low cubes, and high ones far from the cube, stay allowed
+        # bombs: never in the middle or top row where a hand reaches up for a block in that row soon
+        # after; low bombs beside low blocks, and high ones far from the block, stay allowed
         import elements as EB
         from bsmap import Note as NB_
         def nb_(t, x, y):
@@ -3666,9 +3917,9 @@ def main() -> int:
             return n
         if EB.in_reach(1, 2, 10.0, [nb_(10.6, 2, 2)]) is None or EB.in_reach(1, 0, 10.0, [nb_(10.6, 1, 0)]) is not None \
                 or EB.in_reach(1, 2, 10.0, [nb_(10.6, 3, 2)]) is not None or EB.in_reach(1, 2, 10.0, [nb_(11.5, 1, 2)]) is not None:
-            fails.append("bombs: in_reach does not keep high bombs off a hand's way to its next high cube (only those)")
-        # fix_arcs: an arc a hair off a cube snaps to it, one trailing off before the hand's next cube
-        # lands on it, one ending on the grid with room gets a cube, one ending off the grid in the air goes
+            fails.append("bombs: in_reach does not keep high bombs off a hand's way to its next high block (only those)")
+        # fix_arcs: an arc a hair off a block snaps to it, one trailing off before the hand's next block
+        # lands on it, one ending on the grid with room gets a block, one ending off the grid in the air goes
         import types as types_
         import fix_arcs as FA
         from bsmap import Level as LevelA, Note as NoteA
@@ -3687,8 +3938,8 @@ def main() -> int:
         acts = [a_ for _, a_, _ in FA.plan(lvA, types_.SimpleNamespace(bpm=60.0))]
         if acts != ["snap", "land", "drop", "add"]:
             fails.append(f"fix_arcs: planned {acts}, expected snap, land, drop, add")
-        # fix_arcs: in a generated level, a short arc with the hand's next cube crowding where it lands
-        # goes (its cubes stay); the same arc in a human level is the mapper's
+        # fix_arcs: in a generated level, a short arc with the hand's next block crowding where it lands
+        # goes (its blocks stay); the same arc in a human level is the mapper's
         nc_ = [na_(50.0, 1, 0, 0, 1), na_(50.15, 0, 1, 0, 0), na_(50.28, 1, 0, 0, 1)]
         rc_ = {"version": "3.3.0", "colorNotes": [{"b": n.b, "x": n.x, "y": n.y, "c": n.c, "d": n.d} for n in nc_],
                "sliders": [arc_(50.0, 0, 1, 0, 1, 50.15, 0, 1, 0)]}
@@ -3697,12 +3948,12 @@ def main() -> int:
             got_ = [a_ for _, a_, _ in FA.plan(lvC, types_.SimpleNamespace(bpm=60.0))]
             if got_ != want_:
                 fails.append(f"fix_arcs: a crowded arc in {fn_} planned {got_}, expected {want_}")
-        # fix_arcs --follow-voice writes each cube with its own entry: a landing cube on the beat and
-        # spot of a cube taken out for it, with another cut, keeps its own cut (not the old cube's)
+        # fix_arcs --follow-voice writes each block with its own entry: a landing block on the beat and
+        # spot of a block taken out for it, with another cut, keeps its own cut (not the old block's)
         ent_ = [{"b": 8.0, "x": 1, "y": 0, "c": 0, "d": 1, "customData": {"k": 1}}, {"b": 9.0, "x": 1, "y": 0, "c": 0, "d": 1}]
         got_e = FA.cube_entries(ent_, [na_(8.0, 1, 0, 0, 1), na_(9.0, 1, 0, 0, 0)])
         if [o.get("d", 0) for o in got_e] != [1, 0] or got_e[0] is not ent_[0]:
-            fails.append(f"fix_arcs: a landing cube on a removed cube's spot was written with the old cube's cut ({got_e})")
+            fails.append(f"fix_arcs: a landing block on a removed block's spot was written with the old block's cut ({got_e})")
         if not create_song.move_flow_notes({"stiff": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 1, 1]}]}}) or \
                 create_song.move_flow_notes({"flows": {"steps": [{"L": [1, 0, 1]}, {"L": [1, 0, 0]}, {"R": [2, 1, 3]}, {"R": [3, 0, 2]}]}}):
             fails.append("moves: move_flow_notes does not tell a stiff move from a flowing one")
@@ -3744,7 +3995,7 @@ def main() -> int:
                   (5.0, "شب z", 6.0), (7.0, "بیا w", 8.0)]
         if create_song.hook_words("Night Drive", lyr_fa) != {"بیا"} or create_song.hook_words("Drum Loop", None) != {"drum", "loop"}:
             fails.append("lyrics: the hook was not found in lyrics written in another script")
-        # hit power: a down cut beats an up cut beats a sideways one beats a dot; two cubes cut
+        # hit power: a down cut beats an up cut beats a sideways one beats a dot; two blocks cut
         # down side by side in the middle beat a sideways pair on mixed rows
         if not P.swing_power(1, 1, 0) > P.swing_power(0, 1, 0) > P.swing_power(3, 1, 0) > P.swing_power(8, 1, 0):
             fails.append("power: swing_power does not rank down > up > sideways > dot")
@@ -3761,9 +4012,9 @@ def main() -> int:
                 by_t.setdefault(round(n.t, 3), []).append(n)
             last_t = max(by_t)
             if stop is not None and last_t > stop + 0.1:
-                fails.append(f"{lv.difficulty}: cubes after the music stops ({last_t:.2f} s, it stops at {stop:.2f} s)")
+                fails.append(f"{lv.difficulty}: blocks after the music stops ({last_t:.2f} s, it stops at {stop:.2f} s)")
             if final is not None and abs(last_t - final) >= 0.05:
-                fails.append(f"{lv.difficulty}: the song's last hit ({final:.2f} s) is not played (the last cube is at {last_t:.2f} s)")
+                fails.append(f"{lv.difficulty}: the song's last hit ({final:.2f} s) is not played (the last block is at {last_t:.2f} s)")
             if final is not None and abs(last_t - final) < 0.05 and (len(by_t[last_t]) != 2 or any(n.d != 1 for n in by_t[last_t])):
                 fails.append(f"{lv.difficulty}: the final hit is not a two-hand down cut ({[(n.c, n.d) for n in by_t[last_t]]})")
         # the voice: a syllable sung again and again on one pitch is a run (a chain); a line of
@@ -3863,9 +4114,9 @@ def main() -> int:
             PLH.line_end_phrases = keep_
         if got != [10.46, 20.0]:
             fails.append(f"oh-ooh arcs: start {got}, expected [10.46, 20.0] (re-sung a beat later: from there; held on: from its start)")
-        # an arc never links two cubes that swing the same way (down, arc, down): its first cube
-        # turns (with the hand's cubes since it rested); where they lead back to a double, the
-        # single cube before it goes instead
+        # an arc never links two blocks that swing the same way (down, arc, down): its first block
+        # turns (with the hand's blocks since it rested); where they lead back to a double, the
+        # single block before it goes instead
         import elements as EA
         from bsmap import Note as NA
 
@@ -3880,34 +4131,34 @@ def main() -> int:
         EA.turn_arc_heads(ns1, arc1)
         EA.turn_arc_heads(ns2, arc2)
         if EA.same_way_arcs(ns1, arc1) or arc1[0]["d"] != 0:
-            fails.append("arcs: an arc from a down cube to a down cube was not turned (down, arc, down)")
+            fails.append("arcs: an arc from a down block to a down block was not turned (down, arc, down)")
         if EA.same_way_arcs(ns2, arc2) or any(abs(n.t - 8.5) < 0.01 for n in ns2):
-            fails.append("arcs: a same-way arc after a double was not fixed by leaving out the cube before it")
-        # ... its first cube half of a double, a long run after its last: the cube after the last goes
+            fails.append("arcs: a same-way arc after a double was not fixed by leaving out the block before it")
+        # ... its first block half of a double, a long run after its last: the block after the last goes
         ns3 = [na(10.0, 1, 0, 1), na(10.0, 2, 1, 0), na(11.2, 1, 0, 1), na(11.6, 0, 0, 2), na(11.9, 1, 0, 7),
                na(12.3, 1, 0, 0), na(12.7, 1, 0, 1), na(13.1, 1, 0, 0), na(13.5, 1, 0, 1), na(13.9, 1, 0, 0)]
         arc3 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 22.4, "tx": 1, "ty": 0, "tc": 1}]
         EA.turn_arc_heads(ns3, arc3)
         if EA.same_way_arcs(ns3, arc3) or any(abs(n.t - 11.6) < 0.01 for n in ns3) or arc3[0]["tc"] != 0:
-            fails.append("arcs: a same-way arc from a double was not fixed by turning its last cube")
-        # an arc with a cube in its way (the other hand's cube on its curve) is caught, one with the
-        # other hand's cube far beside it is not; no level built here keeps one
+            fails.append("arcs: a same-way arc from a double was not fixed by turning its last block")
+        # an arc with a block in its way (the other hand's block on its curve) is caught, one with the
+        # other hand's block far beside it is not; no level built here keeps one
         hd, tl = na(10.0, 1, 0, 1), na(12.0, 1, 0, 0)
         arc5 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 24.0, "tx": 1, "ty": 0, "tc": 0}]
         if not EA.crowded_arcs([hd, na(11.0, 1, 1, 1), tl], arc5) or EA.crowded_arcs([hd, na(11.0, 3, 1, 1), tl], arc5):
-            fails.append("arcs: a cube on an arc's curve not told from one far beside it")
+            fails.append("arcs: a block on an arc's curve not told from one far beside it")
         for lv_ in song.levels:
             song.timeline(lv_)
             if lv_.raw and EA.crowded_arcs(lv_.notes, lv_.raw.get("sliders", [])):
-                fails.append(f"arcs: {lv_.difficulty} was written with an arc that has a cube in its way")
-        # ... a single cube right after an up double, arcing into a powerful down double: neither end
-        # can turn, so the arc goes (its cubes stay)
+                fails.append(f"arcs: {lv_.difficulty} was written with an arc that has a block in its way")
+        # ... a single block right after an up double, arcing into a powerful down double: neither end
+        # can turn, so the arc goes (its blocks stay)
         ns4 = [na(9.0, 1, 0, 1), na(9.0, 2, 1, 1), na(9.5, 1, 0, 0), na(9.5, 2, 1, 0), na(10.0, 1, 0, 1),
                na(12.5, 1, 0, 1), na(12.5, 2, 1, 1)]
         arc4 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 25.0, "tx": 1, "ty": 0, "tc": 1}]
         EA.turn_arc_heads(ns4, arc4)
         if arc4 or len(ns4) != 7:
-            fails.append(f"arcs: a same-way arc neither end of which can turn was kept ({arc4}, {len(ns4)} cubes)")
+            fails.append(f"arcs: a same-way arc neither end of which can turn was kept ({arc4}, {len(ns4)} blocks)")
         # the hook word in the middle of a line: searched where it is sung, not at the line's start
         hw = PLH.hook_word_times([(10.0, "You took me up, you took me up tomorrow, tomorrow", 14.0)], {"tomorrow"})
         if len(hw) != 2 or not 12.0 <= hw[0] < hw[1] < 14.0:
@@ -3920,14 +4171,14 @@ def main() -> int:
         tmpl = sorted((w, round(o, 2), h_) for w, o, h_ in PL_.line_template(ws_, [10.0, 15.0, 20.0, 25.0], {"dance"}, {"move"}))
         if tmpl != [("dance", 0.47, True), ("move", 2.55, False)]:
             fails.append(f"lyrics: the line template is wrong: {tmpl}")
-        # no arc whose two cubes swing the same way (a hand following an arc lands the other way)
+        # no arc whose two blocks swing the same way (a hand following an arc lands the other way)
         import elements as ESW
         from bsmap import arc_ends as arc_ends_
         for lv in song.levels:
             sw_ = ESW.same_way_arcs(lv.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in arc_ends_(lv.raw)]) if lv.raw else []
             if sw_:
-                fails.append(f"{lv.difficulty}: {len(sw_)} arcs whose two cubes swing the same way")
-        # no cube right behind a cube of the other colour on the same spot (a vision block)
+                fails.append(f"{lv.difficulty}: {len(sw_)} arcs whose two blocks swing the same way")
+        # no block right behind a block of the other colour on the same spot (a vision block)
         import placement as PL_
         for lv in song.levels:
             vb = PL_.vision_blocks(lv.notes, PL_.VISION_S[lv.difficulty])
@@ -3936,7 +4187,7 @@ def main() -> int:
             cx = PL_.crossovers(lv.notes, PL_.CROSS_S[lv.difficulty])
             if cx:
                 fails.append(f"{lv.difficulty}: {len(cx)} quick crossovers (e.g. at {cx[0][1].t:.2f} s)")
-        # every cube on a sound (scripts/audit.py: within 50 ms of a hit in the mix)
+        # every block on a sound (scripts/audit.py: within 50 ms of a hit in the mix)
         import io, contextlib
         import audit as AU
         buf = io.StringIO()
@@ -3944,23 +4195,23 @@ def main() -> int:
             AU.audit(folder)
         off = [l for l in buf.getvalue().splitlines() if "off any sound:" in l]
         if off:
-            fails.append("audit: cubes off any sound: " + "; ".join(x.strip() for x in off))
+            fails.append("audit: blocks off any sound: " + "; ".join(x.strip() for x in off))
         # a hook word's arc is judged as one anywhere in a line that sings the hook (timed lyrics
         # place a word late in a long line seconds off; the generator finds it by its sound)
         lyr_ = [(10.0, "we twirl and we glide all night long, captain moonbeam", 14.0), (14.0, "spin me round", 16.0)]
         if not (AU.in_hook_line(11.0, lyr_, {"moonbeam"}) and not AU.in_hook_line(15.0, lyr_, {"moonbeam"})
                 and not AU.in_hook_line(11.0, lyr_, set())):
             fails.append("audit: a hook word's arc early in a long hook line is not judged as the hook's")
-        # no wall beside a cube on the side its swing comes from, and none fix_walls.py would cut
+        # no wall beside a block on the side its swing comes from, and none fix_walls.py would cut
         import elements as EW_
         import fix_walls as FW_
         for lv in song.levels:
             wb = EW_.wall_entry_blocks(lv.notes, lv.walls)
             if wb:
-                fails.append(f"{lv.difficulty}: {len(wb)} cubes with a wall on their swing's side (e.g. at {wb[0][0].t:.2f} s)")
+                fails.append(f"{lv.difficulty}: {len(wb)} blocks with a wall on their swing's side (e.g. at {wb[0][0].t:.2f} s)")
             if FW_.fix_level(song, lv, True)[0] is not None:
                 fails.append(f"{lv.difficulty}: fix_walls.py cuts walls the generator placed: {FW_.fix_level(song, lv, True)[1]}")
-        # ... also a wall that ends 0.15 s before a cube cut from its lane (fix_walls.py's window is
+        # ... also a wall that ends 0.15 s before a block cut from its lane (fix_walls.py's window is
         # 0.2 s, the preview marks it within 0.1 s): the generator cuts it as fix_walls.py would
         from bsmap import Note as NW_, Wall as WW_, entry_cells as EC_, wall_covers as WC_
         cube = NW_(4.0, 1, 0, 1, 3, 0, 2.0)                  # (cut to the right: the swing comes from lane 0)
@@ -3968,10 +4219,10 @@ def main() -> int:
         EW_.clear_wall_entries([cube], walls_, 120.0)
         if any(w.t - FW_.SIDE_S + FW_.EDGE_S < cube.t < w.t_end + FW_.SIDE_S - FW_.EDGE_S
                and any(WC_(w, cx, cy) for cx, cy in EC_(cube.x, cube.y, cube.d)) for w in walls_):
-            fails.append(f"walls: a generated wall 0.15 s before a cube cut from its lane is left: {walls_}")
+            fails.append(f"walls: a generated wall 0.15 s before a block cut from its lane is left: {walls_}")
         # fix_cubes.py (old levels): a double right after a double on the other colour's spot moves
         # as one piece and keeps its shape; a single in the way of a double moves instead of it;
-        # an arc moves with its cube
+        # an arc moves with its block
         import fix_cubes as FC
         from bsmap import Level, Note as N_
         def nt(b, x, y, c, d):
@@ -3995,9 +4246,9 @@ def main() -> int:
                 fails.append(f"fix_cubes: the second double lost its shape: red {r1}, blue {b1}")
             sl = data_["sliders"][0]
             if (sl["x"], sl["y"]) != (r1["x"], r1["y"]):
-                fails.append(f"fix_cubes: the arc did not move with its head cube: {sl} vs {r1}")
+                fails.append(f"fix_cubes: the arc did not move with its head block: {sl} vs {r1}")
             if (cn[(12.2, 0)]["x"], cn[(12.2, 1)]["x"]) != (1, 2):
-                fails.append("fix_cubes: moved the double at 12.2 instead of the single cube before it")
+                fails.append("fix_cubes: moved the double at 12.2 instead of the single block before it")
         # fix_cubes: a two-hand hit side by side with a hand cutting towards the other is parted
         cl = [nt(20.0, 1, 1, 0, 3), nt(20.0, 2, 1, 1, 0)]
         FC.part_clashes(cl, "Hard", 10.0)
@@ -4015,12 +4266,12 @@ def main() -> int:
         FC.part_clashes(clap, "Hard", 10.0)
         if FC._clashes(clap) or abs(clap[0].y - clap[1].y) != 2:
             fails.append(f"fix_cubes: a handclap was not parted into an arm cross: {[(n.x, n.y, n.d) for n in clap]}")
-        # fix_cubes: a cube the passes took out of down-up-down comes back on a free spot (its own is
+        # fix_cubes: a block the passes took out of down-up-down comes back on a free spot (its own is
         # taken), so the hand does not cut down twice
         up = nt(30.4, 1, 1, 0, 0)
         rs = [nt(30.0, 1, 0, 0, 1), nt(30.4, 1, 1, 1, 1), nt(30.8, 1, 0, 0, 1)]
         if FC.rescue(rs, [(up, (1, 1))], "Hard", 10.0) != 1 or up not in rs or (up.x, up.y) == (1, 1):
-            fails.append(f"fix_cubes: the taken-out cube did not come back on a free spot: {(up.x, up.y)}")
+            fails.append(f"fix_cubes: the taken-out block did not come back on a free spot: {(up.x, up.y)}")
         # fix_cubes: a hand cutting down twice with no time to reset (a flow break) gets turned
         fb = [nt(50.0, 1, 0, 0, 1), nt(50.4, 1, 0, 0, 1), nt(50.2, 2, 0, 1, 1), nt(50.8, 2, 0, 1, 0)]
         if FC._flow_breaks(fb, -1e9, 1e9) != 1 or FC._flow_breaks(FC.fix_notes(fb, "Hard", 10.0), -1e9, 1e9):
@@ -4133,6 +4384,8 @@ def main() -> int:
         fails += one_saber_blocked_rule_checks()
         fails += level_rule_checks(wav)
         fails += cube_rule_checks()
+        fails += multi_hit_checks()
+        fails += generate_wall_checks()
         fails += wall_rule_checks()
         fails += one_saber_view_checks()
         fails += file_rule_checks(song, Path(tmp))

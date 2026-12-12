@@ -99,7 +99,7 @@ def features(song, lvl) -> dict | None:
     # where the cut starts: e.g. a down cut in the bottom row, an up cut in the top row
     f["down_in_bottom_row"] = sum(n.d == 1 and n.y == 0 for n in notes) / max(sum(n.d == 1 for n in notes), 1)
     f["up_in_bottom_row"] = sum(n.d == 0 and n.y == 0 for n in notes) / max(sum(n.d == 0 for n in notes), 1)
-    # variety: how many different (hand, spot, direction) cubes, and how unpredictable the sequence is
+    # variety: how many different (hand, spot, direction) blocks, and how unpredictable the sequence is
     cubes = Counter((n.c, n.x, n.y, n.d) for n in notes)
     f["cube_kinds"] = len(cubes)
     f["cube_entropy_bits"] = entropy(cubes)

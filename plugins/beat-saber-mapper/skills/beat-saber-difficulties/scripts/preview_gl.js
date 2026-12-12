@@ -221,9 +221,9 @@ if (renderer) {
   const nearClip = [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.3)];
   const arcMats = [additive({ opacity: 0.55, clippingPlanes: nearClip }), additive({ opacity: 0.55, clippingPlanes: nearClip })];
   const arcCache = new Map();
-  function arcMesh(a, njs) {
+  function arcMesh(a, M) {
     const k = a, have = arcCache.get(k);
-    if (have && have.njs === njs) return have.mesh;
+    if (have && have.njs === M) return have.mesh;
     if (have) { scene.remove(have.mesh); have.mesh.geometry.dispose(); }
     const hx = laneX(a.x), hy = rowY(a.y), tx = laneX(a.tx), ty = rowY(a.ty);
     const dh = DIR_VEC[a.d] || [0, 0], dt = DIR_VEC[a.tc] || [0, 0], L = 1.3;
@@ -231,11 +231,11 @@ if (renderer) {
     const pts = [];
     for (let i = 0; i <= 40; i++) {
       const u = i / 40;
-      pts.push(V(bez(hx, c1x, c2x, tx, u), Math.max(0.05, bez(hy, c1y, c2y, ty, u)), (a.tt - a.t) * u * njs));
+      pts.push(V(bez(hx, c1x, c2x, tx, u), Math.max(0.05, bez(hy, c1y, c2y, ty, u)), M.z(a.t + (a.tt - a.t) * u, a.t)));
     }
     const mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 0.022, 8), arcMats[a.c] || arcMats[0]);
     mesh.frustumCulled = false; scene.add(mesh);
-    arcCache.set(k, { mesh, njs });
+    arcCache.set(k, { mesh, njs: M });
     return mesh;
   }
 
@@ -333,7 +333,8 @@ if (renderer) {
     // the camera is the player's head: it leans and crouches with the page's HEAD (set for this scene)
     camera.position.set(HEAD.x, CAM.y + HEAD.dy, -CAM.z); camera.rotation.set(-CAM.pitch, 0, HEAD.roll); camera.updateMatrixWorld();
     fit(w, hgt, dpr, F);
-    const L = look(lv), njs = lv.njs, far = lv.hj * njs, t0 = t - 0.45, t1 = t + lv.hj;
+    // (blocks move as levelMotion says: at the level's NJS, or as its NJS events set it)
+    const L = look(lv), M = levelMotion(lv), far = M.far(t), t0 = t - 0.45, t1 = t + M.ahead(t);
     const hand = [col3(L.hands[0]), col3(L.hands[1])];
     if (lastLevel !== lv) {
       lastLevel = lv;
@@ -525,13 +526,13 @@ if (renderer) {
     blocks.count = nBlk; strips.count = nStr; lasers.count = laserGlow.count = nLas;
     let n = 0;
     // stripes on the platform, coming at you at the note speed
-    const ph = (t * njs) % 2;
+    const ph = M.pos(t) % 2;
     n = 0;
     for (let zz = 2 - ph; zz < 78 && n < 40; zz += 2) placeAt(stripes, n++, 0, 0.003, zz, 0);
     stripes.count = n;
     // dust
     const dp = dustGeo.attributes.position;
-    DUST.forEach(([x, y, z0], i) => { const z = ((z0 - t * njs * 0.5) % 60 + 60) % 60 - 1; dp.setXYZ(i, x, y, -z); });
+    DUST.forEach(([x, y, z0], i) => { const z = ((z0 - M.pos(t) * 0.5) % 60 + 60) % 60 - 1; dp.setXYZ(i, x, y, -z); });
     dp.needsUpdate = true;
 
     // cubes; recently cut ones come apart
@@ -540,9 +541,10 @@ if (renderer) {
     const sp = sparkGeo.attributes.position, sc = sparkGeo.attributes.color;
     if (!lv.noteS) cutsOf(lv);                             // (strengths per cube)
     for (let i = lowerBound(lv.notes, t0); i < lv.notes.length && lv.notes[i][0] <= t1; i++) {
-      const nt = lv.notes[i], [, x, y, c, d, a] = nt, z = (nt[0] - t) * njs, cc = c ? 1 : 0;
+      const nt = lv.notes[i], [, x, y, c, d, a] = nt, z = M.z(nt[0], t), cc = c ? 1 : 0;
+      if (z > far) continue;                                // (not in view yet: a slower stretch)
       if (z < 0) {
-        const s = -z / njs, life = 0.3;
+        const s = t - nt[0], life = 0.3;
         if (s > life) continue;
         const fade = 1 - s / life, ang = cutAngle(d, a), cx = laneX(x), cy = rowY(y);
         for (const side of [-1, 1]) {                       // the two halves part, fly on along the cut and drop
@@ -591,7 +593,9 @@ if (renderer) {
     // bombs
     let nb = 0, nsp = 0;
     for (let i = lowerBound(lv.bombs, t + 0.0); i < lv.bombs.length && lv.bombs[i][0] <= t1 && nb < 64; i++) {
-      const o = lv.bombs[i], z = (o[0] - t) * njs, y = rise(rowY(o[2]), z, far), x = laneX(o[1]), rot = o[0] * 3;
+      const o = lv.bombs[i], z = M.z(o[0], t);
+      if (z > far) continue;
+      const y = rise(rowY(o[2]), z, far), x = laneX(o[1]), rot = o[0] * 3;
       placeAt(bombs, nb++, x, y, z, rot);
       for (const sq of SPIKE_Q) {
         pos.set(x, y, -z); q.setFromAxisAngle(Z, rot).multiply(sq); scl.set(1, 1, 1);
@@ -605,7 +609,7 @@ if (renderer) {
     for (const wl of lv.walls) {
       if (wl[0] > t1 || wl[1] < t - 0.3 || nw >= MAXW) continue;
       const [, , x, y, wd, hh] = wl;
-      const z0 = Math.max((wl[0] - t) * njs, -0.6), z1 = Math.min((wl[1] - t) * njs, far + 2);
+      const z0 = Math.max(M.z(wl[0], t), -0.6), z1 = Math.min(M.z(wl[1], t), far + 2);
       if (z1 <= z0) continue;
       const xa = (Math.min(x, x + wd) - 2) * LANE_W, xb = (Math.max(x, x + wd) - 2) * LANE_W;
       const ya = wallY(Math.min(y, y + hh)), yb = wallY(Math.max(y, y + hh));
@@ -622,8 +626,9 @@ if (renderer) {
     const live = new Set();
     for (const a of lv.arcs) {
       if (a.t > t1 || a.tt < t - 0.3) continue;
-      const mesh = arcMesh(a, njs);
-      mesh.position.z = -(a.t - t) * njs; mesh.visible = true; live.add(mesh);
+      if (M.z(a.t, t) > far) continue;
+      const mesh = arcMesh(a, M);
+      mesh.position.z = -M.z(a.t, t); mesh.visible = true; live.add(mesh);
     }
     for (const { mesh } of arcCache.values()) if (!live.has(mesh)) mesh.visible = false;
 
@@ -633,7 +638,7 @@ if (renderer) {
       if (ch.t > t1 || ch.tt < t0) continue;
       const ang = -(Math.atan2(-(ch.ty - ch.y), ch.tx - ch.x) + Math.PI / 2);
       for (const k of chainLinks(ch)) {
-        const z = (k[0] - t) * njs, cc = k[3] ? 1 : 0;
+        const z = M.z(k[0], t), cc = k[3] ? 1 : 0;
         if (z < 0 || z > far || ln[cc] >= 200) continue;
         placeAt(links[cc], ln[cc]++, laneX(k[1]), rise(rowY(k[2]), z, far), z, ang);
       }

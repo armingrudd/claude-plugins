@@ -125,7 +125,7 @@ def turn_strain(sws: list[list[Note]]) -> float:
 
 
 def saber_travel(sws: list[list[Note]]) -> float:
-    """How far the hands move between their cubes, in grid cells (lanes and rows), both hands
+    """How far the hands move between their blocks, in grid cells (lanes and rows), both hands
     added; a gap of over 2 s is a fresh start, not a move."""
     total = 0.0
     for c in (0, 1):

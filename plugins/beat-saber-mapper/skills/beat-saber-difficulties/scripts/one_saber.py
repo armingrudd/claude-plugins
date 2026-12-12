@@ -1,4 +1,4 @@
-"""One Saber levels: every cube for one saber, the right hand's (blue), built from the audio as the
+"""One Saber levels: every block for one saber, the right hand's (blue), built from the audio as the
 two-hand levels are (the same rhythm: the music's strong beats, the voice, the parts that come back
 with their rhythm; in a triplet feel on the thirds of the beat), and placed for one saber as human
 One Saber levels place them (measured from them):
@@ -8,25 +8,25 @@ One Saber levels place them (measured from them):
 - the saber flows: from cut to cut it swings straight back or turns 135 degrees, rolling
   on round the way it last turned or back (a fast cut never turns less than 135 degrees, a slower
   one may turn 90), in the mix human levels use for that pace (TURNS, ROLL).
-- each cube sits on the side its cut points to (a left cut at the left, a down cut low in the
+- each block sits on the side its cut points to (a left cut at the left, a down cut low in the
   middle, a diagonal in its corner: CELL_BY_DIR), near where the last swing left the saber (FLOW),
   rarely in the grid's middle, which hides what comes behind it.
 - the saber travels across the lanes with the song: its dance where it has one (the song's
-  figures: on a pose's count it heads for the lane of one arm's cube, then the other's, and cuts
+  figures: on a pose's count it heads for the lane of one arm's block, then the other's, and cuts
   that arm's way more often than any other, POSE_STEER), else its melody (the voice going up takes
   the saber to the right, going down to the left), else a sweep across the grid, two bars each way.
 - it mixes down and up, sideways and diagonal cuts as human One Saber levels do, harder levels more
   diagonally (KIND_SHARE), whatever cuts the dance has; Easy and Normal have a dot now and then on a
   slow hit; a strong hit is a big downswing (or upswing).
-- a part of the song that comes back plays the cubes it had (human One Saber levels repeat about
+- a part of the song that comes back plays the blocks it had (human One Saber levels repeat about
   40% of their bars). Where the saber would come into it on the other swing, the hit just before
   it is left out, so the part comes back as it was; where that hit is a strong one, the part is
   turned over, or on Expert and Expert+ the saber resets (cutting the same way twice) after a
   rest of 0.75 s or more (the preview's time to reset).
-- a sung note held out: the saber follows it on an arc to its next cube (the hits under it go).
+- a sung note held out: the saber follows it on an arc to its next block (the hits under it go).
 
 The rhythm is a share of the two-hand level's (SHARE), its shortest gap a share of theirs for one
-hand (GAP_SHARE): one saber cuts every cube itself.
+hand (GAP_SHARE): one saber cuts every block itself.
 """
 from __future__ import annotations
 
@@ -49,10 +49,10 @@ KIND = {0: "v", 1: "v", 2: "h", 3: "h", 4: "g", 5: "g", 6: "g", 7: "g"}
 
 # The numbers below are measured from human One Saber levels (five, Easy to Expert+, of a song
 # in a triplet feel), rounded and evened out between the levels.
-# density: this share of the two-hand level's swings a second (one saber cuts every cube itself)
+# density: this share of the two-hand level's swings a second (one saber cuts every block itself)
 SHARE = {"Easy": 0.85, "Normal": 0.72, "Hard": 0.68, "Expert": 0.75, "ExpertPlus": 0.7}
-# the shortest time between two cubes: this share of the two-hand level's shortest time between one
-# hand's cubes (one saber streams a little faster: the player has only the one hand to watch)
+# the shortest time between two blocks: this share of the two-hand level's shortest time between one
+# hand's blocks (one saber streams a little faster: the player has only the one hand to watch)
 GAP_SHARE = {"Easy": 0.8, "Normal": 0.78, "Hard": 0.68, "Expert": 0.66, "ExpertPlus": 0.72}
 # the kinds of cut (down/up, sideways, diagonal): one saber travels with diagonal and sideways cuts
 # more than two hands do; easier levels cut down and up more
@@ -76,7 +76,7 @@ TURNS = {"Easy": {"fast": {180: 0.55, 135: 0.45}, "mid": {180: 0.42, 135: 0.45, 
 # a 135-degree turn turns the same way as the one before (the saber rolls round) this often, else back
 ROLL = {"Easy": 0.75, "Normal": 0.7, "Hard": 0.55, "Expert": 0.6, "ExpertPlus": 0.6}
 
-# where the next cube sits: around the last one, moved FLOW_ON along both swings (the old one carries
+# where the next block sits: around the last one, moved FLOW_ON along both swings (the old one carries
 # the saber on, the new one starts where that left it) and back along the old one by FLOW_BACK (a
 # sideways swing is long: its way back starts lanes off), spread FLOW_SD lanes; the song pulls it
 # toward its lane by STEER (a lane off: that much less likely, in log)
@@ -84,10 +84,10 @@ FLOW_ON = 0.8
 FLOW_BACK = {"v": -0.3, "h": -1.4, "g": -0.9}
 FLOW_SD = 1.35
 STEER = 0.2
-# one saber cannot dance both arms: on a pose's count it heads for the lane of the arm's cube
+# one saber cannot dance both arms: on a pose's count it heads for the lane of the arm's block
 # (POSE_STEER, as STEER) and cuts as it flows (the turns and kinds above), the dance's own cut this
 # much likelier (POSE_KEEP), one 45 degrees off it POSE_NEAR: it ends within a lane of the arm's
-# cube nine times in ten, on its cut or one 45 degrees off four in five. Human One Saber levels keep
+# block nine times in ten, on its cut or one 45 degrees off four in five. Human One Saber levels keep
 # the saber low and near the middle, cut sideways a fifth of the time and seldom jump across the
 # grid on a fast hit; the arms' own spots and cuts would leave it in the corners with the dance's
 # few cuts (a dance with no sideways move: none at all).
@@ -95,10 +95,10 @@ POSE_STEER = 0.6
 POSE_KEEP = 3.0
 POSE_NEAR = 1.5
 CELL_SHARP = 1.0          # (how strongly the layout below decides the spot, against the flow)
-MIDDLE = math.log(0.5)    # (a cube in the grid's middle, which hides what comes behind it: half as likely)
+MIDDLE = math.log(0.5)    # (a block in the grid's middle, which hides what comes behind it: half as likely)
 TOP_ROW = {"Easy": 0.0, "Normal": 0.4}   # (the top row, hard to see past: never on Easy, rarer on Normal)
 SPOT_PULL = 0.25          # (a turn whose swing leaves few good spots on the grid is that much less likely)
-# where a cube goes for its cut (rows bottom, middle, top; lanes left to right; % of the cubes with
+# where a block goes for its cut (rows bottom, middle, top; lanes left to right; % of the blocks with
 # that cut): on the side its cut points to (a left cut at the left, a down cut low in the middle, a
 # diagonal in its corner), so the saber's swing carries it out of the grid and back; left and right
 # evened out
@@ -113,7 +113,7 @@ CELL_BY_DIR = {
     7: ((0.9, 11.2, 26.9, 33.7), (0.8, 1.0, 7.6, 14.0), (0.5, 0.5, 3.1, 0.6)),       # down-right
     8: ((12.0, 6.5, 6.5, 12.0), (10.2, 8.3, 8.3, 10.2), (4.6, 8.3, 8.3, 4.6))}       # dot
 # a part that comes back starts with the cut its first time had, the saber resetting (cutting the same
-# way twice) when it arrives on the other swing, on these levels and with this long since the last cube
+# way twice) when it arrives on the other swing, on these levels and with this long since the last block
 # (human One Saber Expert and Expert+ levels do, after as little as half a second; a generated level
 # waits the preview's time to reset, FLOW_RESET_S, as its flow rule asks; easier levels and a shorter
 # rest turn the part over instead)
@@ -167,7 +167,7 @@ def lane_path(a: A.Audio, chosen: list[dict], bar: int) -> list[float]:
 
 
 def figure_cubes(chosen: list[dict], figs: dict, fig_bars: dict, bar: int) -> list[list | None]:
-    """Each hit's pose from the song's figures (the cubes of the pose on its count, as written), or
+    """Each hit's pose from the song's figures (the blocks of the pose on its count, as written), or
     None (between counts, or no figure there)."""
     out: list[list | None] = []
     hits: dict = {}
@@ -204,7 +204,7 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     stop = P.music_stop(moms, ring_out, faded)
     if stop is not None:
         moms = [m for m in moms if m["t"] <= stop + 0.05]
-    # (a stretch with no beat: walls instead of cubes, as on the two-hand levels)
+    # (a stretch with no beat: walls instead of blocks, as on the two-hand levels)
     quiet_spans = MW.beatless_spans(a, beats, bar)
     if stop is not None:                                    # (none on the sounds of a fade-out past it)
         quiet_spans = [(t0, min(t1, stop)) for t0, t1 in quiet_spans if t0 < stop - MW.CLEAR_S]
@@ -238,7 +238,7 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
         chosen = [m for m in chosen if m is fin or not (0.0 < fin["t"] - m["t"] < gap + 0.01)]
         if fin not in chosen:
             chosen = sorted(chosen + [fin], key=lambda m: m["t"])
-    # a held sung note: the saber follows it on an arc to its next cube, the hits under it go
+    # a held sung note: the saber follows it on an arc to its next block, the hits under it go
     spans = []
     for sp in P.voice_spans(a, diff):
         h = next((m for m in chosen if -0.08 <= m["t"] - sp["t0"] <= 0.12), None)
@@ -260,7 +260,7 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     mend(notes, diff)
     offset = offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"])
     hj, far = VW.jump(bpm, tg["njs"], offset)
-    got["view_moves"] = VW.clear_view(notes, diff, tg["njs"], hj, far)   # (no cube behind a nearer one on screen)
+    got["view_moves"] = VW.clear_view(notes, diff, tg["njs"], hj, far)   # (no block behind a nearer one on screen)
     lvl = Level(diff, "OneSaber", f"{diff}OneSaber.generated.dat", "2.6.0", tg["njs"], offset, notes, [], [])
     lvl.vocal_spans = spans
     lvl.beatless_spans = quiet_spans
@@ -273,7 +273,7 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
 
 def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: int, diff: str, rng,
          bpm: float, info: dict | None = None) -> list[Note]:
-    """The cubes, one a hit, for one saber (see the module's notes). info gets how many came back
+    """The blocks, one a hit, for one saber (see the module's notes). info gets how many came back
     with a part that comes back (replayed) and from the dance's poses (posed)."""
     notes: list[Note] = []
     got = {"replayed": 0, "posed": 0}
@@ -286,7 +286,7 @@ def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: 
         return k, P.grid_off(chosen[i]["pos"] - bar - 4 * k)
 
     def fixed(i, p):
-        """The cube hit i must have on swing p: its part's first time (a part that comes back,
+        """The block hit i must have on swing p: its part's first time (a part that comes back,
         turned over for the other swing), else the dance's pose; or None. And its source."""
         k, off = where(i)
         tw = twins.get(k)
@@ -296,7 +296,7 @@ def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: 
                 d = FLIP[d]
             return (x, y, d), "replayed", None
         if poses[i]:
-            # the dance: the cube of the arm not taken last time (the saber goes from one arm's
+            # the dance: the block of the arm not taken last time (the saber goes from one arm's
             # place to the other's), the one on this swing first; turned over when neither is
             # (flow_cube places it: it heads for that lane, the arm's cut likelier)
             c, x, y, d = sorted(poses[i], key=lambda h: (h[3] != 8 and swing_parity(HAND, h[3]) != p,
@@ -317,7 +317,7 @@ def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: 
         k, off = where(i)
         # the last hit before a part that comes back, where the saber would come into it on the
         # other swing than the part's first time: this hit is left out, so the part comes back as
-        # it was (not turned over cube by cube); never a strong hit, the last one or a voice arc's
+        # it was (not turned over block by block); never a strong hit, the last one or a voice arc's
         if i + 1 < len(chosen) and last is not None and not (P.is_priority(m) or m.get("final") or m.get("phrase")):
             k1, off1 = where(i + 1)
             tw1 = twins.get(k1)
@@ -335,7 +335,7 @@ def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: 
         cand, how, c = fixed(i, p)
         if how == "replayed" and not turn_ok(d_last, cand[2], dt):
             cand = None
-        # the next cube, when it is set already (a part that comes back): this one turns comfortably
+        # the next block, when it is set already (a part that comes back): this one turns comfortably
         # into it
         nxt = None
         if cand is None or how == "posed":
@@ -410,13 +410,13 @@ def cut_weight(st: dict, d_last, d1: int, p: str, strong: bool, diff: str, dt: f
 
 def flow_cube(st: dict, d_last, p: str, lane: float, m: dict, diff: str, rng, dt: float,
               nxt: tuple | None = None, pose: tuple | None = None) -> tuple[int, int, int]:
-    """A cube on swing p that flows from the last one: its turn drawn from the level's mix for the
+    """A block on swing p that flows from the last one: its turn drawn from the level's mix for the
     time since the last cut (TURNS: straight back, a 135-degree turn rolling on the way the last one
     turned or back (ROLL), a 90-degree turn with time for it), on the spot the swing carries the saber
     to (FLOW_ON, FLOW_BACK), pulled toward the lane the song takes it to (STEER), on the side its cut
     points to (CELL_BY_DIR). The kinds of cut stay near the level's mix (KIND_SHARE). nxt: the next
-    cube's cut and the time to it, when that is set already: this one turns comfortably into it.
-    pose: the dance's cube for this hit (its spot and cut): the saber heads for its lane (POSE_STEER)
+    block's cut and the time to it, when that is set already: this one turns comfortably into it.
+    pose: the dance's block for this hit (its spot and cut): the saber heads for its lane (POSE_STEER)
     and its cut is likelier (POSE_KEEP, one 45 degrees off it POSE_NEAR)."""
     last = st["last"]
     strong = is_strong(m)
@@ -481,12 +481,12 @@ def flow_cube(st: dict, d_last, p: str, lane: float, m: dict, diff: str, rng, dt
 
 
 def mend(notes: list[Note], diff: str) -> int:
-    """After timing moved or dropped a cube: every cut swings the other way from the one before
-    (the closest cut on the right swing, turning comfortably), a cube on the spot of the one just
-    before it in a moment too short to see past it moves a lane, towards the next cube (a row lower
+    """After timing moved or dropped a block: every cut swings the other way from the one before
+    (the closest cut on the right swing, turning comfortably), a block on the spot of the one just
+    before it in a moment too short to see past it moves a lane, towards the next block (a row lower
     or higher it stays behind the first one on screen: view.py). A cut straight back on the spot
     stays (a chop), except on the spots right in front of the eyes (placement.EYE_SPOTS), where the
-    first cube hides the second whichever way it is cut. Returns how many changed."""
+    first block hides the second whichever way it is cut. Returns how many changed."""
     changed = 0
     prev = None
     par = None

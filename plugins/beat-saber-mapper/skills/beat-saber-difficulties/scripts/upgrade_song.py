@@ -113,7 +113,7 @@ def _hex(c) -> str:
 
 
 def _scheme_v4(s: dict) -> dict:
-    """A v2 colour scheme as Info.dat 4.0.1 writes it. The game uses a 4.0.1 scheme's cube and wall
+    """A v2 colour scheme as Info.dat 4.0.1 writes it. The game uses a 4.0.1 scheme's block and wall
     colours only with overrideNotes and its light colours only with overrideLights; a v2 scheme is
     used whole when its useOverride is on (and not at all when it is off), so both follow that."""
     cs = s.get("colorScheme", {}) or {}
@@ -418,7 +418,7 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
 def _carry_caches(old: Path, new: Path, gain_db: float, sr: int, frames: int) -> None:
     """The voice separated from the old audio, and the sounds the checks heard in it, kept for the new
     file (the same music, louder, or ending sooner: `frames` samples): nothing is separated again, and
-    check.py judges every cube against the sounds it judged before."""
+    check.py judges every block against the sounds it judged before."""
     try:
         import vocals
         vocals.carry_over(old, new, 0.0, frames / sr, gain_db)

@@ -1,8 +1,8 @@
 """Walls that follow the music (built in: placement.py and create_song.py use these).
 
-- **No beat, no cubes.** Where a song has no beat to play (a sound-effect or spoken intro, a quiet
+- **No beat, no blocks.** Where a song has no beat to play (a sound-effect or spoken intro, a quiet
   break: weak and uneven beats or hardly any sound, no drums, no singing; 4 s or more), its levels
-  put no cubes, only
+  put no blocks, only
   the song's most important hits, and walls follow the sounds there instead, in one of three
   styles that take turns from stretch to stretch (a song's quiet parts do not all look alike):
   *pulse*, a thin wall on each clear sound, as tall as it is loud, on the outer lanes in turn (the
@@ -11,17 +11,24 @@
   *sway*, the bars outside the lanes and on the strongest sounds a lean wall two lanes wide, the
   sides in turn (the body sways with the music); *gate*, the bars on both outer lanes at once, the
   player passing through them, crouching now and then on Expert and Expert+. They stop well before
-  the cubes come.
-- **Lean and crouch with the cubes** (move_walls): official maps make the player move a few times a
+  the blocks come.
+- **Lean and crouch with the blocks** (move_walls): official maps make the player move a few times a
   minute (1.3 on Easy to 5.9 on Expert+): lean walls two lanes wide and full height, short, often
-  alternating sides two to four beats apart (a zig-zag), on Hard and up half of them with the cubes
+  alternating sides two to four beats apart (a zig-zag), on Hard and up half of them with the blocks
   on the free side, mostly in the bottom row (lean and hit), and crouch walls over the whole width
-  with bottom-row cubes under them. Generated levels do the same where the cubes already allow it:
+  with bottom-row blocks under them. Generated levels do the same where the blocks already allow it:
   where all of them play on one side for a moment, a lean wall over the other two lanes; where all
-  of them play in the bottom row (Hard and up), now and then a crouch wall over them; on Easy only
-  leans in the gaps between phrases (Normal plays with them less than Hard does). Never on a cube,
-  bomb, arc or chain, never in a cut's way, never hiding a cube that comes after, never beside
-  another wall; at most the official rate, less in smooth songs.
+  of them play in the bottom row (Hard and up), now and then a crouch wall over them; on Easy and
+  Normal only leans in the gaps between phrases (the mapping wiki: no lean or crouch walls with
+  blocks there). Never on a block, bomb, arc or chain, never in a cut's way, never hiding a block that
+  comes after, never beside another wall; at most the official rate, less in smooth songs.
+- **Timed for the body** (the mapping wiki and the fitness mapping guide it links): the body moves
+  slower than the hands, so a wall comes a little after the sound it belongs to: a lean wall
+  LEAN_LAG after it (1/4 beat, 1/3 from 150 BPM, 1/2 above 250), a crouch wall DUCK_LAG after it
+  (1/2 beat, 2/3 from 150 BPM). A lean starts on a forehand (a down swing) and never comes with a
+  cut toward its wall (that sways the head into it); leans LEAN_GAP_S apart at least. A crouch comes
+  with a down swing in the bottom row (the hands come down into it, none rising just before), is
+  short (DUCK_MAX_S at most: longer and the player just stays down) and DUCK_GAP_S from the next.
 - **The music's beat beside the track** (format v3 and v4; a v2 wall is full height or a crouch wall
   only): in the song's loudest four bars, a short wall outside the grid on both sides on each
   beat, as tall as the beat is strong. Outside the four lanes they are never in the way, and they
@@ -42,7 +49,7 @@ BEATLESS_VOICE = 0.3     # and no singing: the voice below this share of its lou
 BEATLESS_HUSH = 0.25     # (a bar this quiet: footsteps or a ticking clock in time are no beat to play)
 BEATLESS_MIN_S = 4.0     # a stretch this long at least (and two bars)
 LEAD_S = 2.5             # no walls in the song's first seconds
-CLEAR_S = 1.5            # walls stop this long before a cube (and start this long after one)
+CLEAR_S = 1.5            # walls stop this long before a block (and start this long after one)
 PULSE_BEATS = 1 / 16     # a music-bar wall: a thin plate
 PULSE_GAP_S = {"Easy": 0.9, "Normal": 0.6, "Hard": 0.45, "Expert": 0.35, "ExpertPlus": 0.3}
 PULSE_MIN = 0.25         # a sound this loud at least against the loudest in its stretch gets a wall
@@ -51,20 +58,38 @@ DODGE_BEATS = {"Normal": 1.5, "Hard": 1.0, "Expert": 1.0, "ExpertPlus": 1.0}
 DUCK_EVERY = {"Expert": 3, "ExpertPlus": 2}      # every n-th of them one to crouch under
 SHOW_BARS = 4            # the loudest part's bars that get the beat beside the track
 SPAN_STYLES = ("pulse", "sway", "gate")    # the beatless stretches' looks, in turn
-# Lean and crouch walls with the cubes (move_walls)
+# Lean and crouch walls with the blocks (move_walls)
 MOVE_RATE = {"Easy": 1.0, "Normal": 2.0, "Hard": 3.0, "Expert": 3.5, "ExpertPlus": 4.5}   # a minute at most (official
                          # medians 1.3, 2.9, 4.1, 4.4, 5.9), times the song's wall factor; the beatless dodges count
 LEAN_BEATS = {"Easy": 0.5, "Normal": 0.5, "Hard": 0.5, "Expert": 0.25, "ExpertPlus": 0.25}   # how long a lean wall
 DUCK_BEATS = {"Hard": 0.5, "Expert": 0.5, "ExpertPlus": 0.25}
 DUCK_SHARE = {"Hard": 0.2, "Expert": 0.3, "ExpertPlus": 0.3}     # of the moving walls, at most
 MOVE_PAD_S = 0.3         # the wall's cells clear of everything this long before it
-WITH_S = 0.2             # cubes this close to the wall are played with it (on the free side, or under a crouch wall)
-GAP_CLEAR_S = 0.4        # a lean in a gap: no cube this close
+WITH_S = 0.2             # blocks this close to the wall are played with it (on the free side, or under a crouch wall)
+GAP_CLEAR_S = 0.4        # a lean in a gap: no block this close
 HIGH_SEEN_S = 0.4        # a head-height lean wall (from the top row up) hides the middle row behind it this long
 WALL_NEAR_S = 0.5        # no other wall in the lanes this close
 ZIG_BEATS = (2.0, 4.0)   # a lean the other way this far after one: a zig-zag (...
 ZIG_MAX = 4              # ... of at most this many walls)
-GROUP_BEATS = 8.0        # a wall (or zig-zag) this far from the next at least
+GROUP_BEATS = 8.0        # a wall (or zig-zag) this far from the next at least (a run of leans sways on: no wall right after)
+LEAN_LAG = ((150.0, 1 / 4), (250.0, 1 / 3), (float("inf"), 1 / 2))   # (below this BPM, a lean wall this many beats after its sound)
+DUCK_LAG = ((150.0, 1 / 2), (float("inf"), 2 / 3))                   # (... a crouch wall: the wiki asks 1/2 beat at least)
+LEAN_GAP_S = {"Easy": 1.0, "Normal": 1.0, "Hard": 1.0, "Expert": 1.0, "ExpertPlus": 0.6}   # leans this far apart at least
+DUCK_GAP_S = 3.0         # crouch walls this far apart at least (the wiki: about 3 s; under 2 s is extremely hard)
+DUCK_MAX_S = 0.4         # a crouch wall this long at most
+DOWN_CUTS = (1, 6, 7)    # forehands: a lean starts on one, a crouch comes with one
+UP_CUTS = (0, 4, 5)
+
+
+def lag_beats(bpm: float, table) -> float:
+    """How many beats after its sound a wall comes at this tempo (LEAN_LAG or DUCK_LAG)."""
+    return next(lag for top, lag in table if bpm < top)
+
+
+def _crouch(w) -> bool:
+    """A wall to crouch under: over both middle lanes from the top row down (not from the floor)."""
+    from bsmap import wall_covers
+    return w.d > 0 and w.y >= 2 and wall_covers(w, 1, 2) and wall_covers(w, 2, 2)
 
 
 def _bars(beats, bar: int) -> list[tuple[float, float, list[float]]]:
@@ -139,7 +164,7 @@ def _wall(t: float, d_beats: float, bpm: float, x: int, y: int, w: int, h: int) 
 
 def span_walls(notes, a, bpm: float, diff: str, spans, seed: int = 0) -> list[Wall]:
     """The walls of the stretches with no beat (beatless_spans): music bars on the clear sounds,
-    a lean or a crouch on the strongest; clear of every cube by CLEAR_S."""
+    a lean or a crouch on the strongest; clear of every block by CLEAR_S."""
     if not spans:
         return []
     rng = random.Random(seed)
@@ -153,7 +178,7 @@ def span_walls(notes, a, bpm: float, diff: str, spans, seed: int = 0) -> list[Wa
     dodges = 0
     for si, (s0, s1) in enumerate(spans):
         style = SPAN_STYLES[(k0 + si) % len(SPAN_STYLES)]
-        # the parts of the stretch clear of cubes (a hook or the final hit may stay in it)
+        # the parts of the stretch clear of blocks (a hook or the final hit may stay in it)
         cuts = [t for t in nts if s0 - CLEAR_S < t < s1 + CLEAR_S]
         edges = [max(s0, LEAD_S)] + [x for t in cuts for x in (t - CLEAR_S, t + CLEAR_S)] + [s1]
         prev = [t for t in nts if t <= s0]
@@ -176,21 +201,28 @@ def span_walls(notes, a, bpm: float, diff: str, spans, seed: int = 0) -> list[Wa
                     picked.append(t)
             picked.sort()
             last_dodge = -99.0
+            beat = 60.0 / bpm
+            tl, td = lag_beats(bpm, LEAN_LAG) * beat, lag_beats(bpm, DUCK_LAG) * beat
             for t in picked:
                 rel = st[t] / top
                 if diff in DODGE_GAP_S and rel >= 0.7 and t - last_dodge >= DODGE_GAP_S[diff] \
-                        and t + DODGE_BEATS[diff] * 60.0 / bpm <= f1:
+                        and t + td + DODGE_BEATS[diff] * beat <= f1:
                     dodges += 1
                     last_dodge = t
+                    # (each a little after its sound: the body follows the music a moment later)
                     if diff in DUCK_EVERY and dodges % DUCK_EVERY[diff] == 0 and style != "sway":
-                        out.append(_wall(t, DODGE_BEATS[diff], bpm, 0, 2, 4, 3))      # (crouch wall: the whole width, from the top row)
+                        out.append(_wall(t + td, min(DODGE_BEATS[diff], DUCK_MAX_S / beat), bpm, 0, 2, 4, 3))   # (crouch wall:
+                        # the whole width, from the top row; short)
                     elif style == "sway":
-                        out.append(_wall(t, DODGE_BEATS[diff], bpm, sway, 0, 2, 5))  # (lean: two lanes, full height)
+                        out.append(_wall(t + tl, DODGE_BEATS[diff], bpm, sway, 0, 2, 5))  # (lean: two lanes, full height)
                         sway = 2 - sway
                     elif style == "gate":                       # (both outer lanes: a gate to pass through)
-                        out += [_wall(t, DODGE_BEATS[diff], bpm, x, 0, 1, 5) for x in (0, 3)]
+                        out += [_wall(t + tl, DODGE_BEATS[diff], bpm, x, 0, 1, 5) for x in (0, 3)]
+                    elif diff == "Normal":                      # (Easy and Normal: two lanes wide, nothing to guess)
+                        out.append(_wall(t + tl, DODGE_BEATS[diff], bpm, 0 if lean == 1 else 2, 0, 2, 5))
+                        lean = 3 - lean
                     else:
-                        out.append(_wall(t, DODGE_BEATS[diff], bpm, lean, 0, 1, 5))  # (lean: a middle lane, full height)
+                        out.append(_wall(t + tl, DODGE_BEATS[diff], bpm, lean, 0, 1, 5))  # (lean: a middle lane, full height)
                         lean = 3 - lean
                     continue
                 h = 1 + int(round(4 * rel))
@@ -206,14 +238,14 @@ def span_walls(notes, a, bpm: float, diff: str, spans, seed: int = 0) -> list[Wa
 
 def show_walls(notes, a, bpm: float, beats, bar: int, spans=()) -> list[Wall]:
     """The music's beat beside the track (format v3 and v4): outside the grid on both sides, on
-    each beat of the song's loudest SHOW_BARS bars with cubes, as tall as the beat is strong."""
+    each beat of the song's loudest SHOW_BARS bars with blocks, as tall as the beat is strong."""
     bars = _bars(beats, bar)
     if len(bars) < SHOW_BARS + 2 or not notes:
         return []
     t_first, t_last = min(n.t for n in notes), max(n.t for n in notes)
     ld = [a.loudness(t0, t1) for t0, t1, _ in bars]
     out: list[Wall] = []
-    # the loudest run of bars with cubes
+    # the loudest run of bars with blocks
     ok = [t_first <= t0 and t1 <= t_last + 0.5 and not in_spans(t0, spans) for t0, t1, _ in bars]
     best, k0 = -1.0, None
     for k in range(len(bars) - SHOW_BARS + 1):
@@ -242,7 +274,7 @@ def _moving(w) -> bool:
 
 
 def _points(notes, bombs, arcs, chains, bpm: float) -> list[tuple[float, int, int]]:
-    """(s, lane, row) of everything in the lanes: cubes, bombs, the arcs' curves, the chains' links."""
+    """(s, lane, row) of everything in the lanes: blocks, bombs, the arcs' curves, the chains' links."""
     from elements import arc_path
     pts = [(n.t, n.x, n.y) for n in notes] + [(b.t, b.x, b.y) for b in bombs]
     pts += [(t, int(round(x)), int(round(y))) for s in arcs for t, x, y in arc_path(s, bpm)]
@@ -257,8 +289,8 @@ def _points(notes, bombs, arcs, chains, bpm: float) -> list[tuple[float, int, in
 
 def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: str, factor: float = 0.8,
                seed: int = 0, spans=()) -> list[Wall]:
-    """Lean and crouch walls with the cubes (see the module's notes): candidates on the beats (and
-    halves from Hard on) where the cubes allow one, then the strongest of them, spaced out (a
+    """Lean and crouch walls with the blocks (see the module's notes): candidates on the beats (and
+    halves from Hard on) where the blocks allow one, then the strongest of them, spaced out (a
     zig-zag where the sides alternate), up to MOVE_RATE a minute with the walls already there that
     make the player move. `spans`: the beatless stretches (their walls are span_walls')."""
     if len(notes) < 8 or diff not in MOVE_RATE:
@@ -272,6 +304,10 @@ def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: st
         return []
     pts = _points(notes, bombs, arcs, chains, bpm)
     hard = diff in ("Hard", "Expert", "ExpertPlus")
+    from bsmap import DIR_VEC
+    lean_lag, duck_lag = lag_beats(bpm, LEAN_LAG) * beat, lag_beats(bpm, DUCK_LAG) * beat
+    duck_s = {d_: min(DUCK_BEATS[d_] * beat, DUCK_MAX_S) for d_ in DUCK_BEATS}
+    ducks_there = [w.t for w in walls if _crouch(w)]
     grid = [float(t) for t in beats] if beats is not None and len(beats) else \
         [t_first + k * beat for k in range(int((t_last - t_first) / beat) + 1)]
     if hard:
@@ -287,46 +323,54 @@ def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: st
         return not any(t0 - MOVE_PAD_S <= t <= t1 + WALL_HIDE_S + 0.01 and (x, y) in cells for t, x, y in pts)
 
     cands = []
-    for t in grid:
+    for t in grid:                                          # (t: the sound; the wall comes a little after it)
         if in_spans(t, spans):
             continue
         st = a.percentile(t)
+        on = [n for n in notes if abs(n.t - t) <= WITH_S]   # (the cuts on the sound)
         for kind in ("lean0", "lean2", "high0", "high2", "duck"):
             if kind == "duck":
                 if diff not in DUCK_BEATS:
                     continue
-                t1 = t + DUCK_BEATS[diff] * beat
-                cells = {(x, y) for x in range(4) for y in (1, 2)}
+                tw = t + duck_lag
+                t1 = tw + duck_s[diff]
                 # nothing above the bottom row around it, nothing in the top row behind it
                 if any(t - MOVE_PAD_S <= p[0] <= t1 + MOVE_PAD_S and p[2] >= 1 for p in pts) or \
                         any(t1 < p[0] <= t1 + WALL_HIDE_S + 0.01 and p[2] == 2 for p in pts):
                     continue
                 under = [n for n in notes if t - WITH_S <= n.t <= t1 + WITH_S]
-                if not under or near_wall(t, t1):
+                # its sound cut downwards in the bottom row (the hands come down into the crouch), not
+                # too soon after another crouch
+                if not under or not on or any(n.d not in DOWN_CUTS or n.y != 0 for n in on) or near_wall(tw, t1) \
+                        or any(abs(x - tw) < DUCK_GAP_S for x in ducks_there):
                     continue
-                cands.append((2.5 + st, t, kind, t1))
+                cands.append((2.5 + st, tw, kind, t1))
                 continue
             x0 = 0 if kind.endswith("0") else 2
-            t1 = t + LEAN_BEATS[diff] * beat
+            tw = t + lean_lag
+            t1 = tw + LEAN_BEATS[diff] * beat
             lanes = (x0, x0 + 1)
             cells = {(x, y) for x in lanes for y in range(3)}
             if kind.startswith("lean"):                     # (full height: hides all it passes in front of)
-                ok = clear(t, t1, cells)
+                ok = clear(tw, t1, cells)
             else:                                           # (head height: the top row behind it, the middle row a moment)
-                ok = not any(t - MOVE_PAD_S <= p[0] <= t1 + (WALL_HIDE_S + 0.01 if p[2] == 2 else HIGH_SEEN_S if p[2] == 1
-                                                                  else MOVE_PAD_S) and p[1] in lanes for p in pts)
-            if not ok or near_wall(t, t1):
+                ok = not any(tw - MOVE_PAD_S <= p[0] <= t1 + (WALL_HIDE_S + 0.01 if p[2] == 2 else HIGH_SEEN_S if p[2] == 1
+                                                                   else MOVE_PAD_S) and p[1] in lanes for p in pts)
+            if not ok or near_wall(tw, t1):
                 continue
             close = [n for n in notes if t - GAP_CLEAR_S <= n.t <= t1 + GAP_CLEAR_S]
             with_ = [n for n in notes if t - WITH_S <= n.t <= t1 + WITH_S]
             base = 0.0 if kind.startswith("lean") else -0.4         # (full-height leans first, as official maps)
+            toward = -1 if x0 == 0 else 1                           # (a cut that way sways the head into the wall)
             if not close:
-                cands.append((1.0 + base + st, t, kind, t1))    # (a lean in a gap between phrases)
-            elif (hard or diff == "Normal") and with_ and all(n.y <= 1 and not (entry_cells(n.x, n.y, n.d) & cells)
-                                                              for n in with_):
+                cands.append((1.0 + base + st, tw, kind, t1))   # (a lean in a gap between phrases)
+            elif hard and with_ and all(n.y <= 1 and not (entry_cells(n.x, n.y, n.d) & cells)
+                                        and DIR_VEC.get(n.d, (0, 0))[0] != toward for n in with_):
                 bottom = sum(n.y == 0 for n in with_) / len(with_)
-                cands.append((2.0 + base + st + 0.5 * bottom - (0.6 if diff == "Normal" else 0.0), t, kind, t1))
-                # (lean and hit: the cubes on the free side)
+                # (a lean starts on a forehand, a down swing, and is left on a backhand)
+                fore = 0.4 if on and all(n.d in DOWN_CUTS for n in on) else -0.4 if any(n.d in UP_CUTS for n in on) else 0.0
+                cands.append((2.0 + base + st + 0.5 * bottom + fore, tw, kind, t1))
+                # (lean and hit: the blocks on the free side)
     # a lean that could be answered by one the other way: a zig-zag
     leans = [(t, k[-1]) for _, t, k, _ in cands if k != "duck"]
     cands = [(sc + (0.5 if k != "duck" and any(s2 != k[-1] and ZIG_BEATS[0] * beat <= abs(t2 - t) <= ZIG_BEATS[1] * beat
@@ -339,9 +383,10 @@ def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: st
     for sc, t, kind, t1 in cands:
         if len(chosen) >= want:
             break
-        if kind == "duck" and sum(1 for c in chosen if c[1] == "duck") >= ducks_max:
+        if kind == "duck" and (sum(1 for c in chosen if c[1] == "duck") >= ducks_max
+                               or any(c[1] == "duck" and abs(c[0] - t) < DUCK_GAP_S for c in chosen)):
             continue
-        if any(abs(c[0] - t) < ZIG_BEATS[0] * beat for c in chosen):
+        if any(abs(c[0] - t) < max(ZIG_BEATS[0] * beat, LEAN_GAP_S[diff]) for c in chosen):
             continue
         zig = [c for c in chosen if kind != "duck" and c[1] != "duck" and c[1][-1] != kind[-1]
                and ZIG_BEATS[0] * beat <= abs(c[0] - t) <= ZIG_BEATS[1] * beat and groups[c[3]] < ZIG_MAX]
@@ -357,7 +402,7 @@ def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: st
     out = []
     for t, kind, t1, _ in chosen:
         if kind == "duck":
-            out.append(_wall(t, DUCK_BEATS[diff], bpm, 0, 2, 4, 3))
+            out.append(_wall(t, duck_s[diff] / beat, bpm, 0, 2, 4, 3))
         elif kind.startswith("lean"):
             out.append(_wall(t, LEAN_BEATS[diff], bpm, 0 if kind.endswith("0") else 2, 0, 2, 5))
         else:

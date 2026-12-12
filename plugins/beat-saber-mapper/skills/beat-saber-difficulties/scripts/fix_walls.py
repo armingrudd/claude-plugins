@@ -1,22 +1,22 @@
-"""Fix walls in human-made levels that cover cubes, so the level plays right in the unmodded game.
+"""Fix walls in human-made levels that cover blocks, so the level plays right in the unmodded game.
 
 Usage:
     python fix_walls.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--keep-mod-walls] [--dry-run]
 
-What it changes (cubes, arcs, bombs and lights are never touched):
+What it changes (blocks, arcs, bombs and lights are never touched):
   1. Walls placed by the Noodle Extensions / Mapping Extensions mods ("wall art"). The unmodded game
      ignores where the mod would put them and draws them at their plain lane instead, usually right
      across the lanes the player is cutting in. Those that land in the four lanes are removed
      (skip with --keep-mod-walls); ones that land far outside the lanes are harmless and stay.
-  2. A wall that covers a cube's cell while the cube passes, or until just before it (the cube
+  2. A wall that covers a block's cell while the block passes, or until just before it (the block
      would come out from right behind it), is cut: it ends HIDE_S before the
-     cube arrives (so the cube is not hidden behind it) and starts again GAP_S after the cube.
+     block arrives (so the block is not hidden behind it) and starts again GAP_S after the block.
      Pieces shorter than MIN_PIECE beats are dropped.
-  3. A wall right beside a cube on the side its swing comes from (a "->" cube with a wall on its
-     left: the saber would have to come through the wall) is cut SIDE_S around that cube.
-  4. A wall that keeps the player from reaching a cube (a crouch wall over a cube in the middle or top
-     row; a one-lane wall in a middle lane with the cube in its lane or beyond it) is cut
-     WALL_REACH_S around that cube (bsmap.wall_keeps_out: what check.py and the preview mark).
+  3. A wall right beside a block on the side its swing comes from (a "->" block with a wall on its
+     left: the saber would have to come through the wall) is cut SIDE_S around that block.
+  4. A wall that keeps the player from reaching a block (a crouch wall over a block in the middle or top
+     row; a one-lane wall in a middle lane with the block in its lane or beyond it) is cut
+     WALL_REACH_S around that block (bsmap.wall_keeps_out: what check.py and the preview mark).
 
 Each changed level file is first copied to <song>/.bsmapper/<file>.original; restore.py puts it back.
 Levels this tool generated (*.generated.dat) are left alone unless --generated is given;
@@ -36,14 +36,14 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import restore  # noqa: E402
 from bsmap import WALL_REACH_S, entry_cells, load_song, mod_positioned, wall_covers, wall_keeps_out
 
-HIDE_S = 1.0      # a wall in a cube's cell must be gone this long before the cube arrives (check.py: 1 s)
+HIDE_S = 1.0      # a wall in a block's cell must be gone this long before the block arrives (check.py: 1 s)
 HIDE_PAD_S = 0.03 # ... plus this, so a cut wall never ends exactly HIDE_S before (rounding)
 GAP_S = 0.2       # ...and may come back this long after it
 MIN_PIECE = 0.5   # beats; shorter leftover pieces of a cut wall are dropped
-SIDE_S = 0.2      # a wall beside a cube on its swing's side is cut this long before and after it
-EDGE_S = 0.005    # a cube this close to the edge of those windows is outside them (a wall already cut
+SIDE_S = 0.2      # a wall beside a block on its swing's side is cut this long before and after it
+EDGE_S = 0.005    # a block this close to the edge of those windows is outside them (a wall already cut
                   # there starts or ends exactly on the edge: it must not be cut again on the next run)
-REACH_PAD_S = 0.01  # a wall cut for a cube out of reach ends this much more than WALL_REACH_S from it
+REACH_PAD_S = 0.01  # a wall cut for a block out of reach ends this much more than WALL_REACH_S from it
 
 
 def bpm_at(beat: float, song, changes) -> float:
@@ -68,14 +68,14 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         if not keep_mod and mod_positioned(w.src) and in_lanes:
             stats["mod_walls_removed"] += 1
             continue
-        # a cube in its cells while it passes, or up to HIDE_S after it (hidden right behind it)
+        # a block in its cells while it passes, or up to HIDE_S after it (hidden right behind it)
         covered = [n for n in lvl.notes if wall_covers(w, n.x, n.y) and w.t - GAP_S + EDGE_S < n.t <= w.t_end + HIDE_S]
         beside = [n for n in lvl.notes if w.t - SIDE_S + EDGE_S < n.t < w.t_end + SIDE_S - EDGE_S
                   and any(wall_covers(w, cx, cy) for cx, cy in entry_cells(n.x, n.y, n.d))]
-        # a cube the wall keeps the player from reaching (beyond a middle-lane wall, above a crouch wall)
+        # a block the wall keeps the player from reaching (beyond a middle-lane wall, above a crouch wall)
         kept_out = [n for n in lvl.notes if wall_keeps_out(w, n)]
         if not covered and not beside and not kept_out:
-            out.append(w.src)      # no cube passes through it: leave the mapper's wall as it is
+            out.append(w.src)      # no block passes through it: leave the mapper's wall as it is
             continue
         # windows (in beats) where this wall must not be
         blocks = []

@@ -4,10 +4,10 @@ Usage:
     python preview.py "<song folder>" --serve [--difficulty Hard] [--port 8765] [--open]
     python preview.py "<song folder>" [--out <file.html>] [--open] [--no-audio]
 
-The page plays every level of the song (Standard, One Saber, No Arrows, Lawless) in 3D with its audio (cubes, arcs, chains,
-bombs, walls), in the level's own colours and lit by its own lightshow, and is made for reviewing, not just watching: problems (flow breaks, cubes in
-walls, hands swinging into each other, swings blocked by another cube, crossed hands, cubes
-hidden or out of reach behind walls, arcs through cubes) are marked on the cube and on the
+The page plays every level of the song (Standard, One Saber, No Arrows, Lawless) in 3D with its audio (blocks, arcs, chains,
+bombs, walls), in the level's own colours and lit by its own lightshow, and is made for reviewing, not just watching: problems (flow breaks, blocks in
+walls, hands swinging into each other, swings blocked by another block, crossed hands, blocks
+hidden or out of reach behind walls, arcs through blocks) are marked on the block and on the
 timeline, as errors or, in human-made levels, as style notes; two sabers can swing through
 every cut and two levels can play side by side. For an agent reviewing levels (through the
 address and window.preview, not in the page's menus) each hand's path can be shown, a section
@@ -56,7 +56,7 @@ GL_CODE = Path(__file__).resolve().parent / "preview_gl.js"      # the 3D view (
 VENDOR = Path(__file__).resolve().parent / "vendor" / "three"     # three.js, with its LICENSE
 LABELS = {"Easy": "Easy", "Normal": "Normal", "Hard": "Hard", "Expert": "Expert", "ExpertPlus": "Expert+"}
 # the modes the preview plays (all on the normal grid; 360/90 degree levels need a turning track
-# and Lightshow has no cubes): Standard first, the others after it in the level list
+# and Lightshow has no blocks): Standard first, the others after it in the level list
 MODES = {"Standard": "", "OneSaber": "One Saber", "NoArrows": "No Arrows", "Lawless": "Lawless"}
 MAX_AUDIO_MB = 40
 # the served page may load only from this server (and the data it carries): nothing from the internet
@@ -104,15 +104,15 @@ def arcs_and_chains(raw: dict) -> tuple[list[dict], list[dict]]:
     return arcs, chains
 
 
-# wrong in any level (everything else is a style choice in human maps): a cube in a wall, two
-# cubes on one spot, a bomb on a cube, and cubes out of time with the music (timing.py)
+# wrong in any level (everything else is a style choice in human maps): a block in a wall, two
+# blocks on one spot, a bomb on a block, and blocks out of time with the music (timing.py)
 ALWAYS_ERRORS = {"wall", "spot", "bomb", "silent", "offbeat", "drift"}
 
 
 def timing_problems(lvl, tf: dict | None) -> list[tuple]:
     """The timing findings of a level (timing.py, as check.py reports them) as (kind, note, text,
-    other notes): an off-time cube marked on it (and the cubes it is hit with), a drifting
-    stretch or level on its first cube."""
+    other notes): an off-time block marked on it (and the blocks it is hit with), a drifting
+    stretch or level on its first block."""
     if not tf or not lvl.notes:
         return []
     import timing as TM
@@ -122,7 +122,7 @@ def timing_problems(lvl, tf: dict | None) -> list[tuple]:
         at = [n for n in notes if abs(n.t - o["t"]) < 0.003]
         if not at:
             continue
-        text = ("No sound under this cube (it should sit on a hit or a sung syllable)" if o["kind"] == "silent"
+        text = ("No sound under this block (it should sit on a hit or a sung syllable)" if o["kind"] == "silent"
                 else f"Off the beat ({o['beat_ms']} ms) on a faint sound")
         out.append((o["kind"], at[0], text, at[1:]))
     dr = tf.get("drift") or {}
@@ -131,20 +131,20 @@ def timing_problems(lvl, tf: dict | None) -> list[tuple]:
     for s in dr.get("stretches", []):
         first = next((n for n in notes if n.t >= s["t0"] - 1e-3), None)
         if first is not None:
-            out.append(("drift", first, f"Cubes {TM.describe_lag(s['lag'])} from {TM.mmss(s['t0'])} to {TM.mmss(s['t1'])} "
+            out.append(("drift", first, f"Blocks {TM.describe_lag(s['lag'])} from {TM.mmss(s['t0'])} to {TM.mmss(s['t1'])} "
                                         "against the rest of the level", ()))
     return out
 
 
 def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | None = None) -> list[dict]:
-    """What a reviewer should look at, each tied to its moment and cubes (indices into
-    lvl.notes): the checks of check.py, pinned to the cube so the page can mark it. `timing`:
+    """What a reviewer should look at, each tied to its moment and blocks (indices into
+    lvl.notes): the checks of check.py, pinned to the block so the page can mark it. `timing`:
     the level's timing findings (check.timing_findings), when the song's audio was measured;
     `blades`: the level's sabers (sabers.level_blades), for bombs on a saber's path; `bpm`: the
-    song's tempo, for One Saber cubes hidden on screen behind a nearer one (view.py).
+    song's tempo, for One Saber blocks hidden on screen behind a nearer one (view.py).
 
-    Severity, as check.py rates them: "error" for what is wrong in any level (a cube in a
-    wall, two cubes on one spot, a bomb on a cube, cubes out of time with the music) and for
+    Severity, as check.py rates them: "error" for what is wrong in any level (a block in a
+    wall, two blocks on one spot, a bomb on a block, blocks out of time with the music) and for
     everything in a generated level (it promises to follow the strict rules); "style" for the
     rest in human-made levels, where mappers break the strict rules on purpose."""
     notes = lvl.notes
@@ -158,9 +158,9 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
 
     for kind, n, text, others in timing_problems(lvl, timing):
         add(kind, n, text, others)
-    # a wall right beside a cube on the side its swing comes from: the saber goes through the wall
+    # a wall right beside a block on the side its swing comes from: the saber goes through the wall
     for n, _w in E.wall_entry_blocks(notes, lvl.walls):
-        add("wallside", n, "A wall on the side this cube's swing comes from (the saber goes through it)")
+        add("wallside", n, "A wall on the side this block's swing comes from (the saber goes through it)")
 
     # flow: one hand has to cut (nearly) the same way again with no time to bring the saber
     # back (a reset). Turns of 90 degrees or more flow; slower resets are normal mapping.
@@ -176,13 +176,13 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
                 if x0 * x1 + y0 * y1 > 0.01:       # less than 90 degrees apart
                     add("flow", sw[0], f"{'Left' if c == 0 else 'Right'} hand cuts {DIR_NAMES[prev[0]]} then {DIR_NAMES[d]} "
                                        f"{sw[0].t - prev[1]:.2f} s later (no time to reset)")
-            prev = (swing_exit_dir(sw), sw[-1].t)     # (a flick leaves the way its last cube is cut)
-    # cubes inside a wall
+            prev = (swing_exit_dir(sw), sw[-1].t)     # (a flick leaves the way its last block is cut)
+    # blocks inside a wall
     for n in notes:
         w = next((w for w in lvl.walls if w.t - 0.02 <= n.t <= w.t_end and w.d > 0 and wall_covers(w, n.x, n.y)), None)
         if w is not None:
-            add("wall", n, "Cube inside a wall")
-    # two cubes on one spot, hands swinging into each other, crossed hands
+            add("wall", n, "Block inside a wall")
+    # two blocks on one spot, hands swinging into each other, crossed hands
     by_t: dict = {}
     for n in notes:
         by_t.setdefault(round(n.t, 2), []).append(n)
@@ -191,8 +191,8 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
         for n in grp:
             if (n.x, n.y) in seen:
                 o = seen[(n.x, n.y)]
-                add("spot", n, "The same cube twice (fix_cubes.py takes the copy out)" if (o.c, o.d) == (n.c, n.d)
-                    and abs(o.b - n.b) < 0.001 else "Two cubes on the same spot", [o])
+                add("spot", n, "The same block twice (fix_cubes.py takes the copy out)" if (o.c, o.d) == (n.c, n.d)
+                    and abs(o.b - n.b) < 0.001 else "Two blocks on the same spot", [o])
             seen[(n.x, n.y)] = n
         for r in (n for n in grp if n.c == 0):
             for b in (n for n in grp if n.c == 1):
@@ -204,42 +204,42 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
                 elif r.x > b.x and r.y == b.y and (lvl.difficulty in ("Easy", "Normal") or not arm_cross(r, b)):
                     # (official maps cross the arms in a few shapes from Hard on: bsmap.arm_cross)
                     add("crossed", r, "Hands crossed (red right of blue)", [b])
-    # a cube on the side another cube's swing comes in from (with one saber only one arriving with it)
+    # a block on the side another block's swing comes in from (with one saber only one arriving with it)
     for a, b in blocked_entry(notes, mode_entry_window(lvl.characteristic, lvl.njs)):
-        add("blocked", a, "Another cube is in the way of this swing", [b])
-    # bombs on a cube's spot
+        add("blocked", a, "Another block is in the way of this swing", [b])
+    # bombs on a block's spot
     for o in lvl.bombs:
         n = next((n for n in notes if abs(n.t - o.t) < 0.15 and n.x == o.x and n.y == o.y), None)
         if n is not None:
-            add("bomb", n, "Bomb on the same spot as a cube")
-    # cubes coming right after a floor wall in its lanes: hidden behind it until too late
+            add("bomb", n, "Bomb on the same spot as a block")
+    # blocks coming right after a floor wall in its lanes: hidden behind it until too late
     for n in notes:
         if any(wall_hides(w, n) for w in lvl.walls):
-            add("hidden", n, "Cube hidden behind a wall until just before it arrives")
-    # cubes a wall keeps the player from reaching: past a middle-lane wall, above a crouch wall
+            add("hidden", n, "Block hidden behind a wall until just before it arrives")
+    # blocks a wall keeps the player from reaching: past a middle-lane wall, above a crouch wall
     for n in notes:
         if any(wall_keeps_out(w, n) for w in lvl.walls):
-            add("reach", n, "A wall keeps the player from reaching this cube")
-    # a cube right behind a cube on the same spot, of the other colour or of its own colour straight
+            add("reach", n, "A wall keeps the player from reaching this block")
+    # a block right behind a block on the same spot, of the other colour or of its own colour straight
     # in front of the eyes: hidden until late
     import placement as PL
     for front, hidden in PL.vision_blocks(notes, PL.VISION_S.get(lvl.difficulty, 0.3)):
-        add("vision", hidden, "Cube hidden right behind a cube of the other colour (its arrow shows too late)"
-            if front.c != hidden.c else "Cube hidden right in front of the eyes behind a cube of its own colour "
+        add("vision", hidden, "Block hidden right behind a block of the other colour (its arrow shows too late)"
+            if front.c != hidden.c else "Block hidden right in front of the eyes behind a block of its own colour "
             "(its arrow shows too late)")
-    # One Saber: a cube behind a nearer one for half its time on screen or more (view.py)
+    # One Saber: a block behind a nearer one for half its time on screen or more (view.py)
     if bpm and lvl.characteristic == "OneSaber" and notes:
         import view as VW
         for m, share, front in VW.level_hidden(lvl, bpm):
-            add("view", m, f"Cube hidden behind a nearer cube for {share:.0%} of its time on screen", [front])
+            add("view", m, f"Block hidden behind a nearer block for {share:.0%} of its time on screen", [front])
     # a quick crossover: the arms must cross
     for first, second in PL.crossovers(notes, PL.CROSS_S.get(lvl.difficulty, 0.2)):
-        add("cross", second, "Quick crossover: this cube is on the other hand's side right after its cube")
-    # a cube in an arc's way: on its curve while it runs, or crowding where it lands
+        add("cross", second, "Quick crossover: this block is on the other hand's side right after its block")
+    # a block in an arc's way: on its curve while it runs, or crowding where it lands
     for hb, c, tb, hs, ts in (arc_end_spots(lvl.raw) if lvl.raw else []):
         head, tail = E.cube_at(notes, hb, c, spot=hs), E.cube_at(notes, tb, c, spot=ts)
         if head is not None and tail is not None and not arc_path_clear(head, tail, notes):
-            add("arc", tail, "A cube in an arc's way (on its curve, or crowding where it lands)")
+            add("arc", tail, "A block in an arc's way (on its curve, or crowding where it lands)")
     # a bomb on an arc's path (the saber follows the arc right through it)
     if lvl.bombs and lvl.raw:
         from elements import arc_path, on_arc_path
@@ -251,14 +251,14 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
                     add("arcbomb", head, "A bomb on the path of an arc")
     # a bomb on a saber's path, as the page moves the sabers (sabers.py): in a generated level a bomb
     # a blade's own path comes within 0.4 m of; in a human-made one a bomb the sabers still go
-    # through when they dodge (the blade is cutting a cube right there)
+    # through when they dodge (the blade is cutting a block right there)
     if blades is not None and lvl.bombs and notes:
         import sabers as SB
         for o, d, c, why in SB.bomb_findings(blades, lvl.bombs, lvl.generated):
             n = min((m for m in notes if m.c == c), key=lambda m: abs(m.t - o.t), default=None) or min(notes, key=lambda m: abs(m.t - o.t))
             side = "left" if c == 0 else "right"
             add("bombpath", n, f"A bomb {d:.2f} m from the {side} saber as it swings (generated bombs keep {SB.BLADE_CLEAR} m off)"
-                if why == "path" else f"A bomb the {side} saber cannot get around (it is cutting a cube right there)", t=o.t)
+                if why == "path" else f"A bomb the {side} saber cannot get around (it is cutting a block right there)", t=o.t)
     out.sort(key=lambda p: p["t"])
     return out
 
@@ -279,7 +279,7 @@ def rating_and_movement(song, lvl) -> tuple[float | None, dict]:
     return rated, {"turn": round(m.get("turn_deg", 0.0), 1), "travel": round(m.get("travel_per_s", 0.0), 2)}
 
 
-# the game's standard colours (The First, 0-255): left/right cubes, left/right lights, walls
+# the game's standard colours (The First, 0-255): left/right blocks, left/right lights, walls
 DEFAULT_COLORS = {"left": [200, 20, 20], "right": [40, 142, 210], "envLeft": [217, 22, 22],
                   "envRight": [48, 172, 255], "walls": [255, 48, 48]}
 # every environment's own default palette, as the game ships it
@@ -376,7 +376,7 @@ def level_colors(song, lvl) -> dict:
         if "colorScheme" in sc or not str(song.info.get("version", "")).startswith("4"):
             notes = lights = bool(sc.get("useOverride", True))
         elif _version_tuple(song.info.get("version")) >= (4, 0, 1):
-            # (from Info.dat 4.0.1 on the game uses a scheme's cube and wall colours only with
+            # (from Info.dat 4.0.1 on the game uses a scheme's block and wall colours only with
             # overrideNotes and its light colours only with overrideLights; older v4 files get both)
             notes, lights = bool(sc.get("overrideNotes")), bool(sc.get("overrideLights"))
         else:
@@ -485,6 +485,14 @@ def song_blades(song, levels: list) -> dict:
         return {}
 
 
+def njs_events_s(song, lvl) -> list:
+    """A v4.1 level's NJS events with their times in seconds: [t, p, e, d] (njs_events.py)."""
+    if not lvl.raw or not str(lvl.version).startswith("4"):
+        return []
+    import njs_events as NE
+    return [[round(song.beat_to_sec(b, lvl.bpm_changes), 4), p, e, d] for b, p, e, d in NE.read(lvl.raw)]
+
+
 def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
     sec = lambda b: round(song.beat_to_sec(b, lvl.bpm_changes), 4)  # noqa: E731
     njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
@@ -503,7 +511,8 @@ def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
         "file": lvl.filename,
         "generated": lvl.generated,
         "njs": round(njs, 2),
-        "hj": round(hj_s, 4),          # half jump: how long a cube is in view before it reaches you (s)
+        "hj": round(hj_s, 4),          # half jump: how long a block is in view before it reaches you (s)
+        "njsEv": njs_events_s(song, lvl),   # NJS events (v4.1): [s, p, e, d], the speed set relative to njs
         "notes": [[round(n.t, 4), n.x, n.y, n.c, n.d, n.a] for n in lvl.notes],
         "bombs": [[round(o.t, 4), o.x, o.y] for o in lvl.bombs],
         "walls": [[round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h] for w in lvl.walls if w.d > 0 and w.w and w.h],
