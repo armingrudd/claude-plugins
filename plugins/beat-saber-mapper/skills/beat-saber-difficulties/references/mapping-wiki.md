@@ -4,9 +4,10 @@ The [BSMG wiki](https://bsmg.wiki/mapping/) (Beat Saber Modding Group) is where 
 its mapping standards: the mapping, audio and lighting guides, the map format and the guides and
 videos they link. **They are this plugin's baseline**: the generator, the checks and the fixers
 follow them first, and everything else (official levels measured, human maps, the user's taste)
-builds on them. Where the user's own taste disagrees with the wiki, ask the user; where official
-levels break a wiki rule, the generated levels still follow the wiki, and a human level that breaks
-it gets a note, not a fix (unless it is one of the faults the user wants fixed).
+builds on them. Where the user's own taste disagrees with the wiki, ask the user (the differences
+already settled are listed at the end, under **Where the plugin knowingly differs**: keep those);
+where official levels break a wiki rule, the generated levels still follow the wiki, and a human
+level that breaks it gets a note, not a fix (unless it is one of the faults the user wants fixed).
 
 Read this file before explaining a level, judging one, or changing how levels are made. Each part
 links the page it comes from; read the page itself when a point needs more than this.
@@ -281,9 +282,11 @@ Expert+.
   with lots of time around them; resets still expected; flow only in short, isolated quick runs.
   **Easy** is for someone new to VR: as simple as possible, nearly every swing a reset (let them swing
   as feels natural). Both: variety from side blocks, doubles and the middle row, not endless up-down
-  left-right; diagonals only as easy to read as straight cuts, and few; the top row seldom or never,
-  and then dots, mostly in the two centre lanes (dots and side blocks get played as forehands: allow
-  any reading); no stacks or sliders on Easy, on Normal stacks and two-long sliders now and then with
+  left-right; diagonals only as easy to read as straight cuts, and few (the plugin's Normal keeps
+  more of the dance's diagonals, on purpose: see **Where the plugin knowingly differs**); the
+  top row seldom or never, and then dots, mostly in the two centre lanes (dots and side blocks get
+  played as forehands: allow any reading); no stacks or sliders on Easy, on Normal stacks and
+  two-long sliders now and then with
   plenty of time (no towers, windows or three-long sliders); no scissors or inverted doubles on Easy,
   rare easy ones on Normal (three or four in a row at most); no crossovers on either: move the player's
   centre with far-lane blocks or walls instead (red never drifts to lane 4, blue never to lane 1);
@@ -325,11 +328,12 @@ In the plugin: `references/difficulty-rules.md` (numbers per level, from officia
 - **Volume**: the wiki measures the chorus's RMS over 15-20 s (Audacity's Contrast) and aims at
   -8.5 to -9.5 dB (never quieter than -11, never louder than -8.5); a compressor only when loud and
   soft parts differ a lot; a limiter at -0.1 dB (equal gain on both channels, no make-up gain, never
-  above 0 dB). **Open question for the user**: the plugin sets songs to -6 LUFS, the level at which the
-  game plays a custom song as loud as its own songs (the user's own 1.6.0 request; it turns every
-  custom song down 5 dB), which measures about -7 to -8 dB by the wiki's method, louder than its
-  range, and lets peaks reach +3 dBTP (no clipping in the game, which decodes in floating point, but
-  other players and editors may clip). Ask the user before changing either way.
+  above 0 dB). **The plugin differs here on purpose** (the user's choice, made with the wiki's range
+  in view): it sets songs to -6 LUFS, the level at which the game plays a custom song as loud as its
+  own songs (it turns every custom song down 5 dB), which measures about -7 to -8 dB by the wiki's
+  method, louder than its range, and lets peaks reach +3 dBTP (no clipping in the game, which decodes
+  in floating point, but other players and editors may clip). Keep it unless the user asks for
+  another level.
 - **Cutting a song shorter**: cut between near-identical passages (instrumental ones are easiest), on
   the beat, with a short constant-gain cross-fade, the two parts lined up to the sample.
 - **Export**: `song.ogg` (BeatSaver stores it as `.egg`), quality 6-9 for good sources, 3-5 for poor
@@ -604,9 +608,12 @@ videos, the Tempora timing tool and pishifat's videos on fun, variety, expectati
 | Files complete and valid | the writers in bsmap.py and elements.py; check.py's format checks |
 | Review order: timing, over-mapping, danger, vision, parity, representation... | your review and report (SKILL.md) |
 
-**Where the plugin knowingly differs** (each the user's choice or a measured reason; ask before
-changing): the song's loudness (-6 LUFS, peaks to +3 dBTP: the user's request to match the game's own
-songs; the wiki's chorus range is quieter); the user's remix naming; the generated levels' own moves
-and looks from the song's video (identity: the wiki welcomes it); levels in the user's library keep
-their mapper's style except the faults the user wants fixed (vision blocks, crossed hands in one row,
-unreachable blocks).
+**Where the plugin knowingly differs** (each the user's choice or a measured reason; keep these, and
+change one only when the user asks): the song's loudness (-6 LUFS, peaks to +3 dBTP: the user's
+request to match the game's own songs, kept with the wiki's quieter chorus range in view); Normal
+levels keep more of the dance's diagonals than the wiki's "few" (about 15% of their cuts, up to about
+20%, where human Normal levels have about 3%, nine in ten under 17%, `corpus-stats.json`: the user's
+taste for diagonal sets that dance the song); the user's remix naming; the generated levels' own
+moves and looks from the song's video (identity: the wiki welcomes it); levels in the user's library
+keep their mapper's style except the faults the user wants fixed (vision blocks, crossed hands in one
+row, unreachable blocks).
