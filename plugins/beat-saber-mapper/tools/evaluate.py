@@ -121,7 +121,8 @@ def main():
                     f"{name}_whole_beat": m.get("sub_1_frac"),
                     f"{name}_feels_like_ok": r["feels_like"] == d,
                     f"{name}_problems": len(r["problems"]),
-                    f"{name}_warnings": len(r["warnings"]),
+                    f"{name}_warnings": len([w for w in r["warnings"] if w != r.get("feel_note") and w not in r.get("feel", [])])
+                    + len(r.get("feel", [])),                # (each note as check.py listed them before 1.7.1)
                 })
             row["human_flow_breaks"] = hm.get("parity_breaks_per100")
             row["human_onset_hit"] = hm.get("onset_hit_frac")

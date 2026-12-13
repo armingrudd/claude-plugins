@@ -290,6 +290,9 @@ class Level:
     raw: dict = field(default_factory=dict)   # the original JSON, for lighting etc.
     # tempo changes belong to each level file (v3 bpmEvents); None = use the song's single BPM
     bpm_changes: list | None = None
+    # the song's tempo, set when the song times the level (Song.timeline): for what needs its jump in
+    # seconds without being given the song (preview.find_problems' One Saber view marks)
+    bpm: float | None = field(default=None, compare=False, repr=False)
 
     @property
     def generated(self) -> bool:
@@ -344,6 +347,7 @@ class Song:
 
     def timeline(self, lvl: Level) -> Level:
         ch = lvl.bpm_changes
+        lvl.bpm = self.bpm
         for n in lvl.notes:
             n.t = self.beat_to_sec(n.b, ch)
         for o in lvl.bombs:

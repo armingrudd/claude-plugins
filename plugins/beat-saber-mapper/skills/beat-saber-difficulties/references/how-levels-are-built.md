@@ -338,6 +338,15 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   it low. The report's `ladder_evened` says which. When even the top level is short of blocks
   (Expert+ "feels like Expert" by density), the song has no more sounds for it; Expert+ still
   differs by speed (NJS). Tell the user rather than filling it with blocks on no sound.
+  Then the finished levels (with their arcs, chains, stacks, bombs and walls, as the report rates
+  them): two neighbours less than a step apart (`ladder.py`'s 0.35) play about the same, and
+  check.py says so. From the easiest pair up, the harder one is built up to three steps busier
+  (and faster) while it stays a step under the level above it and sparser than it (95% of its
+  swings at most); where that does not part them (no more sounds for it, or a level already
+  nearly as busy as the next), the easier one up to three steps calmer while it stays a step over
+  the level below it and busier than it. `ladder_evened` gives the steps a level ended with;
+  `ladder_uneven` lists a pair neither parts. Levels built `--into` a song are fitted between
+  its own levels instead, and `ladder.py` evens a song's ladder after the fact.
 
 - **The ending's figure, wherever it comes** (built in): the band often plays the figure the
   song ends on earlier too (the end of a chorus, the hits before a drop). The generator finds

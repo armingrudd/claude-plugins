@@ -140,12 +140,14 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     lvl.notes): the checks of check.py, pinned to the block so the page can mark it. `timing`:
     the level's timing findings (check.timing_findings), when the song's audio was measured;
     `blades`: the level's sabers (sabers.level_blades), for bombs on a saber's path; `bpm`: the
-    song's tempo, for One Saber blocks hidden on screen behind a nearer one (view.py).
+    song's tempo, for One Saber blocks hidden on screen behind a nearer one (view.py); not given,
+    the tempo of the song that timed the level (Level.bpm).
 
     Severity, as check.py rates them: "error" for what is wrong in any level (a block in a
     wall, two blocks on one spot, a bomb on a block, blocks out of time with the music) and for
     everything in a generated level (it promises to follow the strict rules); "style" for the
     rest in human-made levels, where mappers break the strict rules on purpose."""
+    bpm = bpm or getattr(lvl, "bpm", None)
     notes = lvl.notes
     idx = {id(n): i for i, n in enumerate(notes)}
     out: list[dict] = []

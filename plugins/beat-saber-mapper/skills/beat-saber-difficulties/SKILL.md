@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.7.0"
+  version: "1.7.1"
 ---
 
 # Beat Saber difficulties
@@ -209,7 +209,7 @@ says so: offer `swap_audio.py --lead-in` (section G), which gives the song the s
 moves every level with it and gives the generated levels their opening beats.
 
 ```
-python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--music-type pop|rock|hiphop|four_on_floor|ballad] [--instrumental] [--difficulties Easy,Normal] [--format v2|v3|v4] [--game "<Beat Saber folder>"] [--mark-custom] [--title T --artist A] [--seed N] [--dry-run]
+python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--music-type pop|rock|hiphop|four_on_floor|ballad] [--instrumental] [--difficulties Easy,Normal] [--format v2|v3|v4] [--game "<Beat Saber folder>"] [--mark-custom] [--title T --artist A] [--folder-name N] [--seed N] [--dry-run]
 ```
 Each level is built on its own from the audio, with that difficulty's own targets: rhythm
 from the music's strong beats, moves bar by bar, two-hand hits on the strongest ones, every
@@ -220,7 +220,13 @@ Expert+ and thins it; `--style standard` uses only patterns common to human maps
 (lrclib's result says `"instrumental": true`, or the user says so): a voice separator takes a violin
 or a sax for a voice, and with this the generator follows it as the song's lead instrument all
 through (kept with the song for later builds). `--mark-custom` ends the song's subtitle with
-"[Custom]": for a song that is also one of the game's own songs (section J). **One Saber levels only on request**: a new song
+"[Custom]": for a song that is also one of the game's own songs (section J). **A song built again**
+(from scratch, replacing one in the library) keeps its folder's name, and so its play counts, scores
+and favourites (the game keeps them by folder name): when the output folder or the game's CustomLevels
+has the song as this tool built it before (the same artist, and the same audio file or the same title
+and subtitle) under another name (its title written otherwise then), the new folder gets that name, and
+the report's `folder_kept` says so. Install it in place of the old folder (close Beat Saber; move the
+old one aside first, ask the user). `--folder-name` sets the name yourself. **One Saber levels only on request**: a new song
 gets Standard levels only; pass `--one-saber` only when the user asks for One Saber levels. It adds
 them (every block for one saber, flowing as human One Saber levels do; how-levels-are-built.md, "One
 Saber levels"), built with the same moves, lyrics and voice; the report's `one_saber` lists them.
@@ -234,7 +240,10 @@ get arcs as the voice's do, how-levels-are-built.md); what the audio prep did
 instrument holds its notes, and the factors for arcs, chains, walls and bombs, as official maps use
 them: arcs where there is singing or a held lead, chains and walls mostly in rock, hip-hop and dance
 songs, bombs mostly in electronic songs, hardly any of them in a ballad); each level's rating;
-`density_catch_up` and `ladder_evened` when present; per level `multi_hits` (stacks, windows and
+`density_catch_up` and `ladder_evened` when present (the steps each level was built busier, or calmer, to
+keep the ladder even); `ladder_uneven` when two neighbouring levels still rate less than a step apart (a
+song with few sounds: they play about the same, say so); `folder_kept` when the song was built before
+under another folder name (below); per level `multi_hits` (stacks, windows and
 towers the hard hits got: the wiki's bigger hits for bigger sounds), `sliders` and `njs_dips`, and
 `njs_events` when the NJS dips in calm passages (format 4.1 only: the blocks float a little slower
 there; ScoreSaber would not rank such a level); `long_intro` when the first thing to hit comes after a
@@ -252,7 +261,13 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   `syncedLyrics` whose `duration` is within 2 s of the audio as an `.lrc` file of its own (results
   often share a length, and the first one can be the badly timed one); with several, compare them
   (**Badly timed lyrics**, below) and pass the best with `--lyrics <file>` (saved with the song as
-  `.bsmapper/lyrics.lrc`). Save each as UTF-8
+  `.bsmapper/lyrics.lrc`). **Before deciding lrclib has no lyrics for a song**, search again with its
+  title written other ways: lrclib finds a title as it is written, so a title written as one word
+  finds none of the results that write it as two. Try its words joined and apart, other apostrophes
+  and dashes (`'` and `’`, `-` and `–`), the title without its bracketed part, the title in the
+  song's own script (a Persian or a Russian song), and `https://lrclib.net/api/search?q=<artist> <title>`
+  (one search over every field). These also bring other songs: a result is this song when its artist
+  and title match ours with letter case, spaces and punctuation left out. Save each as UTF-8
   straight from the response (`curl -o`, then read the JSON as UTF-8): passing it through a
   console can garble non-Latin lyrics (Persian, Russian, Korean...), and then no hook is found.
   What is not sung is taken out when the lyrics are read (built in): a section label ("Chorus
@@ -321,11 +336,12 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   four-on-the-floor), pass the right one with `--music-type`: it sets the general moves (with no
   moves file), the look picked from the audio (with no look file), and how many chains, walls and
   bombs the levels get. The report then has `music_type` (the one used) and
-  `music_type_measured`. It is kept with the song (`.bsmapper/music_type.txt`), so levels made
-  later (`--into`, `ladder.py`, `swap_audio.py`'s fills) are built as the same type;
+  `music_type_measured`. The type the levels were built as, set or measured, is kept with the song
+  (`.bsmapper/music_type.txt`), so levels made later (`--into`, `ladder.py`, `swap_audio.py`'s fills)
+  are built as the same type, whatever a later version of the plugin would measure;
   `--into "<song folder>" --music-type <type>` sets it for a song already in the library. A song
-  built without `--music-type` keeps no type, and the measure can change between versions of the
-  plugin: when levels added to it come out as another type than its earlier ones (the report's
+  built before 1.7.1 without `--music-type` kept no type: its first `--into` keeps the type it
+  measures, so when levels added to it come out as another type than its earlier ones (the report's
   `music_type`), pass the earlier one with `--music-type`.
 - **The song's own look** (with the moves, in the same look at the video): the environment and the
   colours should fit the song. From the official music video (its setting, light, costumes, colours,
@@ -524,7 +540,12 @@ camera: one saber keeps to a few lanes and the eye looks down them; human One Sa
 such blocks in 7,690). In a human-made level these are notes (the mapper's choice), except the copy.
 Without `--levels` it also notes each ladder, Standard and One Saber, where two levels are out of
 order or about the same level (rated as `difficulty.py rate` rates them, One Saber levels without the
-crossover share); offer `ladder.py` (section H) for those.
+crossover share); offer `ladder.py` (section H) for those. Each level's line shows its rating. A
+measure off the usual range for the level's name (swings a second, the busiest 4 s, reaction time,
+"by density it feels like") is a note only where the rating, which weighs every measure at once, reads
+the level as another difficulty: then one note gives the rating and those measures ("rated 4.21: it
+plays like Expert, as ..."); `--json` keeps each such measure under `feel`. NJS events in a level the
+plugin made are no note (its build report says once that ScoreSaber does not rank them).
 **Timing against the music** (check.py, from the song's audio and its separated voice when cached;
 `timing.py`): in a level made from the audio, a block with no sound under it (no hit or syllable
 within 50 ms, outside a steady run of blocks) or off the beat on a faint sound (more than 30 ms off

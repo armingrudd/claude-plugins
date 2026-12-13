@@ -54,14 +54,15 @@ from placement import bar_phase, beat_division, build_level, load_library  # noq
 
 
 MOVES_FILE = "moves.json"      # a song's own moves live with the song: <song folder>/.bsmapper/moves.json
-MUSIC_TYPE_FILE = "music_type.txt"   # the type of music set with --music-type, kept with the song
+MUSIC_TYPE_FILE = "music_type.txt"   # the type of music the song's levels were built as, kept with the song
 INSTRUMENTAL_FILE = "instrumental"   # (its being there) the song was made with --instrumental
 MUSIC_TYPES = ("pop", "rock", "hiphop", "four_on_floor", "ballad")
 
 
 def song_music_type(folder: Path | None, given: str | None = None) -> str | None:
     """The type of music a song's levels are built as: the one given (--music-type), else the one
-    set when its levels were made before (kept in .bsmapper), else None: measured from the audio."""
+    its levels were built as before (kept in .bsmapper: set then, or measured), else None: measured
+    from the audio."""
     if given:
         return given
     p = Path(folder) / ".bsmapper" / MUSIC_TYPE_FILE if folder else None
@@ -84,9 +85,12 @@ def save_song_instrumental(folder: Path) -> None:
                                                                 encoding="utf-8")
 
 
-def save_song_music_type(folder: Path, music_type: str) -> None:
-    """Keep the type of music set with --music-type with the song, so levels made later (--into,
-    ladder.py, swap_audio.py) are built as the same type."""
+def save_song_music_type(folder: Path, music_type: str | None) -> None:
+    """Keep the type of music the song's levels were built as with the song (set with --music-type,
+    or measured), so levels made later (--into, ladder.py, swap_audio.py) are built as the same type,
+    whatever a later version of the plugin would measure."""
+    if music_type not in MUSIC_TYPES:
+        return
     (Path(folder) / ".bsmapper").mkdir(exist_ok=True)
     (Path(folder) / ".bsmapper" / MUSIC_TYPE_FILE).write_text(music_type + "\n", encoding="utf-8")
 
@@ -772,6 +776,86 @@ def safe_name(s: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', "", s).strip()
 
 
+def info_names(folder: Path) -> tuple[str, str, str] | None:
+    """(title, subtitle, artist) from a song folder's Info.dat (v2 or v4), or None."""
+    try:
+        info = json.loads((Path(folder) / "Info.dat").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(info, dict):
+        return None
+    s = info.get("song")
+    if isinstance(s, dict):
+        return str(s.get("title") or ""), str(s.get("subTitle") or ""), str(s.get("author") or "")
+    return str(info.get("_songName") or ""), str(info.get("_songSubName") or ""), str(info.get("_songAuthorName") or "")
+
+
+def _plain(s: str) -> str:
+    """Letters and digits only, in any script, letter case aside: names written differently compare."""
+    return re.sub(r"[\W_]+", "", (s or "").casefold())
+
+
+def built_before(places, src: Path, title: str, subtitle: str, artist: str) -> list[Path]:
+    """The song folders this tool made (.bsmapper-created) in `places` that hold this song as built
+    before: the same artist, and the same audio file (named in the folder's .bsmapper/audio_prep.json)
+    or the same title with its subtitle (letter case, spaces and punctuation aside, without a [Custom]
+    mark: a version note an older build kept in the title, "(... Remix)", is in the subtitle now)."""
+    from upgrade_song import unmarked
+    want = _plain(title) + _plain(unmarked(subtitle))
+    out = []
+    for place in places:
+        try:
+            subs = sorted(p for p in Path(place).iterdir() if p.is_dir() and (p / ".bsmapper-created").is_file())
+        except OSError:
+            continue
+        for p in subs:
+            names = info_names(p)
+            if names is None or _plain(names[2]) != _plain(artist):
+                continue
+            try:
+                source = json.loads((p / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8")).get("source")
+            except (OSError, ValueError, AttributeError):
+                source = None
+            if source == src.name or _plain(names[0]) + _plain(unmarked(names[1])) == want:
+                out.append(p)
+    return out
+
+
+def song_folder(out: Path, src: Path, title: str, subtitle: str, artist: str, name: str | None = None,
+                game: str | None = None) -> tuple[Path, dict]:
+    """Where a new song goes: <out>/<name> (--folder-name), else <out>/"<artist> - <title> (generated)".
+    When no folder of that name is in `out` but this tool built the song before (built_before) in
+    `out` or in the game's CustomLevels under another name (its title written otherwise then), that
+    name: the game keeps a custom song's play counts, scores and favourites by its folder name. Returns
+    (the folder, what the report says about its name: {} when nothing)."""
+    out = Path(out)
+    if name:
+        return out / safe_name(name), {}
+    folder = out / safe_name(f"{artist} - {title} (generated)")
+    if folder.exists():
+        return folder, {}
+    places = [out]
+    try:
+        import game as G
+        g = G.find_game(out, game)
+        cl = g / G.DATA_DIR / "CustomLevels" if g else None
+        if cl is not None and cl.is_dir() and cl.resolve() != out.resolve():
+            places.append(cl)
+    except Exception:  # noqa: BLE001  (no game found: only the output folder is looked in)
+        pass
+    found = built_before(places, src, title, subtitle, artist)
+    names = sorted({p.name for p in found})
+    if len(names) == 1 and names[0] != folder.name:
+        here = [p for p in found if p.parent.resolve() == out.resolve()]
+        return out / names[0], {"folder_kept": (
+            f"named as this song's folder built before ({here[0] if here else found[0]}): the game keeps a custom "
+            "song's play counts, scores and favourites by its folder name" + ("" if here else
+            "; install it in place of that folder") + " (--folder-name sets another name)")}
+    if len(names) > 1:
+        return folder, {"built_before_as": [str(p) for p in found]}
+    return folder, {}
+
+
 def attach_words(a: A.Audio, info: dict | None = None) -> None:
     """When each lyric word is sung (align.py, with the separated voice and torchaudio): the hook
     and the echo words are then placed on their own words, not estimated from the line's time."""
@@ -796,6 +880,59 @@ PACE_REACH = 2            # --pace: up to this many steps more where its own lan
 LADDER_EVEN = 0.65        # a level whose step up from the level below is under this share of its
 LADDER_EVEN_MAX = 3       # step to the level above is built up to this many steps busier
 EASY_RATING_MAX = 1.6     # an Easy never rates above this (as in ladder.py)
+LADDER_FIX_STEPS = 3      # a finished level about as hard as the one under it: built up to this many steps
+                          # busier (or the one under it this many calmer) to part them
+LADDER_BUSY_SHARE = 0.95  # ... and never as busy as the level above it: at most this share of its swings
+
+
+def even_finished_ladder(levels: dict, finished, measure, pushes: dict, info: dict | None = None) -> None:
+    """A new song's neighbouring levels less than ladder.MIN_STEP apart as its report rates them
+    (finished: with their arcs, chains, stacks, bombs and walls) play about the same, and check.py
+    says so. From the easiest pair up, the harder of the two is built up to LADDER_FIX_STEPS steps
+    busier (and faster) while it stays MIN_STEP under the level above it and sparser than it
+    (LADDER_BUSY_SHARE of its swings at most, as the even step keeps them); where that does not part
+    them (a song with no more sounds for it, a level already nearly as busy as the next), the easier
+    one up to that many steps calmer while it stays MIN_STEP over the level below it and busier than
+    it. The build that parts them most is kept (the report's ladder_evened: {level: its steps}); a
+    pair still closer than MIN_STEP goes in ladder_uneven. `finished(d, steps)`: level d built that
+    many steps busier, its elements added; `measure(level)`: (its rating, its swings a second);
+    `pushes`: {level: the steps it was built with}, kept up to date."""
+    from ladder import MIN_STEP
+    order = sorted(levels, key=lambda x: DIFF_RANK[x])
+    m = {d: measure(levels[d]) for d in order}
+    for i in range(1, len(order)):
+        lo, hi = order[i - 1], order[i]
+        gap = m[hi][0] - m[lo][0]
+        if gap >= MIN_STEP:
+            continue
+        above = m[order[i + 1]] if i + 1 < len(order) else None     # (hi stays a step under it, and sparser)
+        below = m[order[i - 2]] if i >= 2 else None                 # (lo stays a step over it, and busier)
+        best = None                                         # (gap, level, its new build, its steps, (rating, swings/s))
+        for d, way in ((hi, 1), (lo, -1)):
+            for k in range(1, LADDER_FIX_STEPS + 1):
+                steps = pushes.get(d, 0) + way * k
+                lv = finished(d, steps)
+                r, sps = measure(lv)
+                if d == hi and above is not None and (r > above[0] - MIN_STEP or sps >= LADDER_BUSY_SHARE * above[1]):
+                    break
+                if d == lo and below is not None and (r < below[0] + MIN_STEP or below[1] >= LADDER_BUSY_SHARE * sps):
+                    break
+                g = r - m[lo][0] if d == hi else m[hi][0] - r
+                if g > (best[0] if best else gap) + 1e-6:
+                    best = (g, d, lv, steps, (r, sps))
+                if g >= MIN_STEP:
+                    break
+            if best and best[0] >= MIN_STEP:
+                break
+        if best:
+            _, d, lv, steps, m[d] = best
+            levels[d], pushes[d] = lv, steps
+            if info is not None:
+                info.setdefault("ladder_evened", {})[d] = steps
+        if m[hi][0] - m[lo][0] < MIN_STEP and info is not None:
+            info.setdefault("ladder_uneven", {})[hi] = (
+                f"rated {m[hi][0]:.2f}, {m[hi][0] - m[lo][0]:.2f} over the {lo} ({m[lo][0]:.2f}): built busier, and the "
+                f"{lo} calmer, up to {LADDER_FIX_STEPS} steps, they stay about the same level")
 
 
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")              # a word in any script (Latin, Persian, Cyrillic...)
@@ -1367,7 +1504,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                  beats_override=None, info: dict | None = None, neighbours: dict | None = None,
                  lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0,
                  njs_above: dict | None = None, saved_lyrics_move: float = 0.0, neighbour_sps: dict | None = None,
-                 music_type: str | None = None, instrumental: bool = False):
+                 music_type: str | None = None, instrumental: bool = False, finish_ladder: bool = False):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -1384,6 +1521,8 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     busier than a harder one of them and busier than an easier one, while its rating keeps it in order.
     njs_above: {difficulty: note speed of the song's next harder level}: a new level is never
     faster than that.
+    finish_ladder (a new song's levels, not levels built to fill others): once finished, two
+    neighbouring levels about the same as rated are parted (even_finished_ladder).
     saved_lyrics_move: the lyrics are the song's saved ones and its audio was moved this much by
     its prep: they are moved by it too when the voice says they were left in the recording's timing."""
     stats = stats or load_stats()
@@ -1711,6 +1850,18 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     for lv in levels.values():   # after deriving, so the easier levels are built from the plain Expert+
         add_elements(lv, a, beats, bpm, stats, seed, with_elements)
         song.timeline(lv)
+    if finish_ladder and independent and neighbours is None and len(levels) >= 2:
+        import difficulty
+
+        def finished(d: str, steps: float) -> Level:
+            lv_, _ = build(d, steps)
+            song.timeline(lv_)
+            add_elements(lv_, a, beats, bpm, stats, seed, with_elements)
+            return song.timeline(lv_)
+        def measure(lv_: Level) -> tuple[float, float]:
+            m_ = level_metrics(song, lv_, a)
+            return difficulty.score(m_) or 0.0, m_.get("sps", 0.0)
+        even_finished_ladder(levels, finished, measure, pushes, info)
     return a, bpm, beats, song, levels
 
 
@@ -2123,8 +2274,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         save_song_lyrics(folder, args.lyrics, lyr_shift)
     if args.look:
         LK.save_look(folder, args.look, lk)
-    if getattr(args, "music_type", None):
-        save_song_music_type(folder, args.music_type)
+    save_song_music_type(folder, getattr(args, "music_type", None) or info.get("music_type"))
     if getattr(args, "instrumental", False):
         save_song_instrumental(folder)
     write_manifest(bdir, song, new_files, report, replaced=bool(getattr(args, "replace", False)))
@@ -2231,8 +2381,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         save_song_lyrics(folder, args.lyrics, lyr_shift)
     if args.look:
         LK.save_look(folder, args.look, lk)
-    if getattr(args, "music_type", None):
-        save_song_music_type(folder, args.music_type)
+    save_song_music_type(folder, getattr(args, "music_type", None) or info.get("music_type"))
     if getattr(args, "instrumental", False):
         save_song_instrumental(folder)
     write_manifest(bdir, song, new_files, report, replaced=bool(getattr(args, "replace", False)))
@@ -2314,6 +2463,8 @@ def make_parser() -> argparse.ArgumentParser:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="replace an existing generated folder of the same name")
+    ap.add_argument("--folder-name", help="the new song folder's name (default: '<artist> - <title> (generated)', or "
+                    "the name of this song's folder built before, so the game keeps its play history)")
     return ap
 
 
@@ -2365,7 +2516,7 @@ def main(argv=None):
                                                style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)), info=binfo,
                                                lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
                                                pace=args.pace, hook_offset=args.hook_offset, music_type=args.music_type,
-                                               instrumental=args.instrumental)
+                                               instrumental=args.instrumental, finish_ladder=True)
     binfo["audio_prep"] = prep
     one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)),
                                  pace=args.pace, with_elements=not args.no_elements, info=binfo) if args.one_saber else {}
@@ -2406,14 +2557,18 @@ def main(argv=None):
     from check import intro_note
     if intro_note(levels.values()):
         report["long_intro"] = intro_note(levels.values())
-    folder = Path(args.out) / safe_name(f"{artist} - {title} (generated)")
+    folder, named = song_folder(Path(args.out), src, title, subtitle, artist, getattr(args, "folder_name", None),
+                                getattr(args, "game", None))
     report["folder"] = str(folder)
+    report.update(named)
     if args.dry_run:
         print(json.dumps(report, indent=1))
         return 0
     if folder.exists():
         if not args.force or not (folder / ".bsmapper-created").exists():
             sys.exit(f"{folder} already exists" + ("" if (folder / ".bsmapper-created").exists() else " and was not made by this tool")
+                     + (" (this song as built before: the game keeps its play history by the folder's name; --folder-name "
+                        "sets another)" if named.get("folder_kept") else "")
                      + ". Use --force to replace a folder this tool made.")
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
@@ -2461,8 +2616,7 @@ def main(argv=None):
         save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0))
     if args.look:
         LK.save_look(folder, args.look, lk)
-    if args.music_type:
-        save_song_music_type(folder, args.music_type)
+    save_song_music_type(folder, args.music_type or binfo.get("music_type"))
     if args.instrumental:
         save_song_instrumental(folder)
     print(json.dumps(report, indent=1))

@@ -167,7 +167,10 @@ build on it (where the taste disagrees with the wiki, the agent asks).
    differently, so the song's own levels are the yardstick, not the label. It is built on the
    beat tracked from the recording, as a new song is (the mapper's grid only where it fits the
    recording clearly better). When the song's own levels are off their labels (a "Normal" that
-   plays like a Hard), the report says so and points to evening out the ladder instead.
+   plays like a Hard), the report says so and points to evening out the ladder instead. A new
+   song's levels are rated once finished (with their arcs, chains, stacks, bombs and walls), and
+   two neighbours less than a step apart are parted: the harder one built busier, or the easier
+   one calmer. A song built again keeps the folder name it had, and with it its play history.
 
 What the human maps look like, in numbers:
 [`difficulty-rules.md`](skills/beat-saber-difficulties/references/difficulty-rules.md); mapping

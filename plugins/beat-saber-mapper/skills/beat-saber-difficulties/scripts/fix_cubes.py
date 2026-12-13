@@ -1159,7 +1159,8 @@ def _check_messages(song, lvl) -> tuple[dict, dict, float | None]:
     r = _check_level(song, lvl)
     st = _CHECK_STATS["difficulty"].get(lvl.difficulty, {})
     density = {k: (r["metrics"][k], st[k]["p10"]) for k in _DENSITY if r["metrics"].get(k) is not None and k in st}
-    return {re.sub(r"[0-9]+(?:\.[0-9]+)?", "#", m): m for m in r["problems"] + r["warnings"]}, density, _rating(r)
+    said = r["problems"] + [w for w in r["warnings"] if w != r.get("feel_note")] + r.get("feel", [])   # (each measure on its own)
+    return {re.sub(r"[0-9]+(?:\.[0-9]+)?", "#", m): m for m in said}, density, _rating(r)
 
 
 def _ladder_step(gap: float | None) -> str | None:

@@ -158,7 +158,7 @@ def simulate(folder: Path, limit: int, seed: int) -> dict:
             a = A.analyze(sub / song.song_file)
             _, _, _, gsong, levels = C.build_levels(sub / song.song_file, list(DIFFS), bpm=song.bpm, seed=seed, title=song.title,
                                                     artist=song.artist, a=a, beats_override=C.human_grid(song, a),
-                                                    choreo=C.song_moves(sub))
+                                                    choreo=C.song_moves(sub), finish_ladder=True)
         except Exception as e:  # noqa: BLE001
             print(f"skip {sub.name}: {type(e).__name__}: {e}", file=sys.stderr)
             continue

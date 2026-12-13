@@ -40,7 +40,10 @@ Saber block moved to another row where it shows, the hands' colours held to the 
 laid on one another, stacks turned along their line, a crossed block's own lane, a block moved to its own
 hand's side, the kick's beat under a riff 3:2 from it, no ballad at 158 BPM, the tempo note over 180 BPM;
 fix_wiki.py, the hot start, crowded arcs and --strict, v4 entries, merge's stacks, the human top level lifted
-(ladder.py) and the lyrics' grid of shifts (align.py). Not covered: merging itself
+(ladder.py) and the lyrics' grid of shifts (align.py); and what the same rebuild taught besides: a new song's
+finished ladder parted, its type of music kept with it, a song built again named as its folder built
+before, check.py's range notes as one note where the rating reads the level as another difficulty, and the
+One Saber view marks with no tempo passed. Not covered: merging itself
 (it needs two recordings of one song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
@@ -238,6 +241,8 @@ def look_checks(song, wav: Path, tmp: Path) -> list[str]:
             fails.append(f"look ({fmt}): the look file was not used ({env}, {cols['left']}, {cols['walls']})")
         if not (s.folder / ".bsmapper" / "look.json").exists():
             fails.append(f"look ({fmt}): the look file was not saved with the song")
+        if create_song.song_music_type(s.folder) not in create_song.MUSIC_TYPES:     # (measured: kept all the same)
+            fails.append(f"music type ({fmt}): the type the new song was built as not kept with it")
     print(f"look: picked from the audio: {auto_env}; a look file is applied in v3 and v4" if not fails else "look: FAILED")
     return fails
 
@@ -4576,6 +4581,159 @@ def lesson_tool_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def _l171_finished_ladder() -> list[str]:
+    from types import SimpleNamespace as NS
+
+    def run(base: dict, step: dict) -> tuple[dict, list, dict]:
+        """even_finished_ladder on made-up levels: base {d: (rating, swings/s)}, step {d: (each, each)} a
+        step busier; returns ({d: the steps kept}, the builds tried, the report's info)."""
+        levels, built, info = {d: NS(d=d, steps=0) for d in base}, [], {}
+
+        def finished(d, steps):
+            built.append((d, steps))
+            return NS(d=d, steps=steps)
+
+        def measure(lv):
+            (r, s), (dr, ds) = base[lv.d], step.get(lv.d, (0.0, 0.0))
+            return r + dr * lv.steps, s + ds * lv.steps
+        create_song.even_finished_ladder(levels, finished, measure, {}, info)
+        return {d: lv.steps for d, lv in levels.items()}, built, info
+    fails = []
+    low = {"Easy": (1.1, 1.3), "Normal": (2.0, 2.0), "Hard": (3.0, 2.8)}
+    got, _, info = run({**low, "Expert": (3.9, 3.5), "ExpertPlus": (4.1, 3.9)}, {"ExpertPlus": (0.25, 0.3)})
+    if got["ExpertPlus"] != 1 or info.get("ladder_evened") != {"ExpertPlus": 1}:
+        fails.append(f"finished ladder: an Expert+ 0.2 over the Expert not built a step busier ({got}, {info})")
+    got, _, info = run({**low, "Hard": (3.0, 2.9), "Expert": (3.1, 3.4), "ExpertPlus": (4.2, 3.55)},
+                       {"Expert": (0.3, 0.3), "Hard": (0.2, 0.25)})
+    if got["Expert"] != 0 or got["Hard"] != -2:
+        fails.append(f"finished ladder: an Expert nearly as busy as the Expert+ made busier, or the Hard not calmer ({got})")
+    got, _, info = run({**low, "Hard": (3.6, 3.0), "Expert": (3.9, 3.5), "ExpertPlus": (4.0, 3.6)},
+                       {"Expert": (0.3, 0.3)})
+    if set(got.values()) != {0} or "ExpertPlus" not in (info.get("ladder_uneven") or {}):
+        fails.append(f"finished ladder: a pair no build parts not left and listed in ladder_uneven ({got}, {info})")
+    _, built, info = run({**low, "Expert": (3.8, 3.4), "ExpertPlus": (4.6, 4.2)}, {})
+    if built or info:
+        fails.append(f"finished ladder: an even ladder built again ({built}, {info})")
+    return fails
+
+
+def _l171_kept_type(tmp: Path) -> list[str]:
+    f = tmp / "kept-type"
+    f.mkdir()
+    create_song.save_song_music_type(f, "jazz")             # (no type the plugin knows: nothing kept)
+    if create_song.song_music_type(f) is not None:
+        return ["music type: a type the plugin does not know kept with the song"]
+    create_song.save_song_music_type(f, "rock")
+    if create_song.song_music_type(f) != "rock" or create_song.song_music_type(f, "pop") != "pop":
+        return ["music type: the type the levels were built as not kept, or not given way to --music-type"]
+    return []
+
+
+def _l171_folder(tmp: Path) -> list[str]:
+    out, game = tmp / "folders" / "out", tmp / "folders" / "game"
+    cl = game / "Beat Saber_Data" / "CustomLevels"
+    out.mkdir(parents=True)
+    cl.mkdir(parents=True)
+
+    def old(place: Path, name: str, title: str, sub: str, artist: str, source: str | None = None):
+        f = place / name
+        (f / ".bsmapper").mkdir(parents=True)
+        (f / "Info.dat").write_text(json.dumps({"_version": "2.1.0", "_songName": title, "_songSubName": sub,
+                                                "_songAuthorName": artist}), encoding="utf-8")
+        (f / ".bsmapper-created").write_text("made by beat-saber-mapper create_song.py\n", encoding="utf-8")
+        if source:
+            (f / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": source}), encoding="utf-8")
+    fails = []
+    sf_ = create_song.song_folder
+    old(out, "Self Artist - Tune (Beat Saber Remix) (generated)", "Tune (Beat Saber Remix)", "", "Self Artist")
+    f, said = sf_(out, Path("tune.wav"), "Tune", "Beat Saber Remix", "Self Artist", game=str(game))
+    if f.name != "Self Artist - Tune (Beat Saber Remix) (generated)" or "folder_kept" not in said:
+        fails.append(f"folder: a song built before with its version note in the title not given its folder's name ({f.name})")
+    f, said = sf_(out, Path("tune.wav"), "Tune", "Beat Saber Remix", "Other Artist", game=str(game))
+    if f.name != "Other Artist - Tune (generated)" or said:
+        fails.append(f"folder: another artist's song given the folder's name ({f.name}, {said})")
+    f, _ = sf_(out, Path("tune.wav"), "Tune", "Beat Saber Remix", "Self Artist", name="My Tune", game=str(game))
+    if f.name != "My Tune":
+        fails.append(f"folder: --folder-name not used ({f.name})")
+    old(cl, "Self Artist - TuneTwo (generated)", "TuneTwo", "[Custom]", "Self Artist", source="two.wav")
+    f, said = sf_(out, Path("two.wav"), "Tune Two", "", "Self Artist", game=str(game))
+    if f != out / "Self Artist - TuneTwo (generated)" or "in place of that folder" not in said.get("folder_kept", ""):
+        fails.append(f"folder: the game's folder of a song built from the same audio not named ({f.name}, {said})")
+    old(cl, "x - three", "Tune  Three!", "[Custom]", "self artist")
+    f, _ = sf_(out, Path("other.wav"), "tune three", "", "Self Artist", game=str(game))
+    if f.name != "x - three":
+        fails.append(f"folder: the same title written otherwise (case, spaces, punctuation, [Custom]) not matched ({f.name})")
+    return fails
+
+
+def _l171_check_notes(tmp: Path) -> list[str]:
+    import dataclasses
+    import difficulty
+    import fix_cubes as FC
+    fails = []
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    song = _mini_song(tmp / "notes-song", {"ExpertPlus": ("ExpertPlusStandard.dat", _v3(_beat_rows(0, 60)))})
+    lv = song.levels[0]
+    r = check.check_level(song, lv, stats, None)
+    feel = r["feel"]
+    if not feel or r["plays_like"] == "ExpertPlus" or [w for w in r["warnings"] if w in feel] \
+            or r["feel_note"] not in r["warnings"] or not all(x in r["feel_note"] for x in feel):
+        fails.append(f"check notes: a sparse Expert+ rated as an easier level not given one note with its measures ({r['warnings']})")
+    score = difficulty.score
+    difficulty.score = lambda m, model=None: 5.0            # (the rating reads it as its name)
+    try:
+        r2 = check.check_level(song, lv, stats, None)
+    finally:
+        difficulty.score = score
+    if r2["plays_like"] != "ExpertPlus" or r2["feel_note"] or [w for w in r2["warnings"] if w in r2["feel"]] or r2["feel"] != feel:
+        fails.append(f"check notes: an Expert+ rated as one still noted for its measures ({r2['warnings']})")
+    said = FC._check_messages(song, lv)[0]                  # (fix_cubes' pass 11 still weighs each measure)
+    if not all(any(m == x for m in said.values()) for x in feel):
+        fails.append("check notes: fix_cubes no longer weighs each measure check.py lists")
+    raw = {"version": "4.1.0", "njsEvents": [{"b": 8.0, "i": 0}], "njsEventData": [{"p": 0, "e": 1, "d": -2.0}]}
+    for fn, noted in (("ExpertPlusStandard.generated.dat", False), ("ExpertPlusStandard.dat", True)):
+        lv4 = dataclasses.replace(lv, filename=fn, version="4.1.0", raw=raw)
+        if any("NJS events change" in w for w in check.check_level(song, lv4, stats, None)["warnings"]) != noted:
+            fails.append(f"check notes: NJS events {'not ' if noted else ''}noted in a level {'not ' if noted else ''}made by the plugin")
+    return fails
+
+
+def _l171_view_tempo() -> list[str]:
+    import preview as PV
+    from bsmap import Level, Song
+    s = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", 122.0, "song.egg", 0.0)
+    run = [_cube(t, x, y, 1, d, 122.0) for t, x, y, d in ((9.97, 1, 1, 1), (10.14, 2, 1, 0), (10.31, 2, 0, 1),
+                                                         (10.46, 2, 0, 0), (10.64, 2, 0, 1))]
+    lv = s.timeline(Level("Expert", "OneSaber", "ExpertOneSaber.dat", "3.3.0", 15.0, -0.261, run, [], []))
+    given = sorted(p["kind"] for p in PV.find_problems(lv, bpm=122.0))
+    left = sorted(p["kind"] for p in PV.find_problems(lv))
+    if "view" not in given or left != given:
+        return [f"preview: a One Saber block hidden on screen marked only with the tempo passed ({given} / {left})"]
+    return []
+
+
+def rebuild_lesson_checks(tmp: Path) -> list[str]:
+    """What the same rebuild taught beyond its faults, on made-up levels and folders: a new song's finished
+    ladder parted where two neighbours rate less than a step apart (the harder one busier while it stays
+    sparser than the next, else the easier one calmer; a pair neither parts in ladder_uneven; an even ladder
+    left alone: create_song.even_finished_ladder); the type the levels were built as kept with the song,
+    a type set given way to; a song built again named as its folder built before (in the output folder or
+    the game's CustomLevels: the same artist and audio file, or its title and subtitle written otherwise),
+    --folder-name over it (create_song.song_folder); check.py's measures off the usual range for a level's
+    name one note with its rating where the rating reads it as another difficulty and none where it reads it
+    as its name, still each weighed by fix_cubes, and NJS events noted only in a level the plugin did not
+    make; the preview marking a One Saber block hidden on screen with no tempo passed (Level.bpm)."""
+    fails = []
+    fails += _l171_finished_ladder()
+    fails += _l171_kept_type(tmp)
+    fails += _l171_folder(tmp)
+    fails += _l171_check_notes(tmp)
+    fails += _l171_view_tempo()
+    print("rebuild lessons: finished ladders, kept types, kept folders, check notes, One Saber views without the tempo"
+          if not fails else "rebuild lessons: FAILED")
+    return fails
+
+
 def main() -> int:
     if any(a in ("-h", "--help") for a in sys.argv[1:]):
         print(__doc__)
@@ -5246,6 +5404,7 @@ def main() -> int:
         fails += quiet_tail_checks(song, Path(tmp))
         fails += lesson_rule_checks()
         fails += lesson_tool_checks(Path(tmp))
+        fails += rebuild_lesson_checks(Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()

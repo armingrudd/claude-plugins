@@ -184,7 +184,8 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         ev_s = [(song.beat_to_sec(b, lvl.bpm_changes), p_, e_, d_) for b, p_, e_, d_ in nev]
         for f in NE.faults(ev_s, base, hj_s, TM.cut_times(lvl.notes)):
             strict.append(f"NJS events: {f}")
-        if any(abs(d_) > 1e-6 for _, p_, _, d_ in nev if not p_):
+        # (a level the plugin made eases its note speed on purpose, and its build report says so once)
+        if not lvl.generated and any(abs(d_) > 1e-6 for _, p_, _, d_ in nev if not p_):
             warnings.append("NJS events change the note speed (ScoreSaber ranks only levels with one NJS throughout)")
     # arcs: a block in the way of the arc (on its curve, or crowding where it lands)
     ends = arc_ends(lvl.raw) if lvl.raw else []
@@ -358,17 +359,19 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         tf = timing_findings(song, lvl, music, grid, lvl.generated if audio_timed is None else audio_timed)
         problems.extend(timing_messages(tf))
 
+    feel = []                                       # (one measure off the usual range for the level's name)
+
     def rng(key, label, lo="p10", hi="p90", fmt="{:.2f}", higher_is_harder=True):
         v = m.get(key)
         r = st.get(key)
         if v is None or not r:
             return
         if v > r[hi]:
-            warnings.append(f"{label} {fmt.format(v)} is above the usual {d} range ({fmt.format(r[lo])}-{fmt.format(r[hi])})"
-                            + (" -> feels harder" if higher_is_harder else ""))
+            feel.append(f"{label} {fmt.format(v)} is above the usual {d} range ({fmt.format(r[lo])}-{fmt.format(r[hi])})"
+                        + (" -> feels harder" if higher_is_harder else ""))
         elif v < r[lo]:
-            warnings.append(f"{label} {fmt.format(v)} is below the usual {d} range ({fmt.format(r[lo])}-{fmt.format(r[hi])})"
-                            + (" -> feels easier" if higher_is_harder else ""))
+            feel.append(f"{label} {fmt.format(v)} is below the usual {d} range ({fmt.format(r[lo])}-{fmt.format(r[hi])})"
+                        + (" -> feels easier" if higher_is_harder else ""))
 
     one = lvl.characteristic == "OneSaber"          # (one saber: the two-hand maps' density is no measure)
     if not one:
@@ -392,9 +395,23 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         feels = min((dd for dd in DIFFS if dd in stats["difficulty"]),
                     key=lambda dd: abs(stats["difficulty"][dd]["sps"]["median"] - sps))
         if feels != d:
-            warnings.append(f"by density it feels like {feels}")
+            feel.append(f"by density it feels like {feels}")
+    # the rating weighs every measure at once (difficulty.py): a measure off the usual range for the
+    # level's name (a slow song's Expert+ has fewer swings, and is faster) is no note while the
+    # rating reads the level as its name; where it reads it as another difficulty, those measures
+    # say why, in one note with the rating (`feel`: each of them, as check.py listed them before 1.7.1)
+    import difficulty
+    rated = difficulty.score(m) if lvl.notes else None
+    plays = difficulty.label_for(rated) if rated is not None else None
+    feel_note = None
+    if feel and plays is None:
+        warnings.extend(feel)
+    elif feel and plays != d:
+        feel_note = f"rated {rated:.2f}: it plays like {plays}, as " + "; ".join(feel)
+        warnings.append(feel_note)
     out = {"difficulty": d, "characteristic": lvl.characteristic, "file": lvl.filename, "notes": len(lvl.notes), "metrics": m,
-           "feels_like": feels, "problems": problems, "warnings": warnings}
+           "feels_like": feels, "rated": None if rated is None else round(rated, 2), "plays_like": plays,
+           "problems": problems, "warnings": warnings, "feel": feel, "feel_note": feel_note}
     if tf is not None:
         out["timing"] = tf
     return out
@@ -591,8 +608,8 @@ def main(argv=None):
         for r in results:
             m = r["metrics"]
             name = r["difficulty"] if r.get("characteristic", "Standard") == "Standard" else f"{r['difficulty']} (One Saber)"
-            print(f"\n  {name:10} {r['notes']:4} notes  {m.get('sps', 0):.2f} swings/s  "
-                  f"reaction {m.get('reaction_ms', 0):.0f} ms  NJS {m.get('njs', 0)}  "
+            print(f"\n  {name:10} {r['notes']:4} notes  " + (f"rated {r['rated']:.2f}  " if r.get("rated") is not None else "")
+                  + f"{m.get('sps', 0):.2f} swings/s  reaction {m.get('reaction_ms', 0):.0f} ms  NJS {m.get('njs', 0)}  "
                   + (f"on-beat-with-music {m['onset_hit_frac']:.0%}" if 'onset_hit_frac' in m else ""))
             for p in r["problems"]:
                 print(f"    PROBLEM: {p}")
