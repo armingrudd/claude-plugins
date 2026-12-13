@@ -194,6 +194,26 @@ def arc_spots(s: dict, nd: list | None = None) -> tuple[tuple, tuple]:
     return (s.get("x", 0), s.get("y", 0)), (s.get("tx", 0), s.get("ty", 0))
 
 
+def blocked_arcs(notes: list[Note], raw: dict | None) -> list[tuple[int, Note, Note]]:
+    """The arcs of a level file (any version) with a block in their way (arc_path_clear: on the curve
+    while it runs, or crowding where it lands), as check.py, the preview and fix_arcs judge them:
+    (the arc's place in the file's list of arcs, its head block, its tail block) for each. The blocks at
+    the ends of arcs never count as in another arc's way (a chain of arcs, each landing where the next
+    starts; the two hands' arcs over one sung line). An arc whose blocks are not found is not judged."""
+    from bsmap import arc_end_spots
+    spots = arc_end_spots(raw) if raw else []
+    linked = {(round(b, 3), c) for hb, c, tb, _, _ in spots for b in (hb, tb)}
+    out = []
+    for i, (hb, c, tb, hs, ts) in enumerate(spots):
+        head, tail = cube_at(notes, hb, c, spot=hs), cube_at(notes, tb, c, spot=ts)
+        if head is None or tail is None:
+            continue
+        others = [n for n in notes if n is head or n is tail or (round(n.b, 3), n.c) not in linked]
+        if not arc_path_clear(head, tail, others):
+            out.append((i, head, tail))
+    return out
+
+
 def crowded_arcs(notes: list[Note], arcs: list[dict]) -> list[dict]:
     """The arcs with a block in their way (arc_path_clear: on the curve while it runs, or crowding
     where it lands; the preview marks them). Matched to their head and tail blocks by beat and
@@ -879,23 +899,39 @@ def make_bombs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, 
     return bombs
 
 
+BOMB_STACK_S = 0.02    # (the ranking criteria and check.py: bombs on one spot at least 20 ms apart)
+
+
 def clear_bomb_paths(notes: list[Note], bombs: list[Bomb], bpm: float, diff: str, arcs: list | None, blades,
                      walls=()) -> list[tuple[Bomb, Bomb | None]]:
     """Every bomb the sabers swing within sabers.BLADE_CLEAR of (`blades`, as the preview moves them)
-    moves to the nearest cell at the same moment that bomb_cell_free allows, or goes: (bomb, where it
-    is now: the same bomb, a moved one, or None) for each. The others stay exactly where they are."""
+    moves to the nearest cell at the same moment that bomb_cell_free allows and no other bomb holds
+    then (none on it within BOMB_STACK_S: a bomb laid on another is one the player sees once, which
+    check.py counts against the level), or goes: (bomb, where it is now: the same bomb, a moved one,
+    or None) for each. The others stay exactly where they are."""
     import sabers as SB
     paths = [arc_path(s, bpm) for s in (arcs or [])]
     hands = {c: [n for n in notes if n.c == c] for c in (0, 1)}
     clear = BOMB_CLEARANCE_S.get(diff, 0.3)
+    stay = [blades.clearance(b.t, b.x, b.y)[0] >= SB.BLADE_CLEAR for b in bombs]
+    held: dict = {}                                         # (cell -> moments a bomb is there: those that stay, those moved)
+    for b, ok in zip(bombs, stay):
+        if ok:
+            held.setdefault((b.x, b.y), []).append(b.t)
+
+    def taken(x: int, y: int, t: float) -> bool:
+        return any(abs(u - t) < BOMB_STACK_S for u in held.get((x, y), ()))
     out = []
-    for b in bombs:
-        if blades.clearance(b.t, b.x, b.y)[0] >= SB.BLADE_CLEAR:
+    for b, ok in zip(bombs, stay):
+        if ok:
             out.append((b, b))
             continue
         cells = sorted((xy for xy in BOMB_CELLS if xy != (b.x, b.y)),
                        key=lambda xy: (abs(xy[0] - b.x) + abs(xy[1] - b.y), xy[1] != 0, xy[0]))
-        spot = next((xy for xy in cells if bomb_cell_free(xy[0], xy[1], b.t, notes, hands, paths, clear, walls, blades)), None)
+        spot = next((xy for xy in cells if not taken(xy[0], xy[1], b.t)
+                     and bomb_cell_free(xy[0], xy[1], b.t, notes, hands, paths, clear, walls, blades)), None)
+        if spot is not None:
+            held.setdefault(spot, []).append(b.t)
         out.append((b, Bomb(b.b, spot[0], spot[1], b.t) if spot else None))
     return out
 

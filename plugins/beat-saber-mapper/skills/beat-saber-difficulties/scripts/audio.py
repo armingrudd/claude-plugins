@@ -154,12 +154,37 @@ def refine_tempo(beats: np.ndarray, bpm: float) -> float:
     return float(fit) if abs(fit - bpm) / bpm < 0.03 else float(bpm)
 
 
-def comb_score(a: "Audio", bpm: float) -> float:
-    """How well a steady grid at this tempo (at its best phase) lands on the song's sounds."""
-    t = np.arange(len(a.flux)) * a.hop_s
+def comb_score(a: "Audio", bpm: float, flux: np.ndarray | None = None) -> float:
+    """How well a steady grid at this tempo (at its best phase) lands on the song's sounds (`flux`: the
+    onset strength of one band, a.flux_low for the kick; default the whole mix)."""
+    flux = a.flux if flux is None else flux
+    t = np.arange(len(flux)) * a.hop_s
     ibi = 60.0 / bpm
     g = np.arange(0.0, a.duration - ibi, ibi)
-    return max(float(np.interp(g + ph, t, a.flux).mean()) for ph in np.arange(0.0, ibi, 0.006))
+    return max(float(np.interp(g + ph, t, flux).mean()) for ph in np.arange(0.0, ibi, 0.006))
+
+
+# A riff in dotted eighths over a four-on-the-floor kick can win the beat tracker at 2/3 of the beat
+# (a 132 BPM dance song found at 88): the tempo 3:2 from the one found (either way) whose grid lands
+# KICK_GRID_GAIN times better on the kick, and on the whole mix at least KICK_GRID_MIX as well, is the
+# song's beat. (Of 160 songs, the one found at 88 had 1.38 and the mix's grid equal; no other came over
+# 1.10 with the mix's at 0.97 or more.)
+KICK_GRID_GAIN = 1.25
+KICK_GRID_MIX = 0.97
+
+
+def kick_tempo(a: "Audio", bpm: float) -> float:
+    """The tempo 3:2 from `bpm` (either way, 70-220 BPM) whose grid lands KICK_GRID_GAIN times better on the
+    kick (a.flux_low) and at least KICK_GRID_MIX as well on the whole mix: the song's beat under a riff the
+    beat tracker took for it. Else bpm."""
+    kick, mix = comb_score(a, bpm, a.flux_low), comb_score(a, bpm)
+    for r in (1.5, 2 / 3):
+        if not 70 <= bpm * r <= 220:
+            continue
+        alt = comb_tempo(a, comb_tempo(a, bpm * r), span=0.0004)
+        if comb_score(a, alt, a.flux_low) >= KICK_GRID_GAIN * kick and comb_score(a, alt) >= KICK_GRID_MIX * mix:
+            return alt
+    return bpm
 
 
 def comb_tempo(a: "Audio", bpm: float, span: float = 0.015) -> float:
@@ -205,6 +230,7 @@ def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
     bpm, beats = refine_tempo(best[2], best[1]), best[2]
     exact = comb_tempo(a, bpm)
     exact = comb_tempo(a, exact, span=0.0004)              # then finer, around it (~0.001%)
+    exact = kick_tempo(a, exact)                           # (the kick's beat over a riff 3:2 from it)
     if abs(exact - best[1]) / best[1] > 0.003:           # tracked at a period that was off: track again
         beats = track_beats(a, exact)
     # a whole BPM (as songs are made at) when it fits practically as well as the best
@@ -214,20 +240,32 @@ def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
     return round(exact, 3), beats
 
 
+BALLAD_BPM = 80.0        # a felt pulse slower than this is a ballad's (music_profile)
+# rock by its guitars: the louder frames' median share of their energy in the guitar band (1-6 kHz) at least
+# GUITAR_ROCK, with a kick on at most GUITAR_KICK_MAX of the beats (more is a dance song's four on the floor).
+# (Tried on songs whose type was known, it found about two in five rock songs, half of them typed hip-hop or
+# four-on-the-floor before, against one in a hundred and thirty of the others; the older rule by brightness
+# and backbeat still finds some of the rest.)
+GUITAR_ROCK = 0.27
+GUITAR_KICK_MAX = 0.93
+
+
 def music_profile(a: "Audio", beats: np.ndarray, bpm: float) -> dict:
     """Rough type of music from the audio, to pick fitting general dance moves.
 
     kick_every_beat: share of beats with a clear bass hit (four-on-the-floor ~ high)
     offbeat: how strong the half-beats are compared with the beats (syncopation)
     punch: how percussive the song is; bright: how much treble; loud_steady: how evenly loud
+    guitar_band: the louder frames' share of energy in 1-6 kHz (distorted guitars: rock)
     """
     if len(beats) < 8:
         return {"family": "pop"}
-    # fold very fast tempos to the felt pulse (hip-hop at 86 BPM is often tracked at 172)
+    # fold very fast tempos to the felt pulse (hip-hop at 86 BPM is often tracked at 172); not under the
+    # ballad line (a 156-159 BPM rock or dance song is no 78-79 BPM ballad)
     eff = bpm
     bt = beats
     punch0 = float(a.flux.mean())
-    if bpm > 155:
+    if bpm / 2 >= BALLAD_BPM:
         eff, bt = bpm / 2, beats[::2]
     elif bpm < 80 and punch0 >= 0.15:
         eff = bpm * 2          # a punchy song tracked at half speed
@@ -248,8 +286,12 @@ def music_profile(a: "Audio", beats: np.ndarray, bpm: float) -> dict:
     punch = float(a.flux.mean())
     bright = float(np.median(a.centroid)) if a.centroid is not None else 2000.0
     loud_steady = float(1.0 - np.std(a.rms) / (np.mean(a.rms) + 1e-9))
-    if eff < 80 or punch < 0.08:
+    g = getattr(a, "guitar", None)
+    guitar = float(np.median(g[a.rms >= np.percentile(a.rms, 30)])) if g is not None and len(g) == len(a.rms) else None
+    if eff < BALLAD_BPM or punch < 0.08:
         fam = "ballad"
+    elif guitar is not None and guitar >= GUITAR_ROCK and kick_every_beat <= GUITAR_KICK_MAX:
+        fam = "rock"           # (distorted guitars fill the guitar band; a kick on nearly every beat is a dance song's)
     elif eff <= 105 and (kick_spread >= 0.45 or backbeat >= 1.25):
         fam = "hiphop"
     elif 110 <= eff <= 140 and kick_every_beat >= 0.7 and kick_spread < 0.45:
@@ -260,7 +302,8 @@ def music_profile(a: "Audio", beats: np.ndarray, bpm: float) -> dict:
         fam = "pop"
     return {"family": fam, "bpm": round(bpm, 1), "felt_bpm": round(eff, 1), "kick_every_beat": round(kick_every_beat, 2),
             "kick_spread": round(kick_spread, 2), "backbeat": round(backbeat, 2), "offbeat": round(offbeat, 2),
-            "punch": round(punch, 3), "bright_hz": round(bright), "loud_steady": round(loud_steady, 2)}
+            "punch": round(punch, 3), "bright_hz": round(bright), "loud_steady": round(loud_steady, 2),
+            **({"guitar_band": round(guitar, 3)} if guitar is not None else {})}
 
 
 def beat_time(beats: np.ndarray, pos: float) -> float:
@@ -494,6 +537,9 @@ def analyze_array(y: np.ndarray, sr: int) -> Audio:
     au.chroma = chroma
     au.tonal = _tonal_hold(logmag, freqs)
     au.sing = _melody_onsets(diff, freqs, au.tonal)
+    # each frame's share of its energy in the guitar band (1-6 kHz): distorted guitars fill it (music_profile)
+    pw = mag ** 2
+    au.guitar = (pw[:, (freqs >= 1000) & (freqs <= 6000)].sum(axis=1) / (pw.sum(axis=1) + 1e-12)).astype(np.float32)
     return au
 
 

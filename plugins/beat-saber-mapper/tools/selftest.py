@@ -34,7 +34,13 @@ too), no blocks after a fade-out, walls to lean away from or crouch under, and t
 BSMG wiki's lighting guides (the music, not the cuts; the kick and the snare; a drop's wind-up and dark
 beat, dim with bombs; laser speeds by the notes; each environment's care), and the wiki's jump settings
 (reaction time at most 1200 ms, jump distance 24-30 m), environment (never Glass Desert outside 360° and
-90° levels) and cover (square, 256-512 px; upgrade_song.py --cover). Not covered: merging itself
+90° levels) and cover (square, 256-512 px; upgrade_song.py --cover); and what a library's rebuild showed was
+missing: an arc's own direction turned with its block, no torn pose from the generator's windows, a One
+Saber block moved to another row where it shows, the hands' colours held to the game's own, bombs never
+laid on one another, stacks turned along their line, a crossed block's own lane, a block moved to its own
+hand's side, the kick's beat under a riff 3:2 from it, no ballad at 158 BPM, the tempo note over 180 BPM;
+fix_wiki.py, the hot start, crowded arcs and --strict, v4 entries, merge's stacks, the human top level lifted
+(ladder.py) and the lyrics' grid of shifts (align.py). Not covered: merging itself
 (it needs two recordings of one song). Uses no real music. Exit code 1 on any failure.
 """
 from __future__ import annotations
@@ -4144,6 +4150,432 @@ def quiet_tail_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def _ls_arc_turns() -> list[str]:
+    from bsmap import opposite_cuts, turned_like
+    fails = []
+    want = {(0, 0, 3): 3, (4, 0, 3): 5, (4, 0, 1): 6, (2, 1, 1): 2, (2, 1, 8): 2, (6, 8, 0): 0, (8, 1, 0): 8}
+    got = {k: turned_like(*k) for k in want}
+    if got != want:
+        fails.append(f"arcs: an arc's own direction not turned with its block (arc, block was, block now -> got, wanted): "
+                     f"{[(k, got[k], w) for k, w in want.items() if got[k] != w]}")
+    if not all(opposite_cuts(*p) for p in ((0, 1), (4, 7), (6, 5))) or any(opposite_cuts(*p) for p in ((0, 4), (2, 3), (8, 1), (1, 7))):
+        fails.append("torn poses: cuts up against cuts down not told from cuts one way, sideways cuts or dots")
+    return fails
+
+
+def _ls_view() -> list[str]:
+    import view as VW
+    hj, far = VW.jump(122.0, 15.0, -0.261)
+    run = [_cube(t, x, y, 1, d, 122.0) for t, x, y, d in ((9.97, 1, 1, 1), (10.14, 2, 1, 0), (10.31, 2, 0, 1),
+                                                         (10.46, 2, 0, 0), (10.64, 2, 0, 1))]
+    before = len(VW.hidden_cubes(run, 15.0, hj, far))
+    moved = VW.clear_view(run, "Expert", 15.0, hj, far)
+    if before != 1 or moved != 1 or VW.hidden_cubes(run, 15.0, hj, far):
+        return [f"one saber view: a block with no spot in its own row where it shows not moved to another row "
+                f"({before} hidden, {moved} moved, now {[(n.x, n.y) for n in run]})"]
+    return []
+
+
+def _ls_torn_window() -> list[str]:
+    import multihits as MH
+    from bsmap import Level
+    got = {}
+    for red_d in (0, 1):
+        notes = [_cube(10.0, 1, 2, 0, red_d), _cube(10.0, 2, 0, 1, 1)]
+        notes += [_cube(30.0 + 0.5 * i, 1 + i % 2, 0, i % 2, 1 if i // 2 % 2 == 0 else 0) for i in range(40)]
+        lv = Level("Expert", "Standard", "ExpertStandard.generated.dat", "3.3.0", 16.0, 0.0, notes)
+        got[red_d] = MH._Level(lv, 120.0, [], []).fits(notes[1], [(2, 2)], "window")
+    if got[0] is not None or got[1] is None:
+        return ["multi-note hits: a window up to the top row " + ("made beside the other hand cutting up there (a torn pose)"
+                if got[0] is not None else "refused beside the other hand cutting the same way there")]
+    return []
+
+
+def _ls_colours() -> list[str]:
+    import look as LK
+    fails = []
+    lim = LK.game_limits()
+    hx = lambda c: LK.to_hex(tuple(round(float(v) * 255) for v in c[:3]))  # noqa: E731
+    rgb = LK.to_rgb
+    moved = []
+    for env, e in LK.environments().items():
+        if e.get("saberA") and e.get("saberB"):
+            got, _ = LK.tidy_colors({"left": hx(e["saberA"]), "right": hx(e["saberB"])})
+            if (rgb(got["left"]), rgb(got["right"])) != (rgb(hx(e["saberA"])), rgb(hx(e["saberB"]))):
+                moved.append(env)
+    if moved:
+        fails.append(f"colours: the game's own hands changed by tidy_colors in {moved}")
+    white = rgb(LK.tidy_colors({"left": "#fff4f4", "right": "#2060ff"})[0]["left"])
+    if LK._hls(white)[1] > lim["lightest"] + 0.005 or not white[0] > white[1]:
+        fails.append(f"colours: a pinkish white not darkened to the game's lightest block colour with its tint ({white})")
+    dark = rgb(LK.tidy_colors({"left": "#060606", "right": "#2060ff"})[0]["left"])
+    if LK._hls(dark)[1] < lim["darkest"] - 0.005:
+        fails.append(f"colours: a near black hand not made as bright as the game's darkest ({dark})")
+    reds = LK.tidy_colors({"left": "#d01818", "right": "#e02a14"})[0]
+    if rgb(reds["left"]) != (0xd0, 0x18, 0x18) or LK.colour_gap(rgb(reds["left"]), rgb(reds["right"])) < lim["pair_gap"] - 0.5:
+        fails.append(f"colours: two red hands not parted as far as the game's closest pair ({reds['left']}, {reds['right']})")
+    return fails
+
+
+def _ls_bomb_stacks() -> list[str]:
+    import elements as E
+    import sabers as SB
+    from bsmap import Bomb
+    made = [(10.0, 0, 0, 0, 1), (10.0, 2, 0, 1, 0), (11.0, 0, 0, 0, 0), (11.0, 2, 0, 1, 1), (12.0, 0, 0, 0, 1), (12.0, 2, 0, 1, 0)]
+    notes = [_cube(t, x, y, c, d) for t, x, y, c, d in made]
+    bl = SB.Blades(made, bpm=120.0, njs=16.0)
+    on = [xy for xy in E.BOMB_CELLS if bl.clearance(10.5, *xy)[0] < SB.BLADE_CLEAR]
+    off = [xy for xy in E.BOMB_CELLS if xy not in on]
+    out = E.clear_bomb_paths(notes, [Bomb(21.0, x, y, 10.5) for x, y in on + off[:2]], 120.0, "Hard", [], bl)
+    now = [(b.x, b.y) for _, b in out if b is not None]
+    if len(on) < 2 or len(now) != len(set(now)) or any(bl.clearance(10.5, x, y)[0] < SB.BLADE_CLEAR for x, y in now):
+        return [f"bombs: bombs moved off the blades' paths laid on another bomb, or left on a path ({on + off[:2]} -> {now})"]
+    return []
+
+
+def _ls_stack_turns() -> list[str]:
+    import multihits as MH
+    import placement as PL
+    fails = []
+    diag = [_cube(9.5, 0, 0, 0, 6), _cube(10.0, 2, 1, 0, 6), _cube(10.0, 1, 0, 0, 6)]
+    PL.smooth_turns(diag, "Expert", 16.0)
+    if MH.shape(diag[1:]) in ("across", "awkward"):
+        fails.append(f"smooth turns: a stack turned across its line ({[(n.x, n.y, n.d) for n in diag[1:]]})")
+    dot = [_cube(9.5, 1, 0, 0, 1), _cube(10.0, 1, 0, 0, 1), _cube(10.0, 1, 1, 0, 8)]
+    PL.smooth_turns(dot, "Expert", 16.0)
+    if dot[2].d != 8 or dot[1].d not in (0, 1, 8):
+        fails.append(f"smooth turns: a stack's dot made an arrow, or its arrow turned across it ({[(n.x, n.y, n.d) for n in dot[1:]]})")
+    return fails
+
+
+def _ls_crossed_spots() -> list[str]:
+    import fix_cubes as FC
+    sp = FC._spots(_cube(1.0, 3, 1, 0, 1), "Expert", (3, 1))
+    own = FC._spots(_cube(1.0, 1, 0, 0, 1), "Expert", (1, 0))
+    if sp[0] != (3, 1) or {p for p in sp if p[0] == 3} != {(3, 0), (3, 1), (3, 2)} or any(p[0] == 3 for p in own):
+        return [f"fix_cubes: a mapper's crossed red block at (3, 1) not offered the rows of its own lane first ({sp[:4]})"]
+    return []
+
+
+def _ls_entry_sides() -> list[str]:
+    from bsmap import clear_entry_sides
+    ns = [_cube(10.0, 2, 1, 1, 1), _cube(10.05, 2, 2, 0, 8), _cube(10.1, 3, 1, 1, 8)]
+    clear_entry_sides(ns, 0.2)
+    if (ns[1].x, ns[1].y) != (1, 2):
+        return [f"entry sides: a red block above a blue down cut moved to {(ns[1].x, ns[1].y)}, not to red's side (1, 2)"]
+    return []
+
+
+def _ls_tempo() -> list[str]:
+    import audio as A
+    fails = []
+    hop = 512 / SR
+    n = int(60.0 / hop)
+
+    def pulses(bpm):
+        x = np.zeros(n, dtype=np.float32)
+        for s in np.arange(0.5, 59.0, 60.0 / bpm):
+            x[int(round(s / hop)):int(round(s / hop)) + 2] = 1.0
+        return x
+
+    def fake(flux, low):
+        return A.Audio(SR, 60.0, hop, flux, low, flux, np.full(n, 0.5, np.float32), np.array([]), np.sort(flux),
+                       np.full(n, 2500.0, np.float32))
+    kick, riff = pulses(132.0), pulses(88.0)
+    got = (A.kick_tempo(fake(np.maximum(kick, riff), kick), 88.0), A.kick_tempo(fake(np.maximum(kick, riff), kick), 132.0),
+           A.kick_tempo(fake(riff, riff), 88.0))
+    if abs(got[0] - 132.0) > 0.5 or got[1] != 132.0 or got[2] != 88.0:
+        fails.append(f"tempo: the kick's beat under a riff 3:2 from it not found, or found where there is none ({got})")
+    for bpm, felt in ((158.0, 158.0), (170.0, 85.0)):
+        k = pulses(bpm)
+        prof = A.music_profile(fake(np.maximum(k, 0.15), k), np.arange(0.5, 59.0, 60.0 / bpm), bpm)
+        if prof.get("felt_bpm") != felt or prof.get("family") == "ballad":
+            fails.append(f"music type: a punchy song at {bpm:g} BPM felt at {prof.get('felt_bpm')} as {prof.get('family')} "
+                         f"(not at {felt:g}, nor a ballad)")
+    if create_song.tempo_note(175.0) is not None or "--bpm 95" not in (create_song.tempo_note(190.0) or ""):
+        fails.append("tempo: the report's note for a tempo found over 180 BPM (felt at half?) missing or given under it")
+    return fails
+
+
+def lesson_rule_checks() -> list[str]:
+    """Rules a library's rebuild showed were missing, on made-up blocks and sounds: an arc's own direction
+    turned with its block (bsmap.turned_like: turned over, rotated, from a dot) and the torn pose's cuts
+    (opposite_cuts); a One Saber block hidden on screen with no spot in its own row where it shows, moved to
+    another row (view.clear_view); the generator's windows never making a torn pose (multihits); the hands'
+    colours held to the game's own (look.tidy_colors: every scheme the game ships kept, a white darkened
+    keeping its tint, a black made brighter, two reds parted); bombs moved off a saber's path never laid on
+    another (elements.clear_bomb_paths); a stack turned only along its line, its dot kept
+    (placement.smooth_turns); a mapper's crossed block offered its own lane's rows (fix_cubes._spots); a block
+    in a swing's way moved to its own hand's side (bsmap.clear_entry_sides); the kick's beat under a riff 3:2
+    from it (audio.kick_tempo), a 158 BPM song no 79 BPM ballad (audio.music_profile) and the report's note
+    for a tempo found over 180 (create_song.tempo_note)."""
+    fails = []
+    for part in (_ls_arc_turns, _ls_view, _ls_torn_window, _ls_colours, _ls_bomb_stacks, _ls_stack_turns,
+                 _ls_crossed_spots, _ls_entry_sides, _ls_tempo):
+        fails += part()
+    print("more rules: arcs turned with their blocks, One Saber views, torn windows, colours, bomb stacks, stacks turned, "
+          "crossed spots, entry sides, tempo and type" if not fails else "more rules: FAILED")
+    return fails
+
+
+def _v3(notes=(), bombs=(), walls=(), arcs=()) -> dict:
+    """A v3 level file: notes (b, x, y, c, d), bombs (b, x, y), walls (b, x, y, d, w, h), arcs as written."""
+    return {"version": "3.3.0", "colorNotes": [dict(zip("bxycd", n)) for n in notes], "bombNotes": [dict(zip("bxy", b)) for b in bombs],
+            "obstacles": [dict(zip("bxydwh", w)) for w in walls], "sliders": list(arcs), "burstSliders": []}
+
+
+def _mini_song(folder: Path, levels: dict, bpm: float = 120.0):
+    """A song folder (Info.dat v2, no audio) with these Standard levels: {difficulty: (file name, level data)}."""
+    from bsmap import DIFF_RANK
+    folder.mkdir(parents=True)
+    ents = [{"_difficulty": d, "_difficultyRank": DIFF_RANK[d], "_beatmapFilename": fn, "_noteJumpMovementSpeed": 16.0,
+             "_noteJumpStartBeatOffset": 0.0} for d, (fn, _) in sorted(levels.items(), key=lambda kv: DIFFS.index(kv[0]))]
+    info = {"_version": "2.1.0", "_songName": folder.name, "_songAuthorName": "Self Test", "_beatsPerMinute": bpm,
+            "_songFilename": "song.egg", "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard",
+                                                                     "_difficultyBeatmaps": ents}]}
+    (folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    for fn, raw in levels.values():
+        (folder / fn).write_text(json.dumps(raw), encoding="utf-8")
+    return load_song(folder)
+
+
+def _beat_rows(first: int, last: int) -> list[tuple]:
+    """Both hands in turn every beat (red in lane 1, blue in lane 2, bottom row), each cutting down and up."""
+    return [(float(2 * i), 1 + i % 2, 0, i % 2, 1 if i // 2 % 2 == 0 else 0) for i in range(first, last)]
+
+
+def _lt_fix_wiki(tmp: Path) -> list[str]:
+    import contextlib
+    import io
+    import fix_wiki as FWK
+    fails = []
+    rows = _beat_rows(2, 24) + [(16.0, 1, 1, 0, 1)]              # (red's down cut at beat 16 stacked: a multi-note hit)
+    lv = _v3(rows, bombs=[(20.0, 3, 2), (20.02, 3, 2)])          # (two bombs 10 ms apart on one spot)
+    f = tmp / "wiki" / "Self Test - Wiki"
+    _mini_song(f, {"Easy": ("EasyStandard.audio.generated.dat", lv), "Normal": ("NormalStandard.dat", lv)})
+    easy, normal = f / "EasyStandard.audio.generated.dat", f / "NormalStandard.dat"
+    before = {p: p.read_bytes() for p in (easy, normal)}
+    with contextlib.redirect_stdout(io.StringIO()):
+        FWK.main([str(f)])
+    e = json.loads(easy.read_text(encoding="utf-8"))
+    if sum(o["b"] == 16.0 for o in e["colorNotes"]) != 1 or len(e["bombNotes"]) != 1 or normal.read_bytes() != before[normal]:
+        fails.append(f"fix_wiki: Easy's stack and the bombs on one spot not mended to one each, or a mapper's level changed "
+                     f"without --strict ({sum(o['b'] == 16.0 for o in e['colorNotes'])} blocks, {len(e['bombNotes'])} bombs)")
+    with contextlib.redirect_stdout(io.StringIO()):
+        FWK.main([str(f), "--strict"])
+    nm = json.loads(normal.read_text(encoding="utf-8"))
+    if len(nm["bombNotes"]) != 1 or sum(o["b"] == 16.0 for o in nm["colorNotes"]) != 2:
+        fails.append("fix_wiki --strict: a mapper's Normal not mended (its bombs on one spot) or its stack taken (Normal may have one)")
+    with contextlib.redirect_stdout(io.StringIO()):
+        FWK.main([str(f), "--undo"])
+    if any(p.read_bytes() != b for p, b in before.items()):
+        fails.append("fix_wiki --undo did not put both levels back")
+    return fails
+
+
+def _lt_hot_start(tmp: Path) -> list[str]:
+    import bsmap
+    import fix_walls as FW
+    lv = _v3(_beat_rows(4, 12), walls=[(1.0, 1, 0, 1.0, 1, 5), (2.0, 2, 0, 4.0, 1, 5)])   # (0.5-1 s and 1-3 s, middle lanes)
+    song = _mini_song(tmp / "hot" / "Self Test - Hot", {"Hard": ("HardStandard.audio.generated.dat", lv), "Normal": ("NormalStandard.dat", lv)})
+    gen, hum = (next(x for x in song.levels if x.generated is g) for g in (True, False))
+    out, st = FW.fix_level(song, gen, False)
+    st_h = FW.fix_level(song, hum, False)[1]
+    bsmap.STRICT_ALL = True
+    try:
+        st_s = FW.fix_level(song, hum, False)[1]
+    finally:
+        bsmap.STRICT_ALL = False
+    hot = lambda s: (s["hot_start_walls_removed"], s["hot_start_walls_moved"])  # noqa: E731
+    fails = []
+    if hot(st) != (1, 1) or [(round(o["b"], 3), round(o["d"], 3)) for o in out or []] != [(4.0, 2.0)]:
+        fails.append(f"hot start: the wall over by 2 s not taken out or the longer one not started at 2 s "
+                     f"({hot(st)}, {[(o['b'], o['d']) for o in out or []]})")
+    if hot(st_h) != (0, 0) or hot(st_s) != (1, 1):
+        fails.append(f"hot start: a mapper's level mended without --strict ({hot(st_h)}) or not with it ({hot(st_s)})")
+    return fails
+
+
+def _lt_arc_crowd(tmp: Path) -> list[str]:
+    import contextlib
+    import io
+    import bsmap
+    import elements as EL
+    import fix_arcs as FA
+    fails = []
+    arc = {"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1.0, "tb": 24.0, "tx": 1, "ty": 0, "tc": 0, "tmu": 1.0, "m": 0}
+    base = [(20.0, 1, 0, 0, 1), (24.0, 1, 0, 0, 0), (20.0, 2, 0, 1, 1), (24.0, 2, 0, 1, 0)]
+    raw = None
+    for x, y in ((x, y) for y in range(3) for x in range(4)):
+        cand = _v3(base + [(22.0, x, y, 1, 8)], arcs=[arc])
+        notes = bsmap.parse_beatmap(json.loads(json.dumps(cand)))[1]
+        for n_ in notes:
+            n_.t = n_.b * 0.5
+        if EL.blocked_arcs(notes, cand):
+            raw = cand
+            break
+    if raw is None:
+        return ["arc crowding: no spot found for a block in the made-up arc's way"]
+    f = tmp / "crowd" / "Self Test - Crowd"
+    song = _mini_song(f, {"Expert": ("ExpertStandard.dat", raw)})
+    stats_ = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    said = lambda r, k: any("in their way" in p for p in r[k])  # noqa: E731
+    r0 = check.check_level(song, song.levels[0], stats_, None)
+    try:
+        bsmap.STRICT_ALL = True
+        r1 = check.check_level(song, song.levels[0], stats_, None)
+        bsmap.STRICT_ALL = False
+        if said(r0, "problems") or not any("in their way" in p and "fix_arcs.py --strict" in p for p in r0["warnings"]) \
+                or not said(r1, "problems"):
+            fails.append("check --strict: an arc with a block in its way in a mapper's level not a note naming fix_arcs.py "
+                         "--strict, or not a problem with --strict")
+        before = (f / "ExpertStandard.dat").read_bytes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            FA.main([str(f)])
+        kept = (f / "ExpertStandard.dat").read_bytes() == before
+        with contextlib.redirect_stdout(io.StringIO()):
+            FA.main([str(f), "--strict"])
+        now = json.loads((f / "ExpertStandard.dat").read_text(encoding="utf-8"))
+        if not kept or now.get("sliders") or len(now.get("colorNotes", [])) != 5:
+            fails.append(f"fix_arcs: an arc with a block in its way in a mapper's level taken out without --strict, or kept with "
+                         f"it ({len(now.get('sliders', []))} arcs, {len(now.get('colorNotes', []))} blocks)")
+    finally:
+        bsmap.STRICT_ALL = False
+    return fails
+
+
+def _lt_v4_entry() -> list[str]:
+    from types import SimpleNamespace
+    from bsmap import set_level_entry
+    fails = []
+    mapper = {"characteristic": "Standard", "difficulty": "Expert", "beatmapAuthors": {"mappers": ["Mapper"], "lighters": ["Lighter"]},
+              "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0, "noteJumpMovementSpeed": 16.0, "noteJumpStartBeatOffset": 0.0,
+              "lightshowDataFilename": "Lightshow.dat", "beatmapDataFilename": "Expert.dat",
+              "customData": {"difficultyLabel": "Expert (Mapper)", "requirements": ["Chroma"]}}
+    s4 = SimpleNamespace(info={"version": "4.0.1", "difficultyBeatmaps": [mapper]}, info_version="4.0.1")
+    set_level_entry(s4, "ExpertPlus", "ExpertPlusStandard.audio.generated.dat", 18.0, 0.0, "beat-saber-mapper", like="Expert")
+    ents = s4.info["difficultyBeatmaps"]
+    e = ents[-1]
+    if [x["difficulty"] for x in ents] != ["Expert", "ExpertPlus"] or "customData" in e \
+            or e["beatmapAuthors"]["mappers"] != ["beat-saber-mapper"] or ents[0]["customData"].get("difficultyLabel") != "Expert (Mapper)":
+        fails.append(f"v4 entry: a generated level took its neighbour's label or mods, or the mapper's own lost them ({e})")
+    if create_song.lighters_of(s4, "Lightshow.dat", but=e) != ["Lighter"] \
+            or create_song.lighters_of(s4, "Lightshow.generated.dat", but=e) != [create_song.GENERATOR]:
+        fails.append("v4 entry: the lights' maker not the one of the lightshow file the level shows")
+    return fails
+
+
+def _lt_merge_fill() -> list[str]:
+    from types import SimpleNamespace
+    import merge as MG
+    raw = {"version": "3.3.0", "colorNotes": [{"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1}], "bombNotes": [], "obstacles": []}
+    gen = SimpleNamespace(notes=[_cube(3.0, 1, 1, 0, 1), _cube(3.0, 1, 0, 0, 1)])
+    added = MG.fill_notes(raw, "3.3.0", gen, [(2.5, 10.0)], 120.0, 0.1)
+    new = [o for o in raw["colorNotes"] if o["b"] == 6.0]
+    if added != 2 or len(new) != 2 or {o["d"] for o in new} != {0}:
+        return [f"merge: a stack filled in after a down cut not turned over whole ({[(o['y'], o['d']) for o in new]})"]
+    return []
+
+
+def _lt_ladder_lift(tmp: Path) -> list[str]:
+    import ladder as LD
+    fails = []
+    lv = _v3(_beat_rows(2, 30))
+    names = {"Easy": "EasyStandard.audio.generated.dat", "Normal": "NormalStandard.audio.generated.dat",
+             "Hard": "HardStandard.audio.generated.dat", "Expert": "ExpertStandard.dat",
+             "ExpertPlus": "ExpertPlusStandard.audio.generated.dat"}
+    f = tmp / "lift" / "Self Test - Lift"
+    _mini_song(f, {d: (fn, lv) for d, fn in names.items()})
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    for e in info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]:
+        if e["_difficulty"] == "Expert":
+            e["_customData"] = {"_difficultyLabel": "Expert (Mapper)"}
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    rate = {"Easy": 1.2, "Normal": 2.0, "Hard": 2.8, "Expert": 4.05, "ExpertPlus": 4.6}
+    calls = []
+
+    def fake_add(folder, args, wanted):
+        calls.append(list(wanted))
+        for d in wanted:
+            (folder / f"{d}Standard.audio.generated.dat").write_text(json.dumps(lv), encoding="utf-8")
+        return 0
+    real = LD.ratings, create_song.add_into
+    LD.ratings = lambda s, mode="Standard": {x.difficulty: (rate[x.difficulty], x) for x in s.levels if x.characteristic == mode}
+    create_song.add_into = fake_add
+    try:
+        created = [names["ExpertPlus"]]
+        far = LD._lift_top(f, {"keep": [], "remake": ["ExpertPlus"]}, created, None)        # (4.6: far enough above)
+        rate["ExpertPlus"] = 4.2
+        kept = LD._lift_top(f, {"keep": ["Expert"], "remake": ["ExpertPlus"]}, created, None)
+        got = LD._lift_top(f, {"keep": [], "remake": ["ExpertPlus"]}, created, None)
+    finally:
+        LD.ratings, create_song.add_into = real
+    ents = json.loads((f / "Info.dat").read_text(encoding="utf-8"))["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]
+    top = next((e for e in ents if e["_difficulty"] == "ExpertPlus"), {})
+    if far is not None or kept is not None:
+        fails.append("ladder: the human top level moved up when the level above it was far enough above, or kept with --keep")
+    if not got or got.get("Expert") != "ExpertPlus" or calls != [["Expert"]] or top.get("_beatmapFilename") != names["Expert"] \
+            or top.get("_difficultyRank") != 9 or top.get("_customData", {}).get("_difficultyLabel") != "Expert+ (Mapper)" \
+            or (f / names["ExpertPlus"]).exists() or names["ExpertPlus"] in created or "ExpertStandard.audio.generated.dat" not in created:
+        fails.append(f"ladder: the human Expert under a remade Expert+ less than a step above it not moved up as "
+                     f"\"Expert+ (Mapper)\" with a new Expert made under it ({got}, {calls}, {top})")
+    return fails
+
+
+def _lt_align_grid(tmp: Path) -> list[str]:
+    import align
+    tags = [6.0 + 3.0 * i for i in range(12)]
+    true = [t - 3.8 for t in tags]                              # (the lyrics are 3.8 s late)
+    ends = "ba da fa ga ka la ma na pa ra sa ta".split()
+    late = [(t, f"Mira tolu sen {ends[i]}", t + 2.5) for i, t in enumerate(tags)]
+
+    def aligner(_vp, lines_):
+        out = []
+        for t0, text, _ in lines_:
+            i = ends.index(text.split()[-1])
+            sure = max(0, 4 - round(abs(t0 - true[i]) * 4))
+            out += [{"t": t0, "word": w, "line": i, "k": k, "score": 0.9 if k < sure else 0.1} for k, w in enumerate(text.split())]
+        return out
+    real = align.shift_peaks, align.find_shift
+    align.shift_peaks = lambda vp, ls, *a, **k: [(-7.7, 1.0)]     # (the voice's loudness points elsewhere)
+    align.find_shift = lambda vp, ls, *a, **k: (0.0, 0.5)
+    try:
+        r = (align.compare(tmp / "no-voice.wav", [("late", late)], find=True, align=aligner) or [{}])[0]
+        ok = (align.compare(tmp / "no-voice.wav", [("right", [(t - 3.8, x, e - 3.8) for t, x, e in late])], find=True,
+                            align=aligner) or [{}])[0]
+    finally:
+        align.shift_peaks, align.find_shift = real
+    if not r.get("grid") or abs(r.get("shift", 0.0) + 3.8) > 0.15 or r.get("sure") != 48:
+        return [f"lyrics shift grid: lyrics 3.8 s late, the loudness's shifts missing it, not found by the grid "
+                f"(grid {r.get('grid')}, kept {r.get('shift')}, {r.get('sure')} sure)"]
+    if ok.get("grid") or ok.get("shift"):
+        return ["lyrics shift grid: the grid tried (or a shift kept) where the words are sure as they are"]
+    return []
+
+
+def lesson_tool_checks(tmp: Path) -> list[str]:
+    """The tools' mends a library's rebuild showed were missing, on made-up song folders: fix_wiki.py (Easy's
+    stack and bombs on one spot mended in a level the plugin made, a mapper's only with --strict, --undo);
+    fix_walls.py's hot start (a wall over by 2 s goes, a longer one starts at 2 s; a mapper's level only with
+    --strict); an arc with a block in its way a note in a mapper's level naming fix_arcs.py --strict, which
+    takes it out (check.py, fix_arcs.py); a v4 level this plugin adds keeping none of its neighbour's label and
+    mods, its lights' maker the one of its lightshow (bsmap.set_level_entry, create_song.lighters_of); merge.py
+    turning a filled-in stack over whole; ladder.py moving the human top level up under a remade level less
+    than a step above it (made-up ratings and building); and align.py's grid of shifts when the voice's
+    loudness points elsewhere (a stand-in aligner)."""
+    fails = []
+    fails += _lt_fix_wiki(tmp)
+    fails += _lt_hot_start(tmp)
+    fails += _lt_arc_crowd(tmp)
+    fails += _lt_v4_entry()
+    fails += _lt_merge_fill()
+    fails += _lt_ladder_lift(tmp)
+    fails += _lt_align_grid(tmp)
+    print("more tools: fix_wiki, hot starts, crowded arcs (--strict), v4 entries, merge stacks, the top level lifted, "
+          "the lyrics' shift grid" if not fails else "more tools: FAILED")
+    return fails
+
+
 def main() -> int:
     if any(a in ("-h", "--help") for a in sys.argv[1:]):
         print(__doc__)
@@ -4812,6 +5244,8 @@ def main() -> int:
         fails += light_checks()
         fails += lightshow_wiki_checks()
         fails += quiet_tail_checks(song, Path(tmp))
+        fails += lesson_rule_checks()
+        fails += lesson_tool_checks(Path(tmp))
         # a song that only has Normal and Expert gets the three missing levels, easier and harder, in order
         part = Path(tmp) / "part"
         part.mkdir()

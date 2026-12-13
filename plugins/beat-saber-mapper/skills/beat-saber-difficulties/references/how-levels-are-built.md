@@ -18,7 +18,11 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   so the hands flow on, the rest of each kept as it is.
 
 - Finds the tempo, every beat (follows tempo drift in live recordings) and where the
-  bars start, then builds **each level on its own** from the audio (`placement.py`) with
+  bars start (a riff a third slower than the beat can win the beat tracker, as a dotted line over
+  a dance song's four-on-the-floor does: the tempo 3:2 from the one found is taken when its grid
+  lands clearly better on the kick and as well on the whole mix; a tempo found over 180 BPM is kept,
+  as a fast rock song and a dance song in double time sound alike, and the report's `tempo_note`
+  says to build at half with `--bpm` when the song is felt there), then builds **each level on its own** from the audio (`placement.py`) with
   that difficulty's own targets, moves and random seed. Nothing is copied between levels.
   (`--derived` instead builds Expert+ and thins it; the blocks kept then move where a block the
   faster level could put close behind or across another would break a rule of the slower one,
@@ -70,7 +74,10 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   hit, a rest or the figure before) sits it out, the hand set up plays it alone, and the rest
   brings the other back in step for the next pose. (Human maps cut opposite ways in the top row in
   under 1% of their two-hand hits; `fix_cubes.py` puts such poses right in songs generated before
-  1.5.3, turning one hand's blocks over around them or having it sit the pose out.) A stretch, one arm up while the other comes down, is played
+  1.5.3, turning one hand's blocks over around them or having it sit the pose out.) No later step
+  makes one either: the hard hits' windows and stacks (`multihits.py`) never reach the top row beside
+  the other hand cutting the other way there, and where both hands set up in the top row between
+  the counts would cut opposite ways, the hand that hit last sits it out. A stretch, one arm up while the other comes down, is played
   turned over as any other pose. Easy
   to Hard leave a single one out, unless that would leave 2 s with nothing to cut (before a pose
   of both hands cutting the same way, the hand set up for it then plays that pose alone). A pose
@@ -94,7 +101,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   would cut the same way twice in a row is turned over (the report's `move_notes` names the
   figure; it also says when a moves file's figures cut straight up or down more than a third of the
   time they are danced: human dance maps keep that to a tenth to a third). Without a moves file every bar plays a short move from the general moves of the song's
-  kind of music, or an **idiom**, a 4-hit pattern that many human maps share (learned by
+  kind of music (read from the audio: under 80 BPM felt, a ballad; a song whose louder moments fill
+  the guitar band, 1-6 kHz, with a kick on not quite every beat, rock; a hip-hop backbeat or a
+  dance song's kick on every beat by the drums; set by hand with `--music-type`), or an **idiom**, a 4-hit pattern that many human maps share (learned by
   `analyze_corpus.py`, stored in `corpus-stats.json`).
   `--style standard` uses idioms only. An older moves file of steps plays them hit by hit, its
   two-hand steps on the song's strong beats.
@@ -775,9 +784,10 @@ has every number):
 - **Every block in sight** (`view.py`, the preview's own camera and grid): one saber keeps to a few
   lanes and the eye looks down them, so a middle-row block hides a bottom-row block coming 0.3-0.5 s
   after it in its lane, and a block on a spot hides the next one there for a while even past the
-  vision window. A block hidden behind a nearer one for half its time on screen or more moves to
-  another lane of its row where it shows, the nearest first, else the block in front of it does
-  (its cut kept; no other block on that spot within the vision window, no swing blocked, no new
+  vision window. A block hidden behind a nearer one for half its time on screen or more moves where
+  it shows, else the block in front of it does: another lane of its row or a spot of another row
+  (Easy and Normal keep to the two bottom rows), the move that adds least to the hand's travel from
+  its block before to its block after first, then the shortest, its own row before another (its cut kept; no other block on that spot within the vision window, no swing blocked, no new
   vision block, no block near it hidden more than before). Human One Saber levels have 2 such blocks in
   7,690 (leaving out quick chops on one bottom-row spot, which mappers use: 7 more).
 - **A cut back on a spot** (the timing pass moved a block onto the spot of the one just before it,

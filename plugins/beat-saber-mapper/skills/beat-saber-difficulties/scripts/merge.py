@@ -40,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import audio as A  # noqa: E402
 from bsmap import (DIFF_RANK, Level, lights_v4_to_v3, load_song, offset_for_reaction,  # noqa: E402
-                   reaction_time_ms, read_json, swing_parity, v4_to_v3, FLIP)
+                   reaction_time_ms, read_json, swing_parity, v4_to_v3, FLIP, STACK_S)
 from difficulty import score  # noqa: E402
 from metrics import level_metrics  # noqa: E402
 
@@ -352,19 +352,31 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
         if any(a0 <= n.t <= a1 and x0 <= n.x < x1 for a0, a1, x0, x1 in wall_spans):
             continue
         added.append(n)
-    # keep each hand's swing flow continuous across the join
+    # keep each hand's swing flow continuous across the join, swing by swing: the blocks of one hand at
+    # one moment (a stack, cut by one swing) turn over together, never one against the other (an
+    # awkward curve), and a moment that holds a block of the level's own is left as it is
     allnotes = sorted([(t, c, None) for t, c in ex] + [(n.t, n.c, n) for n in added], key=lambda x: x[0])
     for hand in (0, 1):
         prev_p, prev_t = None, None
         dmap = {round(t_of(o), 3): (o.get("_cutDirection", 0) if major == "2" else o.get("d", 0)) for o in existing if c_of(o) == hand}
-        for t, c, n in (x for x in allnotes if x[1] == hand):
-            d = n.d if n is not None else dmap.get(round(t, 3), 8)
-            p = swing_parity(hand, d)
-            if n is not None and prev_p is not None and p == prev_p and t - prev_t < 2.0:
-                n.d = FLIP[n.d]
-                p = swing_parity(hand, n.d)
+        items = [(t, n) for t, c, n in allnotes if c == hand]
+        i = 0
+        while i < len(items):
+            j = i + 1
+            while j < len(items) and items[j][0] - items[i][0] <= STACK_S:
+                j += 1
+            grp = items[i:j]
+            mine = [n for _, n in grp if n is not None]
+            ds = [n.d if n is not None else dmap.get(round(t, 3), 8) for t, n in grp]
+            p = next((swing_parity(hand, d) for d in ds if swing_parity(hand, d) is not None), None)
+            if mine and len(mine) == len(grp) and p is not None and prev_p is not None and p == prev_p \
+                    and grp[0][0] - prev_t < 2.0:
+                for n in mine:
+                    n.d = FLIP[n.d]
+                p = next((swing_parity(hand, n.d) for n in mine if swing_parity(hand, n.d) is not None), None)
             if p is not None:
-                prev_p, prev_t = p, t
+                prev_p, prev_t = p, grp[-1][0]
+            i = j
     for n in added:
         b = round(n.t * base_bpm / 60.0, 4)
         if major == "2":

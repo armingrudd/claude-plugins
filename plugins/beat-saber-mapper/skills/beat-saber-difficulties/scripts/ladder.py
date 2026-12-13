@@ -19,6 +19,11 @@ Hard and Expert the same level, a top level labelled Expert. Every Standard leve
      neighbour, or far off their label.
   4. The free slots are made from the song's audio (create_song.py --into), tuned to fall
      evenly between the levels that stay, with the song's own moves when it has them.
+  5. When the level just above the hardest human level, made again, still rates less than MIN_STEP
+     above it (the song has no more sounds for a harder one: the generator makes it the same each
+     time), the human level moves up into that slot instead (an Expert becomes the Expert+, its label
+     "Expert (mapper)" becoming "Expert+ (mapper)"), the level made there goes, and the human level's
+     old slot is made between the levels below and it. Not with --keep for that human level.
 
 One Saber levels have a ladder of their own, rated the same way (without the crossover share:
 one saber cannot cross). Of two One Saber levels closer than MIN_STEP or out of order, the one this
@@ -176,7 +181,7 @@ def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) ->
             "displaced": displaced,
             "remake": sorted(set(free), key=lambda x: DIFF_RANK[x]),
             "stays": {d: round(final[d], 2) for d in sorted(final, key=lambda x: DIFF_RANK[x])},
-            "notes": notes, **({"one_saber": one} if one else {}),
+            "notes": notes, "keep": sorted(keep), **({"one_saber": one} if one else {}),
             "already_even": not (aside or remake or free or any(slot[d] != d for d in human) or one.get("remake"))}
 
 
@@ -185,6 +190,75 @@ def _entries(info: dict) -> list[dict]:
         return [e for e in info.get("difficultyBeatmaps", []) if e.get("characteristic") == "Standard"]
     return [e for s in info.get("_difficultyBeatmapSets", []) if s.get("_beatmapCharacteristicName") == "Standard"
             for e in s.get("_difficultyBeatmaps", [])]
+
+
+def _relabel(e: dict, d: str, new: str, v4: bool) -> None:
+    """Info.dat entry `e` of level d becomes level `new`: its difficulty (and rank), and a label that names
+    the old difficulty: this plugin's own renamed, a mapper's "<old> (<mapper>)" kept with the new name,
+    any other naming the old difficulty dropped."""
+    e["difficulty" if v4 else "_difficulty"] = new
+    if not v4:
+        e["_difficultyRank"] = DIFF_RANK[new]
+    cd = e.get("_customData") or e.get("customData") or {}
+    for k in ("_difficultyLabel", "difficultyLabel"):
+        lab = str(cd.get(k, ""))
+        if lab in (GENERATED_LABEL.format(DIFF_SHOWN[d]), f"{d} (generated)", f"{d} (from audio)"):
+            cd[k] = GENERATED_LABEL.format(DIFF_SHOWN[new])     # (a level this plugin made: the new name)
+        elif lab.startswith((DIFF_SHOWN[d] + " (", d + " (")):
+            cd[k] = DIFF_SHOWN[new] + lab[lab.index(" ("):]     # (a mapper's credit kept with the new name)
+        elif lab.lower().startswith((d.lower(), DIFF_SHOWN[d].lower())):
+            cd.pop(k)                                           # (a label naming the old difficulty goes)
+
+
+def _lift_top(folder: Path, p: dict, created: list[str], remake_args) -> dict | None:
+    """Step 5: the hardest human level, right under a level this run made again that still rates less
+    than MIN_STEP above it, moves up into that slot; the level made there goes (its file was made in this
+    run: the one from before stays in the backup) and the human level's old slot is made again, between
+    the levels below and it. Returns what was done, None when that is not the case."""
+    song = load_song(folder)
+    rated = ratings(song)
+    human = [d for d, (_, lv) in rated.items() if not lv.generated]
+    if not human:
+        return None
+    top = max(human, key=lambda d: DIFF_RANK[d])
+    i = DIFFS.index(top)
+    if top in p.get("keep", []) or i + 1 >= len(DIFFS):
+        return None
+    up = DIFFS[i + 1]
+    if up not in rated or not rated[up][1].generated or up not in p["remake"] or rated[up][0] - rated[top][0] >= MIN_STEP:
+        return None
+    v4 = song.info_version.startswith("4")
+    dkey, fkey = ("difficulty", "beatmapDataFilename") if v4 else ("_difficulty", "_beatmapFilename")
+    info = json.loads(song.info_path.read_text(encoding="utf-8-sig"))
+    e_up = next(e for e in _entries(info) if e[dkey] == up)
+    if v4:
+        info["difficultyBeatmaps"].remove(e_up)
+    else:
+        for st in info.get("_difficultyBeatmapSets", []):
+            if st.get("_beatmapCharacteristicName") == "Standard" and e_up in st.get("_difficultyBeatmaps", []):
+                st["_difficultyBeatmaps"].remove(e_up)
+    f_up = folder / e_up[fkey]
+    if f_up.name in created and f_up.is_file():
+        f_up.unlink()
+        created.remove(f_up.name)
+    e_top = next(e for e in _entries(info) if e[dkey] == top)
+    _relabel(e_top, top, up, v4)
+    ents = sorted(_entries(info), key=lambda e: DIFF_RANK[e[dkey]])
+    if v4:
+        info["difficultyBeatmaps"] = [e for e in info["difficultyBeatmaps"] if e.get("characteristic") != "Standard"] + ents
+    else:
+        for st in info.get("_difficultyBeatmapSets", []):
+            if st.get("_beatmapCharacteristicName") == "Standard":
+                st["_difficultyBeatmaps"] = ents
+    song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+    from create_song import add_into
+    before = {x.name for x in folder.iterdir()}
+    with contextlib.redirect_stdout(io.StringIO()):
+        add_into(folder, remake_args, [top])
+    created += sorted({x.name for x in folder.iterdir()} - before)
+    return {top: up, "why": f"the {up} made again rates {rated[up][0]:.2f}, under {MIN_STEP} above the human {top} "
+                            f"({rated[top][0]:.2f}): the song has no more sounds for a harder one, so the human {top} "
+                            f"became the {up} and the {top} was made between the levels below and it"}
 
 
 def apply(folder: Path, p: dict) -> dict:
@@ -214,17 +288,7 @@ def apply(folder: Path, p: dict) -> dict:
     for e in _entries(info):
         d = e[dkey]
         if d in p["relabel"]:
-            new = p["relabel"][d]
-            e[dkey] = new
-            if not v4:
-                e["_difficultyRank"] = DIFF_RANK[new]
-            cd = e.get("_customData") or e.get("customData") or {}
-            for k in ("_difficultyLabel", "difficultyLabel"):
-                lab = str(cd.get(k, ""))
-                if lab in (GENERATED_LABEL.format(DIFF_SHOWN[d]), f"{d} (generated)", f"{d} (from audio)"):
-                    cd[k] = GENERATED_LABEL.format(DIFF_SHOWN[new])     # (a level this plugin made: the new name)
-                elif lab.lower().startswith((d.lower(), DIFF_SHOWN[d].lower())):
-                    cd.pop(k)                                           # (a label naming the old difficulty goes)
+            _relabel(e, d, p["relabel"][d], v4)
             keep_entries.append(e)
         elif d not in gone:
             keep_entries.append(e)
@@ -237,6 +301,7 @@ def apply(folder: Path, p: dict) -> dict:
                 s["_difficultyBeatmaps"] = keep_entries
     song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
     created = []
+    lifted = None
     if p["remake"]:
         from create_song import add_into
         before = {x.name for x in folder.iterdir()}
@@ -245,6 +310,7 @@ def apply(folder: Path, p: dict) -> dict:
         with contextlib.redirect_stdout(io.StringIO()):
             add_into(folder, args, p["remake"])
         created = sorted({x.name for x in folder.iterdir()} - before)
+        lifted = _lift_top(folder, p, created, args)            # (step 5)
     one = (p.get("one_saber") or {}).get("remake") or []
     if one:
         # the One Saber levels made again: their files kept with the rest, then built between the
@@ -269,7 +335,8 @@ def apply(folder: Path, p: dict) -> dict:
     after = load_song(folder)
     import preview
     rated = ratings(after)
-    res = {"song": folder.name, "backup": bdir.name, "now": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
+    res = {"song": folder.name, "backup": bdir.name, **({"lifted": lifted} if lifted else {}),
+           "now": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
            "made_by": {d: ("AI" if lv.generated else "human") for d, (_, lv) in rated.items()},
            "problems": {d: sum(x["sev"] == "error" for x in preview.find_problems(lv)) for d, (_, lv) in rated.items()}}
     if one:

@@ -330,6 +330,8 @@ python fix_walls.py   "<CustomLevels>/<song>" --dry-run                  # walls
 python fix_cubes.py   "<CustomLevels>/<song>" --dry-run                  # older generated levels: crossovers, hidden blocks, torn poses (undo: --undo)
 python fix_arcs.py    "<CustomLevels>/<song>" --dry-run                  # arcs that end in the air: end on a block or go (undo: --undo)
 python fix_arcs.py    "<CustomLevels>/<song>" --follow-voice --dry-run   # older generated levels: arcs over the singing
+python fix_wiki.py    "<CustomLevels>/<song>" --dry-run                  # older generated levels: the mapping wiki's limits (undo: --undo)
+python check.py       "<CustomLevels>/<song>" --strict                   # any level held to the generated levels' rules (the fixers take --strict too)
 python preview.py     "<CustomLevels>/<song>" --serve --open             # watch and review the levels in the browser
 ```
 
@@ -460,7 +462,7 @@ skills/beat-saber-difficulties/
                          timing.py (blocks against the music, drift), create_song.py,
                          generate.py, merge.py, unmerge.py, check.py, audit.py (sync with the
                          music and the voice), fix_timing.py, fix_walls.py, fix_cubes.py,
-                         fix_arcs.py, cover_art.py, restore.py (undo added levels and fixes),
+                         fix_arcs.py, fix_wiki.py (the mapping wiki's limits), cover_art.py, restore.py (undo added levels and fixes),
                          swap_audio.py (your own recording under a song, a lead-in),
                          ladder.py (even out a difficulty spread), idle_walls.py, mapper_moves.py
                          (a mapper's favourite phrases), vocals.py (the separated voice),

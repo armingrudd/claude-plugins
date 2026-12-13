@@ -34,6 +34,10 @@ DIFFS = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
 DIFF_RANK = {"Easy": 1, "Normal": 3, "Hard": 5, "Expert": 7, "ExpertPlus": 9}
 DIFF_SHOWN = {"Easy": "Easy", "Normal": "Normal", "Hard": "Hard", "Expert": "Expert", "ExpertPlus": "Expert+"}  # as the game names them
 GENERATED_LABEL = "{} (generated)"     # the label of a level this plugin made: "Expert+ (generated)"
+# --strict (check.py, fix_cubes.py, fix_arcs.py, fix_walls.py, fix_wiki.py): hold every level, a mapper's and an
+# official one too, to the rules this plugin keeps for the levels it makes (Level.strict). Off, a mapper's
+# style is kept: those rules are only warnings in a level the plugin did not make, and the fixers leave it.
+STRICT_ALL = False
 
 # Cut directions: 0 up, 1 down, 2 left, 3 right, 4 up-left, 5 up-right,
 # 6 down-left, 7 down-right, 8 any (dot)
@@ -60,6 +64,22 @@ def swing_parity(color: int, direction: int) -> str | None:
 
 
 DIR_VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
+DIR_STEP = {3: 0, 5: 1, 0: 2, 4: 3, 2: 4, 6: 5, 1: 6, 7: 7}      # (a cut's direction in 45-degree steps, counter-clockwise)
+_BY_STEP = {v: k for k, v in DIR_STEP.items()}
+
+
+def turned_like(d: int, od: int, nd: int) -> int:
+    """An arc's own direction `d` at a block cut `od` that now cuts `nd`: turned the same way. A block
+    turned over (FLIP) turns d over too; any other turn rotates d by the same angle, so two arcs a mapper
+    drew from one block with their own directions (curving apart) keep their spread. A dot that becomes
+    an arrow gives d its direction; a block that becomes a dot, or a d that is a dot, leaves d as it is."""
+    if od == nd or nd == 8 or d == 8 or d not in DIR_STEP:
+        return d
+    if od == 8 or od not in DIR_STEP:
+        return nd
+    if nd == FLIP[od]:
+        return FLIP[d]
+    return _BY_STEP[(DIR_STEP[d] + DIR_STEP[nd] - DIR_STEP[od]) % 8]
 
 
 def entry_cells(x: int, y: int, d: int) -> set[tuple[int, int]]:
@@ -96,6 +116,14 @@ def mode_entry_window(characteristic: str, njs: float) -> float:
 
 
 STACK_S = 0.02   # (s) blocks of one hand this close are one moment
+CUT_UPS, CUT_DOWNS = frozenset({0, 4, 5}), frozenset({1, 6, 7})
+
+
+def opposite_cuts(d1: int, d2: int) -> bool:
+    """One cut up (straight or diagonal), the other down: two hands cutting so at one moment, both in
+    the top row, are a torn pose (a dance's pose with both arms up, one of them turned over: check.py
+    warns of it, fix_cubes.py's pass 11 turns it back and no generated level makes one)."""
+    return (d1 in CUT_UPS and d2 in CUT_DOWNS) or (d1 in CUT_DOWNS and d2 in CUT_UPS)
 
 
 # Crossed arms on a two-hand hit (red right of blue), as official maps cross them: 1.5% of their Hard
@@ -145,7 +173,8 @@ def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
 def clear_entry_sides(notes: list, window: float = 0.2) -> int:
     """Fix blocks whose swing would enter through another block: first try another direction
     with the same forehand/backhand (so the hand's flow is unchanged) whose entry side is free,
-    else move the other block one lane away. Returns how many were fixed."""
+    else move the other block one lane away (from a block in the same lane: towards its own hand's
+    side, so it does not cross over). Returns how many were fixed."""
     fixed = 0
     srt = sorted(notes, key=lambda n: n.t)
     for _ in range(8):
@@ -163,7 +192,8 @@ def clear_entry_sides(notes: list, window: float = 0.2) -> int:
                 a.d = min(options, key=lambda d: (DIR_VEC[d][0] - DIR_VEC[a.d][0]) ** 2 + (DIR_VEC[d][1] - DIR_VEC[a.d][1]) ** 2)
             else:
                 taken = set(near) | {(a.x, a.y)}
-                for nx in (b.x + (1 if b.x >= a.x else -1), b.x - (1 if b.x >= a.x else -1)):
+                away = 1 if b.x > a.x else -1 if b.x < a.x else (-1 if b.c == 0 else 1)
+                for nx in (b.x + away, b.x - away):
                     if 0 <= nx <= 3 and (nx, b.y) not in taken:
                         b.x = nx
                         break
@@ -265,6 +295,13 @@ class Level:
     def generated(self) -> bool:
         """Made by this tool (never learn from or compare against these)."""
         return self.filename.endswith(".generated.dat")
+
+    @property
+    def strict(self) -> bool:
+        """Held to every rule this plugin keeps for the levels it makes: a level it made, or with --strict
+        (STRICT_ALL) any level. (Where a level came from, for its timing, the ladder or the voice, stays
+        `generated`.)"""
+        return self.generated or STRICT_ALL
 
 
 @dataclass
@@ -580,6 +617,16 @@ def set_level_entry(song: Song, diff: str, filename: str, njs: float, offset: fl
         e.update({"characteristic": characteristic, "difficulty": diff, "noteJumpMovementSpeed": njs,
                   "noteJumpStartBeatOffset": offset, "beatmapDataFilename": filename})
         e["beatmapAuthors"] = {"mappers": [label], "lighters": list(src.get("beatmapAuthors", {}).get("lighters", []))}
+        if filename.endswith(".generated.dat"):
+            # a level this plugin made takes its neighbour's colours and environment, not what is the
+            # neighbour's own: a mapper's label ("Expert+ (mapper)") and the mods it asks for (the lights
+            # and their maker follow the lightshow file it shows: create_song.lightshow_for_entry)
+            cd = e.get("customData")
+            if isinstance(cd, dict):
+                for k in ("difficultyLabel", "requirements", "suggestions", "warnings", "information"):
+                    cd.pop(k, None)
+                if not cd:
+                    e.pop("customData")
         ents[:] = [x for x in ents if not (x.get("characteristic") == characteristic and x.get("difficulty") == diff)]
         ents.append(e)
         modes = []

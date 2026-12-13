@@ -2,7 +2,7 @@
 --follow-voice also give a level made from the audio the arcs over the singing a new build gives.
 
 Usage:
-    python fix_arcs.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--follow-voice] [--dry-run] [--undo]
+    python fix_arcs.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--follow-voice] [--strict] [--dry-run] [--undo]
 
 --follow-voice (levels this plugin made from the audio, v3 files, with the song's voice separated
 already and its timed lyrics in .bsmapper/lyrics.lrc): every held note, hook word and sung line
@@ -25,8 +25,9 @@ a ribbon of arcs, is fine: the ribbon's last arc needs the block.) For each one,
              the hand's flow still alternating (the block before it and after it swing the other
              way): a block of its colour at the arc's end, cut the way the arc arrives.
   4. drop  - else the arc goes (an arc to nowhere is worse than none).
-In a level this plugin made (*.generated.dat), an arc with a block in its way (on its curve, or the
-hand's next block crowding where it lands, as the preview marks) also goes ("crowd"); its blocks stay.
+In a level this plugin made (*.generated.dat), and with --strict in every level, an arc with a block in
+its way (on its curve, or a block crowding where it lands, as check.py and the preview judge it) also
+goes ("crowd"); its blocks stay.
 Works on v3 and v4 level files. Each changed file is first copied to
 <song>/.bsmapper/<file>.before-fix_arcs; --undo puts it back.
 """
@@ -93,18 +94,14 @@ def plan(lvl, song) -> list[tuple]:
             out.append((arc, "land", nxt))
             continue
         out.append((arc, "add" if _fits(arc, lvl, spb) else "drop", None))
-    if lvl.generated:
-        # (a level this plugin made promises no marks: an arc with a block in its way, on its curve
-        # or crowding where it lands, goes; its blocks stay)
-        from elements import arc_path_clear, arc_spots, cube_at
+    if lvl.strict:
+        # (a level held to the plugin's own rules promises no marks: an arc with a block in its way, on its
+        # curve or crowding where it lands, goes; its blocks stay. Judged as check.py judges it)
+        from elements import blocked_arcs
         done = {id(a_["src"]) for a_, _, _ in out}
-        nd = (lvl.raw or {}).get("colorNotesData")
-        for arc in arcs:
-            hb = float(arc["src"].get("hb", arc["src"].get("b", 0)))
-            hs, ts = arc_spots(arc["src"], nd)
-            head, tail = cube_at(notes, hb, arc["c"], spot=hs), cube_at(notes, float(arc["tb"]), arc["c"], spot=ts)
-            if id(arc["src"]) not in done and head is not None and tail is not None and not arc_path_clear(head, tail, notes):
-                out.append((arc, "crowd", None))
+        for i, _, _ in blocked_arcs(notes, raw):
+            if i < len(arcs) and id(arcs[i]["src"]) not in done:
+                out.append((arcs[i], "crowd", None))
     return out
 
 
@@ -338,7 +335,7 @@ def _badness(song, lvl, music, grid) -> tuple[int, int, int]:
     import timing as TM
     from bsmap import arc_ends as ends_of
     from preview import find_problems
-    marks = sum(1 for p in find_problems(lvl) if p["sev"] == "error" or lvl.generated)
+    marks = sum(1 for p in find_problems(lvl) if p["sev"] == "error" or lvl.strict)
     same = len(E.same_way_arcs(lvl.notes, [{"b": hb, "c": c, "tb": tb} for hb, c, tb in ends_of(lvl.raw)]))
     off = len(TM.off_time(TM.cut_times(lvl.notes), music, grid, TM.spb_of(song), TM.arc_tail_times(lvl)))
     return marks, same, off
@@ -365,7 +362,12 @@ def main(argv=None):
                     help="levels made from the audio: arcs over the held notes, hook words and sung endings that have none")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_arcs")
+    ap.add_argument("--strict", action="store_true",
+                    help="arcs with a block in their way go in every level, mappers' and official ones too (default: "
+                         "only in the levels this plugin made)")
     args = ap.parse_args(argv)
+    import bsmap
+    bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     want = set(args.levels.split(",")) if args.levels else None
     for folder in map(Path, args.songs):
         if args.undo:

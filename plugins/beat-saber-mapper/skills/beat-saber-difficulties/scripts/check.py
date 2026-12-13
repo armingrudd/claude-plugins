@@ -29,7 +29,7 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import elements as E  # noqa: E402
 import placement as PL  # noqa: E402
 import timing as TM  # noqa: E402
-from bsmap import (DIFF_RANK, DIFFS, arc_end_spots, arc_ends, blocked_entry, load_song, mode_entry_window,  # noqa: E402
+from bsmap import (DIFF_RANK, DIFFS, arc_ends, blocked_entry, load_song, mode_entry_window, opposite_cuts,  # noqa: E402
                    wall_hides, wall_keeps_out)
 from metrics import level_metrics  # noqa: E402
 
@@ -79,7 +79,8 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     d = lvl.difficulty
     st = stats["difficulty"].get(d, {})
     problems, warnings = [], []
-    strict = problems if lvl.generated else warnings       # (the rules generated levels promise)
+    strict = problems if lvl.strict else warnings          # (the rules generated levels promise; --strict: every level)
+    also = "" if lvl.generated else " --strict"             # (the fixer's flag for a level the plugin did not make)
 
     for n in lvl.notes:
         if not (0 <= n.x <= 3 and 0 <= n.y <= 2):
@@ -104,7 +105,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if hit_bombs:
         problems.append(f"{hit_bombs} bombs on the same spot as a note")
     near = sum(1 for b in lvl.bombs if any(abs(n.t - b.t) < 0.1 and max(abs(n.x - b.x), abs(n.y - b.y)) <= 1 for n in lvl.notes))
-    if near and lvl.generated:
+    if near and lvl.strict:
         warnings.append(f"{near} bombs right next to a note (hard to avoid)")
     # a wall right beside a block on the side its swing comes from (the saber would go through it)
     wb = E.wall_entry_blocks(lvl.notes, lvl.walls)
@@ -129,15 +130,14 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     # levels generated before 1.5.3 have it where a hand came into a figure on the other swing, or
     # where the flow was mended after a part played again by turning one hand's blocks over;
     # fix_cubes.py (pass 11) turns them back
-    if lvl.generated:
-        ups, downs = {0, 4, 5}, {1, 6, 7}
+    if lvl.strict:
         opp_top = sum(1 for grp in by_t.values() for r in grp if r.c == 0 and r.y == 2 for b in grp
-                      if b.c == 1 and b.y == 2 and ((r.d in ups and b.d in downs) or (r.d in downs and b.d in ups)))
+                      if b.c == 1 and b.y == 2 and opposite_cuts(r.d, b.d))
         if opp_top:
             warnings.append(f"{opp_top} two-hand hits cutting opposite ways in the top row (one hand up, the other down: "
                             f"human maps do that in about 1 of 200 two-hand hits; in a level generated before 1.5.3, "
                             f"mostly a pose with one hand turned over: a figure come into out of step, or a part "
-                            f"played again; fix_cubes.py turns them back)")
+                            f"played again; fix_cubes.py{also} turns them back)")
     # multi-note hits (one hand's blocks at one moment, cut by one swing: multihits.py): the
     # mapping wiki's stacks, windows and towers run along the cut and point one way; side by side
     # across the cut is hitbox abuse, arrows pointing different ways an awkward curve, a dot beside
@@ -189,16 +189,10 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     # arcs: a block in the way of the arc (on its curve, or crowding where it lands)
     ends = arc_ends(lvl.raw) if lvl.raw else []
     if ends:
-        bad_arcs = 0
-        # (the blocks of one chain of arcs, each arc's tail the next one's head, never block each other)
-        linked = {(round(b_, 3), c_) for hb_, c_, tb_ in ends for b_ in (hb_, tb_)}
-        for hb, c, tb, hs, ts in arc_end_spots(lvl.raw):
-            head, tail = E.cube_at(lvl.notes, hb, c, spot=hs), E.cube_at(lvl.notes, tb, c, spot=ts)
-            others = [n for n in lvl.notes if n is head or n is tail or (round(n.b, 3), n.c) not in linked]
-            if head is not None and tail is not None and not E.arc_path_clear(head, tail, others):
-                bad_arcs += 1
+        bad_arcs = len(E.blocked_arcs(lvl.notes, lvl.raw))
         if bad_arcs:
-            strict.append(f"{bad_arcs} arcs with a block in their way (on the curve, or crowding where they land)")
+            strict.append(f"{bad_arcs} arcs with a block in their way (on the curve, or crowding where they land; "
+                          f"fix_arcs.py{also} takes each out, its blocks staying)")
         # an arc that ends in the air (no block of its colour where it ends) reads as broken
         # (one that runs on into another arc of its colour, a ribbon of arcs, is fine)
         loose = [tb for hb, c, tb in ends if not any(abs(n.b - tb) < 2e-3 and n.c == c for n in lvl.notes)
@@ -236,11 +230,11 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     # human-made level, a bomb the sabers cannot get around even dodging (a block cut right there)
     if blades is not None and lvl.bombs:
         import sabers as SB
-        bp = SB.bomb_findings(blades, lvl.bombs, lvl.generated)
+        bp = SB.bomb_findings(blades, lvl.bombs, lvl.strict)
         if bp:
             strict.append(f"{len(bp)} bombs on a saber's path (e.g. at {bp[0][0].t:.1f} s, {bp[0][1]:.2f} m from the "
-                          f"{'left' if bp[0][2] == 0 else 'right'} blade)" + ("; fix_cubes.py moves each off it or takes it out"
-                                                                              if lvl.generated else " that the sabers cannot get around"))
+                          f"{'left' if bp[0][2] == 0 else 'right'} blade)" + (f"; fix_cubes.py{also} moves each off it or takes it out"
+                                                                              if lvl.strict else " that the sabers cannot get around"))
     # a block right behind another on the same spot (hidden until late): one of the other colour, or
     # of its own colour straight in front of the eyes
     vb = PL.vision_blocks(lvl.notes, PL.VISION_S.get(d, 0.3))
@@ -258,7 +252,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         hv = VW.level_hidden(lvl, song.bpm)
         if hv:
             strict.append(f"{len(hv)} blocks hidden behind a nearer block for half their time on screen or more (e.g. at "
-                          f"{hv[0][0].t:.1f} s)" + ("; fix_cubes.py moves them" if lvl.generated else ""))
+                          f"{hv[0][0].t:.1f} s)" + (f"; fix_cubes.py{also} moves them" if lvl.strict else ""))
     # a block on the side another block's swing enters from (blocks the swing); with one saber only a
     # block arriving with it (its next block is cut after it, as human One Saber levels play it)
     blocked = len(blocked_entry(lvl.notes, mode_entry_window(lvl.characteristic, lvl.njs)))
@@ -324,7 +318,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     last_at: dict = {}
     stacked = 0
     for b in sorted(lvl.bombs, key=lambda b: b.t):
-        stacked += (b.x, b.y) in last_at and b.t - last_at[(b.x, b.y)] < 0.02
+        stacked += (b.x, b.y) in last_at and b.t - last_at[(b.x, b.y)] < E.BOMB_STACK_S
         last_at[(b.x, b.y)] = b.t
     if stacked:
         strict.append(f"{stacked} bombs less than 20 ms after another on the same spot")
@@ -509,7 +503,11 @@ def main(argv=None):
     ap.add_argument("--levels")
     ap.add_argument("--no-audio", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--strict", action="store_true",
+                    help="hold mappers' and official levels to the rules the plugin keeps for its own levels (problems, not warnings)")
     args = ap.parse_args(argv)
+    import bsmap
+    bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     stats = json.loads(STATS_PATH.read_text(encoding="utf-8"))
     song = load_song(args.song)
     audio = music = None

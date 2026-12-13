@@ -758,7 +758,7 @@ clearest hard limits, so the generator keeps to the safety ones and check.py tes
   break the wiki (leans with blocks on Easy, crouches under 3 s apart): the generator follows the wiki.
 - **Tools** the wiki recommends: ArcViewer (an accurate 3D viewer: the plugin's preview is built to
   match it), GalaxyMaster's parity checker (follows parity through the level instead of trusting each
-  arrow) and Kival Evan's Map Check (dozens of checks for ranking, curation and beginners): check.py
+  arrow) and the Map Check tool (dozens of checks for ranking, curation and beginners): check.py
   covers their main checks.
 
 ## The tutorial videos the wiki recommends (their lessons beyond the pages)
@@ -812,18 +812,19 @@ videos, the Tempora timing tool and pishifat's videos on fun, variety, expectati
 |---|---|
 | Every block on a sound; snap to the intended rhythm; syllables on vowel starts | placement.py, align.py, fix_timing.py; check.py's timing checks |
 | Parity, 135-180° turns, comfortable directions, no handclaps, no hitbox abuse, no vision blocks | flow and figure rules (how-levels-are-built.md); check.py, fix_cubes.py |
-| Multi-note hits by intensity; none on Easy; stacks and 2-long sliders on Normal and Hard | multihits.py, check.py |
+| Multi-note hits by intensity; none on Easy; stacks and 2-long sliders on Normal and Hard | multihits.py, check.py; fix_wiki.py mends older levels (also bombs on one spot, flash and fake walls, turned blocks) |
 | Downmapping: ~20% fewer per step, lower levels bottom row and cardinal | ladder.py, difficulty-rules.md, placement's per-level rules |
 | Walls after their sound, crouches spaced and short, Easy/Normal walls apart from blocks | music_walls.py, idle_walls.py, check.py |
 | Bombs with one clear job, lit, room around blocks | elements.make_bombs, sabers.py, check.py (saber paths, 20 ms) |
 | Jump settings by difficulty: reaction time 1200 ms at most, JD 24-30 m, HJD by the game's own rule | bsmap.reaction_in_range and offset_for_reaction, difficulty-rules.md |
 | NJS events only with a purpose, within 25%, smooth | njs_events.py, check.py, the preview |
-| 2 s lead-in, short ending, no music cut unasked | create_song's audio prep, swap_audio.py --lead-in, upgrade_song.py --tail, check.py (hot start, outro, long intro) |
+| 2 s lead-in, short ending, no music cut unasked | create_song's audio prep, swap_audio.py --lead-in, upgrade_song.py --tail, fix_walls.py (a wall in the first 1.5 s), check.py (hot start, outro, long intro) |
 | Lights follow the music, per environment, contrast, a blackout before the drop | lightshow.py, environment-lights.json's care (the gaps above) |
 | The environment fits the mode: Glass Desert only for 360° and 90° levels | look.py's environment choice; check.py (a problem in a song the plugin made, a note in a mapper's) |
 | A square cover, 256-512 px | create_song.py's cover and upgrade_song.py --cover (with Pillow; without it the art stays as it is); check.py's note |
 | Files complete and valid | the writers in bsmap.py and elements.py; check.py's format checks |
 | Review order: timing, over-mapping, danger, vision, parity, representation... | your review and report (SKILL.md) |
+| These standards for every level the user wants held to them, a mapper's too | `--strict` on check.py and the fixers (only when the user asks: a mapper's style otherwise stays) |
 
 **Where the plugin knowingly differs** (each the user's choice or a measured reason; keep these, and
 change one only when the user asks): the song's loudness (-6 LUFS, peaks to +3 dBTP: the user's

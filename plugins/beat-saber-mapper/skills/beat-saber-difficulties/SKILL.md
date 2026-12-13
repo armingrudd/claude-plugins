@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.6.4"
+  version: "1.7.0"
 ---
 
 # Beat Saber difficulties
@@ -37,6 +37,8 @@ What it does, built on that base and on what human mappers do: measured from 826
 | Blocks inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
 | An older generated song that check.py or the preview flags (crossovers, hidden blocks, blocked swings, flow breaks, bombs on a saber's path or an arc, two hands cutting opposite ways in the top row); blocks drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
 | Arcs that end in the air (no block of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
+| The mapping wiki's and the ranking criteria's limits check.py lists in an older generated song (multi-note hits, sliders, bombs on one spot, flash or fake walls, turned blocks) | `fix_wiki.py` (section E; undo: `--undo`) |
+| The user wants their own or downloaded levels held to the plugin's strict rules (every rule a generated level keeps) | `--strict` on `check.py` and the fixers (section E) |
 | To see / play a song's levels without the game, or to review what was generated | `preview.py` (section F) |
 | Their own copy of a song's audio (bought, ripped) to put under a custom song; a longer or different version | `swap_audio.py` (section G; undo: `--undo`) |
 | A song that starts at once (a block in the face the moment it starts; generated levels that skip its first beats), or a long silence at its start or end | `swap_audio.py --lead-in` (section G; undo: `--undo`) |
@@ -97,8 +99,9 @@ both as no: no update, no video.
   Levels added with `--into` follow the song's level files: v4 files take v4 levels, older ones v3
   or v2 (a song upgrade_song.py gave Info.dat v4 over its v3 level files takes v3 levels).
   `generate.py` writes the format of the level it builds from. Every tool reads and changes all
-  three (a v4 level is worked on as v3 data and written back as v4); `merge.py` keeps its base
-  song's format.
+  three (a v4 level is worked on as v3 data and written back as v4; `fix_wiki.py` lists a v2 level
+  and leaves it: that format has no arcs or chains to keep with the blocks); `merge.py` keeps its
+  base song's format.
 - Not supported: official/DLC songs (packed game files), Quest standalone installs, and
   making levels in modes other than Standard and One Saber (the preview plays No Arrows and
   Lawless levels too). One Saber levels are checked and rated (`check.py`, `difficulty.py rate`),
@@ -236,7 +239,10 @@ towers the hard hits got: the wiki's bigger hits for bigger sounds), `sliders` a
 `njs_events` when the NJS dips in calm passages (format 4.1 only: the blocks float a little slower
 there; ScoreSaber would not rank such a level); `long_intro` when the first thing to hit comes after a
 long intro (the wiki suggests trimming it; no script cuts music: ask the user); `feel` when it is a triplet feel (blocks on the
-thirds of the beat: a shuffle, a 6/8 song); `move_notes` (figures to redesign) when present. When even the top level is short of blocks
+thirds of the beat: a shuffle, a 6/8 song); `move_notes` (figures to redesign) when present;
+`tempo_note` when the tempo it found is over 180 BPM: a dance song in double time and a fast rock song
+sound alike to it, so when the song is felt at half (its dance, its video's counts), build it again with
+`--bpm` at half and say so. When even the top level is short of blocks
 (Expert+ "feels like Expert" by density), the song has no more sounds for it and Expert+ differs by
 speed (NJS): say so rather than filling it with blocks on no sound.
 
@@ -287,7 +293,10 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   the voice's loudness picks the few shifts that fit it best (where the voice never stops, rap or a
   singer who sings on through the bars, they repeat every bar or two and the best of them can be a
   bar off), the aligner tries each, moves the surest a little while it gets surer, and the shift is
-  kept only when the aligner is clearly surer of the words with it (it prints what it tried). Without
+  kept only when the aligner is clearly surer of the words with it (it prints what it tried). When
+  none of those is kept and the aligner is sure of under a third of the words as they are, it also
+  tries a shift every 0.5 s within 8 s either way (the `grid`: lyrics timed to a version with a longer
+  intro, where the loudness points elsewhere) and moves the surest the same way. Without
   the word aligner (torchaudio) it prints only each candidate's timing notes: take one with none. A
   candidate with crammed or squeezed stretches is wrong there whatever the shift: take another, or
   leave those lines out and say so. Files given with
@@ -314,7 +323,10 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   bombs the levels get. The report then has `music_type` (the one used) and
   `music_type_measured`. It is kept with the song (`.bsmapper/music_type.txt`), so levels made
   later (`--into`, `ladder.py`, `swap_audio.py`'s fills) are built as the same type;
-  `--into "<song folder>" --music-type <type>` sets it for a song already in the library.
+  `--into "<song folder>" --music-type <type>` sets it for a song already in the library. A song
+  built without `--music-type` keeps no type, and the measure can change between versions of the
+  plugin: when levels added to it come out as another type than its earlier ones (the report's
+  `music_type`), pass the earlier one with `--music-type`.
 - **The song's own look** (with the moves, in the same look at the video): the environment and the
   colours should fit the song. From the official music video (its setting, light, costumes, colours,
   mood); with no video (none, or the user said no to it), from what the song is (genre and era, the
@@ -498,7 +510,11 @@ and a short outro (2 s or less after the last thing to hit: a note), and, for th
 intro (a note), Glass Desert (the 360° environment) set for a Standard or One Saber level, and the
 cover (missing, not square, under 256 or over 512 px: a note; `upgrade_song.py --cover` fits it).
 Generated levels must pass them; in a human level they are notes (Glass Desert is a PROBLEM only in a
-song whose levels that have it are all generated: the plugin chose it). It also reports: a block
+song whose levels that have it are all generated: the plugin chose it). **`--strict`** holds every level,
+a mapper's and an official one too, to every rule a generated level keeps (their notes become problems,
+each naming the fixer that mends it with `--strict`): for a user who wants downloaded levels as clean as
+generated ones. The fixers take `--strict` too (`fix_cubes.py`, `fix_arcs.py`, `fix_wiki.py`,
+`fix_walls.py`): changing a mapper's level that way is the user's call, so ask first. It also reports: a block
 drawn twice (the same moment, spot, colour and direction: a copy in the file, which the player sees
 as one block) as a PROBLEM in any level, a mapper's too (`fix_cubes.py` takes the copies out); a block
 right behind another on the same spot, of the other colour, or of its own colour straight in front
@@ -559,7 +575,10 @@ walls that keep the player from a block (a crouch wall over a middle- or top-row
 a middle lane with the block in its lane or beyond it), each just around that block, so check.py and
 the preview find none of these left (a wall one row high hides only the blocks in its row). It never
 touches blocks, and it backs each file up first. Levels this plugin generated are left alone unless
-`--generated` (those too) or `--only-generated` (only those).
+`--generated` (those too) or `--only-generated` (only those). In those, and with `--strict` in every
+level, a wall to dodge in the first 1.5 s (a hot start, by the ranking criteria) goes when it is over by
+2 s, else it starts at 2 s; blocks and bombs that early are only listed (the song needs a lead-in:
+`swap_audio.py --lead-in`).
 ```
 python scripts/fix_walls.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_walls.py "<song folder>" --undo      # put the original level files back
@@ -580,8 +599,9 @@ already below its density range more than 2% of its swings, it turns blocks only
 poses (the report's `torn_turned`, `torn_sat_out`, `torn_check`). A
 bomb on a saber's path moves to the nearest free cell at the same moment, or goes; a bomb on an
 arc's path goes (bombs are only decoration in a generated level; the arc stays).
-A One Saber block hidden behind a nearer one moves to another lane of its row where it shows, else
-the block in front of it does (never into, behind or beside a wall). A block drawn twice loses its
+A One Saber block hidden behind a nearer one moves where it shows, else the block in front of it does:
+another lane of its row or a spot of another row (Easy and Normal keep to the two bottom rows), the move
+that adds least to the hand's reach first (never into, behind or beside a wall). A block drawn twice loses its
 copy in every level, a mapper's too: that is a file error, not style (the report's
 `copies_removed`). It runs the same passes a new build runs, but keeps two-hand hits whole: a single
 block in the way of a double moves, and between two doubles the later one moves as one piece (shape,
@@ -610,9 +630,9 @@ past the beat); else a block is added at its end where one fits (on the map's be
 from its own blocks there; the hand free, the spot free, the flow still alternating); else the arc
 goes. An arc that runs on into another arc of its colour (a ribbon of arcs) is fine; dropping a
 ribbon's last arc is redone until the ribbon lands or goes. In v4 files an arc has its first
-block's colour (its end shape may name another). In a level this plugin made it also takes out an
-arc with a block in its way (on its curve, or the hand's next block crowding where it lands: the
-preview's "arc" mark); its blocks stay. Changing a human-made level needs the user's OK.
+block's colour (its end shape may name another). In a level this plugin made (with `--strict` in
+every level) it also takes out an arc with a block in its way (on its curve, or the hand's next block
+crowding where it lands: the preview's "arc" mark); its blocks stay. Changing a human-made level needs the user's OK.
 With `--follow-voice` (levels made from the audio, v3 and v4 files, the voice separated already and the
 song's timed lyrics in `.bsmapper/lyrics.lrc`) it also gives every held note, hook word and sung
 line ending the audit lists with no arc the arc a new build gives it (`voice_arcs.py`: that
@@ -628,6 +648,21 @@ first.
 python scripts/fix_arcs.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_arcs.py "<song folder>" --follow-voice --dry-run   # arcs over the singing, older generated songs
 python scripts/fix_arcs.py "<song folder>" --undo      # put the levels back as they were
+```
+The mapping wiki's and the ranking criteria's limits that check.py lists (multi-note hits, sliders,
+bombs on one spot, flash or fake walls, blocks turned off their direction) in an older generated song:
+`fix_wiki.py` (dry run first) mends each the least way that keeps the hit. An awkward hit's arrows are
+turned one way (the one that flows best from the hand's cut before into its cut after); a hit the level
+may not have becomes a stack of two along the cut, else one block (the one the hand's path passes
+closest; on Easy and Normal one in the two bottom rows first); a slider keeps what the criteria allow;
+a bomb less than 20 ms after another on its spot goes, and so does a flash or fake wall; a turned block
+is set straight. A block an arc starts or ends on is never taken away and turns with its arc; a chain's
+first block stays. A change is kept only when the problem goes and no other comes (the preview's marks
+too); what it cannot mend it lists (LEFT). Levels this plugin made, every level with `--strict` (ask
+first); v3 and v4 files (a v2 level is listed and left).
+```
+python scripts/fix_wiki.py "<song folder>" --dry-run   # then without --dry-run
+python scripts/fix_wiki.py "<song folder>" --undo      # put the levels back as they were
 ```
 Each fixer's `--undo` puts back the files as they were before that tool first changed them. A
 file another fixer, `idle_walls.py` or an evened ladder (`ladder.py`, not undone) changed after
@@ -802,6 +837,10 @@ python scripts/ladder.py "<song folder>" --undo
 - The free slots are made from the audio, tuned to fall evenly between the levels that stay
   (a new level between two others aims at the even point; next to one on one side only, it
   keeps about 0.6 per difficulty from it).
+- When the level made above the hardest human level still rates less than 0.35 above it (the song
+  has no more sounds for a harder one), the human level moves up into that slot (a mapper's "Expert
+  (name)" becomes "Expert+ (name)"), the level made there goes, and its old slot is made between the
+  levels below and it (the result's `lifted`, with why). `--keep` on that level keeps it where it is.
 - **One Saber levels** have a ladder of their own, rated the same way without the crossover share
   (one saber cannot cross). Of two One Saber levels closer than 0.35 or out of order, the one this
   plugin made (the higher one when both are) is made again from the audio, built between the One

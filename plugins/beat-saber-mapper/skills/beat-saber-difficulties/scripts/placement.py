@@ -39,7 +39,7 @@ import figures as FG
 import music_walls as MW
 import timing as TM
 from bsmap import (DIR_VEC, FLIP, Level, Note, arm_cross, blocked_entry, clear_entry_sides, entry_cells, entry_window,
-                   offset_for_reaction, swing_parity)
+                   offset_for_reaction, opposite_cuts, swing_parity)
 from metrics import SWING_MERGE_S, swings
 
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
@@ -451,6 +451,16 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
         m = next((m for m in srt if m.c == n.c and m.t > n.t + 0.07), None)
         return (m.d, m.t) if m is not None else (None, None)
 
+    def cut_of(sw, last: bool = False) -> int:
+        """A swing's direction: its arrows' (a stack's dot is cut whichever way); 8 when all are dots."""
+        return next((n.d for n in (reversed(sw) if last else sw) if n.d != 8), 8)
+
+    def along(sw, o) -> bool:
+        """A swing of several blocks (a stack, a window, a tower) is cut along their line, or not at all."""
+        dx, dy = sw[-1].x - sw[0].x, sw[-1].y - sw[0].y
+        vx, vy = DIR_VEC[o] if o != 8 else (dx, dy)
+        return len(sw) < 2 or (dx, dy) == (0, 0) or dx * vy - dy * vx == 0
+
     def flows_around(n, o, prev, nxt) -> bool:
         """Cutting n in direction o turns far enough from the hand's cut before (prev) and into
         its cut after (nxt), each (direction, time) or (None, None)."""
@@ -465,12 +475,12 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
         with nothing; its two-hand hit's other block turns with it when it went the same way (and its
         own hand still flows). False when no direction does."""
         pv = sws[i - 1]
-        pd = pv[-1].d
+        pd = cut_of(pv, last=True)
         partner = [m for m in srt if m.c != pv[0].c and abs(m.t - pv[0].t) < 0.02 and m.d == pd]
-        before = (sws[i - 2][-1].d, sws[i - 2][-1].t) if i >= 2 else (None, None)
-        after = (sws[i][0].d, sws[i][0].t)
+        before = (cut_of(sws[i - 2], last=True), sws[i - 2][-1].t) if i >= 2 else (None, None)
+        after = (cut_of(sws[i]), sws[i][0].t)
         options = [o for o in range(8) if allowed(o) and o != pd and flows_around(pv[0], o, before, after)
-                   and fits(pv, o, partner)]
+                   and fits(pv, o, partner) and along(pv, o)]
         if partner:
             options = [o for o in options if fits(partner, o, pv)
                        and flows_around(partner[0], o, prev_dir(partner[0]), next_dir(partner[-1]))]
@@ -478,7 +488,8 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
             return False
         best = min(options, key=lambda o: turn_angle(pd, o))
         for n in pv + partner:
-            n.d = best
+            if n.d != 8:                                    # (a stack's dot stays a dot)
+                n.d = best
         return True
 
     fixed = 0
@@ -486,7 +497,7 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
         sws = swings_of(c)
         for i in range(1, len(sws)):
             sw, pv = sws[i], sws[i - 1]
-            d, pd = sw[0].d, pv[-1].d
+            d, pd = cut_of(sw), cut_of(pv, last=True)          # (a stack of an arrow and a dot: the arrow's way)
             if d == 8 or pd == 8:
                 continue
             need = turn_needed(sw[0].t - pv[-1].t, quick_s, win)
@@ -502,7 +513,7 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
             # the other hand's cube(s) hit together with this swing the same way: keep them together
             partner = [m for m in srt if m.c != c and abs(m.t - sw[0].t) < 0.02 and m.d == d]
             side = FORE[c] if d in FORE[c] else BACK[c]
-            options = [o for o in side if allowed(o) and turn_angle(pd, o) >= need]
+            options = [o for o in side if allowed(o) and turn_angle(pd, o) >= need and along(sw, o)]
             best = None
             if partner:
                 pdir, pt = prev_dir(partner[0])
@@ -527,7 +538,8 @@ def smooth_turns(notes: list[Note], diff: str, njs: float) -> int:
                     fixed += turn_before(sws, i)           # (Easy has no dots)
                     continue
             for n in sw:
-                n.d = best
+                if n.d != 8:                                    # (a stack's dot stays a dot)
+                    n.d = best
             fixed += 1
     return fixed
 
@@ -4436,6 +4448,12 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                     placed = list(tidy_pair(*placed))
                     if placed[0][2] == placed[1][2]:
                         placed = placed[:1]
+                    elif placed[0][2][1] == placed[1][2][1] == 2 and opposite_cuts(placed[0][1], placed[1][1]):
+                        # (both hands setting up in the top row cut opposite ways, as before a same-way
+                        # pair whose hands come in on different swings: a torn pose. The hand that did
+                        # not hit last swings here alone; the other comes in on the other swing, and the
+                        # pose's own rule (torn_hand) has the hand set up play it alone)
+                        placed = [p for p in placed if p[0] != ls] or placed[:1]
                 for c, d, xy in placed:
                     place(c, m, d, xy)
                 remember(k, m, placed)

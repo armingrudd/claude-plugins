@@ -605,7 +605,7 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
         (folder / lv.filename).write_text(json.dumps(level_data(lv, "v4", beats, a, bpm, level_version), separators=(",", ":")),
                                           encoding="utf-8")
         entries.append({"characteristic": lv.characteristic, "difficulty": d,
-                        "beatmapAuthors": {"mappers": ["beat-saber-mapper (generated)"], "lighters": ["beat-saber-mapper (generated)"]},
+                        "beatmapAuthors": {"mappers": [GENERATOR], "lighters": [GENERATOR]},
                         "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0,
                         "noteJumpMovementSpeed": lv.njs, "noteJumpStartBeatOffset": lv.offset,
                         "beatmapDataFilename": lv.filename, "lightshowDataFilename": "Lightshow.dat"})
@@ -1349,6 +1349,18 @@ def add_one_saber_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict
     lv.version = "3.3.0"
 
 
+FAST_BPM = 180.0          # a tempo found above this gets the report's tempo_note (felt at half?)
+
+
+def tempo_note(bpm: float) -> str | None:
+    """The report's note for a tempo found faster than FAST_BPM: the audio cannot tell a song felt at half
+    (a dance song in double time) from one played that fast (a 182 BPM rock song); its dance can."""
+    if bpm <= FAST_BPM:
+        return None
+    return (f"{bpm:g} BPM is faster than mappers map at (80-{FAST_BPM:g}): if the song is felt at half "
+            f"({bpm / 2:g} BPM: its dance and its video's counts go at that), build it with --bpm {bpm / 2:g}")
+
+
 def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: int = 1, title: str = "", artist: str = "",
                  stats: dict | None = None, a: A.Audio | None = None, independent: bool = True,
                  with_elements: bool = True, style: str = "dance", choreo: dict | None = None,
@@ -1391,6 +1403,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     a.hook_words = hook_words(title, a.lyrics)
     a.hook_offset = hook_offset
     attach_words(a, info)
+    found = beats_override is None and not bpm
     if beats_override is not None:
         beats = np.asarray(beats_override, dtype=float)
     elif bpm:
@@ -1399,6 +1412,8 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         bpm, beats = A.find_beats(a)
         a._tracked_beat = (bpm, beats)                     # (timing.for_build judges the blocks on it)
     bpm = round(float(bpm), 3)
+    if found and tempo_note(bpm) and info is not None:
+        info["tempo_note"] = tempo_note(bpm)
     profile = A.music_profile(a, beats, bpm)
     if music_type:                       # the type the user set (--music-type) over the measured guess
         profile = {**profile, "measured_family": profile.get("family"), "family": music_type}
@@ -1939,40 +1954,61 @@ def lights_report(levels: dict, beats, a, bpm: float, env: str, fmt: str, also: 
     return LS.summary(light_show(hardest.notes, beats, a, bpm, env, fmt, bombs))
 
 
+GENERATOR = "beat-saber-mapper (generated)"
+
+
 def lit_lightshow(song, folder: Path) -> str | None:
-    """The first lightshow file the song's v4 Info.dat names that exists and has lights in it."""
-    for e in song.info.get("difficultyBeatmaps", []):
-        n = e.get("lightshowDataFilename")
-        if n and (folder / n).is_file():
-            try:
-                d = json.loads((folder / n).read_text(encoding="utf-8-sig"))
-            except (ValueError, OSError):
-                continue
-            if any(d.get(k) for k in ("basicEvents", "colorBoostEvents", "eventBoxGroups")):
-                return n
-    return None
+    """The lightshow file a level added to a v4 song shows: of the files its Info.dat names that exist and
+    have lights in them, one the song's generated levels already show (the plugin's lights for the song,
+    or a mapper's that earlier levels made here share), else the one most of its levels share, else the
+    first. A file only a mapper's own level shows is never taken before the song's shared one."""
+    ents = song.info.get("difficultyBeatmaps", [])
+    names = [e.get("lightshowDataFilename") for e in ents]
+    ours = [e.get("lightshowDataFilename") for e in ents if str(e.get("beatmapDataFilename", "")).endswith(".generated.dat")]
+    shared = sorted(dict.fromkeys(names), key=lambda n: -names.count(n))
+
+    def lit(n) -> bool:
+        if not n or not (folder / n).is_file():
+            return False
+        try:
+            d = json.loads((folder / n).read_text(encoding="utf-8-sig"))
+        except (ValueError, OSError):
+            return False
+        return any(d.get(k) for k in ("basicEvents", "colorBoostEvents", "eventBoxGroups"))
+    return next((n for n in ours + shared if lit(n)), None)
+
+
+def lighters_of(song, name: str | None, but: dict | None = None) -> list[str]:
+    """Who made the lights in lightshow file `name`: the lighters of another level of the song that shows
+    it, else this plugin (a lightshow file it makes)."""
+    for x in song.info.get("difficultyBeatmaps", []):
+        if x is not but and name and x.get("lightshowDataFilename") == name and (x.get("beatmapAuthors") or {}).get("lighters"):
+            return list(x["beatmapAuthors"]["lighters"])
+    return [GENERATOR]
 
 
 def lightshow_for_entry(song, folder: Path, fn: str, new_files: list[str], need_lights: bool) -> None:
     """A v4 Info.dat names a lightshow file for every level. The game reads it only for v4 level files
     (older ones carry their own lights), but every entry gets one that exists, and a v4 level one
-    with lights (the caller makes Lightshow.generated.dat first when the song has none)."""
+    with lights (the caller makes Lightshow.generated.dat first when the song has none). The entry's
+    lighters are whoever made the lights it shows (lighters_of)."""
     e = next(e for e in song.info["difficultyBeatmaps"] if e.get("beatmapDataFilename") == fn)
     if need_lights:
         lit = lit_lightshow(song, folder)
         if e.get("lightshowDataFilename") != lit:
             e["lightshowDataFilename"] = lit or "Lightshow.generated.dat"
-        return
-    if e.get("lightshowDataFilename") and (folder / e["lightshowDataFilename"]).is_file():
-        return
-    have = [x.get("lightshowDataFilename") for x in song.info["difficultyBeatmaps"]
-            if x.get("lightshowDataFilename") and (folder / x["lightshowDataFilename"]).is_file()]
-    if not have:
-        import elements as E
-        (folder / "Lightshow.generated.dat").write_text(json.dumps(E.lightshow_v4([]), separators=(",", ":")), encoding="utf-8")
-        new_files.append("Lightshow.generated.dat")
-        have = ["Lightshow.generated.dat"]
-    e["lightshowDataFilename"] = have[0]
+    elif not (e.get("lightshowDataFilename") and (folder / e["lightshowDataFilename"]).is_file()):
+        have = [x.get("lightshowDataFilename") for x in song.info["difficultyBeatmaps"]
+                if x.get("lightshowDataFilename") and (folder / x["lightshowDataFilename"]).is_file()]
+        if not have:
+            import elements as E
+            (folder / "Lightshow.generated.dat").write_text(json.dumps(E.lightshow_v4([]), separators=(",", ":")), encoding="utf-8")
+            new_files.append("Lightshow.generated.dat")
+            have = ["Lightshow.generated.dat"]
+        e["lightshowDataFilename"] = have[0]
+    # (an older level file carries the plugin's own lights: the game shows those, not the file named here)
+    e.setdefault("beatmapAuthors", {})["lighters"] = (lighters_of(song, e.get("lightshowDataFilename"), but=e)
+                                                      if need_lights else [GENERATOR])
 
 
 def add_into(folder: Path, args, wanted: list[str] | None) -> int:
@@ -2070,7 +2106,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
             if song.regions:                                # the song's tempo map (BPMInfo.dat): the levels follow it
                 data = on_tempo_map(data, song, bpm)
         # (a v4 Info.dat names the level's mappers; an older one shows the label)
-        label = "beat-saber-mapper (generated)" if info_v4 else GENERATED_LABEL.format(DIFF_SHOWN[d])
+        label = GENERATOR if info_v4 else GENERATED_LABEL.format(DIFF_SHOWN[d])
         (folder / fn).write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         set_level_entry(song, d, fn, lv.njs, lv.offset, label, like)
         if info_v4:
@@ -2180,7 +2216,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
             data = level_data(lv, fmt, beats, a, bpm, env=env)
             if song.regions:                                # (as add_into)
                 data = on_tempo_map(data, song, bpm)
-        label = "beat-saber-mapper (generated)" if info_v4 else GENERATED_LABEL.format(DIFF_SHOWN[d])
+        label = GENERATOR if info_v4 else GENERATED_LABEL.format(DIFF_SHOWN[d])
         (folder / fn).write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         set_level_entry(song, d, fn, lv.njs, lv.offset, label, like, characteristic="OneSaber")
         if info_v4:

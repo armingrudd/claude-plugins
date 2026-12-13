@@ -153,7 +153,7 @@ def simulate(folder: Path, limit: int, seed: int) -> dict:
             continue
         try:
             song = load_song(sub)
-            if song.info_version.startswith("4") or not (sub / song.song_file).exists():
+            if not (sub / song.song_file).exists():          # (any format: a v4 song's tempo regions give its grid)
                 continue
             a = A.analyze(sub / song.song_file)
             _, _, _, gsong, levels = C.build_levels(sub / song.song_file, list(DIFFS), bpm=song.bpm, seed=seed, title=song.title,

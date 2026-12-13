@@ -2,7 +2,10 @@
 existed), without building the level again: the rest of the level stays exactly as it is.
 
 Usage:
-    python fix_cubes.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--dry-run] [--undo]
+    python fix_cubes.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--strict] [--dry-run] [--undo]
+
+Levels this plugin made; with --strict every level, a mapper's and an official one too (in the others only a
+block drawn twice goes: a file error, not style).
 
 What it changes, with the same passes a new build runs (placement.py):
   1. A block right behind a block of the other colour on the same spot, or behind one of its own
@@ -33,8 +36,9 @@ What it changes, with the same passes a new build runs (placement.py):
      "arcbomb") is taken out; the arc and its blocks stay.
  10. In a One Saber level, a block hidden on screen behind a nearer block for half its time or more
      (view.py: the preview's camera looks down the lanes, so a middle-row block hides a bottom-row
-     one coming soon after it in its lane) moves to another lane of its row where it shows, else
-     the block in front of it does (view.clear_view, as a new build does).
+     one coming soon after it in its lane) moves where it shows, else the block in front of it does:
+     another lane of its row or a spot of another row, the least added travel first (view.clear_view,
+     as a new build does).
  11. A two-hand hit cut opposite ways in the top row (one hand up, the other down: a pose with one
      arm turned over, check.py's warning; levels generated before 1.5.3 have it where a hand came
      into a figure on the other swing) is put right where the hands' flow allows: around it, one
@@ -47,8 +51,10 @@ What it changes, with the same passes a new build runs (placement.py):
      its new rating as close to a neighbour's in the song's ladder as check.py notes), or a level
      already below that range loses more than 2% of its swings per second, it is done again turning
      blocks only, else the poses stay (the report's torn_check says why).
-Arcs and chains move with their blocks (an arc's head or tail, a chain's head and its links); an arc
-between two blocks turned over turns with them.
+Arcs and chains move with their blocks (an arc's head or tail, a chain's head and its links), and turn
+only where their block turned, by as much (turned_like): an arc a mapper gave a direction of its own
+(two arcs from one block curving apart) keeps it wherever its block stays as it was. A chain whose head
+turns has its links turned with it (it goes, its head staying a block, where they would leave the grid).
 A block the passes take out goes back on the nearest spot of its hand's grid where it breaks no rule
 and leaves the flow no worse (a block taken out of down-up-down leaves down-down); only one with
 no such spot is taken out, together with an arc or chain that starts or ends on it. A two-hand
@@ -74,7 +80,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import v3_to_v4, v4_to_v3  # noqa: E402
-from bsmap import (DIFF_RANK, DIR_VEC, FLIP, STACK_S, arm_cross, blocked_entry, clear_entry_sides, entry_cells,  # noqa: E402
+from bsmap import (CUT_DOWNS, CUT_UPS, DIFF_RANK, DIR_STEP, DIR_VEC, FLIP, STACK_S, opposite_cuts, turned_like, arm_cross, blocked_entry, clear_entry_sides, entry_cells,  # noqa: E402
                    load_song, mode_entry_window, swing_parity)
 from metrics import SWING_MERGE_S, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
@@ -270,10 +276,12 @@ def _fits(notes, n, diff, njs, mode: str = "Standard") -> bool:
 
 
 def _spots(n, diff, home):
-    """Every spot of the hand's grid, nearest to `home` first (own side before the other)."""
+    """Every spot of the hand's grid, nearest to `home` first (own side before the other), and the other
+    rows of `home`'s own lane where that is on the other hand's side (a mapper's crossed figure: parted
+    by rows, the arms staying crossed as the mapper crossed them)."""
     top = 2 if diff not in ("Easy", "Normal") else 1
     own = (lambda x: x <= 2) if n.c == 0 else (lambda x: x >= 1)
-    cells = [(x, y) for x in range(4) for y in range(top + 1) if own(x)]
+    cells = [(x, y) for x in range(4) for y in range(top + 1) if own(x) or x == home[0]]
     return sorted(cells, key=lambda p: (abs(p[0] - home[0]) + abs(p[1] - home[1]), (p[0] > 1) == (n.c == 0)))
 
 
@@ -304,7 +312,7 @@ def _move_one(notes, r, b, diff, njs, mode) -> bool:
     """One block of the clashing hit to the nearest spot where the hands no longer meet."""
     for n in (b, r):
         home = (n.x, n.y)
-        for x, y in _spots(n, diff, home)[1:]:
+        for x, y in (p for p in _spots(n, diff, home) if p != home):
             n.x, n.y = x, y
             if _fits(notes, n, diff, njs, mode) and not _clash(r, b):
                 return True
@@ -317,7 +325,7 @@ def _move_both(notes, r, b, diff, njs, mode) -> bool:
     row need one to go up and the other down (moving either alone leaves them a row apart)."""
     hr, hb = (r.x, r.y), (b.x, b.y)
     dist = lambda p, h: abs(p[0] - h[0]) + abs(p[1] - h[1])  # noqa: E731
-    pairs = sorted(((p, q) for p in _spots(r, diff, hr)[1:] for q in _spots(b, diff, hb)[1:]
+    pairs = sorted(((p, q) for p in _spots(r, diff, hr) if p != hr for q in _spots(b, diff, hb) if q != hb
                     if dist(p, hr) + dist(q, hb) <= PAIR_MOVE_MAX),
                    key=lambda pq: (dist(pq[0], hr) + dist(pq[1], hb), abs(dist(pq[0], hr) - dist(pq[1], hb))))
     for (rx, ry), (bx, by) in pairs:
@@ -411,7 +419,7 @@ def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
 # come into a figure on the other swing and played it turned over. Around each top-row one, every
 # swing of a hand is kept, turned over or sat out at the least cost of these (the other hand as it
 # is; then the other hand, around the same pose):
-TORN_UPS, TORN_DOWNS = {0, 4, 5}, {1, 6, 7}
+TORN_UPS, TORN_DOWNS = CUT_UPS, CUT_DOWNS
 TORN_ROW_W = (1.0, 3.0, 10.0)     # a pose cut opposite ways in the bottom, middle, top row
 TORN_AROUND_S = 5.0               # (s) how far from a top-row one a hand's blocks may change
 W_TURN, W_SIT = 0.4, 5.0          # a block turned over; a block sat out (taken out: the other hand plays the pose alone)
@@ -426,8 +434,7 @@ STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-sta
 _KEEP, _TURN, _SIT = 0, 1, 2
 
 
-def _opposite(d1: int, d2: int) -> bool:
-    return (d1 in TORN_UPS and d2 in TORN_DOWNS) or (d1 in TORN_DOWNS and d2 in TORN_UPS)
+_opposite = opposite_cuts
 
 
 def torn_poses(notes, rows=(2,)) -> list:
@@ -801,6 +808,28 @@ def _key(b, c, x, y):
     return (round(b, 3), c, x, y)
 
 
+def _chain_turned(s: dict, od: int, nd: int) -> bool:
+    """A chain whose head block turned from od to nd: its links go the way the head now cuts (the tail
+    turned about the head as the head did). False when the tail would leave the grid."""
+    dx, dy = s.get("tx", 0) - s.get("x", 0), s.get("ty", 0) - s.get("y", 0)
+    if nd == FLIP.get(od):
+        if od in (0, 1):                                    # (up/down turned over: the tail mirrors up/down)
+            dy = -dy
+        elif od in (2, 3):
+            dx = -dx
+        else:                                               # (a diagonal turned over keeps its side: FLIP)
+            dy = -dy
+    else:
+        k = (DIR_STEP.get(nd, 0) - DIR_STEP.get(od, 0)) % 8
+        a = math.radians(45 * k)
+        dx, dy = round(dx * math.cos(a) - dy * math.sin(a)), round(dx * math.sin(a) + dy * math.cos(a))
+    tx, ty = s.get("x", 0) + dx, s.get("y", 0) + dy
+    if not (0 <= tx <= 3 and 0 <= ty <= 2) or (dx, dy) == (0, 0):
+        return False
+    s["d"], s["tx"], s["ty"] = nd, tx, ty
+    return True
+
+
 def drop_copies(raw: dict | None) -> tuple[dict | None, int]:
     """A v2 or v3 level file without the copies of blocks drawn twice (the same moment, spot, colour
     and direction; the first stays). Returns (the new level JSON, or None when it has none; how many)."""
@@ -961,18 +990,23 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
     if not others and not turned and not sat_out:
         return None, {**stats, "after": stats["before"]}
     arcs_before = len(raw.get("sliders", []))
+    own_dirs = {id(s): (s.get("d", 0), s.get("tc", 0)) for s in raw.get("sliders", [])}
     EL.turn_arc_heads(left, raw.get("sliders", []))         # (an arc's first block turned, or the one before it left out;
     arcs_removed = arcs_before - len(raw.get("sliders", []))  # an arc neither end of which can turn goes)
+    for s in raw.get("sliders", []):                        # (its arcs turn below with their blocks, as every arc does)
+        s["d"], s["tc"] = own_dirs[id(s)]
     kept = {id(n) for n in left}
     # a bomb where a hand reaches for its next block goes (the blocks, not the bombs, are the level)
     reach = {(round(b.b, 3), b.x, b.y) for b, _ in EL.bombs_in_reach(left, lvl.bombs)}
     raw["bombNotes"] = [o for o in raw.get("bombNotes", []) if (round(float(o.get("b", 0)), 3), o.get("x", 0), o.get("y", 0)) not in reach]
     bombs_left = [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach]
-    # where each block was -> where it is now (None: taken out)
+    # where each block was -> (how it was cut, where it is now and how it is cut; None: taken out). An arc's
+    # or a chain's own direction is compared with how its block was cut, not with how it is cut now: an arc
+    # a mapper gave its own direction keeps it where its block stayed as it was
     moved: dict = {}
     for n in lvl.notes:
         ox, oy, od = old[id(n)]
-        moved[_key(n.b, n.c, ox, oy)] = (n.x, n.y, n.d) if id(n) in kept else None
+        moved[_key(n.b, n.c, ox, oy)] = (od, (n.x, n.y, n.d)) if id(n) in kept else None
     new_notes = []
     for n in lvl.notes:
         if id(n) not in kept:
@@ -989,12 +1023,16 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
         if h is None or t is None:
             arcs_dropped += 1
             continue
-        if h != "same" and (h[0], h[1], h[2]) != (s.get("x", 0), s.get("y", 0), s.get("d", 0)):
-            s["x"], s["y"], s["d"] = h
-            arcs_moved += 1
-        if t != "same" and (t[0], t[1], t[2]) != (s.get("tx", 0), s.get("ty", 0), s.get("tc", 0)):
-            s["tx"], s["ty"], s["tc"] = t
-            arcs_moved += 1
+        changed = False
+        for end, kx, ky, kd in ((h, "x", "y", "d"), (t, "tx", "ty", "tc")):
+            if end == "same":
+                continue
+            od, (nx, ny, nd) = end
+            want = (nx, ny, turned_like(s.get(kd, 0), od, nd))
+            if want != (s.get(kx, 0), s.get(ky, 0), s.get(kd, 0)):
+                s[kx], s[ky], s[kd] = want
+                changed = True
+        arcs_moved += changed
         arcs_out.append(s)
     raw["sliders"] = arcs_out
     chains_out, chains_moved, chains_dropped = [], 0, 0
@@ -1003,12 +1041,24 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
         if h is None:
             chains_dropped += 1
             continue
-        if h != "same" and (h[0], h[1]) != (s.get("x", 0), s.get("y", 0)):
-            dx, dy = h[0] - s.get("x", 0), h[1] - s.get("y", 0)
-            s["x"], s["y"], s["d"] = h
-            s["tx"] = min(3, max(0, s.get("tx", 0) + dx))
-            s["ty"] = min(2, max(0, s.get("ty", 0) + dy))
-            chains_moved += 1
+        if h != "same":
+            od, (nx, ny, nd) = h
+            changed = False
+            if (nx, ny) != (s.get("x", 0), s.get("y", 0)):
+                dx, dy = nx - s.get("x", 0), ny - s.get("y", 0)
+                s["x"], s["y"] = nx, ny
+                s["tx"] = min(3, max(0, s.get("tx", 0) + dx))
+                s["ty"] = min(2, max(0, s.get("ty", 0) + dy))
+                changed = True
+            if nd == 8 and od != 8:                         # (its head became a dot: a chain needs an arrow)
+                chains_dropped += 1
+                continue
+            if nd != od and od != 8:                        # (its head turned: its links go the way it now cuts)
+                if not _chain_turned(s, od, nd):
+                    chains_dropped += 1                     # (the turned chain would leave the grid: it goes, its head stays)
+                    continue
+                changed = True
+            chains_moved += changed
         chains_out.append(s)
     raw["burstSliders"] = chains_out
     # a bomb on an arc's path, the arcs as the passes left them, goes (the arc and its blocks stay)
@@ -1032,10 +1082,15 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
     return raw, stats
 
 
-def fix_bomb_paths(song, lvl, data: dict | None, onset=None, duration: float | None = None) -> tuple[dict | None, dict]:
+def fix_bomb_paths(song, lvl, data: dict | None, onset=None, duration: float | None = None,
+                   lights: list | None = None) -> tuple[dict | None, dict]:
     """Pass 8 on the level as the passes above left it (`data`, None: the file as it is): each bomb the
     sabers swing within sabers.BLADE_CLEAR of moves to the nearest cell at the same moment a new build
-    could put it in, or goes. Returns (the new level JSON, or `data` when no bomb changed; stats)."""
+    could put it in and no other bomb holds (elements.clear_bomb_paths), or goes. `lights`: the level's
+    light events as the game shows them (preview.light_events), for a level worked on as v3 data whose
+    lights are not in it (a v4 level: its song's lightshow file); the saber model weighs each swing by
+    them, as check.py and the preview do. Returns (the new level JSON, or `data` when no bomb changed;
+    stats)."""
     import copy
     import sabers as SB
     from bsmap import Level, _version_of, parse_beatmap
@@ -1050,7 +1105,7 @@ def fix_bomb_paths(song, lvl, data: dict | None, onset=None, duration: float | N
     song.timeline(cur)
     sliders = [{**{k: 0 for k in ARC_FIELDS}, **s} for s in raw.get("sliders", [])] if ver.startswith("3") else []   # (zero fields left out)
     moved = EL.clear_bomb_paths(cur.notes, cur.bombs, song.bpm, lvl.difficulty, sliders,
-                                SB.level_blades(song, cur, onset, duration), cur.walls)
+                                SB.level_blades(song, cur, onset, duration, lights), cur.walls)
     change = {(round(b.b, 3), b.x, b.y): new for b, new in moved if new is not b}
     stats = {"bombs_on_blades": len(change), "bombs_moved": sum(1 for v in change.values() if v is not None),
              "bombs_removed_from_blades": sum(1 for v in change.values() if v is None)}
@@ -1181,7 +1236,12 @@ def main(argv=None):
     ap.add_argument("--levels", help="comma list of difficulties (default: all)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_cubes")
+    ap.add_argument("--strict", action="store_true",
+                    help="every level, mappers' and official ones too (default: only the levels this plugin made; in "
+                         "the others only blocks drawn twice)")
     args = ap.parse_args(argv)
+    import bsmap
+    bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     want = set(args.levels.split(",")) if args.levels else None
     for folder in map(Path, args.songs):
         if args.undo:
@@ -1197,10 +1257,14 @@ def main(argv=None):
             if want and lvl.difficulty not in want:
                 continue
             v4_file = lvl.raw if lvl.version.startswith("4") else None
+            lights = None
             if v4_file is not None:                         # (a v4 file: worked on as v3 data, written back as v4)
+                if lvl.bombs:                               # (its lights are in the song's lightshow file, not in the v3 copy)
+                    import preview as PV
+                    lights = PV.light_events(song, lvl)
                 lvl = _reparsed(song, lvl, v4_to_v3(v4_file))
             copied, twice = drop_copies(lvl.raw)            # (a block drawn twice: a file error, in any level)
-            if not lvl.generated:
+            if not lvl.strict:                              # (a mapper's level: only with --strict)
                 if copied is None:
                     continue
                 stats = {"copies_removed": twice}
@@ -1221,7 +1285,7 @@ def main(argv=None):
                 if not hear:
                     import sabers as SB
                     hear.update(onset=SB.song_onset(song), duration=SB.song_duration(song))
-                data, bstats = fix_bomb_paths(song, lvl, data, hear["onset"], hear["duration"])
+                data, bstats = fix_bomb_paths(song, lvl, data, hear["onset"], hear["duration"], lights)
                 stats.update(bstats)
             print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {json.dumps(stats)}")
             if data is None or args.dry_run:

@@ -31,7 +31,8 @@ from __future__ import annotations
 import bisect
 import math
 
-from bsmap import DIR_VEC, STACK_S, Note, blocked_entry, mode_entry_window, wall_covers, wall_hides, wall_keeps_out
+from bsmap import (DIR_VEC, STACK_S, Note, blocked_entry, mode_entry_window, opposite_cuts, wall_covers, wall_hides,
+                   wall_keeps_out)
 
 STACKS_PER_MIN = {"Normal": 0.5, "Hard": 1.5, "Expert": 5.0, "ExpertPlus": 9.0}   # at most (fewer hard hits: fewer)
 WINDOWS_PER_MIN = {"Expert": 0.2, "ExpertPlus": 0.8}
@@ -285,6 +286,8 @@ class _Level:
                     r, b = (m, o) if m.c == 0 else (o, m)
                     if r.x >= b.x or _clash(r, b):
                         return None
+                    if m.y == 2 and o.y == 2 and opposite_cuts(m.d, o.d):
+                        return None                     # (a torn pose: both hands in the top row cutting opposite ways)
         if any(x > y for x, y in zip(self.faults(near + new), self.faults(near))):
             return None
         import elements as E

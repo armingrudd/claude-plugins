@@ -129,8 +129,12 @@ def level_hidden(lvl, bpm: float, limit: float = HIDDEN_SHARE) -> list:
 
 
 def clear_view(notes, diff: str, njs: float, hj: float, far: float, mode: str = "OneSaber", walls=()) -> int:
-    """Each block hidden_cubes() lists moves to another lane of its row where it shows (hidden less
-    than CLEAR_SHARE), the nearest lane first; where none does, the block in front of it moves so. A
+    """Each block hidden_cubes() lists, or the block in front of it, moves to where the hidden one shows
+    (hidden less than CLEAR_SHARE, or only behind the block before it on its own bottom-row spot: a chop,
+    which hidden_cubes leaves): another lane of its row, or a spot of another row (ROW_REACH rows at most;
+    Easy and Normal keep to the two bottom rows). Of those, the move that adds least to the hand's travel
+    from its block before to its block after first (a chop on one spot stays whole), then the shortest,
+    one in its own row before one in another, the hidden block before the one in front. A
     move counts only where no other block is on that spot within the level's vision window, no swing
     then enters through another block (bsmap.blocked_entry), there is no new vision block, and no block
     from NEAR_BEFORE_S before to NEAR_AFTER_S after it is hidden more than before (or than
@@ -146,12 +150,10 @@ def clear_view(notes, diff: str, njs: float, hj: float, far: float, mode: str = 
         sight = Sight(notes, njs, hj, far)
         if sight.share(m) < HIDDEN_SHARE:
             continue                                        # (an earlier move freed it)
-        for c in (m, o):
-            if any(p is not c and p.c == c.c and abs(p.t - c.t) <= 0.02 for p in notes):
-                continue                                    # (a stack: one swing cuts it, it moves whole or not at all)
-            if _move_lane(notes, sight, c, m, vw, win, PL, blocked_entry, walls):
-                moved += 1
-                break
+        free = [c for c in (m, o)                           # (a stack: one swing cuts it, it moves whole or not at all)
+                if not any(p is not c and p.c == c.c and abs(p.t - c.t) <= 0.02 for p in notes)]
+        if _move_one(notes, sight, free, m, vw, win, PL, blocked_entry, walls, 1 if diff in ("Easy", "Normal") else 2):
+            moved += 1
     return moved
 
 
@@ -168,21 +170,58 @@ def _walls_ok(c, walls) -> bool:
     return not EL.wall_entry_blocks([c], walls)
 
 
-def _move_lane(notes, sight, c, m, vw, win, PL, blocked_entry, walls=()) -> bool:
-    """Move block c to the nearest other lane of its row where m shows and nothing gets worse."""
+ROW_REACH = 2     # (rows) how far the view pass may move a block up or down, where no lane of its row serves
+
+
+def _shows(sight, m) -> bool:
+    """m shows as the marks count it: hidden less than CLEAR_SHARE, or only behind blocks of its own hand
+    on its own bottom-row spot (a chop on one spot, which hidden_cubes leaves)."""
+    if sight.share(m) < CLEAR_SHARE:
+        return True
+    return all(o.c == m.c and (o.x, o.y) == (m.x, m.y) and m.y == 0 for o in sight.hiders(m) if o is not None)
+
+
+def _try(notes, sight, c, m, spots, vw, win, PL, blocked_entry, walls) -> bool:
+    """Move block c to the first of `spots` where m shows and nothing gets worse (else it stays)."""
     near = [p for p in sight.ns if c.t - NEAR_BEFORE_S - 1.0 <= p.t <= c.t + NEAR_AFTER_S + 1.0]
     judged = [p for p in near if c.t - NEAR_BEFORE_S <= p.t <= c.t + NEAR_AFTER_S and p is not m]
     before = {id(p): sight.share(p) for p in judged}
     blocked0 = len(blocked_entry(near, win))
     vision0 = len(PL.vision_blocks(near, vw))
-    home = c.x
-    for x in sorted((x for x in range(4) if x != home), key=lambda x: (abs(x - home), x)):
-        if any(p is not c and abs(p.t - c.t) <= vw and (p.x, p.y) == (x, c.y) for p in near):
+    home = (c.x, c.y)
+    for x, y in spots:
+        if any(p is not c and abs(p.t - c.t) <= vw and (p.x, p.y) == (x, y) for p in near):
             continue
-        c.x = x
-        if _walls_ok(c, walls) and sight.share(m) < CLEAR_SHARE and (c is m or sight.share(c) < CLEAR_SHARE) \
+        c.x, c.y = x, y
+        if _walls_ok(c, walls) and _shows(sight, m) and (c is m or _shows(sight, c)) \
                 and len(blocked_entry(near, win)) <= blocked0 and len(PL.vision_blocks(near, vw)) <= vision0 \
                 and all(sight.share(p) <= max(before[id(p)], CLEAR_SHARE) for p in judged):
             return True
-        c.x = home
+        c.x, c.y = home
+    return False
+
+
+def _travel(notes, c, x: int, y: int) -> float:
+    """How far c's hand moves from its block before to (x, y) and on to its block after (grid cells)."""
+    hand = [p for p in notes if p.c == c.c and p is not c]
+    prev = max((p for p in hand if p.t < c.t - 0.02), key=lambda p: p.t, default=None)
+    nxt = min((p for p in hand if p.t > c.t + 0.02), key=lambda p: p.t, default=None)
+    return sum(math.hypot(p.x - x, p.y - y) for p in (prev, nxt) if p is not None)
+
+
+def _move_one(notes, sight, blocks, m, vw, win, PL, blocked_entry, walls=(), top: int = 2) -> bool:
+    """One of `blocks` to another lane of its row or a spot of another row (ROW_REACH rows at most, none
+    above `top`) where m shows and nothing gets worse: the move adding least to its hand's travel first,
+    then the shortest, one in its own row first, the hidden block m before the one in front."""
+    tries = []
+    for c in blocks:
+        t0 = _travel(notes, c, c.x, c.y)
+        for x in range(4):
+            for y in range(min(top, 2) + 1) if c.y <= top else [c.y]:
+                if (x, y) != (c.x, c.y) and abs(y - c.y) <= ROW_REACH:
+                    tries.append((round(_travel(notes, c, x, y) - t0, 3), abs(x - c.x) + abs(y - c.y), y != c.y,
+                                  c is not m, c, (x, y)))
+    for *_, c, spot in sorted(tries, key=lambda z: z[:4]):
+        if _try(notes, sight, c, m, [spot], vw, win, PL, blocked_entry, walls):
+            return True
     return False

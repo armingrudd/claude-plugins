@@ -85,9 +85,13 @@ music: `how-levels-are-built.md`, "Lights".
 - **Walls** (`walls`): something that reads as "danger" without looking like a block: a darker
   shade of a warm colour usually works.
 
-The tool checks every scheme and nudges what would be hard to play (a hand too dark or too grey,
-the two hands too alike, walls that look like blocks); the report's `color_notes` says what it
-changed.
+The tool holds every scheme to the game's own schemes, so that each scheme the game ships passes as
+it is: a hand lighter than the game's lightest block colour is darkened to it in proportion (a white
+becomes a silver, a tint keeps its tint), one darker than its darkest is made brighter, and two hands
+less unlike than the game's own closest pair (by how unlike they look, CIE76) have the right hand
+changed the least that parts them (its hue turned, its lightness moved, a grey given colour); walls
+that look like a block are darkened. The report's `color_notes` says what it changed. A look with
+pure white or black hands, or two hands of one colour, changes: pick colours that read on their own.
 
 ## 4. The file
 

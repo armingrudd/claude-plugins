@@ -81,26 +81,102 @@ def _hue_gap(a, b) -> float:
     return min(d, 1.0 - d) * 360.0
 
 
+# The game's own colour schemes are the measure (references/environment-colors.json: each environment's
+# block colours for the two hands, 106 in all), so every scheme the game ships passes as it is. Their
+# lightest block colour (HSL lightness 0.76) is the lightest a hand may be: the game draws a white arrow
+# or dot on every block, and a block lighter than that shows it faintly. A lighter colour is darkened in
+# proportion (a white becomes a silver, a tint keeps its tint). Their darkest (0.28) is the darkest. The
+# game draws greys and silvers too (one hand of EDM, Timbaland, Kaleidoscope), so a hand needs no colour
+# of its own: it needs to look unlike the other hand, at least as unlike as the two hands of the game's
+# own closest pair (CIE Lab distance; Metallica's: 38). Two hands closer than that: the right hand
+# changes the least that parts them (its hue turned, or its lightness), the left stays.
+_GAME: dict = {}
+
+
+def _lab(rgb) -> tuple[float, float, float]:
+    """CIE L*a*b* of an sRGB colour given as 0-255 ints (D65)."""
+    def lin(c):
+        c /= 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(float(c)) for c in rgb[:3])
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+    f = lambda t: t ** (1.0 / 3.0) if t > 0.008856 else 7.787 * t + 16.0 / 116.0  # noqa: E731
+    return 116.0 * f(y) - 16.0, 500.0 * (f(x) - f(y)), 200.0 * (f(y) - f(z))
+
+
+def colour_gap(a, b) -> float:
+    """How unlike two colours look (CIE76: distance in L*a*b*)."""
+    return float(np.linalg.norm(np.subtract(_lab(a), _lab(b))))
+
+
+def game_limits() -> dict:
+    """From the game's own schemes: the lightest and the darkest block colour (HSL lightness) and the
+    smallest gap between the two hands of one scheme (colour_gap)."""
+    if not _GAME:
+        blocks = [(e["saberA"], e["saberB"]) for e in environments().values() if e.get("saberA") and e.get("saberB")]
+        rgb = lambda c: tuple(round(float(x) * 255) for x in c[:3])  # noqa: E731
+        _GAME["lightest"] = round(max(_hls(rgb(c))[1] for pair in blocks for c in pair), 3)
+        _GAME["darkest"] = round(min(_hls(rgb(c))[1] for pair in blocks for c in pair), 3)
+        _GAME["pair_gap"] = round(min(colour_gap(rgb(a), rgb(b)) for a, b in blocks), 1)
+    return _GAME
+
+
+def _part_hands(left, right) -> tuple[tuple, str]:
+    """The right hand's colour changed the least (colour_gap from what it was) that puts it at least the
+    game's smallest gap from the left hand: its hue turned (15-degree steps either way), its lightness
+    moved (within the darkest and the lightest the game draws), a grey given some colour (opposite the
+    left hand's); and what was done."""
+    lim = game_limits()
+    h, l, s = _hls(right)
+    hl = _hls(left)[0]
+    cands = []
+    for step in range(15, 181, 15):
+        for sign in (1, -1):
+            cands.append((_from_hls(h + sign * step / 360.0, l, s), f"hue turned {step} degrees"))
+    for dl in (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35):
+        for sign in (1, -1):
+            l2 = l + sign * dl
+            if lim["darkest"] <= l2 <= lim["lightest"]:
+                cands.append((_from_hls(h, l2, s), "made " + ("lighter" if sign > 0 else "darker")))
+    for s2 in (0.3, 0.45, 0.6):
+        if s2 > s:
+            cands.append((_from_hls(hl + 0.5, l, s2), "given the colour opposite the left hand's"))
+    ok = [(colour_gap(c, right), c, why) for c, why in cands if colour_gap(c, left) >= lim["pair_gap"]]
+    if not ok:
+        return _from_hls(hl + 0.5, min(max(l, 0.45), lim["lightest"]), max(0.6, s)), "given the colour opposite the left hand's"
+    _, c, why = min(ok, key=lambda z: z[0])
+    return c, why
+
+
 def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
-    """Keep a scheme playable: each hand's blocks bright and coloured enough to see, the two hands
-    far enough apart to tell at a glance, the walls not the same colour as a hand. Missing light
-    and boost colours are made from the hands'. Returns the colours (as #rrggbb) and what changed."""
+    """Keep a scheme playable, by the measure of the game's own schemes (game_limits), so that every scheme
+    the game ships passes as it is: each hand's blocks no lighter than the game's lightest block colour
+    (darkened in proportion: a white becomes a silver, a tint keeps its tint) and no darker than its
+    darkest, the two hands at least as unlike as the game's own closest pair (else the right hand changed
+    the least that parts them: _part_hands), the walls not the colour of a hand. Missing light and boost
+    colours are made from the hands'. Returns the colours (as #rrggbb) and what changed."""
     out = {k: to_rgb(v) for k, v in colors.items() if k in COLOR_KEYS and v is not None}
     notes = []
+    lightest, darkest = game_limits()["lightest"], game_limits()["darkest"]
     for k in ("left", "right"):
         if k not in out:
             raise ValueError(f"a colour scheme needs '{k}' (the {'left' if k == 'left' else 'right'} hand's blocks)")
         h, l, s = _hls(out[k])
-        l2, s2 = min(0.72, max(0.38, l)), max(0.45, s)
-        if (abs(l2 - l) > 0.01) or (abs(s2 - s) > 0.01):
-            out[k] = _from_hls(h, l2, s2)
-            notes.append(f"{k} hand made {'brighter' if l2 > l else 'darker' if l2 < l else 'more colourful'} so its blocks stay visible")
-    hl, ll, sl = _hls(out["left"])
-    hr, lr, sr = _hls(out["right"])
-    if _hue_gap(hl, hr) < 60 and abs(ll - lr) < 0.2:
-        hr = hl + (0.5 if hr >= hl else -0.5)            # the right hand to the opposite side of the colour wheel
-        out["right"] = _from_hls(hr, lr, sr)
-        notes.append("right hand moved away from the left hand's colour so the hands are easy to tell apart")
+        if l > lightest + 0.004:
+            out[k] = tuple(max(0, min(255, round(x * lightest / l))) for x in out[k])
+            notes.append(f"{k} hand darkened to the lightest block colour of the game's own schemes ({lightest:.2f}), "
+                         f"its tint kept: {to_hex(to_rgb(colors[k]))} -> {to_hex(out[k])}")
+        elif l < darkest - 0.004:
+            out[k] = _from_hls(h, darkest, s)
+            notes.append(f"{k} hand made brighter so its blocks stay visible: {to_hex(to_rgb(colors[k]))} -> {to_hex(out[k])}")
+    gap = colour_gap(out["left"], out["right"])
+    if gap < game_limits()["pair_gap"]:
+        was = out["right"]
+        out["right"], why = _part_hands(out["left"], out["right"])
+        notes.append(f"right hand {why} so the hands are easy to tell apart (they were {gap:.0f} apart, the game's own "
+                     f"closest hands {game_limits()['pair_gap']:.0f}): {to_hex(was)} -> {to_hex(out['right'])}")
     for side, hand in (("lightsLeft", "left"), ("lightsRight", "right")):
         if side not in out:
             h, l, s = _hls(out[hand])

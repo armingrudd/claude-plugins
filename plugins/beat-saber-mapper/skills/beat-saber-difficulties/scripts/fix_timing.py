@@ -257,7 +257,7 @@ def marks(lvl, tf: dict | None) -> tuple[int, int]:
     """(timing findings, the other marks that count against the level: the preview's errors, and in
     a generated level its style notes too)."""
     from preview import find_problems
-    other = sum(1 for p in find_problems(lvl) if p["sev"] == "error" or lvl.generated)   # (no timing passed: none of those)
+    other = sum(1 for p in find_problems(lvl) if p["sev"] == "error" or lvl.strict)   # (no timing passed: none of those)
     if not tf:
         return 0, other
     return len(tf["off_time"]) + len(tf["drift"]["stretches"]) + (tf["drift"]["whole"] is not None), other
@@ -436,7 +436,7 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
     # level made by this tool such a bomb moves to a free cell or goes, as fix_cubes.py's pass 8 does
     hear = None
     for fn, lv in list(changed.items()):
-        if not (lv.generated and lv.bombs):
+        if not (lv.strict and lv.bombs):
             continue
         import fix_cubes
         import sabers as SB
@@ -444,7 +444,8 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
             hear = (SB.song_onset(song), SB.song_duration(song))
         v4_file = lv.raw if _version_of(lv.raw).startswith("4") else None
         work = level_from(song, lv, v4_to_v3(v4_file)) if v4_file is not None else lv
-        data, bst = fix_cubes.fix_bomb_paths(song, work, None, *hear)
+        import preview as PV                                # (a v4 level's lights: the song's lightshow file, as the game shows them)
+        data, bst = fix_cubes.fix_bomb_paths(song, work, None, *hear, PV.light_events(song, lv) if v4_file is not None else None)
         if data is not None and bst.get("bombs_on_blades"):
             changed[fn] = level_from(song, lv, v3_to_v4(data, v4_file) if v4_file is not None else data)
             note = (f"{bst['bombs_moved']} bombs moved off a saber's path, "

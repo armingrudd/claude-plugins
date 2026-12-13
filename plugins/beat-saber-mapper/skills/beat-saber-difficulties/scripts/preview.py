@@ -44,10 +44,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, arc_end_spots, blocked_entry, default_njs,  # noqa: E402
+from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, blocked_entry, default_njs,  # noqa: E402
                    arm_cross, half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
-from elements import arc_path_clear  # noqa: E402
 from difficulty import score  # noqa: E402
 from metrics import level_metrics, swing_dir, swing_exit_dir, swings  # noqa: E402
 
@@ -152,7 +151,7 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     out: list[dict] = []
 
     def add(kind, n, text, others=(), t=None):
-        sev = "error" if kind in ALWAYS_ERRORS or lvl.generated else "style"
+        sev = "error" if kind in ALWAYS_ERRORS or lvl.strict else "style"
         out.append({"t": round(n.t if t is None else t, 4), "kind": kind, "sev": sev, "text": text,
                     "notes": [idx[id(n)]] + [idx[id(o)] for o in others if id(o) in idx]})
 
@@ -236,10 +235,8 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     for first, second in PL.crossovers(notes, PL.CROSS_S.get(lvl.difficulty, 0.2)):
         add("cross", second, "Quick crossover: this block is on the other hand's side right after its block")
     # a block in an arc's way: on its curve while it runs, or crowding where it lands
-    for hb, c, tb, hs, ts in (arc_end_spots(lvl.raw) if lvl.raw else []):
-        head, tail = E.cube_at(notes, hb, c, spot=hs), E.cube_at(notes, tb, c, spot=ts)
-        if head is not None and tail is not None and not arc_path_clear(head, tail, notes):
-            add("arc", tail, "A block in an arc's way (on its curve, or crowding where it lands)")
+    for _, head, tail in E.blocked_arcs(notes, lvl.raw):    # (as check.py judges it)
+        add("arc", tail, "A block in an arc's way (on its curve, or crowding where it lands)")
     # a bomb on an arc's path (the saber follows the arc right through it)
     if lvl.bombs and lvl.raw:
         from elements import arc_path, on_arc_path
@@ -254,7 +251,7 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     # through when they dodge (the blade is cutting a block right there)
     if blades is not None and lvl.bombs and notes:
         import sabers as SB
-        for o, d, c, why in SB.bomb_findings(blades, lvl.bombs, lvl.generated):
+        for o, d, c, why in SB.bomb_findings(blades, lvl.bombs, lvl.strict):
             n = min((m for m in notes if m.c == c), key=lambda m: abs(m.t - o.t), default=None) or min(notes, key=lambda m: abs(m.t - o.t))
             side = "left" if c == 0 else "right"
             add("bombpath", n, f"A bomb {d:.2f} m from the {side} saber as it swings (generated bombs keep {SB.BLADE_CLEAR} m off)"

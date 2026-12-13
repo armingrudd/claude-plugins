@@ -47,6 +47,9 @@ SHIFT_STEP_S = 0.3   # the surest of them is moved this far either way ...
 SHIFT_STEPS = 3      # ... up to this many times, while the aligner gets surer of the words
 SHIFT_GAIN = 1.1     # ... and that shift is kept when the aligner is sure of this many times the words with it ...
 SHIFT_MORE = 5       # ... and this many more
+GRID_STEP_S = 0.5    # where none of those shifts is kept and the aligner is sure of under GRID_BELOW of the words as
+GRID_BELOW = 0.35    # they are, it tries every GRID_STEP_S within SHIFT_SPAN_S too (where the voice never pauses the
+#                      loudness can miss the right shift altogether), the surest moved as above
 MIN_LINE_SCORE = 0.25  # a line the aligner fits worse than this (not sung as written there) is left out
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
 
@@ -239,9 +242,12 @@ def compare(voice_path: Path, cands: list, find: bool = False, align=None) -> li
     finds the bar, the aligner the words in it), "sure0" (the sure words unshifted) and
     "found_best"/"sure_found" (the surest shift tried and its sure words). That shift is kept only
     when the aligner is sure of SHIFT_GAIN times the words with it, and SHIFT_MORE more: where the
-    voice never stops (rap) its loudness can point anywhere. Returns them best first (most sure
-    words), None without the aligner. align(voice_path, lines): the aligner (word_times; a
-    stand-in in the self-test)."""
+    voice never stops (rap) its loudness can point anywhere. When none is kept and the aligner is
+    sure of under GRID_BELOW of the words unshifted, it also tries every GRID_STEP_S within
+    SHIFT_SPAN_S ("grid": how many, "grid_at": where they start in "tried") and moves the surest of
+    all the same way.
+    Returns them best first (most sure words), None without the aligner. align(voice_path, lines):
+    the aligner (word_times; a stand-in in the self-test)."""
     align = align or word_times
     out = []
     for name, lines in cands:
@@ -262,13 +268,10 @@ def compare(voice_path: Path, cands: list, find: bool = False, align=None) -> li
                 n = sure_count(ws2)
                 row["tried"].append((off, n))
                 return n, off, ws2, moved
-            best = None
-            for off, _ in peaks:
-                if abs(off) >= 0.05:
-                    got = attempt(off)
-                    if best is None or got[0] > best[0]:
-                        best = got
-            if best is not None and best[0] > row["sure"]:
+            def walk(best):
+                """The surest shift moved SHIFT_STEP_S either way while the aligner gets surer."""
+                if best is None or best[0] <= row["sure"]:
+                    return best
                 for step in (SHIFT_STEP_S, -SHIFT_STEP_S):
                     moved_on = False
                     for _ in range(SHIFT_STEPS):
@@ -281,6 +284,25 @@ def compare(voice_path: Path, cands: list, find: bool = False, align=None) -> li
                         best, moved_on = got, True
                     if moved_on:
                         break
+                return best
+            best = None
+            for off, _ in peaks:
+                if abs(off) >= 0.05:
+                    got = attempt(off)
+                    if best is None or got[0] > best[0]:
+                        best = got
+            best = walk(best)
+            if (best is None or best[0] < SHIFT_GAIN * row["sure"] + SHIFT_MORE) and row["sure"] < GRID_BELOW * row["total"]:
+                n0 = len(row["tried"])
+                for off in np.arange(-SHIFT_SPAN_S, SHIFT_SPAN_S + 1e-9, GRID_STEP_S):
+                    off = round(float(off), 2)
+                    if abs(off) < 0.05 or any(abs(off - o) < GRID_STEP_S / 2 - 1e-9 for o, _ in row["tried"]):
+                        continue
+                    got = attempt(off)
+                    if best is None or got[0] > best[0]:
+                        best = got
+                row.update(grid=len(row["tried"]) - n0, grid_at=n0)
+                best = walk(best)
             if best is not None:
                 row.update(found_best=best[1], sure_found=best[0])
                 if best[0] >= SHIFT_GAIN * row["sure"] + SHIFT_MORE:
@@ -351,8 +373,14 @@ if __name__ == "__main__":
                   + (", ".join(f"{s:+.2f} s (score {sc:.2f} of 2)" for s, sc in r["peaks"]) or "none")
                   + f"; unshifted {r['score0']:.2f}")
             if r["tried"]:
+                tried = r["tried"]
+                if r.get("grid"):           # (the grid's shifts: only its surest named)
+                    i0, i1 = r["grid_at"], r["grid_at"] + r["grid"]
+                    top = max(tried[i0:i1], key=lambda x: x[1])
+                    tried = tried[:i0] + [("grid", f"{r['grid']} shifts every {GRID_STEP_S} s within {SHIFT_SPAN_S:.0f} s "
+                                                   f"(none of those helped): best {top[1]} at {top[0]:+.2f} s")] + tried[i1:]
                 print(f"{label}words the aligner is sure of: {r['sure0']} unshifted, "
-                      + ", ".join(f"{n} at {s:+.2f} s" for s, n in r["tried"]) + ": "
+                      + ", ".join(n if s == "grid" else f"{n} at {s:+.2f} s" for s, n in tried) + ": "
                       + (f"{r['shift']:+.2f} s kept" if r["shift"] else "none kept (the aligner is not clearly surer with any)"))
             else:
                 print(f"{label}no other shift to try: they line up with the voice as they are")
