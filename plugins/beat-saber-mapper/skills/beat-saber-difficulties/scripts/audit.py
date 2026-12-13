@@ -6,8 +6,9 @@ and the separated voice.
 Needs the song's voice separated already (create_song.py does it when Demucs is installed;
 nothing is separated here) and, for the voice checks, its timed lyrics (.bsmapper/lyrics.lrc).
 For each level it lists:
-  - blocks off any sound: a block moment more than 50 ms from a hit in the mix or a syllable
-    attack of the voice (a double: called out on its own); a steady run of blocks and an arc's
+  - blocks off any sound: a block moment more than 50 ms from a hit in the mix, a syllable
+    attack of the voice or a hit of a separated part the mix buries (when the parts are kept:
+    timing.part_onsets) (a double: called out on its own); a steady run of blocks and an arc's
     landing block need none, as in check.py (timing.off_time);
   - arcs that do not fit the voice: an arc in a sung line must start where a held note starts
     (or on the hook's hit the word is sung on from), run while the voice sings, and land as the
@@ -79,7 +80,9 @@ class Context:
     def __init__(self, a, voice, lyr: list, music=None, grid=None, spb: float | None = None):
         self.a, self.voice, self.lyr = a, voice, lyr
         self.music, self.grid, self.spb = music, grid, spb
-        self.sounds = np.array(sorted(set(np.round(np.concatenate([a.onsets, voice.a.onsets if voice else []]), 4))))
+        part_on = getattr(music, "part_onsets", None) if music is not None else None   # (the parts' buried hits: timing.py)
+        self.sounds = np.array(sorted(set(np.round(np.concatenate([a.onsets, voice.a.onsets if voice else [],
+                                                                    part_on if part_on is not None else []]), 4))))
         self.lines = [(t0 - 0.5, t1 + 0.5) for t0, _, t1 in lyr]
         self.hook_est = P.hook_word_times(lyr, a.hook_words) + [t0 for t0, text, _ in lyr if len(WORD.findall(text)) == 1]
         if voice is not None:
@@ -129,7 +132,9 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     a.instrumental = CS.song_instrumental(folder)            # (made with --instrumental)
     a.lead = LD.lead_line(a) if a.parts else None            # (a lead instrument's line where nobody sings)
     a.hook_words = CS.hook_words(title, lyr)                 # (as the generator picks them)
-    music = TM.Music(a, voice.a if voice else None)
+    # (the hits of the separated parts the mix buries are sounds too, as check.py hears them)
+    parts = a.parts or vocals.cached_parts(source or path) or (vocals.cached_parts(path) if source else None)
+    music = TM.Music(a, voice.a if voice else None, parts)
     return Context(a, voice, lyr, music, TM.Grid(music, song.bpm), TM.spb_of(song))
 
 

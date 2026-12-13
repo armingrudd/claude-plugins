@@ -4,7 +4,8 @@ A Claude Code plugin (and plain Python scripts) for Beat Saber custom songs:
 
 - **Song from audio only**: give it an `.ogg`/`.egg`/`.mp3`/`.wav`/`.flac` and get a
   complete custom song folder with Easy to Expert+ (or only the levels you ask for; One Saber
-  levels only when you ask for them, with `--one-saber`), in the file format you choose (v2, v3 or v4). With the song's timed lyrics and a free voice
+  levels only when you ask for them, with `--one-saber`), in the file format you choose (v2, v3 or v4). With the song's timed lyrics (or only its
+  words: they are timed from the separated voice) and a free voice
   separator (optional: MelBand-RoFormer and Demucs), the levels follow the singing and the
   instruments: a powerful two-hand hit on every hook, arcs on held notes and flowing on through
   sung lines, bursts on syllables sung again and again, chains on bass hits and flourishes.
@@ -98,7 +99,8 @@ fixers follow it first; the numbers measured from official and human levels and 
 build on it (where the taste disagrees with the wiki, the agent asks).
 
 1. **Rhythm.** Hits are chosen on the beat grid, bar by bar: beat 1 first, then 3, then 2
-   and 4, then half and quarter beats, each only where something really sounds, the block exactly
+   and 4, then half and quarter beats, each only where something really sounds (with the parts
+   separated, a drum, bass or instrument hit the mix buries counts too), the block exactly
    on that sound (a faint sound off the beat gets none: it feels out of time). Easy keeps a steady
    pulse, harder levels add the music's syncopation; loud sections get more hits.
 2. **Moves.** The song's own dance: Claude watches the song's official video, reads the dance
@@ -128,7 +130,9 @@ build on it (where the taste disagrees with the wiki, the agent asks).
    very strongest; on Hard and up some become sweeps, both hands cutting the same diagonal way
    side by side, like a dance move. With timed lyrics they go where human maps put them: the
    chorus gets more than the verses, a sung line ending on a breath lands on one, and a line's
-   first word gets one no more often than the rest of its part. A song in a triplet feel (a
+   first word gets one no more often than the rest of its part. Every hook word and every word
+   shouted on its own comes down with both arms, the shout where the voice starts it; nothing
+   that turns blocks over later turns one up. A song in a triplet feel (a
    shuffle, a 6/8 song) gets its blocks on the thirds of the beat. From Hard on, a few two-hand hits
    cross the arms the way official maps do (both hands cutting down or up side by side, red right
    of blue), and a dance that crosses its wrists keeps them crossed. A song that fades out ends its
@@ -139,7 +143,8 @@ build on it (where the taste disagrees with the wiki, the agent asks).
    most 6% of the blocks on Hard, 10% on Expert, 16% on Expert+).
 5. **Elements, by the song's character** (as the official maps use them). Arcs where a sound is
    held (with the voice separated, every held note, hook word and sung line ending the level
-   follows: one saber follows the voice, the other keeps the beat) and flow arcs from cut to cut
+   follows: one saber follows the voice, the other keeps the beat; a dot where the singing starts
+   is turned into a cut, and a block is added there where the hand has none) and flow arcs from cut to cut
    while the voice sings on or a lead instrument holds its note. A bold lead instrument (a violin,
    a sax) is followed like a second voice where nobody sings: its held notes and phrases get arcs
    too. Chains on drum rolls, hard bass hits and instrument flourishes, cut in one swing; short
@@ -241,7 +246,10 @@ that rule 184 did, in 33 of the levels, and the number of blocks is the same wit
 percent. On 10 songs with timed lyrics, the arcs that complete the voice's held notes halve the
 audit's items (`audit.py`: held notes, hook words and sung endings with no arc, arcs that do
 not fit the voice; 28 instead of 58) with the same number of blocks, and songs take about 5%
-longer to build.
+longer to build. Version 1.8.0, on 14 songs with timed lyrics (70 levels), took the audit's items from
+314 to 138: shouts with no down double 52 to 8, sung line endings with no arc 169 to 60, held notes
+with no arc 33 to 8, hook words sung on with no arc 13 to 8 (arcs that do not fit the voice 47 to
+54), with each difficulty's mean rating within 0.05 of before.
 
 **The second method, easier levels thinned from the hardest one** (`tools/evaluate.py`,
 53 human Easy/Normal/Hard levels):

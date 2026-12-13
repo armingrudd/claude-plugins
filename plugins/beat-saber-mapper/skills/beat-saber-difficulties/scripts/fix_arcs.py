@@ -265,6 +265,10 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
         if e is not None:                                  # (it left a block out of time: as it was)
             lv.notes.remove(e["added"])
             lv.notes.extend(e["gone"])
+            if e.get("head_fix") == "added":               # (its first block added, or turned from a dot)
+                lv.notes.remove(e["first"])
+            elif e.get("head_fix") == "turned":
+                e["first"].d = e["head_was"]
             lv.notes.sort(key=lambda o: o.t)
             arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
             why.append("the new arc would leave a block out of time")
@@ -276,7 +280,9 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
     still = set(VA.missing(after))                         # (a stretch a later arc covered is no miss)
     missed = [m for m in missed if m["kind"] == "refit" or (m["kind"], m["t0"], m["t1"]) in still]
     stats = {"audit_before": VA.count(before), "audit_after": VA.count(after), "arcs_added": len(kept),
-             "hook_arcs_refit": refit, "cubes_removed": sum(e["removed"] for e in kept), "missed": missed}
+             "hook_arcs_refit": refit, "cubes_removed": sum(e["removed"] for e in kept),
+             "first_cubes_added": sum(1 for e in kept if e.get("head_fix") == "added"),
+             "dots_turned": sum(1 for e in kept if e.get("head_fix") == "turned"), "missed": missed}
     if not kept and not refit:
         return None, stats
     # the file: the blocks as they are now, the arcs normalised
@@ -411,7 +417,8 @@ def main(argv=None):
                         cur, data = nl, new
                         followed[lvl.filename] = nl
                         counts.update({"voice_arcs": st["arcs_added"], "hook_arcs_refit": st["hook_arcs_refit"],
-                                       "cubes_removed": st["cubes_removed"], "audit": f"{st['audit_before']}->{st['audit_after']}"})
+                                       "cubes_removed": st["cubes_removed"], "first_cubes_added": st["first_cubes_added"],
+                                       "dots_turned": st["dots_turned"], "audit": f"{st['audit_before']}->{st['audit_after']}"})
                     else:
                         counts["voice_arcs"] = f"not done: {why}"
             for _ in range(12):

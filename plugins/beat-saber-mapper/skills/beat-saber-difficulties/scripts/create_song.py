@@ -161,27 +161,70 @@ def plain_letters(text: str) -> str:
 
 class Lyrics(list):
     """Timed lyric lines [(start s, line, end s), ...], with the section labels the file had
-    (`labels`: [(time s, label)]; the lines pause there, unwritten_singing reads them)."""
+    (`labels`: [(time s, label)]; the lines pause there, unwritten_singing reads them). Plain lyrics
+    (a file with no time tags) have no lines yet: `plain` holds their sung lines, in order, for
+    build_levels to time from the separated voice (time_plain_lyrics)."""
 
-    def __init__(self, lines=(), labels=()):
+    def __init__(self, lines=(), labels=(), plain: list[str] | None = None):
         super().__init__(lines)
         self.labels = list(labels)
+        self.plain = plain
+
+
+# a repeat mark at a plain line's end ("x2", "(x3)", "×2"): the line is sung that many times
+REPEAT_MARK = re.compile(r"(?:\s+|\s*[(\[]\s*)(?:[x×]\s*(\d{1,2})|(\d{1,2})\s*[x×])\s*[)\]]?\s*$", re.I)
+REPEAT_MAX = 8
+
+
+def plain_lyrics(rows: list[str]) -> list[str]:
+    """The sung lines of plain lyrics (lines of words with no time tags), in order: a section label
+    ("Chorus x2"), a note wholly in square brackets ("[Verse 1]", "[ar:...]") and an empty line are no
+    lines, translations in brackets go as in clean_lyrics, and a line ending in a repeat mark ("x2")
+    is sung that many times."""
+    out = []
+    for raw in rows:
+        text = plain_letters(raw).strip()
+        if not text or SECTION_LABEL.match(text) or re.fullmatch(r"\[[^\[\]]*\]", text):
+            continue
+        m = REPEAT_MARK.search(text)
+        n = 1
+        if m and text[:m.start()].strip() and re.search(r"[^\W\d_]", text[:m.start()]):
+            n, text = max(1, min(REPEAT_MAX, int(m.group(1) or m.group(2)))), text[:m.start()].strip()
+        out += [text] * n
+    return [text for _, text in clean_lyrics([(0.0, t) for t in out]) if text and WORDS.search(text)]
+
+
+WORDS = re.compile(r"[^\W\d_]")
+
+
+def is_plain(path: str | Path | None) -> bool:
+    """A lyrics file with words and no time tag (lrclib's plainLyrics): timed from the voice."""
+    if not path or not Path(path).exists():
+        return False
+    rows = Path(path).read_text(encoding="utf-8-sig").splitlines()
+    return not any(LRC_LINE.match(r.strip()) for r in rows) and bool(plain_lyrics(rows))
 
 
 def song_lyrics(folder: Path | None, path: str | None = None) -> Lyrics | None:
     """The song's timed lyrics: the .lrc file given with --lyrics, else the one saved with the
     song. [(start s, line, end s), ...] of the lines that have words; a line ends where the next
-    time tag starts (an empty one marks a pause), at most 10 s on. None when there are none."""
+    time tag starts (an empty one marks a pause), at most 10 s on. None when there are none. A
+    file given with --lyrics with no time tags at all is plain lyrics: Lyrics with no lines and its
+    sung lines in `plain` (plain_lyrics), timed later from the separated voice."""
     p = Path(path) if path else (Path(folder) / ".bsmapper" / LYRICS_FILE if folder else None)
     if p is None or not p.exists():
         if path:
             sys.exit(f"No lyrics file at {path}")
         return None
     tags = []
-    for raw in p.read_text(encoding="utf-8-sig").splitlines():
+    rows = p.read_text(encoding="utf-8-sig").splitlines()
+    for raw in rows:
         m = LRC_LINE.match(raw.strip())
         if m:
             tags.append((int(m.group(1)) * 60 + float(m.group(2)), plain_letters(m.group(3)).strip()))
+    if not tags and path:
+        plain = plain_lyrics(rows)
+        return Lyrics([], [], plain) if plain else None
     tags.sort()
     labels = [(t, text) for t, text in tags if text and SECTION_LABEL.match(text)]
     tags = clean_lyrics(tags)
@@ -226,10 +269,19 @@ def clean_lyrics(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
     return out
 
 
-def save_song_lyrics(folder: Path, path: str, shift_s: float = 0.0) -> None:
+def save_song_lyrics(folder: Path, path: str, shift_s: float = 0.0, a=None) -> None:
     """Keep the lyrics given with --lyrics in the song's folder; with shift_s (the song's audio was
-    padded or cut at the start: prepare_audio), every time tag moved by it, so they fit song.egg."""
+    padded or cut at the start: prepare_audio), every time tag moved by it, so they fit song.egg.
+    Plain lyrics (no time tags) are kept as build_levels timed them from the voice of the song's
+    audio (a.plain_timed: on song.egg already), or not at all when they could not be timed."""
     dst = Path(folder) / ".bsmapper" / LYRICS_FILE
+    if is_plain(path):
+        got = getattr(a, "plain_timed", None)
+        if got and got.get("lines"):
+            import align
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(align.plain_lrc(got), encoding="utf-8")
+        return
     if Path(path).resolve() == dst.resolve() and not shift_s:
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -854,6 +906,43 @@ def song_folder(out: Path, src: Path, title: str, subtitle: str, artist: str, na
     if len(names) > 1:
         return folder, {"built_before_as": [str(p) for p in found]}
     return folder, {}
+
+
+def time_plain_lyrics(a: A.Audio, plain: list[str], info: dict | None = None) -> Lyrics:
+    """Plain lyrics (sung lines with no times) timed from the song's separated voice (align.time_plain:
+    the aligner places every line in order over the whole voice, and leaves out the lines it cannot
+    fit). a.plain_timed keeps what it found (save_song_lyrics writes it as the song's lyrics);
+    the report's lyrics_timed says how many lines were placed and why the others were left out.
+    Without the separated voice or the aligner the song is built with no lyrics, and it says so."""
+    a.plain_timed = None
+    got, why = None, None
+    if getattr(a, "voice", None) is None or not getattr(a, "voice_src", None):
+        why = "the voice is not separated (install a separator)"
+    else:
+        try:
+            import align
+            import vocals
+            got = align.time_plain(vocals.stem_path(Path(a.voice_src)), plain)
+            why = None if got is not None else "the word aligner is not installed (torchaudio)"
+        except Exception as e:                              # never let the extra stop a build
+            why = f"the aligner failed: {e}"
+    if got is None or not got.get("lines"):
+        note = (f"plain lyrics ({len(plain)} lines with no times) not timed: {why}; built with no lyrics" if why else
+                f"plain lyrics: none of their {len(plain)} lines is sung as written in this recording; built with no lyrics")
+        print("lyrics: " + note, file=sys.stderr)
+        if info is not None:
+            info["lyrics_timed"] = note
+        return Lyrics()
+    a.plain_timed = got
+    left = got.get("left_out", [])
+    if info is not None:
+        info["lyrics_timed"] = {
+            "placed": f"{len(got['lines'])} of {len(plain)} lines, timed from the voice (they had no times)",
+            **({"left_out": [f'"{text[:40]}": {why_}' for text, why_ in left[:6]]
+                + ([f"... {len(left) - 6} more"] if len(left) > 6 else [])} if left else {})}
+    if left:
+        print(f"lyrics: {len(left)} of the {len(plain)} plain lines left out (not sung there as written)", file=sys.stderr)
+    return Lyrics(got["lines"])
 
 
 def attach_words(a: A.Audio, info: dict | None = None) -> None:
@@ -1537,6 +1626,8 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 print("lyrics timing: " + n + " (compare other search results: align.py --lyrics)", file=sys.stderr)
     fix_saved_lyrics_timing(a, src, saved_lyrics_move, info)
     attach_voice(a, src, info)
+    if getattr(lyrics, "plain", None):
+        a.lyrics = time_plain_lyrics(a, lyrics.plain, info)
     a.instrumental = bool(instrumental)                     # (no singing: the separated voice is an instrument)
     attach_lead(a, info)
     a.hook_words = hook_words(title, a.lyrics)
@@ -2271,7 +2362,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     if args.moves:
         save_song_moves(folder, args.moves, moves_shift(folder, args.moves))
     if getattr(args, "lyrics", None):
-        save_song_lyrics(folder, args.lyrics, lyr_shift)
+        save_song_lyrics(folder, args.lyrics, lyr_shift, a)
     if args.look:
         LK.save_look(folder, args.look, lk)
     save_song_music_type(folder, getattr(args, "music_type", None) or info.get("music_type"))
@@ -2378,7 +2469,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     if args.moves:
         save_song_moves(folder, args.moves, moves_shift(folder, args.moves))
     if getattr(args, "lyrics", None):
-        save_song_lyrics(folder, args.lyrics, lyr_shift)
+        save_song_lyrics(folder, args.lyrics, lyr_shift, a)
     if args.look:
         LK.save_look(folder, args.look, lk)
     save_song_music_type(folder, getattr(args, "music_type", None) or info.get("music_type"))
@@ -2613,7 +2704,7 @@ def main(argv=None):
     if args.moves:
         save_song_moves(folder, args.moves, prep.get("shift_s", 0.0))
     if args.lyrics:
-        save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0))
+        save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0), a)
     if args.look:
         LK.save_look(folder, args.look, lk)
     save_song_music_type(folder, args.music_type or binfo.get("music_type"))

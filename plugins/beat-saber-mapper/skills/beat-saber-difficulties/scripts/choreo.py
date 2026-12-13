@@ -177,6 +177,7 @@ def song_twins(a: A.Audio, beats, bar: int) -> dict[int, tuple[int, float]]:
 # ---------------------------------------------------------------------------
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
 REST_S = 2.0        # a hand that rested this long comes back on a forehand (down)
+DOWN_CUTS = (1, 6, 7)   # a hook's, a shout's and the final hit's powerful double comes down (placement.DOWN_CUTS)
 
 
 def _variant(cube, v, angle_turn):
@@ -274,6 +275,26 @@ def _swing_before(notes: list, n) -> list:
     return [x for x in mine if x.t > t - 0.02]
 
 
+def _spoils(run: list, keep: set) -> bool:
+    """Whether turning this run of blocks over would turn a down cut of a hook, a shout or the final
+    hit (keep: their times, rounded to 0.01 s) up: those come down with both arms."""
+    return any(round(n.t, 2) in keep and n.d in DOWN_CUTS for n in run)
+
+
+def _spare(notes: list, run: list, droppable) -> list | None:
+    """The blocks to take out instead of turning a run that would turn a hook's down cut up: the
+    run's first swing (each block after it already swings the other way from the one before, so
+    none of them needs turning then), or where that is the hook's own, the hand's swing just before
+    the run (it arrives on the swing the run has). None when neither may go (droppable(block))."""
+    first = [x for x in run if abs(x.t - run[0].t) < 0.02]
+    if all(droppable(x) for x in first):
+        return first
+    before = _swing_before(notes, run[0])
+    if before and all(droppable(x) for x in before):
+        return before
+    return None
+
+
 def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: float, rng, bpm: float,
                 at: dict, honor: float = 1.0, pos_of: dict | None = None, angle_turn: dict | None = None,
                 spans: list | None = None, keep_times=(), rest_s: float = 0.9, min_any: float = 0.0,
@@ -287,7 +308,8 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
     before the copy turned over (back to where it rested), so the copy stays as it was; where those
     belong to another copy, its first block in this one goes (a single block is turned over). The
     blocks after a copy are turned to follow it right away, so a later copy of those bars plays them
-    as the level will. No hand turns its block of a two-hand pose the hands cut moving together
+    as the level will (a run of them that would turn a hook's down cut up: its first swing goes
+    instead, and none of them turns, as in mend_flow). No hand turns its block of a two-hand pose the hands cut moving together
     while the other hand's stays (the hands would cut it opposite ways): its blocks before the copy
     stay and the last of them goes, the first of its blocks after the copy that would turn goes (a
     hook's: the copy's last block of that hand goes instead), and a copy that would turn one hand's
@@ -482,18 +504,29 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
         def droppable(n):
             return round(n.t, 2) not in keep and not any(abs(sp.get("t0", -9) - n.t) < 0.02 for sp in spans or [])
         kept_torn: set = set()
+        unspared: set = set()
         for _ in range(16):
-            hit = _tearing(follow(), notes, kept_torn)
-            if hit is None:
-                break
-            run, n = hit
-            drop = next(([x] for x in (run[0], n) if droppable(x)), None)
-            if drop is None:
-                before_ = _swing_before(notes, run[0])
-                drop = before_ if before_ and all(droppable(x) for x in before_) else None
-            if drop is None:
-                kept_torn.add(id(n))
-                continue
+            # (a run that would turn a hook's down cut up: its first swing goes instead, so none of it
+            # turns and the hook still comes down)
+            runs_ = follow()
+            bad = next((r for r in runs_ if id(r[0]) not in unspared and _spoils(r, keep)), None)
+            if bad is not None:
+                drop = _spare(notes, bad, droppable)
+                if drop is None:
+                    unspared.add(id(bad[0]))
+                    continue
+            else:
+                hit = _tearing(runs_, notes, kept_torn)
+                if hit is None:
+                    break
+                run, n = hit
+                drop = next(([x] for x in (run[0], n) if droppable(x)), None)
+                if drop is None:
+                    before_ = _swing_before(notes, run[0])
+                    drop = before_ if before_ and all(droppable(x) for x in before_) else None
+                if drop is None:
+                    kept_torn.add(id(n))
+                    continue
             gone_ = {id(x) for x in drop}
             notes[:] = [x for x in notes if id(x) not in gone_]
             copied.difference_update(gone_)
@@ -522,7 +555,10 @@ def mend_flow(notes: list, rest_s: float, keep_times=(), must_rest_s: float | No
     the other way (the other hand's block there not turned with it), the first block of the hand's
     turned run goes instead, so the hand comes in on the swing it has (a hook's or the final hit's
     stays: then the pose's own block goes, the hand sitting it out; both of them a hook's: the hand's
-    swing just before the run goes, so it arrives on the swing the run has and none turns).
+    swing just before the run goes, so it arrives on the swing the run has and none turns). A run
+    that would turn the down cut of a hook, a shout or the final hit up (they come down with both
+    arms) is not turned either: its first swing goes, or where that is the hook's, the hand's swing
+    just before it.
     Returns how many blocks were turned or went."""
     from bsmap import FLIP
     keep = {round(float(t), 2) for t in keep_times}
@@ -534,18 +570,31 @@ def mend_flow(notes: list, rest_s: float, keep_times=(), must_rest_s: float | No
         return [r for c in (0, 1) for r in _turns(notes, c, rest_for)]
     fixed = 0
     kept_torn: set = set()
+    unspared: set = set()
+
+    def droppable(x):
+        return round(x.t, 2) not in keep
     for _ in range(len(notes)):
-        hit = _tearing(runs(), notes, kept_torn)
-        if hit is None:
-            break
-        run, n = hit
-        drop = next(([x] for x in (run[0], n) if round(x.t, 2) not in keep), None)
-        if drop is None:
-            before_ = _swing_before(notes, run[0])
-            drop = before_ if before_ and all(round(x.t, 2) not in keep for x in before_) else None
-        if drop is None:
-            kept_torn.add(id(n))
-            continue
+        rs = runs()
+        # (a run that would turn a hook's down cut up: its first swing goes instead, see _spare)
+        bad = next((r for r in rs if id(r[0]) not in unspared and _spoils(r, keep)), None)
+        if bad is not None:
+            drop = _spare(notes, bad, droppable)
+            if drop is None:
+                unspared.add(id(bad[0]))
+                continue
+        else:
+            hit = _tearing(rs, notes, kept_torn)
+            if hit is None:
+                break
+            run, n = hit
+            drop = next(([x] for x in (run[0], n) if droppable(x)), None)
+            if drop is None:
+                before_ = _swing_before(notes, run[0])
+                drop = before_ if before_ and all(droppable(x) for x in before_) else None
+            if drop is None:
+                kept_torn.add(id(n))
+                continue
         gone_ = {id(x) for x in drop}
         notes[:] = [x for x in notes if id(x) not in gone_]
         fixed += len(drop)

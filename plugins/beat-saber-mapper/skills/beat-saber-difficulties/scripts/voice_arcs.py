@@ -7,8 +7,13 @@ For each such stretch (t0..t1, where the singing starts and stops), in time orde
     0.12 s of a held note's start, 0.03 s of a hook word's double, 0.1 s before to 0.26 s after a
     sung ending's start, early enough for the arc to cover three quarters of it); for a held note
     with none there, the hand's block up to VOICE_LEAD_S before it while the voice sings on from it
-    into the note (as audit.py takes such an arc too); never a dot, never a block that already starts
-    or ends an arc or a chain;
+    into the note (as audit.py takes such an arc too); never a block that already starts or ends an arc
+    or a chain. A dot there is turned into the cut the hand's flow brings it to (an arc starts on a
+    cut); with no block there at all (the rhythm took the moment and a later pass gave it up, or the
+    hand's nearest block is too early or too late), one is added where the voice attacks the stretch
+    (or on a clear sound there), no sooner after the hand's last block than the level already swings
+    that hand (HEAD_GAP_PCT), cut the way the hand's flow brings it. Either is undone with the arc
+    when no arc fits;
   - that hand's blocks while the voice is followed are taken out (at most MAX_REMOVE; none that is an
     arc's end or a chain's first block). The other hand is not touched: it keeps the beat;
   - a landing block goes on a sound near where the singing stops (on the beat where one is), at least
@@ -47,6 +52,8 @@ KINDS = {"held notes with no arc": "held", "hook words sung on with no arc": "ho
 HEAD = {"held": (0.12, 0.12, 0.15), "hook": (0.03, 0.03, 0.32), "ending": (0.1, 0.26, 0.35)}
 VOICE_LEAD_S = 0.6     # a held note's arc may start this long before it ...
 SUNG_SHARE = 0.6       # ... on the hand's block there, when the voice sings this share of the time from it to the note
+HEAD_GAP_PCT = 10      # an added first block comes no sooner after the hand's block before it than this share of
+                       # the level's own swings of that hand do (its quickest tenth): no faster than the level plays
 
 
 def angle(a: int, b: int) -> float:
@@ -157,6 +164,57 @@ def head_miss(hand: list, ends: set, c: int, kind: str, t0: float, t1: float, su
     return f"{at} cannot start an arc"
 
 
+def flow_swing(hand: list, t: float, rest: float) -> str:
+    """The swing hand c's next cut at time t comes on: the other one from its last cut's (each dot after
+    that cut swung the other way again), 'fore' (down) when the hand rested `rest` or longer or has
+    cut nothing yet. hand: its blocks, in time order."""
+    before = [n for n in hand if n.t < t - 1e-6]
+    if not before or t - before[-1].t >= rest:
+        return "fore"
+    k = max((i for i, n in enumerate(before) if n.d != 8), default=None)
+    if k is None:
+        return "fore"
+    par = swing_parity(before[k].c, before[k].d)
+    for _ in before[k + 1:]:                               # (a dot is swung the other way from the block before)
+        par = "back" if par == "fore" else "fore"
+    return "back" if par == "fore" else "fore"
+
+
+def quick_gap(hand: list) -> float:
+    """The level's own quick swing of this hand: HEAD_GAP_PCT of its gaps between blocks are this short
+    or shorter (MIN_SWING_S with too few to tell)."""
+    gaps = sorted(b.t - a.t for a, b in zip(hand, hand[1:]) if b.t - a.t > 0.05)
+    if len(gaps) < 10:
+        return MIN_SWING_S
+    return gaps[int(len(gaps) * HEAD_GAP_PCT / 100)]
+
+
+def added_head(lv: Level, hand: list, c: int, t0: float, lo: float, hi: float, music: TM.Music, grid: TM.Grid,
+               beat_of, voice_onsets, rest: float) -> Note | None:
+    """A first block for hand c's arc where it has none (not in lv.notes yet): on the voice's attack
+    nearest t0 between lo and hi (else on a clear sound there), at least quick_gap after the hand's block
+    before it and before none of its own blocks that the arc keeps, cut the way its flow brings it,
+    in its home lanes (the bottom row), on its own side of the other hand's block there. None when
+    there is no such place."""
+    va = [u for u in voice_onsets if lo <= u <= hi]
+    on = [float(u) for u in music.onsets if lo <= u <= hi and TM.clear_sound(float(u), music, grid)]
+    gap = quick_gap(hand)
+    for u in sorted(va, key=lambda u: abs(u - t0)) + sorted(on, key=lambda u: abs(u - t0)):
+        prev = [n for n in hand if n.t < u]
+        if prev and u - prev[-1].t < gap:
+            continue
+        if any(abs(n.t - u) < 0.03 for n in hand):
+            continue
+        d = 1 if flow_swing(hand, u, rest) == "fore" else 0
+        other = [o for o in lv.notes if o.c != c and abs(o.t - u) <= DOUBLE_S]
+        lanes = [1, 0] if c == 0 else [2, 3]
+        for x in lanes:
+            if any((o.x, o.y) == (x, 0) for o in other) or any(x > o.x if c == 0 else x < o.x for o in other):
+                continue
+            return Note(round(beat_of(u), 4), x, 0, c, d, 0, u)
+    return None
+
+
 def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: float, t1: float,
              music: TM.Music, grid: TM.Grid, beat_of, voice_onsets, sung=None, accept=None,
              why: list | None = None) -> dict | None:
@@ -182,16 +240,28 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
     for c in (0, 1):
         hand = [n for n in notes if n.c == c]
         free = [n for n in hand if n.d != 8 and (round(n.b, 3), c) not in ends]
-        heads = [n for n in free if -lead <= n.t - t0 <= late_head]
-        if kind == "ending":                                # (early enough to cover three quarters of it)
-            heads = [n for n in heads if n.t - t0 <= 0.25 * (t1 - t0)]
+        # (a sung ending: early enough to cover three quarters of it)
+        late = min(late_head, 0.25 * (t1 - t0)) if kind == "ending" else late_head
+        heads = [n for n in free if -lead <= n.t - t0 <= late]
         if not heads and kind == "held" and sung is not None:
             # (the hand's block a little before the note, the voice singing on from it into the note)
             heads = [n for n in free if -VOICE_LEAD_S <= n.t - t0 < -lead and sung(n.t, t0) >= SUNG_SHARE]
-        if not heads:
-            no(c, head_miss(hand, ends, c, kind, t0, t1, sung))
-            continue
-        x = min(heads, key=lambda n: abs(n.t - t0))
+        fix = None                                         # (the first block turned from a dot, or added)
+        if heads:
+            x = min(heads, key=lambda n: abs(n.t - t0))
+            hd = x.d
+        else:
+            dots = [n for n in hand if n.d == 8 and (round(n.b, 3), c) not in ends and -lead <= n.t - t0 <= late]
+            nb = None if dots else added_head(lv, hand, c, t0, t0 - lead, t0 + late, music, grid, beat_of,
+                                              voice_onsets, rest)
+            if dots:
+                x = min(dots, key=lambda n: abs(n.t - t0))
+                hd, fix = (1 if flow_swing(hand, x.t, rest) == "fore" else 0), "turned"
+            elif nb is not None:
+                x, hd, fix = nb, nb.d, "added"
+            else:
+                no(c, head_miss(hand, ends, c, kind, t0, t1, sung))
+                continue
         first = x.t + MIN_ARC_S
         if kind == "ending":                                # (arcs over at least 75% of a sung ending)
             first = max(first, max(x.t, t0) + 0.75 * (t1 - t0))
@@ -214,18 +284,24 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
         nxt = [n for n in hand if n.t >= tt + MIN_SWING_S and n not in gone]
         y = nxt[0] if nxt else None
         # (the hand's next block leaves no landing cut a turn from both: it gives way too, when it may)
-        if y is not None and not cuts_for(x.d, y.d, y.t - tt, c, rest) and len(gone) < MAX_REMOVE and (round(y.b, 3), c) not in ends:
+        if y is not None and not cuts_for(hd, y.d, y.t - tt, c, rest) and len(gone) < MAX_REMOVE and (round(y.b, 3), c) not in ends:
             gone = gone + [y]
             y = nxt[1] if len(nxt) > 1 else None
         other_busy = sum(1 for n in notes if n.c != c and x.t < n.t < tt)
-        options.append((len(gone), -other_busy, c, x, tt, gone, y))
+        # (a hand whose first block is there already goes before one whose block is turned or added)
+        options.append((len(gone) + (fix is not None), -other_busy, c, x, tt, gone, y, hd, fix))
     options.sort(key=lambda o: (o[0], o[1]))
-    for _, _, c, x, tt, gone, y in options:
+    for _, _, c, x, tt, gone, y, hd, fix in options:
         before = local_marks(lv, arcs, x.t, tt, spb)
+        was = x.d
+        if fix == "added":
+            lv.notes.append(x)
+            lv.notes.sort(key=lambda o: o.t)
+        x.d = hd
         for n in gone:
             lv.notes.remove(n)
         placed = None
-        cuts = cuts_for(x.d, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0, c, rest)
+        cuts = cuts_for(hd, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0, c, rest)
         miss = {"spot": 0, "path": 0, "marks": {}, "audit": {}}     # (what kept each landing out, how often)
         for d in cuts:
             for sx, sy in spots(c, x, d, lv.difficulty):
@@ -263,8 +339,11 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
                 break
         if placed is None:
             lv.notes.extend(gone)
+            if fix == "added":
+                lv.notes.remove(x)
+            x.d = was
             lv.notes.sort(key=lambda o: o.t)
-            arc_at = f"an arc from its block at {_clock(x.t)} to {_clock(tt)}"
+            arc_at = f"an arc from {'a block added' if fix == 'added' else 'its dot turned' if fix == 'turned' else 'its block'} at {_clock(x.t)} to {_clock(tt)}"
             if not cuts:
                 no(c, f"{arc_at}: no landing cut turns far enough from that block's and from its next block's")
                 continue
@@ -276,8 +355,11 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             no(c, f"{arc_at}, {len(cuts)} landing cut{'s' if len(cuts) > 1 else ''} tried: " + "; ".join(told))
             continue
         arcs.sort(key=lambda s: s["b"])
+        # (head_fix: the first block "turned" from a dot or "added"; first, head_was: that block and its
+        # cut before, for taking the arc back)
         return {"kind": kind, "t0": round(t0, 2), "t1": round(t1, 2), "hand": "LR"[c], "head": round(x.t, 3),
-                "land": round(tt, 3), "removed": len(gone), "gone": gone, "added": placed}
+                "land": round(tt, 3), "removed": len(gone), "gone": gone, "added": placed,
+                "head_fix": fix, "first": x, "head_was": was}
     return None
 
 

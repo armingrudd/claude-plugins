@@ -44,6 +44,7 @@ from metrics import SWING_MERGE_S, swings
 
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
 FORE = {0: {1, 3, 6, 7}, 1: {1, 2, 6, 7}}   # forehand directions per hand (red 0, blue 1)
+DOWN_CUTS = (1, 6, 7)     # cuts coming down (straight or diagonally): a hook's and a shout's double, as audit.py looks for it
 BACK = {0: {0, 2, 4, 5}, 1: {0, 3, 4, 5}}
 STRAIGHT = {4: 0, 5: 0, 6: 1, 7: 1}
 SIDEWAYS = {4: 2, 5: 3, 6: 2, 7: 3}     # a diagonal's sideways half
@@ -235,6 +236,9 @@ PREP_S = 0.5              # the hits this close before a powerful double set the
 PREP_SWING_BACK = {"Easy": False, "Normal": False, "Hard": False, "Expert": True, "ExpertPlus": True}
 FLIP_PAR = {"fore": "back", "back": "fore"}
 MUST_RESET_S = 0.9        # a hook or the last hit: a hand that rested this long resets and comes down
+POWER_RUN_S = MUST_RESET_S  # powerful doubles this close one after another are a run (they alternate down and up,
+                            # a hook among them coming down): closer than a hand resets in, so the second of two
+                            # (a shout 0.8 s after a hook) came up when they counted as a run only within 0.75 s
 REPLAY_REST_MAX_S = 0.9   # the hands rest to replay a bar's blocks only when they cut this recently
 EMPTY_REST_S = 2.0        # a rest before a big hit that would leave this long without blocks is filled (nor may a bar played again leave it)
 PREP_MAX_S = 1.0          # ... never longer (a longer breath before it is an empty stretch on Easy)
@@ -581,6 +585,7 @@ SYNC_S = 0.05             # a block's moment is at most this far from a sound in
 OFFBEAT_ONSET_S = 0.04    # a block between the beats needs a hit this close ...
 OFFBEAT_SUNG = 0.4        # ... or a syllable starting this clearly (audio.sing)
 OFFBEAT_HALF_PCT = 0.85   # ... (an eighth: or the onset strength clearly raised there, in the song's top 15%)
+PART_ON_S = 0.03          # a hit of a separated part the mix buries this close: heard (timing.part_onsets)
 GROOVE_STRONG = 0.7     # a sixteenth the song keeps hitting this hard (1 = its hardest) counts like a beat
 
 
@@ -660,12 +665,26 @@ FIRST_CUBE_S = 1.9
 
 def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
     """Quarter-beat grid positions where something can be heard (in a triplet feel, beat_division,
-    the thirds of the beat: the last third, where a swung eighth lands, counts as the half beat).
+    the thirds of the beat: the last third, where a swung eighth lands, counts as the half beat):
+    a hit of the mix, a syllable the voice attacks, or a hit of a separated part the mix buries
+    (timing.part_onsets, within PART_ON_S: ranked as faint, so the clear sounds come first).
     A place the song's groove keeps hitting hard (groove_profile) counts like a beat: it gets the
     weight of one and can carry a two-hand accent."""
     div = beat_division(a, beats)
     groove = groove_profile(a, beats, bar)
     out, spares = [], []
+    # the hits of the separated drums, bass and other instruments the mix buries (timing.part_onsets:
+    # a hi-hat under a loud synth): mappers put blocks on them, between the beats more often than on
+    # the places the mix's own onsets mark
+    po = TM.for_build(a, beats)[0].part_onsets if len(beats) > 1 else np.zeros(0)
+
+    def part_hit(t: float) -> tuple[float, float]:
+        """The nearest buried hit of a part to t, and how far it is (inf: none)."""
+        if not len(po):
+            return float("inf"), t
+        i = int(np.clip(np.searchsorted(po, t), 1, len(po) - 1)) if len(po) > 1 else 0
+        u = float(po[i - 1]) if len(po) > 1 and abs(po[i - 1] - t) <= abs(po[i] - t) else float(po[i])
+        return abs(u - t), u
     start = FIRST_CUBE_S
     loud = np.where(a.rms > 0.08)[0]                       # skip a silent intro / outro
     if len(loud):
@@ -692,15 +711,20 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
                 and a.loudness(t - 0.1, t + 0.1) >= 0.05:
             heard, pct = True, max(pct, 0.3)                # the separated voice starts a syllable here
                                                             # (a loud chorus hides it in the mix)
+        part_d, part_t = part_hit(t)
+        if not heard and part_d <= PART_ON_S and a.loudness(t - 0.1, t + 0.1) >= 0.05:
+            heard, pct = True, max(pct, 0.3)                # a part's hit the mix buries
         if not heard or pct < min(need, 0.3) or a.loudness(t - 0.1, t + 0.1) < 0.05:
             continue
-        # every block on something heard: a hit in the mix or a syllable the voice attacks, this
-        # close (a beat of the grid with nothing sounding on it feels out of sync)
+        # every block on something heard: a hit in the mix, a syllable the voice attacks or a part's
+        # buried hit, this close (a beat of the grid with nothing sounding on it feels out of sync)
         va = getattr(a, "voice_attacks", None)
-        if a.nearest_onset(t) > SYNC_S and (va is None or not len(va) or float(np.min(np.abs(va - t))) > SYNC_S):
+        if a.nearest_onset(t) > SYNC_S and (va is None or not len(va) or float(np.min(np.abs(va - t))) > SYNC_S) \
+                and part_d > PART_ON_S:
             continue
         spare = False
-        if not whole and not in_groove and a.nearest_onset(t) > OFFBEAT_ONSET_S and not (half and pct >= OFFBEAT_HALF_PCT):
+        if not whole and not in_groove and a.nearest_onset(t) > OFFBEAT_ONSET_S and not (half and pct >= OFFBEAT_HALF_PCT) \
+                and part_d > PART_ON_S:
             # between the beats, a block needs a real hit there or the voice starting a syllable
             # (a held guitar or pad keeps the loudness up without anything to cut to). Set aside:
             # a word the chorus line places there (its template) still gets it
@@ -724,10 +748,15 @@ def candidate_moments(a: A.Audio, beats, bar: int = 0) -> list[dict]:
             t_on = float(a.onsets[int(np.argmin(np.abs(a.onsets - t)))])
         elif va is not None and len(va) and float(np.min(np.abs(va - t))) <= SYNC_S:
             t_on = float(va[int(np.argmin(np.abs(va - t)))])
+        elif part_d <= PART_ON_S:
+            t_on = part_t
         # ... but a faint sound off the beat, neither a clear hit nor a syllable, gets no block: one
         # there is on neither the beat nor anything the player hears clearly, and feels out of time
+        # (a part's hit the mix buries, on the beat, takes it instead)
         if abs(t_on - t) > TM.ODD_S and len(beats) > 1 and not TM.clear_sound(t_on, *TM.for_build(a, beats)):
-            continue
+            if part_d > TM.ODD_S:
+                continue
+            t_on = part_t
         (spares if spare else out).append(
             {"t": t_on, "grid_t": t, "pos": pos, "sub": 1.0 if whole else 0.55 if half else 0.25, "metric": metric, "pct": pct,
              "low": float(a.flux_low[a.frame(t)]), "high": float(a.flux_high[a.frame(t)]), "sing": sung,
@@ -1081,6 +1110,8 @@ def hooks_from_lines(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list, 
     return sorted(out, key=lambda m: m["t"])
 
 
+MOMENT_FIELDS = ("t", "grid_t", "pos", "sub", "metric", "pct", "low", "high", "sing", "sing_lead", "groove",
+                 "in_groove", "sing_mix")   # a candidate moment's own measures (candidate_moments), no marks
 SHOUT_OFF_S = 0.06        # a shout the voice starts this long before or after its hit ...
 SHOUT_SNAP_S = 0.05       # ... goes on the hit this close to where the voice starts
 SHOUT_ATTACK_S = 0.1      # ... or on the voice's attack up to this much before it (a shout's consonant, before its pitched vowel)
@@ -1383,8 +1414,10 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
         voiced = shout and _voice_start(a, t0) is not None
         if voiced:
             ref, snap = _voice_start(a, t0), WORD_SNAP_S
-        if shout and any(m.get("lyric") == "hook" and abs(m["t"] - ref) <= 0.6 for m in moms):
-            continue                                        # (the shout is the hook, already placed)
+        if shout and hook and any(m.get("lyric") == "hook" and abs(m["t"] - ref) <= 0.6 for m in moms):
+            continue                                        # (the shout is the hook, already placed; another
+            # word shouted right after the hook word, "...tolu dena | Hoka!", is a shout of its own: the
+            # hook word's double before it gives way, as in a run of powerful doubles)
         near = [m for m in moms if abs(m["t"] - ref) <= snap and _strong(m)] or \
                [m for m in moms if abs(m["t"] - ref) <= snap]
         if shout and voiced:
@@ -1392,6 +1425,21 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
             # singer often shouts a little behind the drum; a hit on the beat 0.1 s before the voice
             # (and the arc from it) reads as early
             near = [m for m in moms if abs(m["t"] - ref) <= snap]
+            if not near:
+                # (no hit there: the voice's own attack where it starts the shout, as shout_on_voice
+                # finds it, a moment made on it as strong as the nearest one, none of that one's
+                # marks taken along; none heard: no shout placed)
+                nb = min(moms, key=lambda m: abs(m["t"] - ref), default=None)
+                tmpl = {k: v for k, v in nb.items() if k in MOMENT_FIELDS} if nb is not None else None
+                n0 = len(moms)
+                got = shout_on_voice(moms, a, tmpl, ref, off if hook else 0.0) if tmpl is not None else None
+                target = ref + (off if hook else 0.0)
+                if got is not None and got is tmpl:         # (it kept the hit it was given: that hit itself where it
+                    got = nb if abs(nb["t"] - target) < SHOUT_OFF_S else None   # is that close (--hook-offset), else none)
+                if got is not None and -SHOUT_ATTACK_S - 0.005 <= got["t"] - target <= SHOUT_SNAP_S + 0.005:
+                    near = [got]
+                elif len(moms) > n0:                        # (a moment it made on an attack out of reach: taken out)
+                    moms[:] = [m for m in moms if m is not got]
         if not near:
             continue
         if shout and voiced:
@@ -3357,17 +3405,20 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             d = comfortable_dir(c, last_d[c] if dt <= 2.0 else None, d, dt, quick_turn_s(diff))
         return d, voc.snap(c, d, (x, y), last_xy[c] if dt <= 2.0 else None, dt, rng)
 
-    def accent_parities(t, very: bool):
+    def accent_parities(t, very: bool, power: bool = False):
         """The swing each hand makes on an accent. On a very strong beat a rested hand joins
-        the other one's swing, so both can go the same way."""
+        the other one's swing, so both can go the same way; both rested (each may come in on either
+        swing, RESET_S), both come down. A hook's or a shout's powerful double (power) comes down so
+        even where both hands' last cuts were down too; any other accent would break the flow there
+        (the same swing again, as check.py counts it), and on a drum loop it does at every big hit."""
         pl, pr = parity_for(0, t), parity_for(1, t)
-        if very and pl != pr:
+        if very:
             free = [t - last_t[c] >= RESET_S[diff] for c in (0, 1)]
-            if free[0] and free[1]:
+            if free[0] and free[1] and (power or pl != pr):
                 pl = pr = "fore"
-            elif free[0]:
+            elif pl != pr and free[0]:
                 pl = pr
-            elif free[1]:
+            elif pl != pr and free[1]:
                 pr = pl
         return pl, pr
 
@@ -3961,7 +4012,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     vs = sorted(very_ids)
     start = None
     for a_, b_ in zip([None] + vs, vs):
-        if a_ is None or b_ != a_ + 1 or chosen[b_]["t"] - chosen[a_]["t"] > 0.75:
+        if a_ is None or b_ != a_ + 1 or chosen[b_]["t"] - chosen[a_]["t"] > POWER_RUN_S:
             start, key = b_, None
         if chosen[b_].get("lyric") == "hook" and not chosen[b_].get("finale"):
             if key is not None and (b_ - key) % 2 == 1 and not chosen[b_ - 1].get("finale") and (
@@ -3990,7 +4041,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     k0 = 0
     while k0 < len(vs):
         k1 = k0
-        while k1 + 1 < len(vs) and vs[k1 + 1] == vs[k1] + 1 and chosen[vs[k1 + 1]]["t"] - chosen[vs[k1]]["t"] <= 0.75:
+        while k1 + 1 < len(vs) and vs[k1 + 1] == vs[k1] + 1 and chosen[vs[k1 + 1]]["t"] - chosen[vs[k1]]["t"] <= POWER_RUN_S:
             k1 += 1
         run = vs[k0:k1 + 1]
         key = next((j for j in run if chosen[j].get("lyric") == "hook"), None)
@@ -4255,7 +4306,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             ok = {c: t - last_t[c] >= tg["min_hand_gap"] and t >= busy_until[c] for c in (0, 1)}
         if i in accent_ids and ok[0] and ok[1]:
             very = i in very_ids
-            pl, pr = accent_parities(t, very)
+            pl, pr = accent_parities(t, very, m.get("lyric") == "hook")   # (a hook's or a shout's double)
             pair = None
             if plan["kind"] == "figure" and not (m.get("final") or m.get("finale")):
                 # (a hook word too: the figure's two hands when they hit as hard as a hook wants)
@@ -4328,6 +4379,10 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 pair = None                                 # the move's step is too weak for this moment
                 # (a dance pose stays, unless a hook or the ending's figure needs a stronger
                 # double; one with both arms coming down is strong enough even there)
+            if pair is not None and m.get("lyric") == "hook" and pl == pr == "fore" \
+                    and not all(d in DOWN_CUTS for _, d, _ in pair):
+                pair = None                                 # (a hook or a shout comes down with both arms: a
+                # pose with an arm swinging in sideways, a forehand too, gives way to the powerful double)
             if pair is not None and plan["kind"] == "figure":
                 fig_cubes += 2
             # a sweep (both hands the same diagonal way): official and human maps' dance move, one

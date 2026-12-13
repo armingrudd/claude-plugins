@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.7.1"
+  version: "1.8.0"
 ---
 
 # Beat Saber difficulties
@@ -141,7 +141,8 @@ one cut to the next while the voice sings on or a lead instrument holds its note
 hits and instrument flourishes, more of them on harder levels. Two separators, both large
 installs (PyTorch), so ask the user before installing either:
 - **Demucs** (`pip install demucs`; model ~80 MB): the voice, and the drums, bass and other
-  instruments as parts (the report's `parts`).
+  instruments as parts (the report's `parts`): their hits the mix buries (a hi-hat under a loud
+  synth) are places for blocks, as human mappers use them, and check.py counts them as sounds.
 - **MelBand-RoFormer**, a much cleaner voice (`pip install "audio-separator[gpu]"`, or
   `audio-separator[cpu]` with no NVIDIA GPU; its model, ~0.9 GB, is downloaded once into
   `%LOCALAPPDATA%/beat-saber-mapper/models`): used for the voice when installed, with Demucs
@@ -261,7 +262,14 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   `syncedLyrics` whose `duration` is within 2 s of the audio as an `.lrc` file of its own (results
   often share a length, and the first one can be the badly timed one); with several, compare them
   (**Badly timed lyrics**, below) and pass the best with `--lyrics <file>` (saved with the song as
-  `.bsmapper/lyrics.lrc`). **Before deciding lrclib has no lyrics for a song**, search again with its
+  `.bsmapper/lyrics.lrc`). **Lyrics with no times**: when no result of this song has `syncedLyrics`
+  but one has `plainLyrics` (its words with no time tags), save those as a `.txt` file and pass it
+  with `--lyrics` all the same: the build times every line from the separated voice (it needs a
+  separator and the word aligner, below), leaves out the lines that are not sung as written in this
+  recording, and saves the timed lines as the song's lyrics. A line ending in a repeat mark ("x2") is
+  sung that many times; section labels and bracketed notes are no lines. The report's `lyrics_timed`
+  says how many lines were placed and why any were left out: tell the user the lyrics were timed from
+  the voice. **Before deciding lrclib has no lyrics for a song**, search again with its
   title written other ways: lrclib finds a title as it is written, so a title written as one word
   finds none of the results that write it as two. Try its words joined and apart, other apostrophes
   and dashes (`'` and `’`, `-` and `–`), the title without its bracketed part, the title in the
@@ -546,11 +554,11 @@ measure off the usual range for the level's name (swings a second, the busiest 4
 the level as another difficulty: then one note gives the rating and those measures ("rated 4.21: it
 plays like Expert, as ..."); `--json` keeps each such measure under `feel`. NJS events in a level the
 plugin made are no note (its build report says once that ScoreSaber does not rank them).
-**Timing against the music** (check.py, from the song's audio and its separated voice when cached;
-`timing.py`): in a level made from the audio, a block with no sound under it (no hit or syllable
-within 50 ms, outside a steady run of blocks) or off the beat on a faint sound (more than 30 ms off
-the beat grid's quarters and thirds, weaker than most sounds around it, and not a syllable the
-voice attacks) is a PROBLEM; in any level, so a human-made one too, a whole level or a stretch of
+**Timing against the music** (check.py, from the song's audio and its separated voice and parts when
+cached; `timing.py`): in a level made from the audio, a block with no sound under it (no hit,
+syllable or buried hit of a separated part within 50 ms, outside a steady run of blocks) or off the
+beat on a faint sound (more than 30 ms off the beat grid's quarters and thirds, weaker than most
+sounds around it, a part's buried hit included, and not a syllable the voice attacks) is a PROBLEM; in any level, so a human-made one too, a whole level or a stretch of
 it that comes early or late is a PROBLEM when two measures agree (the lag that lines the blocks up
 with the music, and the blocks' distance to the beat grid; either alone is fooled now and then by
 a voice ahead of the beat or dense sixteenths). Good human maps sit about 10 ms after the
@@ -658,13 +666,16 @@ With `--follow-voice` (levels made from the audio, v3 and v4 files, the voice se
 song's timed lyrics in `.bsmapper/lyrics.lrc`) it also gives every held note, hook word and sung
 line ending the audit lists with no arc the arc a new build gives it (`voice_arcs.py`: that
 hand's blocks there make way, at most six, and a landing block goes on a sound where the singing
-stops; the other hand keeps the beat), and makes a hook word's arc that lands before the word
-stops again to where it stops. A level is changed only if the audit's items drop and nothing
+stops; the other hand keeps the beat; where the hand has only a dot where the singing starts, the
+dot turns into the swing its flow needs, and where it has no block there, one is added on the
+voice's attack, bottom row on its own side; both undone when the arc does not stay), and makes a
+hook word's arc that lands before the word stops again to where it stops. The report counts the
+blocks it added (`first_cubes_added`) and the dots it turned (`dots_turned`). A level is changed only if the audit's items drop and nothing
 gets worse (preview marks, same-way arcs, blocks out of time, the ladder). Each item it leaves
 without an arc is printed with each hand's reason (its block too early or too late for the
 singing, no landing cut that turns far enough and swings the other way, the audit's items not
-dropping...): tell the user which stay and why. It takes blocks out of an approved song: ask
-first.
+dropping...): tell the user which stay and why. It takes blocks out of an approved song (and adds or
+turns an arc's first block): ask first.
 ```
 python scripts/fix_arcs.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_arcs.py "<song folder>" --follow-voice --dry-run   # arcs over the singing, older generated songs

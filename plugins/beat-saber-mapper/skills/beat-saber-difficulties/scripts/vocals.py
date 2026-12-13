@@ -435,6 +435,22 @@ class Part:
         return float(self.level[self.frame(t0):max(self.frame(t1), self.frame(t0) + 1)].mean())
 
 
+def cached_parts(src: Path) -> dict | None:
+    """parts() of the recording `src` when they were separated already, without separating anything
+    (None when they were not): for the checks, which separate nothing."""
+    key = _key_of(src)
+    if key is None or not (cache_dir() / f"{key}.parts.npz").exists():
+        return None
+    return parts(src)
+
+
+def parts_file(src: Path) -> Path | None:
+    """Where the parts of `src` are kept, when they are (cached_parts)."""
+    key = _key_of(src)
+    p = cache_dir() / f"{key}.parts.npz" if key is not None else None
+    return p if p is not None and p.exists() else None
+
+
 def parts(src: Path, pitch: bool = False) -> dict | None:
     """{"drums", "bass", "other" (and "vocals", Demucs' voice): Part} of the recording `src`
     (or the one it was converted from), separated by Demucs and kept as sound features in

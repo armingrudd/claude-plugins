@@ -17,10 +17,14 @@ places the hook by its sound alone.
         # (the best of several) with the shift kept applied. Lyrics given with --lyrics are timed to
         # the recording the song was made from (as lrclib times them): on a song folder they are
         # moved by its audio prep (create_song's lead-in, swap_audio.py --lead-in) as its own
-        # lyrics were.
+        # lyrics were. A file given with --lyrics that has no time tags (plain lyrics) is timed from the
+        # voice first (time_plain); with --save its timed lines are written.
 
 Timed lyrics give each line's start, often half a second or more off; the aligner finds each
-word inside its line from the voice itself. Lyrics in other scripts are romanized first (the
+word inside its line from the voice itself. Plain lyrics (lines with no times) are timed from the
+voice as a whole first (time_plain): the aligner hears the whole voice in 5 s pieces and places every
+line in order, a token for any sound taking up what the text leaves out between lines; a line it fits
+badly, that the voice hardly sings over or that is crammed is left out. Lyrics in other scripts are romanized first (the
 aligner reads a-z): Persian/Arabic, Cyrillic and Greek letters have a simple letter map here.
 """
 from __future__ import annotations
@@ -52,6 +56,17 @@ GRID_BELOW = 0.35    # they are, it tries every GRID_STEP_S within SHIFT_SPAN_S 
 #                      loudness can miss the right shift altogether), the surest moved as above
 MIN_LINE_SCORE = 0.25  # a line the aligner fits worse than this (not sung as written there) is left out
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
+# plain lyrics (no times: time_plain)
+FRAME_S = 0.02          # the aligner's frame (320 samples at 16 kHz)
+PLAIN_CHUNK_S = 5.0     # the whole voice is heard in pieces this long (heard as one, a 30 s piece of a loud chorus
+#                        drowns a quiet line in it: the verse lands in the intro) ...
+PLAIN_CONTEXT_S = 1.0   # ... each with this much more on either side, heard and left out again
+PLAIN_MIN_FIT = 0.1     # a line the aligner fits worse than this is left out (of 583 lines of 12 songs with timed lyrics,
+#                        timed again with their times taken out, 93.5% of those kept start where their time tags do) ...
+PLAIN_MIN_VOICED = 0.3  # ... and one the voice sings over less than this share of (placed over the intro: no singing) ...
+PLAIN_SYLLABLE_S = 0.08  # ... and one timed faster than a syllable in this long (crammed in where it is not sung)
+PLAIN_PAUSE_S = 2.0     # the voice quiet this long before the next line: the line ends where it stops (a pause tag)
+PLAIN_QUIET_S = 0.3     # ... where it stays quiet at least this long
 
 # a simple romanization (sounds the aligner can match, not a spelling)
 ROMAN = {
@@ -65,12 +80,17 @@ ROMAN = {
     "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t",
     "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch", "ы": "y", "э": "e",
     "ю": "yu", "я": "ya", "ь": "", "ъ": "", "і": "i", "ї": "yi", "є": "ye",
+    # Kurdish (Sorani) and Urdu letters of the same script
+    "ە": "e", "ێ": "e", "ۆ": "o", "ڕ": "r", "ڵ": "l", "ڤ": "v", "ھ": "h", "ہ": "h", "ۀ": "e", "ے": "e",
+    "ں": "n", "ٹ": "t", "ڈ": "d", "ڑ": "r", "ۇ": "u", "ۈ": "u", "ۋ": "v",
     # Greek
     "α": "a", "β": "v", "γ": "g", "δ": "d", "ε": "e", "ζ": "z", "η": "i", "θ": "th", "ι": "i", "κ": "k",
     "λ": "l", "μ": "m", "ν": "n", "ξ": "x", "ο": "o", "π": "p", "ρ": "r", "σ": "s", "ς": "s", "τ": "t",
     "υ": "i", "φ": "f", "χ": "ch", "ψ": "ps", "ω": "o",
 }
 ACCENTS = str.maketrans("àáâãäåèéêëìíîïòóôõöùúûüýÿñçß", "aaaaaaeeeeiiiiooooouuuuyyncs")
+# (in the caches' keys: word times found with another letter table are found again)
+ROMAN_TAG = hashlib.sha1(json.dumps(sorted(ROMAN.items()), ensure_ascii=False).encode("utf-8")).hexdigest()[:8]
 
 
 def available() -> bool:
@@ -102,7 +122,7 @@ def _cache_file(voice_path: Path, lyrics: list) -> Path:
         crc = vocals._crc(p)
     except OSError:
         crc = ""
-    h = hashlib.sha1(json.dumps([p.name, crc, lyrics], ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    h = hashlib.sha1(json.dumps([p.name, crc, lyrics, ROMAN_TAG], ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
     return vocals.cache_dir() / f"words-{h}.json"
 
 
@@ -163,6 +183,179 @@ def word_times(voice_path: Path, lyrics: list) -> list[dict] | None:
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     return out
+
+
+def syllables(r: str) -> int:
+    """Syllables of a romanized word: its vowel groups (at least one)."""
+    return max(1, len(re.findall(r"[aeiouy]+", r)))
+
+
+def voiced_frames(voice_path: Path, hop_s: float = 0.01) -> tuple[np.ndarray, float]:
+    """Where the separated voice sings, every hop_s: (sings?, hop_s), by its loudness (as find_shift
+    hears it: within 6 dB of its median loudness where it sounds at all)."""
+    y, sr = sf.read(str(voice_path), dtype="float32", always_2d=True)
+    v = y.mean(axis=1)
+    hop = max(1, int(sr * hop_s))
+    n = len(v) // hop
+    if n < 1:
+        return np.zeros(0, dtype=bool), hop_s
+    db = 20 * np.log10(np.sqrt((v[:n * hop].reshape(n, hop) ** 2).mean(axis=1)) + 1e-6)
+    return (db > (np.median(db[db > -80]) - 6) if (db > -80).any() else np.zeros(n, dtype=bool)), hop_s
+
+
+def plain_timed(lines: list[str], words: list[dict], sings: np.ndarray | None = None, hop_s: float = 0.01) -> dict:
+    """The lines of plain lyrics as the whole-song pass placed their words (time_plain), checked:
+    {"lines": [(start s, line, end s)], "pauses": [s], "left_out": [(line, why)], "words": words kept}.
+    words: [{"t", "end", "word", "r" (romanized), "line", "k", "score"}] in order. A line is left out
+    where the aligner fits it worse than PLAIN_MIN_FIT, the voice (sings: voiced_frames) sings over less
+    than PLAIN_MIN_VOICED of it, or it is crammed into less than PLAIN_SYLLABLE_S a syllable (it is not
+    sung there as written: another version's verse, a line the singer leaves out, one the backing
+    singers sing); one that starts before the line kept before it ends, too. A line ends where the next
+    one starts, or, where the voice goes quiet for PLAIN_PAUSE_S or more before it, where it stops
+    after the line's last word (a pause tag)."""
+    by_line: dict[int, list[dict]] = {}
+    for w in words:
+        by_line.setdefault(w["line"], []).append(w)
+    kept, left = [], []
+    for i, text in enumerate(lines):
+        ws = by_line.get(i)
+        if not ws:
+            if WORD.search(text):
+                left.append((text, "no word the aligner can read"))
+            continue
+        score = float(np.mean([w["score"] for w in ws]))
+        t0, t1 = ws[0]["t"], ws[-1]["end"]
+        syl = sum(syllables(w.get("r") or romanize(w["word"])) for w in ws)
+        voiced = (float(np.mean(sings[int(t0 / hop_s):max(int(t1 / hop_s), int(t0 / hop_s) + 1)]))
+                  if sings is not None and len(sings) else 1.0)
+        if score < PLAIN_MIN_FIT:
+            left.append((text, f"the voice does not sing it there as written (fit {score:.2f})"))
+        elif voiced < PLAIN_MIN_VOICED:
+            left.append((text, f"placed where the voice hardly sings ({voiced:.0%} of it)"))
+        elif t1 - t0 < syl * PLAIN_SYLLABLE_S:
+            left.append((text, f"crammed into {t1 - t0:.2f} s for {syl} syllables (not sung there)"))
+        elif kept and t0 < kept[-1]["end"] - 0.05:
+            left.append((text, "overlaps the line before it"))
+        else:
+            kept.append({"t": t0, "end": t1, "text": text, "words": ws})
+    out, pauses = [], []
+    for j, ln in enumerate(kept):
+        nxt = kept[j + 1]["t"] if j + 1 < len(kept) else None
+        end = ln["end"]
+        if sings is not None and len(sings):
+            # (the voice sings on after the last word's attack: a held note)
+            k, quiet, stop = int(end / hop_s), 0, None
+            lim = int((nxt if nxt is not None else end + 10.0) / hop_s)
+            while k < min(lim, len(sings)):
+                quiet = 0 if sings[k] else quiet + 1
+                if quiet * hop_s >= PLAIN_QUIET_S:
+                    stop = (k - quiet + 1) * hop_s
+                    break
+                k += 1
+            end = max(end, stop if stop is not None else min(lim, len(sings)) * hop_s)
+        t1 = min(nxt if nxt is not None else ln["t"] + 10.0, ln["t"] + 10.0)
+        if nxt is None or nxt - end >= PLAIN_PAUSE_S:
+            stop = round(min(end + 0.25, t1), 2)        # (the last line: where its voice stops too)
+            if stop < t1 - 0.05 or nxt is None:
+                pauses.append(stop)
+            t1 = stop
+        out.append((round(ln["t"], 2), ln["text"], round(t1, 2)))
+    return {"lines": out, "pauses": pauses, "left_out": left, "words": [w for ln in kept for w in ln["words"]]}
+
+
+def plain_lrc(timed: dict) -> str:
+    """timed lines (plain_timed) as an .lrc file: each line at its start, an empty tag at each pause."""
+    rows = [(t0, text) for t0, text, _ in timed["lines"]] + [(t, "") for t in timed["pauses"]]
+    rows.sort(key=lambda r: (r[0], r[1] == ""))
+    return "".join(f"[{int(t // 60):02d}:{t - 60 * int(t // 60):05.2f}]{text}\n" for t, text in rows)
+
+
+def _emission(model, wav, sr: int, dev: str):
+    """The model's log-probabilities for every FRAME_S frame of `wav` (1 x samples at sr), heard in
+    PLAIN_CHUNK_S pieces with PLAIN_CONTEXT_S more on either side: frame i starts at i * FRAME_S."""
+    import torch
+    hop, ctx, fr = int(PLAIN_CHUNK_S * sr), int(PLAIN_CONTEXT_S * sr), int(round(FRAME_S * sr))
+    n = wav.shape[1]
+    out = []
+    for s in range(0, n, hop):
+        a0, a1 = max(0, s - ctx), min(n, s + hop + ctx)
+        if a1 - a0 < 2 * fr:
+            break
+        with torch.inference_mode():
+            em, _ = model(wav[:, a0:a1].to(dev))
+        j0 = (s - a0) // fr
+        out.append(em[0, j0:j0 + (min(n, s + hop) - s) // fr].float().cpu())
+    return torch.cat(out) if out else None
+
+
+def time_plain(voice_path: Path, lines: list[str]) -> dict | None:
+    """Plain lyrics (lines of words with no times, in the order they are sung) timed from the
+    separated voice: the aligner hears the whole voice and places every line in order, a token that
+    stands for any sound between lines (the model's <star>) taking up what the text leaves out (an
+    intro, ad-libs, a chorus sung more often than it is written). plain_timed then leaves out the
+    lines it cannot fit and finds where each line ends. Returns plain_timed's dict, None without the
+    aligner. Kept in the cache like word_times."""
+    if not lines or not available():
+        return None
+    import vocals
+    try:
+        crc = vocals._crc(Path(voice_path))
+    except OSError:
+        crc = ""
+    key = hashlib.sha1(json.dumps(["plain", Path(voice_path).name, crc, lines, ROMAN_TAG, PLAIN_CHUNK_S, PLAIN_CONTEXT_S],
+                                  ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    cache = vocals.cache_dir() / f"plain-{key}.json"            # (the aligner's word spans: plain_timed runs every time)
+    words = None
+    if cache.exists():
+        try:
+            words = json.loads(cache.read_text(encoding="utf-8"))
+        except Exception:
+            words = None
+    if words is None:
+        words = _plain_words(voice_path, lines)
+        if words is None:
+            return None
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+    sings, hop_s = voiced_frames(Path(voice_path))
+    return plain_timed(lines, words, sings, hop_s)
+
+
+def _plain_words(voice_path: Path, lines: list[str]) -> list[dict] | None:
+    """time_plain's pass of the aligner over the whole voice: every word's span, as plain_timed takes them."""
+    import torch
+    import torchaudio
+    import torchaudio.functional as F
+    from torchaudio.pipelines import MMS_FA as bundle
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    y, sr = sf.read(str(voice_path), dtype="float32", always_2d=True)
+    wav = torchaudio.functional.resample(torch.from_numpy(y.mean(axis=1).copy())[None], sr, bundle.sample_rate)
+    model = bundle.get_model(with_star=True).to(dev).eval()
+    em = _emission(model, wav, bundle.sample_rate, dev)
+    if em is None:
+        return None
+    labels = bundle.get_dict()
+    star = labels["*"]
+    targets, words = [star], []
+    for i, text in enumerate(lines):
+        for k, w in enumerate(WORD.findall(text)):
+            ids = [labels[ch] for ch in romanize(w) if ch in labels]
+            if ids:
+                words.append({"word": w, "r": romanize(w), "line": i, "k": k, "at": len(targets), "n": len(ids)})
+                targets += ids
+        if targets[-1] != star:
+            targets.append(star)
+    if not words or len(targets) * 2 > em.shape[0]:
+        return None
+    ali, scores = F.forced_align(em[None].to(dev), torch.tensor(targets, dtype=torch.int32, device=dev)[None], blank=0)
+    spans = F.merge_tokens(ali[0].cpu(), scores[0].exp().cpu())
+    if len(spans) != len(targets):
+        return None
+    for w in words:
+        sp = spans[w.pop("at"):][:w.pop("n")]
+        w.update(t=round(sp[0].start * FRAME_S, 3), end=round(sp[-1].end * FRAME_S, 3),
+                 score=round(float(np.mean([x.score for x in sp])), 3))
+    return words
 
 
 def _shift_scores(voice_path: Path, lyrics: list, span: float, step: float) -> list[tuple[float, float]]:
@@ -320,7 +513,8 @@ if __name__ == "__main__":
     ap.add_argument("song", help="a song folder, or an audio file (then give --lyrics)")
     ap.add_argument("--lyrics", nargs="+", help="timed lyrics (.lrc) to align instead of the song's own: a search result, "
                     "or several to compare (the one with the most sure words is named). On a song made by create_song "
-                    "they are moved as its own lyrics were (its lead-in)")
+                    "they are moved as its own lyrics were (its lead-in). A file with no time tags (plain lyrics, "
+                    "lrclib's plainLyrics) is timed from the voice first (time_plain)")
     ap.add_argument("--shift", type=float, default=0.0, help="move the lyrics this many seconds later (< 0: earlier) first")
     ap.add_argument("--find-shift", action="store_true", help="first look for the constant shift that lines the lyrics up "
                     "with the voice: the aligner tries the few the voice's loudness scores best (shift_peaks) and the "
@@ -343,18 +537,35 @@ if __name__ == "__main__":
     else:
         audio = arg
     files = args.lyrics or [None]
-    cands, base = [], {}
+    cands, base, timed_text = [], {}, {}
+    vp = None
     for f in files:
         lyr = create_song.song_lyrics(arg if f is None else None, f)
         if lyr is None:
             print(f"{f or arg.name}: no timed lines")
+            continue
+        if getattr(lyr, "plain", None):
+            # plain lyrics (no time tags): timed from the voice first (time_plain), on the audio's own timeline
+            vp = vp or (vocals.stem_path(audio) if available() else None)
+            got = time_plain(vp, lyr.plain) if vp is not None else None
+            if not got or not got["lines"]:
+                print(f"{Path(f).name}: plain lyrics (no times): " + ("none of their lines is sung there as written" if got
+                      else "not timed (needs the separated voice and the aligner, torchaudio)"))
+                continue
+            print(f"{Path(f).name}: plain lyrics (no times): {len(got['lines'])} of {len(lyr.plain)} lines timed from the voice"
+                  + (f", {len(got['left_out'])} left out (not sung there as written)" if got["left_out"] else ""))
+            for text, why in got["left_out"]:
+                print(f"  left out: \"{text[:50]}\": {why}")
+            base[f] = 0.0
+            timed_text[f] = plain_lrc(got)
+            cands.append((f, got["lines"]))
             continue
         base[f] = args.shift + (create_song.lyrics_shift(arg, f) if arg.is_dir() else 0.0)
         cands.append((f, shifted(lyr, base[f])))
     if not cands:
         sys.exit("needs timed lyrics (the song's .bsmapper/lyrics.lrc, or --lyrics)")
     duration = sf.info(str(audio)).duration
-    vp = vocals.stem_path(audio) if available() else None
+    vp = vp or (vocals.stem_path(audio) if available() else None)
     rows = compare(vp, cands, args.find_shift) if vp is not None else None
     if rows is None:
         # (no aligner or no voice: the timing notes alone, which need neither)
@@ -395,7 +606,7 @@ if __name__ == "__main__":
                  if create_song.lyrics_timing_notes(best["lines"], duration) else ""))
     if args.save:
         own = base[best["name"]] + best["shift"] - to_source
-        Path(args.save).write_text(create_song.move_lrc(Path(best["name"]).read_text(encoding="utf-8-sig"),
-                                                        lambda t: None if t + own < 0 else t + own), encoding="utf-8")
+        text = timed_text.get(best["name"]) or Path(best["name"]).read_text(encoding="utf-8-sig")
+        Path(args.save).write_text(create_song.move_lrc(text, lambda t: None if t + own < 0 else t + own), encoding="utf-8")
         print(f"saved {args.save}" + (f" from {Path(best['name']).name}" if len(rows) > 1 else "")
               + f" (times moved {own:+.2f} s)")

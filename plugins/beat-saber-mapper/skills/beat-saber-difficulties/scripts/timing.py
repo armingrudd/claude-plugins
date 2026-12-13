@@ -3,17 +3,22 @@ faint sound, and stretches of a level that drift early or late. Used by check.py
 fix_timing.py and the song builder.
 
 The music here is the song's onset strength, the mixed song's and the separated voice's where
-vocals.py has it cached already (nothing is separated here), and its sounds are the onsets of both.
+vocals.py has it cached already (nothing is separated here), and its sounds are the onsets of both,
+and the hits of the separated drums, bass and other instruments the mix buries (part_onsets, where
+vocals.py has the parts cached): human mappers follow a hi-hat under a loud synth or a bass note under
+the chorus, and between the beats they put a block on a place only a drum hit sounds on more often
+than on the places the mix's own onsets mark.
 After swap_audio.py --lead-in the sounds heard in the recording before it moved count too
 (carried_sounds): the same music, shifted by whole beats, not whole analysis frames, and encoded
 again, puts some faint hits just under the onset picker's bar (and others just over it), and their
 blocks would read as having no sound under them.
 
 Off-time blocks, in levels made from the audio (they promise every block on a sound):
-  - "no sound": no hit of the mix and no syllable attack of the voice within SILENT_S;
+  - "no sound": no hit of the mix, no syllable attack of the voice and no hit of a part within SILENT_S;
   - "off the beat": further than ODD_S from every quarter and third of the mapped beat on the
-    tracked beat grid, on a sound weaker than KEEP_PCT of the sounds within SALIENCE_S of it, and
-    not on a syllable the voice attacks (a block on a sung syllable follows the singing).
+    tracked beat grid, on a sound weaker than KEEP_PCT of the sounds within SALIENCE_S of it (a
+    part's hit the mix buries is always weaker), and not on a syllable the voice attacks (a block
+    on a sung syllable follows the singing).
   A block inside a steady run (the same gap of a quarter, third, half or whole beat before and after
   it: a stream going on through a quiet note) needs no sound of its own, and an arc's landing block
   comes where its held note ends, so there only its place on the beat counts. Where the tracked
@@ -44,6 +49,13 @@ ODD_S = 0.03           # further than this from the grid: off the beat
 KEEP_PCT = 0.85        # ... counts only on a sound weaker than this share of the sounds near it
 SALIENCE_S = 8.0       # ("near": within this either side)
 VOICE_S = 0.03         # this close to a syllable attack of the voice: on the singing
+# a hit of a separated part counts as a sound when it is this strong (Part.strength: 0..1 of the part's
+# own strongest) and this loud (against the part's median loudness where it plays): of 3,513 blocks of
+# 161 human levels with no hit of the mix or the voice near, 49% lie on one (within 30 ms), against 10%
+# of moments at random; in Expert, mappers put a block on 13% of the places between the beats where only
+# such a hit sounds (32% where it is the drums), 17% of the places the mix's onsets mark, 2% of the rest
+PART_RULE = {"drums": (0.2, 0.5), "bass": (0.45, 1.0), "other": (0.45, 1.0)}
+PART_PLAYS = 1e-4      # (a part plays where its loudness is above this)
 GRID_FIT = 0.75        # the tracked grid is trusted when this share of the clear hits lies on it
 STEADY_S = 0.015       # a steady run: the same gap before and after, within this
 STEADY_FRACS = (0.25, 1 / 3, 0.5, 1.0)   # ... of a quarter, third, half or whole mapped beat
@@ -122,11 +134,29 @@ def carried_sounds(path) -> dict | None:
     return _CARRIED[key]
 
 
-class Music:
-    """The song's onset strength (the mix and, when given, the separated voice) and its sounds."""
+def part_onsets(parts) -> np.ndarray:
+    """The hits of the separated parts (vocals.parts: {"drums", "bass", "other": Part}) that count as
+    sounds: as strong and as loud as PART_RULE asks of their part. Empty without parts."""
+    out = []
+    for name, (smin, lmin) in PART_RULE.items():
+        p = (parts or {}).get(name)
+        if p is None or not len(p.onsets):
+            continue
+        plays = p.level[p.level > PART_PLAYS]
+        if not len(plays):
+            continue
+        med = float(np.median(plays))
+        out += [float(u) for u in np.asarray(p.onsets, dtype=float)
+                if p.strength(float(u)) >= smin and p.loud(float(u) - 0.05, float(u) + 0.1) >= lmin * med]
+    return np.unique(np.round(np.asarray(out, dtype=float), 4)) if out else np.zeros(0)
 
-    def __init__(self, mix, voice=None):
-        self.mix, self.voice = mix, voice
+
+class Music:
+    """The song's onset strength (the mix and, when given, the separated voice) and its sounds (with the
+    hits of the separated parts, when given: part_onsets)."""
+
+    def __init__(self, mix, voice=None, parts=None):
+        self.mix, self.voice, self.parts = mix, voice, parts
         self.hop = float(mix.hop_s)
         f = np.asarray(mix.flux, dtype=float)
         if voice is not None and len(voice.flux):
@@ -144,7 +174,12 @@ class Music:
             self.mix_onsets = np.sort(np.concatenate([self.mix_onsets, carried["mix"]]))
             if voice is not None and carried["voice"] is not None:
                 self.voice_onsets = np.sort(np.concatenate([self.voice_onsets, carried["voice"]]))
-        self.onsets = np.unique(np.round(np.concatenate([self.mix_onsets, self.voice_onsets]), 4))
+        # the sounds heard in the song itself (the mix's and the voice's: how clear a sound is, salience, is
+        # measured among these), and with them the hits of the separated parts the mix buries (never clear)
+        self.clear_onsets = np.unique(np.round(np.concatenate([self.mix_onsets, self.voice_onsets]), 4))
+        self.part_onsets = part_onsets(parts)
+        self.onsets = np.unique(np.concatenate([self.clear_onsets, self.part_onsets])) if len(self.part_onsets) \
+            else self.clear_onsets
 
     def at(self, t) -> np.ndarray:
         """Onset strength at time(s) t."""
@@ -161,8 +196,9 @@ class Music:
         return np.where(np.abs(t - lo) <= np.abs(hi - t), lo, hi)
 
     def salience(self, t: float) -> float:
-        """How clear the sound at t is: the share of the sounds within SALIENCE_S that are no stronger."""
-        on = self.onsets
+        """How clear the sound at t is: the share of the sounds of the mix and the voice within SALIENCE_S
+        that are no stronger (a part's hit the mix buries is not among them: it is faint by what it is)."""
+        on = self.clear_onsets
         near = on[(on >= t - SALIENCE_S) & (on <= t + SALIENCE_S)]
         if not len(near):
             return 0.0
@@ -232,7 +268,7 @@ _CACHE: dict = {}
 
 
 def music_of(path: str | Path, mix=None) -> Music | None:
-    """The music of an audio file, with the voice when vocals.py has it separated already.
+    """The music of an audio file, with the voice and the parts when vocals.py has them separated already.
     `mix`: the file's audio.analyze result, when the caller has it. None without the audio
     libraries or when the file cannot be read."""
     path = Path(path)
@@ -240,13 +276,19 @@ def music_of(path: str | Path, mix=None) -> Music | None:
         st = path.stat()
     except OSError:
         return None
-    stem = None
+    stem = pf = None
     try:
         import vocals
         stem = vocals.cached_stem(path)
     except Exception:
         stem = None
-    key = (str(path.resolve()), st.st_mtime_ns, st.st_size, str(stem) if stem else "")
+    try:
+        import vocals
+        pf = vocals.parts_file(path)
+        pf_key = f"{pf}:{pf.stat().st_mtime_ns}" if pf is not None else ""
+    except Exception:
+        pf, pf_key = None, ""
+    key = (str(path.resolve()), st.st_mtime_ns, st.st_size, str(stem) if stem else "", pf_key)
     if key in _CACHE:
         return _CACHE[key][0]
     try:
@@ -258,7 +300,13 @@ def music_of(path: str | Path, mix=None) -> Music | None:
                 voice = A.analyze(stem)
             except Exception:
                 voice = None
-        m = Music(mix, voice)
+        parts = None
+        if pf is not None:
+            try:
+                parts = vocals.cached_parts(path)
+            except Exception:
+                parts = None
+        m = Music(mix, voice, parts)
     except Exception:
         return None
     while len(_CACHE) >= 4:
@@ -338,6 +386,9 @@ def off_time(times, music: Music, grid: Grid, spb: float, tails=()) -> list[dict
         return []
     near = music.nearest(T)
     dist = np.abs(near - T)
+    # (how clear the sound under a block is: the nearest sound of the mix or the voice when one is near
+    # enough; only a part's hit the mix buries there is faint)
+    near_c = music.nearest(T, music.clear_onsets) if len(music.clear_onsets) else np.full(len(T), np.inf)
     dev = grid.dev(T) if grid.trusted else np.zeros(len(T))
     tails = np.asarray(sorted(tails), dtype=float)
     vdist = np.abs(music.nearest(T, music.voice_onsets) - T) if len(music.voice_onsets) else np.full(len(T), np.inf)
@@ -353,13 +404,15 @@ def off_time(times, music: Music, grid: Grid, spb: float, tails=()) -> list[dict
             if not steady(T, k, spb, grid, dev):
                 out.append({**rec, "kind": "silent"})
             continue
-        if grid.trusted and dev[k] > ODD_S and vdist[k] > VOICE_S and music.salience(float(near[k])) < KEEP_PCT:
+        # (only a part's hit the mix buries near: faint; a block on it counts when it is on the beat)
+        clear = music.salience(float(near_c[k])) if abs(float(near_c[k]) - float(t)) <= SILENT_S else 0.0
+        if grid.trusted and dev[k] > ODD_S and vdist[k] > VOICE_S and clear < KEEP_PCT:
             out.append({**rec, "kind": "offbeat"})
     return out
 
 
 def for_build(a, beats) -> tuple[Music, Grid]:
-    """The song builder's music and grid: its own analysis (with the voice it separated) and the
+    """The song builder's music and grid: its own analysis (with the voice and parts it separated) and the
     grid check.py judges the blocks' timing on, the beat tracked from the recording, split as finely
     as the build's beats (a level added to a mapped song can be built on the mapper's grid, which
     may sit a little off the tracked beat: the blocks are still judged as check.py will judge them).
@@ -367,9 +420,10 @@ def for_build(a, beats) -> tuple[Music, Grid]:
     beats = np.asarray(beats, dtype=float)
     key = (len(beats), round(float(beats[0]), 4) if len(beats) else 0.0, round(float(beats[-1]), 4) if len(beats) else 0.0)
     hit = getattr(a, "_timing_for_build", None)
-    if hit is not None and hit[0] == key and hit[1].voice is getattr(getattr(a, "voice", None), "a", None):
+    if hit is not None and hit[0] == key and hit[1].voice is getattr(getattr(a, "voice", None), "a", None) \
+            and hit[1].parts is getattr(a, "parts", None):
         return hit[1], hit[2]
-    music = Music(a, getattr(getattr(a, "voice", None), "a", None))
+    music = Music(a, getattr(getattr(a, "voice", None), "a", None), getattr(a, "parts", None))
     bpm = 60.0 / float(np.median(np.diff(beats))) if len(beats) > 1 else 120.0
     tracked = getattr(a, "_tracked_beat", None)
     if tracked is None:
@@ -387,7 +441,10 @@ def clear_sound(t: float, music: Music, grid: Grid) -> bool:
         return True
     if len(music.voice_onsets) and float(np.min(np.abs(music.voice_onsets - t))) <= VOICE_S:
         return True
-    return music.salience(t) >= KEEP_PCT
+    # (the sound of the mix or the voice there, as off_time judges a block on it: a part's hit the mix
+    # buries, with none of those near, is faint)
+    c = float(music.nearest(t, music.clear_onsets)[0]) if len(music.clear_onsets) else float("inf")
+    return abs(c - t) <= SILENT_S and music.salience(c) >= KEEP_PCT
 
 
 MOVE_S = 0.2           # an off-time block moves at most this far (and a quarter of the mapped beat) onto a sound in time
