@@ -74,7 +74,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "skills" / "beat-saber-diffic
 sys.path.insert(0, str(SCRIPTS))
 import check  # noqa: E402
 import create_song  # noqa: E402
-from bsmap import DIFFS, load_song, read_tempo_regions  # noqa: E402
+from bsmap import DIFFS, OutsideFolder, load_song, read_tempo_regions  # noqa: E402
 
 BPM, SECONDS, SR = 120.0, 70, 44100
 
@@ -11705,12 +11705,13 @@ def ladder_room_checks() -> list[str]:
 
 
 def preview_r1_files_checks() -> list[str]:
-    """1.9.1, the preview's audit: a file Info.dat names is read only in the song's own folder (an audio
-    or cover named with "../" or an absolute path is missing: not packed into the page, not served, not
-    read for the sabers; a lightshow file the same), the page's data and title never break the page (a
-    name holding "<!--<script", a title holding a placeholder), and --difficulty is read as the page reads
-    a level's name."""
+    """1.9.1, the preview's audit: a file Info.dat names is read only in the song's own folder (a song naming
+    an audio or cover with "../" or an absolute path is refused, page and server too, and the preview's own
+    guard treats such a name as missing in a song loaded otherwise: not read for the page or the sabers; a
+    lightshow file the same), the page's data and title never break the page (a name holding "<!--<script", a
+    title holding a placeholder), and --difficulty is read as the page reads a level's name."""
     import base64
+    import dataclasses
     import re
     import threading
     import urllib.error
@@ -11728,16 +11729,19 @@ def preview_r1_files_checks() -> list[str]:
         notes = [(float(b), 1 + b % 2, 0, b % 2, 1) for b in range(2, 6)]
         song = _mini_song(root / "Zq Song", {"Hard": ("Hard.dat", _v3(notes)), "ExpertPlus": ("ExpertPlus.dat", _v3(notes))})
         info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+        good = load_song(song.folder)
         for audio, cover in (("../elsewhere/zq.egg", "../elsewhere/zq.png"), (str(out / "zq.egg"), str(out / "zq.png"))):
             info.update({"_songFilename": audio, "_coverImageFilename": cover})
             (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
-            s2 = load_song(song.folder)
+            try:                                            # (1.9.1, security: the song is refused, its page too)
+                html, rep = PV.build_page(song.folder)
+                fails.append(f"preview files: a page is built for a song naming files outside its folder ({audio})")
+            except OutsideFolder:
+                pass
+            s2 = dataclasses.replace(good, info={**good.info, "_songFilename": audio, "_coverImageFilename": cover},
+                                     song_file=audio)       # (a song loaded otherwise: the preview's own guard)
             if PV.song_audio(s2) or PV.song_cover(s2):
                 fails.append(f"preview files: an audio or cover file outside the song's folder is read ({audio})")
-            html, rep = PV.build_page(song.folder)
-            if rep.get("audio") or rep.get("note") != "no audio file found" or "zq-made-up-picture" in html \
-                    or base64.b64encode(pic).decode()[:40] in html:
-                fails.append(f"preview files: a file outside the song's folder is packed into the page ({audio})")
             if abs(SB.song_duration(s2) - 4.5) > 0.01 or SB.song_onset(s2) is not None:
                 fails.append(f"preview files: the sabers read an audio file outside the song's folder ({audio})")
         httpd, url = PV.make_server(song.folder, port=0)
@@ -11748,8 +11752,9 @@ def preview_r1_files_checks() -> list[str]:
                     urllib.request.urlopen(url + path, timeout=30)
                     fails.append(f"preview files: --serve sends a file outside its folders (/{path})")
                 except urllib.error.HTTPError as e:
-                    if e.code != 404:
-                        fails.append(f"preview files: /{path} outside its folder got {e.code}, not 404")
+                    said = e.read().decode("utf-8", "replace")
+                    if (e.code, "leads out of the song's folder" in said) != ((404, False) if path.startswith("vendor") else (500, True)):
+                        fails.append(f"preview files: /{path} outside its folder got {e.code} {said[:80]!r}")
         finally:
             httpd.shutdown()
             httpd.server_close()
@@ -11766,10 +11771,11 @@ def preview_r1_files_checks() -> list[str]:
             (v4 / "Info.dat").write_text(json.dumps({"version": "4.0.1", "song": {"title": "Zq Four", "author": "Self Test"},
                                                      "audio": {"songFilename": "song.egg", "bpm": 120.0},
                                                      "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
-                                                                             "beatmapDataFilename": "Hard.dat", "lightshowDataFilename": name,
+                                                                             "beatmapDataFilename": "Hard.dat", "lightshowDataFilename": "Show.dat",
                                                                              "noteJumpMovementSpeed": 16, "noteJumpStartBeatOffset": 0}]}),
                                          encoding="utf-8")
-            s4 = load_song(v4)
+            s4 = load_song(v4)                              # (1.9.1: the loader refuses "../"; the preview's guard here)
+            s4.info["difficultyBeatmaps"][0]["lightshowDataFilename"] = name
             lv = s4.levels[0]
             got = (bool(PV.light_events(s4, lv)), PV.group_lit(s4, lv), bool(PV._lightshow(s4, lv)))
             if got != (lit, lit, lit):
@@ -12324,6 +12330,157 @@ def preview_r1_odd_cut_checks() -> list[str]:
                 PV.build_page(song.folder, with_audio=False)
             except Exception as e:  # noqa: BLE001
                 fails.append(f"preview r1: blocks cut {[n[4] for n in notes]} stop the preview ({type(e).__name__}: {e})")
+    return fails
+
+
+def security_r1_outside_names_checks() -> list[str]:
+    """1.9.1, security: a song whose Info.dat names files outside its folder ("../outside.dat" for a level, a
+    lightshow, the audio data, the audio and the cover, an absolute path for another level; a v2 song the same
+    for its level, audio and cover) is refused by the song loader, which names the field, and every tool that
+    takes a song refuses it or leaves the name alone: the files outside keep their bytes and their time (made-up
+    songs and levels)."""
+    import contextlib
+    import importlib
+    import io
+    import os
+    import threading
+    import urllib.error
+    import urllib.request
+    import bsmap
+    fails = []
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        level = _v3([(2.0, 1, 0, 0, 1), (2.0, 1, 0, 0, 1), (3.0, 2, 0, 1, 1), (4.0, 1, 1, 0, 0), (4.0, 2, 1, 1, 8)],
+                     walls=[(3.5, 1, 0, 1.0, 1, 5)])
+        outside, absolute = root / "outside.dat", root / "absolute.dat"
+        for p in (outside, absolute):
+            p.write_text(json.dumps(level), encoding="utf-8")
+        wav = root / "zq-new.wav"
+        sf.write(str(wav), np.full((2 * 8000, 1), 0.01, dtype="float32"), 8000)
+        inside = _v3([(2.0, 1, 0, 0, 1), (3.0, 2, 0, 1, 1)])
+        four = root / "Zq Outside Four"
+        four.mkdir()
+        (four / "Easy.dat").write_text(json.dumps(inside), encoding="utf-8")
+        ent = lambda d, fn: {"characteristic": "Standard", "difficulty": d, "beatmapDataFilename": fn,  # noqa: E731
+                             "lightshowDataFilename": "../outside.dat", "noteJumpMovementSpeed": 10, "noteJumpStartBeatOffset": 0}
+        (four / "Info.dat").write_text(json.dumps({
+            "version": "4.0.1", "song": {"title": "Zq Outside", "author": "Self Test"}, "coverImageFilename": "../outside.dat",
+            "audio": {"songFilename": "../outside.dat", "songDuration": 10, "audioDataFilename": "../outside.dat", "bpm": 120},
+            "difficultyBeatmaps": [ent("Easy", "Easy.dat"), ent("Hard", "../outside.dat"), ent("Expert", str(absolute))]}),
+            encoding="utf-8")
+        two = root / "Zq Outside Two"
+        two.mkdir()
+        (two / "Easy.dat").write_text(json.dumps(inside), encoding="utf-8")
+        (two / "Info.dat").write_text(json.dumps({
+            "_version": "2.1.0", "_songName": "Zq Outside", "_songAuthorName": "Self Test", "_beatsPerMinute": 120,
+            "_songFilename": "../outside.dat", "_coverImageFilename": "../outside.dat",
+            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+                {"_difficulty": d, "_difficultyRank": r, "_beatmapFilename": fn, "_noteJumpMovementSpeed": 10, "_noteJumpStartBeatOffset": 0}
+                for d, r, fn in (("Easy", 1, "Easy.dat"), ("Hard", 5, "../outside.dat"), ("Expert", 7, str(absolute)))]}]}),
+            encoding="utf-8")
+        os.utime(outside, (1_000_000_000, 1_000_000_000))
+        os.utime(absolute, (1_000_000_000, 1_000_000_000))
+        kept = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (outside, absolute)}
+
+        def touched() -> list[str]:
+            return [p.name for p, (b, m) in kept.items() if not p.is_file() or p.read_bytes() != b or p.stat().st_mtime_ns != m]
+        for song in (four, two):
+            try:
+                bsmap.load_song(song)
+                fails.append(f"security r1: {song.name}: the loader read a song naming files outside its folder")
+            except ValueError as e:
+                if "Filename" not in str(e) or "outside" not in str(e):
+                    fails.append(f"security r1: {song.name}: the loader's refusal names no field ({e})")
+            tools = [("check", [str(song), "--no-audio"]), ("fix_cubes", [str(song)]), ("fix_arcs", [str(song)]),
+                     ("fix_timing", [str(song)]), ("fix_walls", [str(song)]), ("fix_wiki", [str(song)]),
+                     ("idle_walls", [str(song)]), ("ladder", [str(song), "--apply"]), ("swap_audio", [str(song), str(wav)]),
+                     ("upgrade_song", [str(song), "--loudness", "--length", "--cover", "--tail"]),
+                     ("merge", [str(four), str(two)]), ("generate", [str(song)]), ("create_song", ["--into", str(song)]),
+                     ("loudness", [str(song)])]
+            for name, argv in tools:
+                mod = importlib.import_module(name)
+                out, said = io.StringIO(), ""
+                try:
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                        mod.main(argv)
+                except BaseException as e:  # noqa: BLE001  (refused: an error or an exit)
+                    said = str(e)
+                finally:
+                    bsmap.STRICT_ALL = False
+                if "leads out of the song's folder" not in said + out.getvalue():
+                    fails.append(f"security r1: {name}.py on {song.name} does not say the song names a file outside its "
+                                 f"folder ({(said or out.getvalue())[-160:]!r})")
+                if touched():
+                    fails.append(f"security r1: {name}.py on {song.name} changed {touched()} outside the song's folder")
+                    for p, (b, m) in kept.items():
+                        p.write_bytes(b)
+                        os.utime(p, ns=(m, m))
+            import preview as PV
+            httpd, url = PV.make_server(song, port=0)
+            th = threading.Thread(target=httpd.serve_forever, daemon=True)
+            th.start()
+            try:
+                for path in ("", "audio", "cover"):
+                    try:
+                        body = urllib.request.urlopen(url + path, timeout=60).read()
+                    except urllib.error.HTTPError as e:
+                        body = e.read()
+                        if not path and "leads out of the song's folder" not in body.decode("utf-8", "replace"):
+                            fails.append(f"security r1: the page server's refusal of {song.name} gives no reason")
+                    else:
+                        if not path:
+                            fails.append(f"security r1: the page server shows {song.name}, which names files outside its folder")
+                    if any(b in body for b, _ in kept.values()):
+                        fails.append(f"security r1: the page server sends a file outside {song.name} (/{path})")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+    return fails
+
+
+def security_r1_njs_zero_checks() -> list[str]:
+    """1.9.1: an NJS of 0 (left out) is the level's default NJS in the multi-note hit checks' blocked-entry
+    window (multihits), as in the rest of the plugin; until 1.9.1 it was read as 10, an Expert+ level's window
+    the slow one (made-up level)."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        import multihits as MH
+        from bsmap import default_njs, mode_entry_window
+        fails = []
+        notes = [(float(b), 1 + b % 2, 0, b % 2, 1) for b in range(2, 6)]
+        song = load_song(_mini_song(tmp / "Zq Njs", {"ExpertPlus": ("ExpertPlus.dat", _v3(notes))}).folder)
+        lv = song.levels[0]
+        lv.njs = 0.0
+        got, want = MH._Level(lv, song.bpm, [], []).entry, mode_entry_window("Standard", default_njs("ExpertPlus"))
+        if abs(got - want) > 1e-9:
+            fails.append(f"njs 0: the multi-note checks' entry window is {got:.3f} s on Expert+, meant {want:.3f} s")
+    return fails
+
+
+def security_r1_missing_value_checks() -> list[str]:
+    """1.9.1: a v3 or v4 light event with no brightness (f) has brightness 0, as official files leave out a 0
+    (create_song's lightshow reading, swap_audio's lights in the gaps; v2's _floatValue keeps its default of 1),
+    and an arc with no mu/tmu read from a v3 file is written to v4 with 0, as bsmap reads it (made-up events)."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        import create_song as CS
+        import elements as E
+        import swap_audio as SA
+        fails = []
+        ls = {"version": "4.0.0", "basicEvents": [{"b": 1.0, "i": 0}], "basicEventsData": [{"t": 1, "i": 1}]}
+        (tmp / "Zq.lightshow.dat").write_text(json.dumps(ls), encoding="utf-8")
+        song = load_song(_mini_song(tmp / "Zq Lights", {"Hard": ("Hard.dat", _v3([(2.0, 1, 0, 0, 1)]))}).folder)
+        got = CS.lightshow_events(song, tmp, "Zq.lightshow.dat", song.bpm)
+        if [e["_floatValue"] for e in got] != [0]:
+            fails.append(f"missing f: a v4 lightshow event with no f read as {[e['_floatValue'] for e in got]}, meant [0]")
+        out: dict = {}
+        SA.fill_lightshow(out, {"basicBeatmapEvents": [{"b": 2.0, "et": 1, "i": 1}]}, [(0.0, 10.0)], 120.0)
+        if [r.get("f") for r in out.get("basicEventsData", [])] != [0]:
+            fails.append(f"missing f: a v3 light event with no f filled in as {out.get('basicEventsData')}, meant f 0")
+        arc = {"b": 1.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 2.0, "tx": 1, "ty": 1, "tc": 0, "m": 0}
+        rows = E.beatmap_v4([], [], [], [arc], [])["arcsData"]
+        if [(r.get("m"), r.get("tm")) for r in rows] != [(0, 0)]:
+            fails.append(f"missing mu: a v3 arc with no mu/tmu written to v4 as {rows}, meant m 0, tm 0")
     return fails
 
 
@@ -16000,6 +16157,9 @@ def main() -> int:
         fails += preview_r1_clash_pair_checks()
         fails += preview_r1_njs_zero_checks()
         fails += preview_r1_odd_cut_checks()
+        fails += security_r1_outside_names_checks()
+        fails += security_r1_njs_zero_checks()
+        fails += security_r1_missing_value_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

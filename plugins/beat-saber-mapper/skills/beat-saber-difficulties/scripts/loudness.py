@@ -237,7 +237,8 @@ def song_audio(path: Path) -> Path:
     if info is None:
         raise FileNotFoundError(f"No Info.dat in {path}")
     d = json.loads(info.read_text(encoding="utf-8-sig"))
-    return path / (d.get("_songFilename") or d.get("audio", {}).get("songFilename") or "song.egg")
+    from bsmap import folder_file           # (a name leading out of the folder is refused: until 1.9.1 any path)
+    return folder_file(path, d.get("_songFilename") or d.get("audio", {}).get("songFilename") or "song.egg", "the audio file name")
 
 
 def main(argv=None) -> int:

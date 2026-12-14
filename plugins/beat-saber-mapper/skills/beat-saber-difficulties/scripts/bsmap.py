@@ -31,7 +31,7 @@ import bisect
 import json
 import math
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 DIFFS = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
 DIFF_RANK = {"Easy": 1, "Normal": 3, "Hard": 5, "Expert": 7, "ExpertPlus": 9}
@@ -518,6 +518,61 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+class OutsideFolder(ValueError):
+    """A file name in a song's Info.dat that leads out of the song's folder (folder_file)."""
+
+
+def folder_file(folder, name, field: str = "the file name") -> Path | None:
+    """The path of the file `name` (from Info.dat's `field`) in the song's folder (or a folder in it); None
+    for no name (blank, or not text). Refused (OutsideFolder) when it leads out of the folder: an absolute or
+    rooted path, a drive letter, a ".." part, or a path that resolves outside it (through a link). (Until
+    1.9.1 the tools joined Info.dat's names to the folder as they were: a downloaded map naming "../x" or an
+    absolute path had them read, overwrite or move a file outside its folder.)"""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    w = PureWindowsPath(name)                       # (both separators, drive letters and roots, on any system)
+    bad = bool(w.drive or w.root or ".." in w.parts)
+    p = Path(folder) / name
+    if not bad:
+        try:
+            p.resolve().relative_to(Path(folder).resolve())
+        except (OSError, ValueError, RuntimeError):
+            bad = True
+    if bad:
+        raise OutsideFolder(f"{field} {name!r} in Info.dat leads out of the song's folder")
+    return p
+
+
+def info_file_names(info) -> list[tuple[str, object]]:
+    """(field, name) for each file a song's Info.dat names, v2 or v4: the audio, its preview, the cover, the
+    audio data, and each level's file and lightshow."""
+    if not isinstance(info, dict):
+        return []
+    out = [(k, info[k]) for k in ("_songFilename", "_coverImageFilename", "coverImageFilename", "songPreviewFilename")
+           if k in info]
+    au = info.get("audio")
+    if isinstance(au, dict):
+        out += [(f"audio.{k}", au[k]) for k in ("songFilename", "audioDataFilename") if k in au]
+    for i, b in enumerate(info.get("difficultyBeatmaps") or []):
+        if isinstance(b, dict):
+            out += [(f"difficultyBeatmaps[{i}].{k}", b[k]) for k in ("beatmapDataFilename", "lightshowDataFilename") if k in b]
+    for i, st in enumerate(info.get("_difficultyBeatmapSets") or []):
+        for j, b in enumerate((st.get("_difficultyBeatmaps") or []) if isinstance(st, dict) else []):
+            if isinstance(b, dict) and "_beatmapFilename" in b:
+                out.append((f"_difficultyBeatmapSets[{i}]._difficultyBeatmaps[{j}]._beatmapFilename", b["_beatmapFilename"]))
+    return out
+
+
+def check_info_names(folder, info) -> None:
+    """Refuse (OutsideFolder) a song whose Info.dat names a file outside its folder, saying which field: the
+    tools read, write back and move the files a song names (load_song checks every song it reads)."""
+    for field, name in info_file_names(info):
+        try:
+            folder_file(folder, name, field)
+        except OutsideFolder as e:
+            raise OutsideFolder(f"{Path(folder).name}: {e}; the song is refused") from None
+
+
 def _row(table: list, i) -> dict:
     """Row i of a v4 shape table ({} when the file points past it: a damaged file still loads)."""
     try:
@@ -780,7 +835,7 @@ def read_tempo_regions(folder: Path, info: dict) -> list[tuple[float, float, flo
     """v4: the tempo regions in AudioData.dat as (sec0, sec1, beat0, beat1)."""
     name = info.get("audio", {}).get("audioDataFilename")
     # (a name that names no file, blank or not text, as none: until 1.9.1 a blank one read the song folder)
-    p = folder / name if isinstance(name, str) and name.strip() else None
+    p = folder_file(folder, name, "audio.audioDataFilename")
     if not p or not p.is_file():
         return []
     ad = read_json(p)
@@ -926,6 +981,8 @@ def load_song(folder: str | Path, with_levels: bool = True) -> Song:
     folder = Path(folder)
     info_path = _find_info(folder)
     info = read_json(info_path)
+    # (a song naming a file outside its folder is refused: until 1.9.1 the tools used its names as they were)
+    check_info_names(folder, info)
     iver = _version_of(info)
     if iver.startswith("4"):
         song = Song(folder, info_path, info, iver, info.get("song", {}).get("title", ""),
@@ -962,7 +1019,7 @@ def load_song(folder: str | Path, with_levels: bool = True) -> Song:
     for ch, diff, fn, njs, off in entries:
         # (an entry naming no file is left out, as a missing file: check.py reports both; until 1.9.1 it
         # stopped every tool, the song folder read as a level file)
-        p = folder / fn if isinstance(fn, str) and fn.strip() else None
+        p = folder_file(folder, fn)
         if p is None or not p.is_file():
             continue
         raw = read_json(p)

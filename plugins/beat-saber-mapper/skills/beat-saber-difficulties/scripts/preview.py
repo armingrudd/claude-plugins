@@ -46,8 +46,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, MOMENT_S, WALL_HIDE_S, WALL_REACH_S, _version_of, arc_end_spots,  # noqa: E402
-                   blocked_entry, default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window, swing_clash,
+from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, OutsideFolder, _version_of, arc_end_spots, folder_file,  # noqa: E402
+                   hands_clash, two_hand_pairs, wall_index,
+                   blocked_entry, default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window,
                    wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
 from difficulty import score  # noqa: E402
@@ -151,33 +152,6 @@ def in_wall(w, n) -> bool:
     return w.t <= n.t <= w.t_end and wall_covers(w, n.x, n.y)
 
 
-class WallsNear:
-    """A level's walls by the second they can touch a block in (by the rules here: inside it, beside its
-    swing's way in, hiding it, keeping the player from it), so each block is tested against the walls
-    near it in time only, in the level's own order. (Until 1.9.1 every block was tested against every
-    wall, three times: a level with thousands of walls took tens of seconds.)"""
-    LEAD_S = max(WALL_REACH_S, E.WALL_ENTRY_PAD_S) + 0.05             # (before a wall starts)
-    TAIL_S = max(WALL_HIDE_S, WALL_REACH_S, E.WALL_ENTRY_PAD_S) + 0.05  # (after it ends)
-    SPAN_S = 3600.0                                                      # (a wall longer than this: always near)
-
-    def __init__(self, walls):
-        self.walls = list(walls)
-        self.by_s: dict = {}
-        self.always: list = []
-        for i, w in enumerate(self.walls):
-            lo, hi = min(w.t, w.t_end) - self.LEAD_S, max(w.t, w.t_end) + self.TAIL_S
-            if not (math.isfinite(lo) and math.isfinite(hi)) or hi - lo > self.SPAN_S:
-                self.always.append(i)
-                continue
-            for k in range(math.floor(lo), math.floor(hi) + 1):
-                self.by_s.setdefault(k, []).append(i)
-
-    def at(self, t: float) -> list:
-        """The walls that may touch a block at t seconds."""
-        near = self.by_s.get(math.floor(t), []) if math.isfinite(t) else range(len(self.walls))
-        return [self.walls[i] for i in (sorted({*near, *self.always}) if self.always else near)]
-
-
 def spot_pairs(notes: list) -> list[tuple]:
     """(block, the block before it on its spot, copy) for each block that comes less than 20 ms after
     another on the same spot, as check.py finds them: copy when it is the same block again (moment,
@@ -191,22 +165,6 @@ def spot_pairs(notes: list) -> list[tuple]:
         if k in seen and abs(seen[k][0] - n.t) < 0.02:
             out.append((n, seen[k][2], seen[k][1] == key))
         seen[k] = (n.t, key, n)
-    return out
-
-
-def two_hand_pairs(notes: list, within: float = MOMENT_S) -> list[tuple]:
-    """(red, blue): a red and a blue block at most `within` seconds apart, one two-hand hit, as check.py
-    pairs them from 1.9.1 (bsmap.two_hand_pairs is the master copy). (Until 1.9.1 the preview grouped
-    blocks by their times rounded to 10 ms: a red and a blue block 2 ms apart across a rounding edge were
-    no hit.)"""
-    blues = sorted((n for n in notes if n.c == 1), key=lambda n: n.t)
-    ts = [n.t for n in blues]
-    out = []
-    for r in (n for n in notes if n.c == 0):
-        i = bisect.bisect_left(ts, r.t - within - 1e-9)
-        while i < len(ts) and ts[i] <= r.t + within + 1e-9:
-            out.append((r, blues[i]))
-            i += 1
     return out
 
 
@@ -272,10 +230,10 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
 
     for kind, n, text, others in timing_problems(lvl, timing):
         add(kind, n, text, others)
-    near = WallsNear(lvl.walls)
+    near = wall_index(lvl.walls)                     # (bsmap's one index: until 1.9.1 a copy here)
     # a wall right beside a block on the side its swing comes from: the saber goes through the wall
     for n in notes:
-        if E.wall_entry_blocks([n], near.at(n.t)):
+        if E.wall_entry_blocks([n], near.near(n.t)):
             add("wallside", n, "A wall on the side this block's swing comes from (the saber goes through it)")
 
     # flow: one hand has to cut (nearly) the same way again with no time to bring the saber
@@ -308,15 +266,15 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             prev = (swing_exit_dir(sw), sw[-1].t, sw[0].t, None)     # (a flick leaves the way its last block is cut)
     # blocks inside a wall (in_wall: check.py's rule)
     for n in notes:
-        if any(in_wall(w, n) for w in near.at(n.t)):
+        if any(in_wall(w, n) for w in near.near(n.t)):
             add("wall", n, "Block inside a wall")
     # two blocks on one spot (less than 20 ms apart, as check.py finds them)
     for n, o, copy in spot_pairs(notes):
         add("spot", n, "The same block twice (fix_cubes.py takes the copy out)" if copy else "Two blocks on the same spot", [o])
     # hands swinging into each other: a two-hand hit (two_hand_pairs) side by side, the hands' cuts
-    # meeting, red left of blue or in its lane (check.py's rule, bsmap.swing_clash; crossed hands below)
+    # meeting, red left of blue or in its lane (check.py's rule, bsmap.hands_clash; crossed hands below)
     for r, b in two_hand_pairs(notes):
-        if r.x <= b.x and swing_clash(r.x, r.y, r.d, b.x, b.y, b.d):   # (two rows apart: an arm cross)
+        if hands_clash(r, b):                       # (bsmap's rule, check.py's: two rows apart is an arm cross)
             add("clash", r, "Both hands swing into each other", [b])
     # crossed hands, as check.py counts them (crossed_pairs); crossed arms swinging into each other named so
     # (official maps cross the arms in a few shapes from Hard on: bsmap.arm_cross)
@@ -338,11 +296,11 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             add("bomb", n, "Bomb on the same spot as a block")
     # blocks coming right after a floor wall in its lanes: hidden behind it until too late
     for n in notes:
-        if any(wall_hides(w, n) for w in near.at(n.t)):
+        if any(wall_hides(w, n) for w in near.near(n.t)):
             add("hidden", n, "Block hidden behind a wall until just before it arrives")
     # blocks a wall keeps the player from reaching: past a middle-lane wall, above a crouch wall
     for n in notes:
-        if any(wall_keeps_out(w, n) for w in near.at(n.t)):
+        if any(wall_keeps_out(w, n) for w in near.near(n.t)):
             add("reach", n, "A wall keeps the player from reaching this block")
     # a block right behind a block on the same spot, of the other colour or of its own colour straight
     # in front of the eyes: hidden until late
@@ -410,13 +368,6 @@ def level_clock(lvl, bpm: float | None = None):
     return sec
 
 
-def _shape_known(group) -> bool:
-    """Whether multihits.shape can judge a multi-note hit: not one whose one arrow way is none of the
-    game's eight, as a Mapping Extensions angle (shape stops with an error on it, and check.py with it)."""
-    ways = {n.d for n in group if n.d != 8}
-    return len(ways) != 1 or next(iter(ways)) in DIR_VEC
-
-
 def check_marks(lvl, add, bpm: float | None, sec, duration: float | None = None) -> None:
     """The marks for check.py's problems that are not marked above, by check.py's own rules (check_level),
     each on its block, or at its moment where it has none (a wall's, a bomb's, an NJS event's). (Until
@@ -450,7 +401,7 @@ def check_marks(lvl, add, bpm: float | None, sec, duration: float | None = None)
         if n.a % 45 if n.d == 8 else n.a:
             add("turned", n, "A block turned off its direction (an arrow's angle offset must be 0, a dot's a multiple of 45)")
     # multi-note hits and sliders (multihits.py, the mapping wiki and the ranking criteria)
-    hits = [(g, MH.shape(g) if _shape_known(g) else "unknown") for g in MH.groups(notes)]
+    hits = [(g, MH.shape(g)) for g in MH.groups(notes)]    # ("unknown" for a way none of the eight)
     runs = MH.sliders(notes, bpm) if bpm else []
     for g, k in hits:
         if k == "across":
@@ -610,32 +561,19 @@ def thin_lights(ev: list, cap: int = MAX_LIGHT_EVENTS) -> list:
     return thinned(hi)
 
 
-COLOR_FLOAT_MAX = 8.0   # numbers of a colour with a fraction, none over this, are a 0-1 colour (look.FLOAT_MAX)
-
-
 def _rgb(c) -> list[int] | None:
-    """A colour from Info.dat ({r, g, b} numbers, or a "#rrggbb" string) as 0-255 ints; None when it is
-    none. The numbers are 0-1, as the game keeps colours, where none is over 1 or one has a fraction
-    (none over COLOR_FLOAT_MAX: a light's 0-1 colour can go over 1, brighter; held at full here); whole
-    numbers over 1 are 0-255. The rule is look.to_rgb's, its master copy (which raises an error where
-    this gives None). (Until 1.9.1 the largest number alone decided, over 1.5 meaning 0-255:
-    {"r": 2, "g": 0.2, "b": 0.2}, a light colour over 1, read as (2, 0, 0), all but black; and a
-    number that was not one stopped the page with a Python error.)"""
-    if isinstance(c, str):
-        h = c.strip().lstrip("#")
-        if len(h) in (6, 8) and all(ch in "0123456789abcdefABCDEF" for ch in h):
-            return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+    """A colour from Info.dat ({r, g, b} numbers, or a "#rrggbb" string) as 0-255 ints, by look.to_rgb's rule
+    (its one copy); None when it is none: not a colour to_rgb reads, or a dict without r, g and b. (Until 1.9.1
+    a copy of the rule here; before it the largest number alone decided, over 1.5 meaning 0-255:
+    {"r": 2, "g": 0.2, "b": 0.2}, a light colour over 1, read as (2, 0, 0), all but black; and a number
+    that was not one stopped the page with a Python error.)"""
+    import look as LK
+    if not isinstance(c, (str, dict)) or (isinstance(c, dict) and not all(k in c for k in ("r", "g", "b"))):
         return None
-    if isinstance(c, dict) and all(k in c for k in ("r", "g", "b")):
-        try:
-            v = [float(c["r"]), float(c["g"]), float(c["b"])]
-        except (TypeError, ValueError):
-            return None
-        if not all(math.isfinite(x) for x in v):
-            return None
-        unit = max(v) <= 1.0 or (any(x != int(x) for x in v) and max(v) <= COLOR_FLOAT_MAX)
-        return [max(0, min(255, round(x * (255.0 if unit else 1.0)))) for x in v]
-    return None
+    try:
+        return list(LK.to_rgb(c))
+    except ValueError:
+        return None
 
 
 def _info_entry(song, lvl) -> dict:
@@ -2011,18 +1949,15 @@ AUDIO_SUFFIXES = {".egg", ".ogg", ".wav", ".mp3", ".flac", ".m4a"}
 
 
 def song_path(song, name, suffixes=None) -> Path | None:
-    """A file the song's Info.dat names, only when it is in the song's own folder (or a folder in it)
-    and, with `suffixes`, of one of those types; None otherwise, as if it were missing. (Until 1.9.1 the
-    name was joined to the folder as it was: "../" or an absolute path reached any file on the
-    computer, packed into the page and served by --serve.)"""
-    if not name or not isinstance(name, str):
-        return None
+    """A file the song's Info.dat names, only when it is in the song's own folder (or a folder in it:
+    bsmap.folder_file) and, with `suffixes`, of one of those types; None otherwise, as if it were missing.
+    (Until 1.9.1 the name was joined to the folder as it was: "../" or an absolute path reached any file
+    on the computer, packed into the page and served by --serve.)"""
     try:
-        root = Path(song.folder).resolve()
-        p = (Path(song.folder) / name).resolve()
-        if root not in p.parents or not p.is_file():
-            return None
-    except (OSError, ValueError, RuntimeError):
+        p = folder_file(song.folder, name)
+    except OutsideFolder:
+        return None
+    if p is None or not p.is_file():
         return None
     return p if suffixes is None or p.suffix.lower() in suffixes else None
 

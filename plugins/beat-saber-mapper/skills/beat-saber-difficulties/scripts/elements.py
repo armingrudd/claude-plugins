@@ -1298,7 +1298,7 @@ def beatmap_v4(notes, walls, bombs, arcs, chains, version: str = "4.1.0", njs=No
         "arcs": [{"hb": s["b"], "tb": s["tb"], "hr": 0, "tr": 0,
                   "hi": nd.add(x=s["x"], y=s["y"], c=s["c"], d=s["d"], a=0),
                   "ti": nd.add(x=s["tx"], y=s["ty"], c=s["c"], d=s["tc"], a=0),
-                  "ai": ad.add(m=s.get("mu", 1), tm=s.get("tmu", 1), a=s.get("m", 0))} for s in arcs],
+                  "ai": ad.add(m=s.get("mu", 0), tm=s.get("tmu", 0), a=s.get("m", 0))} for s in arcs],  # (no mu: 0, as v3 reads; until 1.9.1 1)
         "chains": [{"hb": s["b"], "tb": s["tb"], "hr": 0, "tr": 0,
                     "i": nd.add(x=s["x"], y=s["y"], c=s["c"], d=s["d"], a=0),
                     "ci": cd.add(tx=s["tx"], ty=s["ty"], c=s["sc"], s=s["s"])} for s in chains],

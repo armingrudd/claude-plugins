@@ -170,12 +170,13 @@ def _tempo_files_within(folder: Path, info: dict, frames: int, sr: int) -> dict:
     """The song's tempo files (v4 AudioData.dat, v2 BPMInfo.dat) for its audio shortened to `frames`
     samples: their sample counts and the regions past the end shortened (_regions_within).
     {file name: new content}, only the files that change."""
-    from bsmap import read_json
+    from bsmap import folder_file, read_json
     out = {}
     end_s = frames / sr
     name = (info.get("audio") or {}).get("audioDataFilename")
-    if name and (folder / name).exists():
-        ad = read_json(folder / name)
+    p = folder_file(folder, name, "audio.audioDataFilename")    # (until 1.9.1 a name leading out of the folder too)
+    if p is not None and p.exists():
+        ad = read_json(p)
         freq = float(ad.get("songFrequency", sr)) or float(sr)
         rows = [(float(r.get("si", 0)) / freq, float(r.get("ei", 0)) / freq, float(r.get("sb", 0)), float(r.get("eb", 0)))
                 for r in ad.get("bpmData", [])]
@@ -321,7 +322,8 @@ def fitted_cover(folder: Path, info: dict) -> tuple[str | None, bytes | None, st
     (cover_art.fit_cover); the bytes are None when it fits already or cannot be fitted here."""
     import cover_art as CA
     name = info.get("coverImageFilename") or info.get("_coverImageFilename") or ""
-    path = folder / name if name else None
+    from bsmap import folder_file
+    path = folder_file(folder, name, "the cover's file name")
     if path is None or not path.is_file():
         return None, None, "no cover file" + (f" ({name})" if name else "")
     data = path.read_bytes()
@@ -342,11 +344,16 @@ def fitted_cover(folder: Path, info: dict) -> tuple[str | None, bytes | None, st
 def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: dict | None, dry_run: bool,
             tail: bool = False, cover: bool = False) -> dict:
     import soundfile as sf
+    from bsmap import OutsideFolder, check_info_names, folder_file
     ip = _info_path(folder)
     info = _read(ip)
+    try:                                    # (a song naming a file outside its folder is left alone: until 1.9.1
+        check_info_names(folder, info)      # the run read and wrote the audio, cover and audio data it named)
+    except OutsideFolder as e:
+        return {"song": folder.name, "skipped": str(e)}
     v4 = str(info.get("version", "")).startswith("4")
     audio_name = (info.get("audio", {}).get("songFilename") if v4 else info.get("_songFilename")) or "song.egg"
-    audio = folder / audio_name
+    audio = folder_file(folder, audio_name)
     rep: dict = {"song": folder.name}
     if (folder / ".bsmapper" / "audio-swap-pending").exists():     # (its --undo would take this run away)
         return {**rep, "skipped": SWAP_WAITING}
