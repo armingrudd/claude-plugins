@@ -3817,7 +3817,8 @@ def placement_r1_easy_endings_checks() -> list[str]:
     """An Easy level comes out the same whatever was built before it on the song's audio: the sung line
     endings another level planned are not followed there, nor do they keep a hand resting (until 1.9.1 they
     were left on the audio, and Easy, which plans none, used the last level's: a calmer Easy rebuilt after
-    the others followed that level's endings), and Easy sets the song's sung endings as every level does.
+    the others followed that level's endings), and Easy sets the song's sung endings as every level does;
+    where they are unset (None, as audit.py leaves them), a level's held notes are listed all the same.
     The made-up drum track; the endings made up."""
     import types
     from unittest import mock
@@ -3849,6 +3850,16 @@ def placement_r1_easy_endings_checks() -> list[str]:
     if fa.phrase_stretches != [(30.0, 31.6)]:
         fails.append(f"easy endings: Easy leaves the sung endings another level set ({fa.phrase_stretches}), not the "
                      f"song's own [(30.0, 31.6)]")
+    # the held notes a level follows, where audit.py has left the song's sung endings unset (None): until
+    # 1.9.1 that failed
+    fn = types.SimpleNamespace(voice=types.SimpleNamespace(holds=[{"t": 5.0, "end": 6.5}]), lyrics=[], duration=60.0,
+                               hook_words=set(), phrase_stretches=None)
+    try:
+        got = [(x["t0"], x["t1"]) for x in P.voice_spans(fn, "Expert", every=True)]
+    except TypeError as e:
+        got = str(e)
+    if got != [(5.0, 6.5)]:
+        fails.append(f"easy endings: with the sung endings unset the held note's arc is {got}, not [(5.0, 6.5)]")
     print("easy endings: Easy builds the same after any level; its sung endings are the song's" if not fails
           else "easy endings: FAILED")
     return fails
