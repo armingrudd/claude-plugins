@@ -12484,6 +12484,109 @@ def security_r1_missing_value_checks() -> list[str]:
     return fails
 
 
+def security_r1_undo_records_checks() -> list[str]:
+    """1.9.1, security: a tool's record in .bsmapper that names files outside the song's folder ("../victim.dat"
+    and an absolute path), as a downloaded song could bring it, is refused by every --undo (restore.py, the fix
+    tools' and idle_walls' --undo, swap_audio --retempo --undo, ladder.py, upgrade_song.py, swap_audio.py --undo
+    and --finish): the files outside keep their bytes and their time, and the tool says why (made-up songs and
+    records)."""
+    import contextlib
+    import importlib
+    import io
+    import os
+    import restore
+    fails = []
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        victim, absolute = root / "victim.dat", root / "absolute.dat"
+        for p in (victim, absolute):
+            p.write_text("zq made-up file outside the song", encoding="utf-8")
+            os.utime(p, (1_000_000_000, 1_000_000_000))
+        kept = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (victim, absolute)}
+
+        def touched() -> list[str]:
+            return [p.name for p, (b, m) in kept.items() if not p.is_file() or p.read_bytes() != b or p.stat().st_mtime_ns != m]
+
+        def put_back() -> None:
+            for p, (b, m) in kept.items():
+                p.write_bytes(b)
+                os.utime(p, ns=(m, m))
+        bad = ["../victim.dat", str(absolute)]
+        when = "2026-01-01T00:00:00.000000"
+        records = {
+            "manifest": (".bsmapper/manifest.json", {"info_file": "../victim.dat", "generated": [{"file": "../victim.dat"}],
+                         "edited": [{"file": n, "backup": "Hard.dat.before-fix_cubes", "what": w, "when": when, "last": when}
+                                    for n in bad for w in ("fix_cubes", "idle_walls", "retempo")]}),
+            "ladder": (".bsmapper/ladder-20260101-000000/ladder.json", {"created": bad, "moved": [], "built": [],
+                                                                        "info": "Info.dat", "complete": True}),
+            "upgrade": (".bsmapper/upgrade-20260101-000000/upgrade.json", {"info": "Info.dat", "info_changed": False,
+                                                                           "added": bad, "changed": [], "when": when}),
+            "swap": (".bsmapper/audio-swap-pending/swap.json", {"written": bad, "moved": [], "restore_point": [],
+                                                                "complete": True}),
+        }
+        runs = {"manifest": [("restore", None), ("fix_cubes", ["--undo", "--force"]), ("idle_walls", ["--undo", "--force"]),
+                             ("swap_audio", ["--retempo", "--undo", "--force"])],
+                "ladder": [("ladder", ["--undo", "--force"])], "upgrade": [("upgrade_song", ["--undo", "--force"])],
+                "swap": [("swap_audio", ["--undo"]), ("swap_audio", ["--finish"])]}
+        for kind, (rel, rec) in records.items():
+            for k, (tool, args) in enumerate(runs[kind]):
+                song = _mini_song(root / f"Zq Record {kind} {k}",
+                                  {"Hard": ("Hard.dat", _v3([(2.0, 1, 0, 0, 1), (3.0, 2, 0, 1, 1)]))}).folder
+                (song / ".bsmapper").mkdir(exist_ok=True)
+                (song / ".bsmapper" / "Hard.dat.before-fix_cubes").write_text((song / "Hard.dat").read_text(encoding="utf-8"),
+                                                                              encoding="utf-8")
+                (song / rel).parent.mkdir(parents=True, exist_ok=True)
+                (song / rel).write_text(json.dumps(rec), encoding="utf-8")
+                out, said = io.StringIO(), ""
+                try:
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                        if tool == "restore":
+                            said = restore.restore(song)
+                        else:
+                            importlib.import_module(tool).main([str(song), *args])
+                except BaseException as e:  # noqa: BLE001  (refused: an error or an exit)
+                    said += str(e)
+                if touched():
+                    fails.append(f"undo records: {tool} {' '.join(args or [])} with a crafted {kind} record changed {touched()} "
+                                 "outside the song's folder")
+                    put_back()
+                if "leads out of the song's folder" not in said + out.getvalue():
+                    fails.append(f"undo records: {tool} {' '.join(args or [])} with a crafted {kind} record does not say why "
+                                 f"({(said or out.getvalue())[-140:]!r})")
+    return fails
+
+
+def security_r1_device_names_checks() -> list[str]:
+    """1.9.1, security: a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension,
+    in any folder) is no file of the song: folder_file refuses it and the loader refuses a song naming one; names
+    that only start like one stay files (made-up names)."""
+    import bsmap
+    fails = []
+    for name in ("CON", "nul.dat", "COM1.ogg", "lpt9", "sub/AUX.txt", "Prn .png", "conout$"):
+        try:
+            bsmap.folder_file(Path("."), name)
+            fails.append(f"device names: {name!r} is taken as a file of the song")
+        except bsmap.OutsideFolder:
+            pass
+    for name in ("con1.dat", "console.dat", "com10.ogg", "Zq.nul", "sub/lpt.dat"):
+        try:
+            bsmap.folder_file(Path("."), name)
+        except bsmap.OutsideFolder:
+            fails.append(f"device names: the file name {name!r} is refused")
+    with tempfile.TemporaryDirectory() as td:
+        song = _mini_song(Path(td) / "Zq Device", {"Hard": ("Hard.dat", _v3([(2.0, 1, 0, 0, 1)]))}).folder
+        info = json.loads((song / "Info.dat").read_text(encoding="utf-8"))
+        info["_coverImageFilename"] = "NUL.png"
+        (song / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        try:
+            load_song(song)
+            fails.append("device names: a song whose cover is named NUL.png is loaded")
+        except bsmap.OutsideFolder as e:
+            if "_coverImageFilename" not in str(e):
+                fails.append(f"device names: the refusal names no field ({e})")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -16160,6 +16263,8 @@ def main() -> int:
         fails += security_r1_outside_names_checks()
         fails += security_r1_njs_zero_checks()
         fails += security_r1_missing_value_checks()
+        fails += security_r1_undo_records_checks()
+        fails += security_r1_device_names_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

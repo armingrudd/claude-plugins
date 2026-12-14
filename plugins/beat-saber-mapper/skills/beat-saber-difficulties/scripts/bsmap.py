@@ -519,28 +519,52 @@ def read_json(path: Path) -> dict:
 
 
 class OutsideFolder(ValueError):
-    """A file name in a song's Info.dat that leads out of the song's folder (folder_file)."""
+    """A file name in a song's Info.dat (or in a tool's record in .bsmapper) that leads out of the song's folder
+    (folder_file)."""
 
 
-def folder_file(folder, name, field: str = "the file name") -> Path | None:
-    """The path of the file `name` (from Info.dat's `field`) in the song's folder (or a folder in it); None
-    for no name (blank, or not text). Refused (OutsideFolder) when it leads out of the folder: an absolute or
-    rooted path, a drive letter, a ".." part, or a path that resolves outside it (through a link). (Until
-    1.9.1 the tools joined Info.dat's names to the folder as they were: a downloaded map naming "../x" or an
-    absolute path had them read, overwrite or move a file outside its folder.)"""
+# Windows' device names: a file named so (with any extension, in any folder) is the device, not a file
+DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{p}{i}" for p in ("COM", "LPT")
+                                                                          for i in [*"123456789", "\u00b9", "\u00b2", "\u00b3"])})
+
+
+def folder_file(folder, name, field: str = "the file name", source: str = "Info.dat") -> Path | None:
+    """The path of the file `name` (from `source`'s `field`: Info.dat, or a tool's record) in the song's folder
+    (or a folder in it); None for no name (blank, or not text). Refused (OutsideFolder) when it leads out of the
+    folder or names no file in it: an absolute or rooted path, a drive letter, a ".." part, the folder itself,
+    a path that resolves outside it (through a link), or a Windows device name (CON, NUL, COM1, "aux.dat" ...).
+    (Until 1.9.1 the tools joined these names to the folder as they were: a downloaded map naming "../x" or an
+    absolute path had them read, overwrite or move a file outside its folder; a device name read or wrote the
+    device.)"""
     if not isinstance(name, str) or not name.strip():
         return None
     w = PureWindowsPath(name)                       # (both separators, drive letters and roots, on any system)
-    bad = bool(w.drive or w.root or ".." in w.parts)
+    bad = bool(w.drive or w.root or not w.parts or ".." in w.parts
+               or any(x.split(".")[0].rstrip(" ").upper() in DEVICE_NAMES for x in w.parts))
     p = Path(folder) / name
     if not bad:
         try:
-            p.resolve().relative_to(Path(folder).resolve())
+            r, top = p.resolve(), Path(folder).resolve()
+            r.relative_to(top)
+            bad = r == top
         except (OSError, ValueError, RuntimeError):
             bad = True
     if bad:
-        raise OutsideFolder(f"{field} {name!r} in Info.dat leads out of the song's folder")
+        raise OutsideFolder(f"{field} {name!r} in {source} leads out of the song's folder")
     return p
+
+
+def check_record_names(folder, items, source: str) -> None:
+    """Refuse (OutsideFolder) a tool's record in .bsmapper (`source`) that names a file outside the song's folder
+    (`items`: (field, name)): an --undo reads, writes, moves and deletes the files its record names, and a
+    downloaded song can bring its own .bsmapper. (Until 1.9.1 a crafted record made an --undo do that anywhere.)
+    The rule is folder_file's; a name it lets through stays inside any folder in the song it is joined to (the
+    backup folders too)."""
+    for field, name in items:
+        try:
+            folder_file(folder, name, field, source)
+        except OutsideFolder as e:
+            raise OutsideFolder(f"{Path(folder).name}: {e}; nothing done") from None
 
 
 def info_file_names(info) -> list[tuple[str, object]]:

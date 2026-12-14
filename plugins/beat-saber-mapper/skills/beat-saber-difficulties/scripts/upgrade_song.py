@@ -661,6 +661,13 @@ def undo(folder: Path, force: bool = False, dry_run: bool = False) -> dict:
         return {"song": folder.name, "undo": "nothing to undo"}
     last = runs[-1]
     man = json.loads((last / "upgrade.json").read_text(encoding="utf-8"))
+    from bsmap import OutsideFolder, check_record_names
+    names_ = [(k, man[k]) for k in ("info", "audio") if k in man] + [(k, n) for k in ("changed", "added") for n in man.get(k) or []] \
+        + [("left", n) for n in (man.get("left") or {})]
+    try:                                                # (a crafted record: until 1.9.1 followed anywhere)
+        check_record_names(folder, names_, f".bsmapper/{last.name}/upgrade.json")
+    except OutsideFolder as e:
+        return {"song": folder.name, "undo": f"left as it is: {e}"}
     info = run_changed_info(man, last)
     names = ([man["info"]] if info else []) + ([man["audio"]] if man.get("audio") else []) \
         + list(man.get("changed", [])) + list(man.get("added", []))

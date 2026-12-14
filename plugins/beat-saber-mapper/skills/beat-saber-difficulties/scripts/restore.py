@@ -207,9 +207,26 @@ def _ladder_changes(bdir: Path) -> list[tuple[str, set]]:
     return out
 
 
+def manifest_names(man) -> list[tuple[str, object]]:
+    """(field, name) for each file the song's manifest names: in the song folder or its .bsmapper."""
+    if not isinstance(man, dict):
+        return []
+    out = [("info_file", man["info_file"])] if "info_file" in man else []
+    for key, fields in (("edited", ("file", "backup")), ("generated", ("file",))):
+        for i, e in enumerate(man.get(key) or []):
+            if isinstance(e, dict):
+                out += [(f"{key}[{i}].{k}", e[k]) for k in fields if k in e]
+    return out
+
+
 def load_manifest(folder: Path) -> dict:
+    """The song's manifest; refused (bsmap.OutsideFolder) when it names a file outside the song's folder (a
+    crafted one in a downloaded song: until 1.9.1 restore.py and the tools' --undo wrote where it said)."""
+    from bsmap import check_record_names
     p = Path(folder) / BACKUP_DIR / "manifest.json"
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    man = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    check_record_names(folder, manifest_names(man), ".bsmapper/manifest.json")
+    return man
 
 
 def save_manifest(folder: Path, man: dict) -> None:
@@ -289,11 +306,15 @@ def undo_edits(folder: Path, what: str, files: set | None = None, legacy: str | 
     ladder still waiting (ladder.py --undo first), or a change outside these tools. With `force` the copy
     goes back over another tool's or an outside change (the line names what was lost); never over a
     waiting ladder. Returns one line per file."""
+    from bsmap import OutsideFolder
     folder = Path(folder)
     bdir = folder / BACKUP_DIR
     if (bdir / "audio-swap-pending").exists():
         return [f"{folder.name}: a swapped recording is waiting (swap_audio.py): --undo or --finish it first"]
-    man = load_manifest(folder)
+    try:
+        man = load_manifest(folder)
+    except OutsideFolder as e:
+        return [str(e)]
     ed = man.get("edited", [])
     ladders = _ladder_changes(bdir)
     out = []
@@ -377,7 +398,11 @@ def restore(folder: Path) -> str:
         return f"{folder.name}: its ladder was evened (ladder.py) after: run ladder.py --undo first, then restore.py"
     if (bdir / "audio-swap-pending").exists():
         return f"{folder.name}: a swapped recording is waiting (swap_audio.py): --undo or --finish it first"
-    man = json.loads(man_path.read_text(encoding="utf-8"))
+    from bsmap import OutsideFolder
+    try:
+        man = load_manifest(folder)                     # (until 1.9.1 read here unchecked)
+    except OutsideFolder as e:
+        return str(e)
     removed, put_back = [], []
     # levels changed in place (fix_walls.py, fix_cubes.py, ...): each file is put back from its oldest
     # copy, the file as it was before any of those tools changed it
