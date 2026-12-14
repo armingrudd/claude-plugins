@@ -3399,11 +3399,11 @@ def tools_r1_audit_checks(tmp: Path) -> list[str]:
         create_song.build_levels, create_song.human_grid, A.analyze = real
     # a song whose saved moves file create_song refuses: that song is skipped, the next one built
     gen3 = base / "gen3"
-    for name in ("Zorvel - Abra", "Zorvel - Brem"):
+    for name in ("Zorvel - Abvek", "Zorvel - Brem"):
         _mini_song(gen3 / name, {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 0.5)))})
         (gen3 / name / "song.egg").write_bytes(b"\0" * 16)
-    (gen3 / "Zorvel - Abra" / ".bsmapper").mkdir()
-    (gen3 / "Zorvel - Abra" / ".bsmapper" / create_song.MOVES_FILE).write_text("{}", encoding="utf-8")
+    (gen3 / "Zorvel - Abvek" / ".bsmapper").mkdir()
+    (gen3 / "Zorvel - Abvek" / ".bsmapper" / create_song.MOVES_FILE).write_text("{}", encoding="utf-8")
     built_ = []
 
     def record(src, wanted, **kw):
