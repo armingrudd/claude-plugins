@@ -10770,6 +10770,69 @@ def songbuild_r2_tempo_inner_checks() -> list[str]:
     return fails
 
 
+def songbuild_r3_tempo_drums_checks() -> list[str]:
+    """A tempo map's left-out stretches are confirmed on the separated drums part where the song has one (create_song.
+    pulse_top, inner_samples), on made-up parts: drums that play 32 beats at 114 and 32 at 126 BPM between two
+    trusted samples, the tracked beats 25 ms uneven there, buried in the mix under dense synth stabs. With the drums
+    part the stretch's windows give samples on the drums' own beat; on the full mix alone (no parts, or drums too
+    quiet in the song to count) none. Until 1.9.3 only the full mix was asked, and a band's tempo change under a busy
+    mix was not followed (the map ran straight across)."""
+    import audio as A
+    import vocals
+    CS = create_song
+    fails = []
+    rng = np.random.default_rng(7)
+    times, t = [1.0], 1.0
+    for n, bpm in ((32, 114.0), (32, 126.0)):
+        for _ in range(n):
+            t += 60.0 / bpm
+            times.append(t)
+    times = np.asarray(times)
+    size = int((t + 2.0) * SR)
+    drums = (rng.standard_normal(size) * 0.002).astype(np.float32)
+    tt = np.arange(int(0.25 * SR)) / SR
+    kick = (np.sin(2 * np.pi * (110 * np.exp(-tt * 18) + 45) * tt) * np.exp(-tt * 14)).astype(np.float32)
+    for x in times:
+        i = int(x * SR)
+        seg = kick[:size - i]
+        drums[i:i + len(seg)] += seg
+    synth = np.zeros(size, dtype=np.float32)
+    ts = np.arange(int(0.06 * SR)) / SR
+    for x in np.cumsum(rng.uniform(0.02, 0.05, int(t / 0.02))):    # (stabs at no beat, every 20-50 ms)
+        i = int(x * SR)
+        if i >= size:
+            break
+        seg = (np.sin(2 * np.pi * rng.uniform(300.0, 2400.0) * ts) * np.exp(-ts * 30)).astype(np.float32)[:size - i]
+        synth[i:i + len(seg)] += seg
+    a = A.analyze_array(drums * 0.05 + synth, SR)
+
+    def part(name, y):
+        au = A.analyze_array(y, SR)
+        return vocals.Part(name, A.HOP / SR, au.flux, au.tonal, au.rms * float(np.sqrt(np.mean(y ** 2))), au.onsets)
+    bt = times + np.concatenate([[0.0], rng.uniform(-0.025, 0.025, len(times) - 2), [0.0]])
+    kt = np.arange(len(times), dtype=float)
+    K, T = np.array([0.0, float(len(times) - 1)]), np.array([times[0], times[-1]])
+    spb = 0.5
+    a.parts = None
+    mix = CS.inner_samples(bt, kt, K, T, a, spb)
+    a.parts = {"drums": part("drums", drums), "other": part("other", synth * 0.3), "bass": None}
+    got = CS.inner_samples(bt, kt, K, T, a, spb)
+    a.parts = {"drums": part("drums", drums * 0.01), "other": part("other", synth), "bass": None}
+    a._pulse_tops = None
+    quiet = CS.inner_samples(bt, kt, K, T, a, spb)
+    true = {float(k): float(x) for k, x in zip(kt, times)}
+    worst = max([abs(x - true[k]) for k, x in got] or [9.0])
+    if len(got) < 4 or worst > 0.02:
+        fails.append(f"tempo map on the drums: drums at 114 then 126 BPM under a busy mix: {len(got)} samples from the drums "
+                     f"part (at most {worst * 1000:.0f} ms off their beat), meant 4 or more within 20 ms")
+    if mix or quiet:
+        fails.append(f"tempo map on the drums: samples from the full mix alone ({len(mix)}) or with drums too quiet to "
+                     f"count ({len(quiet)}): the test cannot tell")
+    print("tempo map on the drums: a tempo change the busy mix hides confirmed on the drums part" if not fails
+          else "tempo map on the drums: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -16414,6 +16477,7 @@ def main() -> int:
         fails += songbuild_r1_into_ladder_checks(wav, song, Path(tmp))
         fails += songbuild_r1_one_saber_dip_checks(wav, Path(tmp))
         fails += songbuild_r2_tempo_inner_checks()
+        fails += songbuild_r3_tempo_drums_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
