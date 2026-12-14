@@ -89,7 +89,11 @@ def _hue_gap(a, b) -> float:
 # game draws greys and silvers too (one hand of EDM, Timbaland, Kaleidoscope), so a hand needs no colour
 # of its own: it needs to look unlike the other hand, at least as unlike as the two hands of the game's
 # own closest pair (CIE Lab distance; Metallica's: 38). Two hands closer than that: the right hand
-# changes the least that parts them (its hue turned, or its lightness), the left stays.
+# changes the least that parts them (its hue turned, or its lightness), the left stays. Walls likewise:
+# the game draws a wall by its colour's glow (its edges burn in it, its faces are tinted by it), so a
+# wall darker than the darkest walls of the game's own schemes (Origins' deep teal, lightness 0.23) is
+# hard to see, and a near-black one all but invisible: such walls are made brighter to that lightness,
+# their hue kept.
 _GAME: dict = {}
 
 
@@ -120,6 +124,8 @@ def game_limits() -> dict:
         _GAME["lightest"] = round(max(_hls(rgb(c))[1] for pair in blocks for c in pair), 3)
         _GAME["darkest"] = round(min(_hls(rgb(c))[1] for pair in blocks for c in pair), 3)
         _GAME["pair_gap"] = round(min(colour_gap(rgb(a), rgb(b)) for a, b in blocks), 1)
+        walls = [rgb(e["walls"]) for e in environments().values() if e.get("walls")]
+        _GAME["walls_darkest"] = round(min(_hls(c)[1] for c in walls), 3)
     return _GAME
 
 
@@ -188,12 +194,20 @@ def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
     if "walls" not in out:
         h, l, s = _hls(out["lightsLeft"])
         out["walls"] = _from_hls(h, 0.5, max(0.6, s))
+    floor = game_limits()["walls_darkest"]
+    h, l, s = _hls(out["walls"])
+    if l < floor - 0.004:                                  # a wall must show: no darker than the game's own
+        was, out["walls"] = out["walls"], _from_hls(h, floor, s)
+        notes.append(f"walls made brighter so they show in the game (no darker than the game's darkest walls, "
+                     f"{floor:.2f}), their hue kept: {to_hex(was)} -> {to_hex(out['walls'])}")
     hw = _hls(out["walls"])[0]
     for hand in ("left", "right"):
         if _hue_gap(hw, _hls(out[hand])[0]) < 12 and abs(_hls(out["walls"])[1] - _hls(out[hand])[1]) < 0.08:
-            h, l, s = _hls(out["walls"])
-            out["walls"] = _from_hls(h, l - 0.12, s)       # a wall must not look like a block
-            notes.append(f"walls darkened so they do not look like the {hand} hand's blocks")
+            h, l, s = _hls(out["walls"])                   # a wall must not look like a block: a shade
+            lh = _hls(out[hand])[1]                        # darker, or lighter where darker would hide it
+            darker = lh - 0.1 >= floor
+            out["walls"] = _from_hls(h, lh - 0.1 if darker else lh + 0.1, s)
+            notes.append(f"walls made {'darker' if darker else 'lighter'} so they do not look like the {hand} hand's blocks")
             break
     return {k: to_hex(v) for k, v in out.items()}, notes
 

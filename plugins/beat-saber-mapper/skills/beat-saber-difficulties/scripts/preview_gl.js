@@ -202,19 +202,63 @@ if (renderer) {
   const dots = inst(new THREE.CircleGeometry(0.068, 24).translate(0, 0, h + 0.004), arrowMat, MAXN);
   const linkGeo = new RoundedBoxGeometry(CUBE, 0.11, 0.3, 2, 0.03);
   const links = [inst(linkGeo, cubeMat(), 200), inst(linkGeo, cubeMat(), 200)];
-  const bombMat = new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.6, metalness: 0.25 });   // matte black, as in the game
+  // bombs: dark glossy metal balls with spikes, as in the game, where they are seen by what they reflect and by
+  // their outline against the lit scene; here a rim of the scene's light (rimCol, set every frame) and their own
+  // reflections keep them clear against the dark air
+  const bombEnv = pmrem.fromScene(new RoomEnvironment(), 0.02).texture;
+  const bombMat = new THREE.MeshStandardMaterial({ color: 0x1a1b21, roughness: 0.32, metalness: 0.8, envMap: bombEnv, envMapIntensity: 1.5 });
+  const rimCol = new THREE.Color(0.35, 0.36, 0.42);
+  bombMat.onBeforeCompile = sh => {
+    sh.uniforms.rimCol = { value: rimCol };
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 rimCol;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n" +
+        "{ float f = 1.0 - abs(dot(normal, normalize(vViewPosition))); totalEmissiveRadiance += rimCol * (0.12 + pow(f, 2.2)); }");
+  };
   const bombs = inst(new THREE.IcosahedronGeometry(0.19, 2), bombMat, 64);
   const spikes = inst(new THREE.ConeGeometry(0.045, 0.17, 8).translate(0, 0.22, 0), bombMat, 64 * 6);
   const SPIKE_Q = [[0, 0, 0], [Math.PI, 0, 0], [0, 0, Math.PI / 2], [0, 0, -Math.PI / 2], [Math.PI / 2, 0, 0], [-Math.PI / 2, 0, 0]]
     .map(e => new THREE.Quaternion().setFromEuler(new THREE.Euler(...e)));
 
-  // ---------- walls: a clear glassy body with glowing edges ----------
+  // ---------- walls: as in the game, a frame of white-hot edges glowing in the wall's colour, and crackling lines of
+  // light across faces you see through ----------
   const MAXW = 48;
-  // the body is an even tint (not lit like a solid), the edges are saturated neon that blooms white-hot
-  const wallMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide });
+  // the crackle: jagged lines of light on a faint fill, drawn once; laid on each face in metres (vMapUv below), so a
+  // long wall gets more of it, not a stretched copy
+  const crackTex = (() => {
+    const N = 256, cv = document.createElement("canvas"); cv.width = cv.height = N;
+    const g = cv.getContext("2d");
+    g.fillStyle = "rgba(255,255,255,0.035)"; g.fillRect(0, 0, N, N);
+    let seed = 7;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    g.lineCap = g.lineJoin = "round";
+    for (let k = 0; k < 9; k++) {                            // each line wanders across the tile and wraps round its edges
+      let x = rnd() * N, y = rnd() * N, a = rnd() * Math.PI * 2;
+      const pts = [[x, y]];
+      for (let j = 0; j < 14; j++) { a += (rnd() - 0.5) * 1.6; x += Math.cos(a) * 14; y += Math.sin(a) * 14; pts.push([x, y]); }
+      for (const [w, al] of [[4, 0.12], [1.3, 0.85]])       // a soft glow, then the bright line
+        for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+          g.strokeStyle = `rgba(255,255,255,${al})`; g.lineWidth = w; g.beginPath();
+          pts.forEach(([px, py], i) => (i ? g.lineTo(px + ox, py + oy) : g.moveTo(px + ox, py + oy))); g.stroke();
+        }
+    }
+    const tx = new THREE.CanvasTexture(cv); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace;
+    return tx;
+  })();
+  const wallMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: crackTex, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide });
+  wallMat.onBeforeCompile = sh => {                          // the face's size in metres, from the instance's scale
+    sh.vertexShader = sh.vertexShader.replace("#include <uv_vertex>", "#include <uv_vertex>\n" +
+      "#ifdef USE_INSTANCING\n" +
+      "{ vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));\n" +
+      "  vec3 an = abs(normal); vec2 s2 = an.x > 0.5 ? sc.zy : (an.y > 0.5 ? sc.xz : sc.xy);\n" +
+      "  vMapUv = uv * s2 / 1.4 + vec2(instanceMatrix[3].x * 0.37, instanceMatrix[3].z * 0.11); }\n" +
+      "#endif");
+  };
   const walls = inst(new THREE.BoxGeometry(1, 1, 1), wallMat, MAXW);
   const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const edges = inst(new THREE.BoxGeometry(1, 1, 1), edgeMat, MAXW * 12);
+  const glowMat = additive({ opacity: 0.2 });                // a soft halo round each edge, beside the bloom
+  const glows = inst(new THREE.BoxGeometry(1, 1, 1), glowMat, MAXW * 12);
 
   // ---------- arcs: glowing tubes, built once per arc ----------
   // arcs end just behind the cutting plane (an arc whose head has passed would otherwise run past the camera)
@@ -344,7 +388,12 @@ if (renderer) {
         faces[c].material.color.copy(hand[c]); faces[c].material.emissive.copy(hand[c]);
         arcMats[c].color.copy(hand[c]).multiplyScalar(1.6);
       }
-      setCol(wallMat.color, L.walls, 0.07); setCol(edgeMat.color, L.walls, 2.2);
+      // (the wall's colour, kept bright enough to read on any scene: a dark scheme colour keeps its hue)
+      const wc = col3(L.walls), lum = 0.2126 * wc.r + 0.7152 * wc.g + 0.0722 * wc.b;
+      if (lum < 0.25) wc.multiplyScalar(0.25 / Math.max(lum, 0.01));
+      wallMat.color.copy(wc).lerp(new THREE.Color(1, 1, 1), 0.3).multiplyScalar(0.8);
+      edgeMat.color.copy(wc).lerp(new THREE.Color(1, 1, 1), 0.5).multiplyScalar(2.0);
+      glowMat.color.copy(wc).multiplyScalar(1.0);
       for (const { mesh } of arcCache.values()) { scene.remove(mesh); mesh.geometry.dispose(); }
       arcCache.clear();
     }
@@ -590,7 +639,10 @@ if (renderer) {
     sparkGeo.setDrawRange(0, ns * 2); sp.needsUpdate = sc.needsUpdate = true;
     done(cubes[0], cubes[1], halos[0], halos[1], faces[0], faces[1], arrows, dots, blocks, strips, clouds, lasers, laserGlow, stripes);
 
-    // bombs
+    // bombs; their rim takes the scene's light (a steady cool grey under it, so a dark stretch still shows them)
+    const rimL = mix(mix(left.col, right.col, 0.5), cen.col, 0.4);
+    const rimB = Math.min(1, 0.35 * (left.br + right.br) + 0.4 * cen.br + 0.3 * back.br);
+    setCol(rimCol, rimL, 0.5 * rimB).add(tmpC.setRGB(0.2, 0.21, 0.25));
     let nb = 0, nsp = 0;
     for (let i = lowerBound(lv.bombs, t + 0.0); i < lv.bombs.length && lv.bombs[i][0] <= t1 && nb < 64; i++) {
       const o = lv.bombs[i], z = M.z(o[0], t);
@@ -615,12 +667,17 @@ if (renderer) {
       const ya = wallY(Math.min(y, y + hh)), yb = wallY(Math.max(y, y + hh));
       pos.copy(V((xa + xb) / 2, (ya + yb) / 2, (z0 + z1) / 2)); q.identity(); scl.set(xb - xa, yb - ya, z1 - z0);
       walls.setMatrixAt(nw++, m4.compose(pos, q, scl));
-      const T = 0.022, xs = [xa, xb], ys = [ya, yb], zs = [z0, z1];
-      for (const yy of ys) for (const zz of zs) { pos.copy(V((xa + xb) / 2, yy, zz)); scl.set(xb - xa + T, T, T); edges.setMatrixAt(ne++, m4.compose(pos, q, scl)); }
-      for (const xx of xs) for (const zz of zs) { pos.copy(V(xx, (ya + yb) / 2, zz)); scl.set(T, yb - ya + T, T); edges.setMatrixAt(ne++, m4.compose(pos, q, scl)); }
-      for (const xx of xs) for (const yy of ys) { pos.copy(V(xx, yy, (z0 + z1) / 2)); scl.set(T, T, z1 - z0 + T); edges.setMatrixAt(ne++, m4.compose(pos, q, scl)); }
+      // the twelve edges: a bright core and a wider soft glow round it
+      const T = 0.034, G = 0.1, xs = [xa, xb], ys = [ya, yb], zs = [z0, z1];
+      const edge = (cx, cy, cz, lx, ly, lz) => {
+        pos.copy(V(cx, cy, cz)); scl.set(lx + T, ly + T, lz + T); edges.setMatrixAt(ne, m4.compose(pos, q, scl));
+        scl.set(lx + G, ly + G, lz + G); glows.setMatrixAt(ne++, m4.compose(pos, q, scl));
+      };
+      for (const yy of ys) for (const zz of zs) edge((xa + xb) / 2, yy, zz, xb - xa, 0, 0);
+      for (const xx of xs) for (const zz of zs) edge(xx, (ya + yb) / 2, zz, 0, yb - ya, 0);
+      for (const xx of xs) for (const yy of ys) edge(xx, yy, (z0 + z1) / 2, 0, 0, z1 - z0);
     }
-    walls.count = nw; edges.count = ne; done(walls, edges);
+    walls.count = nw; edges.count = glows.count = ne; done(walls, edges, glows);
 
     // arcs
     const live = new Set();

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # Beat Saber difficulties
@@ -162,6 +162,21 @@ saying a separator is not installed or offering to install it, check with
 packages folder, which Python leaves out when started with `-I` or `-s`. The scripts add that folder
 back themselves, so never reinstall because of an import error under `-I`.
 
+**Optional: a beat model** (`beat_model.py`: Beat This!, `pip install beat-this`, on the same
+PyTorch; its model is downloaded once). The plugin's own tracker follows the song's strongest
+onsets, and where those are its off-beats (hi-hats, an off-beat bass) its beat sits half a beat
+off the music's: blocks on the "and", every dance count late. With the model installed the
+tracked beat is pulled onto the beats it hears (same tempo; the onsets still set the exact time),
+it follows a tempo change the model hears (a slower chorus, a medley's parts), and its downbeats
+give the bars' beat 1 when the moves file has no `bar_line` (and put a `bar_line` read half a beat
+off on the right beat). A model counting a 6/8 song's dotted beat in two eighths, or one whose beat
+wavers between two levels of the song's, still puts the beat on the music's (its bars; its
+downbeats).
+In the library it put 12 songs whose generated blocks sat on their human mapper's off-beats back on
+the beat and moved none off it. The report's `beat_model` says whether it was used, how many of its
+beats sit on the beat before and after and any `tempo_changes`; `bars_from` where beat 1 came from.
+Ask before installing it.
+
 Custom songs live in `<Beat Saber>/Beat Saber_Data/CustomLevels/<song folder>/` (Windows/Steam:
 `C:\Program Files (x86)\Steam\steamapps\common\Beat Saber\Beat Saber_Data\CustomLevels`). Folder
 names contain brackets and spaces: always quote paths (PowerShell: `-LiteralPath`). **Close Beat
@@ -197,7 +212,10 @@ going on past hearing, a long ring or a noise after the last note) is cut and fa
 1.5 s (`quiet_tail_s`: how long the song went on after its music was last heard; `cut_end_s`). A
 recording that starts or stops mid-sound (cut from a longer one) fades in over 2 ms there (no click
 after the lead-in) or out over its last 1.5 s (0.5 s when it stops quietly), and one that stops at
-once gets 1.5 s of silence after it (`fade_in_s`, `fade_out_s`, `tail_added_s`). The game's `song.egg` is this
+once gets 1.5 s of silence after it (`fade_in_s`, `fade_out_s`, `tail_added_s`). Where a level's last
+block would then come 2 s or less before the song ends (a song that stops on its last hit), silence
+is added after it up to 3 s after that block (`end_silence_added_s`; the ranking criteria ask more
+than 2 s, the mapping wiki plans 3-4 s). The game's `song.egg` is this
 prepared audio; the timed lyrics move with it (pass the `.lrc` timed to the recording as it is).
 The report's `audio_prep` says what was done (`shift_s`: how much later everything sounds than in
 the recording). The audio is also brought to the loudness of the game's own songs (`loudness.py`:
@@ -208,6 +226,31 @@ stays as it is (its levels are timed to it). When
 its music starts at once, the new levels leave out its first 2 s or so and the report's `lead_in`
 says so: offer `swap_audio.py --lead-in` (section G), which gives the song the same lead-in,
 moves every level with it and gives the generated levels their opening beats.
+
+**On the editor's grid** (built in): a new song's beats are put on its levels' whole beats, so that
+every block on a beat or a share of one sits on an editor's grid lines, where a mapper puts it (the
+wiki's audio set-up). Its audio gets a little more silence before the music, or up to 0.25 s less
+(the music still starts 1.75 s in or more), so that the sounds on its beats fall on the grid's beats
+(the report's `grid.lead_in_change_s`); the tracked beats, and the blocks whose sound is within 12 ms
+of their place on the grid (the analysis times a sound to 11.6 ms), go on the lines. A band recorded
+without a click drifts from one tempo (a live drummer): where its beat moves more than 30 ms against
+the one tempo's grid, the song gets a **tempo map**, regions of steady tempo changing on bar lines
+four bars apart or more, the first from 0:00 at the tempo the music starts at (the silence before the
+music puts a whole beat of it there), kept only when it puts clearly more of the song's sounds on the
+grid's lines than the one tempo's grid would (`grid.tempo_map`: where each region starts, and its tempo). A studio band's sounds keep one place in
+the beat and get none, however a beat tracker wanders around them: its beats are that one grid's
+(where a tracker followed a bass swelling after the kicks in a drop, took an outro's hits on the half
+beats for the beat, or rushed and came back, they go back on it; the report's `studio_grid` says how
+many, and names a part that keeps its tracked beats: an intro recorded off the rest's grid, an intro or
+ending at a tempo of its own). The map times nothing: every
+object sounds where it would without it. It is written as each format keeps tempo changes (v4:
+`AudioData.dat`; v3: each level's `bpmEvents`, and `BPMInfo.dat` as the official editor keeps it); a
+v2 song gets none (its levels would carry it as BPM events not every game version reads).
+`grid.blocks_on_grid`: the share of the hardest level's blocks within 12 ms of a quarter or a third of
+the grid's beat (the others are on sounds the voice or the band puts between them). A song with a tempo
+map takes no `swap_audio.py --retempo`, and `idle_walls.py` leaves its levels; a v4 one takes no
+`swap_audio.py` swap or lead-in either (to put another recording under it, build it again from that
+one), and a v3 one's levels end up on one steady tempo after a swap (section G).
 
 ```
 python scripts/create_song.py "<audio file>" --out "<folder>" [--lyrics <file.lrc>] [--moves <file>] [--look <file>] [--music-type pop|rock|hiphop|four_on_floor|ballad] [--instrumental] [--difficulties Easy,Normal] [--format v2|v3|v4] [--game "<Beat Saber folder>"] [--mark-custom] [--title T --artist A] [--folder-name N] [--seed N] [--dry-run]
@@ -234,7 +277,8 @@ Saber levels"), built with the same moves, lyrics and voice; the report's `one_s
 
 **Read the report and tell the user, in plain words:** which moves (`moves`, `music_type`) and which
 look (`look`, and why) were used; whether the voice was separated (`voice`, `parts`) and lyrics used
-(`lyrics_gaps`, `lyrics_unwritten` and `lyrics_timing`: see below); whether a lead instrument (a
+(`lyrics_gaps`, `lyrics_unwritten`, `lyrics_timing` and `lyrics_on_voice`: see below); where the
+beat and the bars came from (`beat_model`, `bars_from`, `bar_notes`); whether a lead instrument (a
 violin, a sax, a synth lead) plays where nobody sings (`lead`: how long; its held notes and phrases
 get arcs as the voice's do, how-levels-are-built.md); what the audio prep did
 (`audio_prep`); which elements suit the song (`elements`: how much it is sung, whether a lead
@@ -249,10 +293,14 @@ towers the hard hits got: the wiki's bigger hits for bigger sounds), `sliders` a
 `njs_events` when the NJS dips in calm passages (format 4.1 only: the blocks float a little slower
 there; ScoreSaber would not rank such a level); `long_intro` when the first thing to hit comes after a
 long intro (the wiki suggests trimming it; no script cuts music: ask the user); `feel` when it is a triplet feel (blocks on the
-thirds of the beat: a shuffle, a 6/8 song); `move_notes` (figures to redesign) when present;
+thirds of the beat: a shuffle, a 6/8 song); `move_notes` (figures to redesign; a file with no
+sections) when present, `moves_on_words` (where each move danced on its words was danced, or that
+its words were not found) and per level `body_walls` (how many of the dance's leans and crouches got
+their wall, and why the others did not);
 `tempo_note` when the tempo it found is over 180 BPM: a dance song in double time and a fast rock song
 sound alike to it, so when the song is felt at half (its dance, its video's counts), build it again with
-`--bpm` at half and say so. When even the top level is short of blocks
+`--bpm` at half and say so; the same when the beat model counts half a tempo found under 160 (a ballad
+counted at double its beat: its levels come twice as busy as it moves). When even the top level is short of blocks
 (Expert+ "feels like Expert" by density), the song has no more sounds for it and Expert+ differs by
 speed (NJS): say so rather than filling it with blocks on no sound.
 
@@ -305,18 +353,27 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   second with the last one long before the song ends, or every line a few seconds early or late
   (timed to a version with a longer or shorter intro). The build prints `lyrics timing:` and the
   report's `lyrics_timing` says what it found (also a voice that sings on long after the last
-  line). Then, and whenever lrclib has several results near the song's length, compare them all
+  line, and a line sung after the pause the lyrics end it with: the line and its pause swapped in
+  the file, so swap their two time tags there and build again). Then, and whenever lrclib has several results near the song's length, compare them all
   in one run on the separated voice:
   ```
   python scripts/align.py "<song folder or audio file>" --lyrics <a.lrc> <b.lrc> [...] --find-shift --summary --save <best.lrc>
   ```
-  For each candidate it prints how many of its words the aligner is sure of and the same timing
-  notes, and it names the one with the most sure words; `--save` writes that one: build with it.
+  For each candidate it prints how many of its words the aligner is sure of (both looks, so a file
+  timed a second early is not taken for a better one) and the same timing notes, and it names the
+  best: the most sure words, less a little for each sung word another file has that it leaves out (a
+  chorus, or the "oh-oh" chants the aligner is seldom sure of, which still get arcs; lines nobody
+  sings, credits or an outro, count for nothing); of files about as sure, the one timed on the voice
+  (where the aligner finds the lines' first words against their tags: a file timed early often gets
+  a few more words sure) when it leaves out no more words; `--save`
+  writes that one: build with it. Results with the same
+  words but times up to a second apart are as good: the build moves the lines where they are sung.
   `--find-shift` first looks for the one constant shift that lines each candidate up with the voice:
   the voice's loudness picks the few shifts that fit it best (where the voice never stops, rap or a
   singer who sings on through the bars, they repeat every bar or two and the best of them can be a
   bar off), the aligner tries each, moves the surest a little while it gets surer, and the shift is
-  kept only when the aligner is clearly surer of the words with it (it prints what it tried). When
+  kept only when the aligner is clearly surer of the words with it and it does not put the lines
+  clearly further off the voice (it prints what it tried). When
   none of those is kept and the aligner is sure of under a third of the words as they are, it also
   tries a shift every 0.5 s within 8 s either way (the `grid`: lyrics timed to a version with a longer
   intro, where the loudness points elsewhere) and moves the surest the same way. Without
@@ -330,7 +387,9 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   read the dance count by count on the song's beat (a cookie or sign-in wall in the way:
   `references/song-moves.md`, "Getting to the video", says what to click and what to ask the user),
   and write it as this song's figures (poses on the counts: where each arm arrives and which way it
-  moves) and the parts of the song each is danced in. The method and the file format are in
+  moves, and where the body leans or goes down: walls make the player do it too) and the parts of
+  the song each is danced in, by time or by the words a signature move is danced on (it then
+  starts on the beat its first word is sung on, every time). The method and the file format are in
   `references/song-moves.md`; every song's figures come from its own video, so no two songs dance
   alike.
   Pass the file with `--moves <file>`; it is saved with the song
@@ -341,7 +400,10 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   `references/moves/library.json` (part of the plugin: never edit it; moves for a song go in that
   song's own moves file). Tell the user which it was (the report's `moves` and `music_type`).
   **When the measured type is clearly wrong** (a metal song typed a ballad, a ballad typed
-  four-on-the-floor), pass the right one with `--music-type`: it sets the general moves (with no
+  four-on-the-floor), pass the right one with `--music-type`. The audio finds only about half of
+  rock and metal songs (metal with an orchestra or a choir over it, and rock with a kick on every beat,
+  read as pop or four-on-the-floor): for a rock or metal band's song, pass `--music-type rock` unless the report
+  already says rock. It sets the general moves (with no
   moves file), the look picked from the audio (with no look file), and how many chains, walls and
   bombs the levels get. The report then has `music_type` (the one used) and
   `music_type_measured`. The type the levels were built as, set or measured, is kept with the song
@@ -359,7 +421,8 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   (method, environments grouped by look, and format in `references/song-look.md`) and pass it with
   `--look <file>`; it is saved with the song (`.bsmapper/look.json`). With no look file a new song's
   look is picked from the audio's mood alone. The colours are checked so the hands stay easy to tell
-  apart and visible (`color_notes`). Tell the user which look it was and why (the report's `look`).
+  apart and visible and the walls show in the game (`color_notes`). Tell the user which look it was
+  and why (the report's `look`).
 - **Words placed exactly** (optional, with a separator and torchaudio: `align.py`): the timed lyrics
   are aligned to the separated voice (Meta's MMS aligner, a one-time 1.2 GB download; ask the user
   first), giving when each word is sung. Where it is sure, each chorus line's words get their place
@@ -367,7 +430,15 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   row ("dance dance", "move move") is an arced burst of doubles: both sabers cut both words, each
   carried by an arc from the first to the second (strong, not the strongest). A word it is not sure
   of gets no double rather than a wrong one. Lyrics in other scripts are romanized for it.
-  `python scripts/align.py "<song>"` lists every word's time.
+  `python scripts/align.py "<song>"` lists every word's time. The lines then start where the voice
+  sings them: a line whose first word it is sure of starts there, the others move as the lines near
+  them, or as the song's, when those agree (lyrics timed early or late all through, or in a part);
+  the aligner then looks again with the lines there, in tighter windows, and each line keeps the
+  look it fits better (how-levels-are-built.md, "The aligner's second look");
+  the report's `lyrics_on_voice` says how many moved and how far, and the build keeps the moves in
+  `.bsmapper/lyrics_on_voice.json` for check.py and the audit (the lyrics file stays as given). A
+  line that runs on to the next line's tag over a pause in the singing (no empty tag before an
+  instrumental) ends where the voice stops (`lyrics_stops`).
 - **Words**: players often say "chain" for any rapid run of blocks. In the game a chain is one
   arrow block with a trail of slices cut in one swing; rapid separate blocks are a burst (short) or
   a stream (long). When a user's word could mean either, ask or show both; see
@@ -377,8 +448,9 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   and pass `--title`/`--artist` when they differ. Store notes in the title go to the game's subtitle
   ("Sunrise (Radio Edit)" is shown as Sunrise / Radio Edit; also feat., remaster, version,
   soundtrack), "[Explicit]" is dropped. The folder is `<Artist> - <Title> (generated)`.
-- The tempo is measured exactly (a steady grid over the whole song, ~0.03%; a whole BPM when it
-  fits practically as well as the best), not rounded to the analysis frames.
+- The tempo is measured exactly (a steady grid over the whole song, ~0.03%; a whole BPM when its
+  grid keeps within 5 ms of the measured one's from the song's middle to its ends, as for a song
+  made at one; else the measured decimal, as the wiki keeps it), not rounded to the analysis frames.
   If it looks wrong (half/double what the user expects, or notes feel off the beat), rerun
   with `--bpm <value>`. A song written with a rounded BPM gets its exact one without moving
   anything: `swap_audio.py "<song folder>" --retempo`.
@@ -503,7 +575,9 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
 - Base audio = the longest recording unless `--base` says otherwise. Parts of
   it that a level's own version doesn't contain (e.g. the album intro missing
   from a radio edit) are filled with generated notes at that level's difficulty
-  (`--no-fill` to leave gaps). The labels say so, e.g. "Hard (<mapper> + generated)".
+  (`--no-fill` to leave gaps), each hand's swings alternating across the joins (a
+  generated swing that would cut the way the mapper's last one did is left out). The
+  labels say so, e.g. "Hard (<mapper> + generated)".
 - Writes `<Artist> - <Title> (<mappers>)`, moves the originals to
   `CustomLevels (merged originals)` next to CustomLevels (the game doesn't see
   it), and moves scores/favourites in PlayerData.dat (backup inside the merged
@@ -523,6 +597,9 @@ python scripts/difficulty.py rate "<song folder>" # 1 = Easy ... 5 = Expert+, co
 python scripts/audit.py "<song folder>"           # second-by-second sync audit (--json: as data; --source: see below)
 python scripts/sabers.py "<song folder>"           # every bomb's distance to the blades, as the preview swings and dodges them
 ```
+Their times are the song's own audio's (as the game and the preview play it): for a generated song whose
+audio got a lead-in or had silence cut at its start, both say by how much that is later or earlier than
+the recording, its lyrics file and its video; take it off before comparing with them.
 Besides the numbers per difficulty (`references/difficulty-rules.md`), check.py tests the mapping
 wiki's and the ranking criteria's hard limits (`references/mapping-wiki.md`): multi-note hits (across
 the swing, pointing different ways, a dot beside an arrow; none on Easy, two blocks at most on Normal
@@ -556,7 +633,8 @@ plays like Expert, as ..."); `--json` keeps each such measure under `feel`. NJS 
 plugin made are no note (its build report says once that ScoreSaber does not rank them).
 **Timing against the music** (check.py, from the song's audio and its separated voice and parts when
 cached; `timing.py`): in a level made from the audio, a block with no sound under it (no hit,
-syllable or buried hit of a separated part within 50 ms, outside a steady run of blocks) or off the
+syllable or buried hit of a separated part within 50 ms, where the voice starts a shouted word
+counted as a syllable too, outside a steady run of blocks) or off the
 beat on a faint sound (more than 30 ms off the beat grid's quarters and thirds, weaker than most
 sounds around it, a part's buried hit included, and not a syllable the voice attacks) is a PROBLEM; in any level, so a human-made one too, a whole level or a stretch of
 it that comes early or late is a PROBLEM when two measures agree (the lag that lines the blocks up
@@ -595,7 +673,12 @@ start was not changed (no `shift_s` in its `audio_prep`) you may pass the record
 converting it for the game changes which hits a detector finds a little. Where the prep cut or
 padded the start, the recording is not on the song's timeline, and `--source` is ignored (it says
 so). Fix what it lists before asking the user to play; held notes among powerful doubles show as "by
-design". Users notice arcs that start or end off the voice and blocks off the beat at once, and stop
+design", and so does what the build left without an arc on purpose (a held note past the level's budget
+of voice arcs, singing under a dance danced on its words, a sung ending or hook word whose arc would take
+a powerful double's down cut, singing the arc maker found no way to follow, with each hand's reason: the
+build's record in the song's `.bsmapper/voice_record.json`, read while the song keeps the audio it was
+built on). Read those reasons too: a reason that comes up again and again is a fault to fix. Users notice arcs
+that start or end off the voice and blocks off the beat at once, and stop
 reviewing. Mention problems in the user's human-made levels; fix them only when the user asks. For
 "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall art
 (Noodle/Mapping Extensions), which the unmodded game draws in the lanes, and cuts walls a block

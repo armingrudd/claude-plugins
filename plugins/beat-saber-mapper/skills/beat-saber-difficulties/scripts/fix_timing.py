@@ -238,6 +238,7 @@ def smooth(song, lvl) -> Level:
     lv = level_from(song, lvl, raw) if raw is not None else lvl
     if _version_of(lv.raw).startswith("3") and lv.raw.get("sliders"):
         crowded = {id(s) for s in E.crowded_arcs(lv.notes, lv.raw["sliders"])}
+        crowded |= E.run_orphans(lv.notes, lv.raw["sliders"], crowded)     # (a burst's link left alone goes too)
         if crowded:
             raw = copy.deepcopy(lv.raw)
             raw["sliders"] = [s for s in lv.raw["sliders"] if id(s) not in crowded]

@@ -93,8 +93,9 @@ def parity_breaks(sws: list[list[Note]], max_gap: float = 2.0) -> int:
         prev_p, prev_t = None, None
         for sw in (s for s in sws if s[0].c == c):
             p = swing_parity(c, swing_dir(sw))
-            if p is None:  # a dot can be hit either way
-                prev_p = None if prev_p is None else ("back" if prev_p == "fore" else "fore")
+            if p is None:  # a dot: the swing the flow needs; after a rest, either way (the hand comes in fresh)
+                fresh = prev_p is None or prev_t is None or sw[0].t - prev_t >= max_gap
+                prev_p = None if fresh else ("back" if prev_p == "fore" else "fore")
                 prev_t = sw[0].t
                 continue
             if prev_p is not None and p == prev_p and prev_t is not None and sw[0].t - prev_t < max_gap:

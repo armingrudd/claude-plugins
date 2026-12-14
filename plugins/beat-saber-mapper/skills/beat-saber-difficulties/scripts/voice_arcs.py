@@ -11,7 +11,8 @@ For each such stretch (t0..t1, where the singing starts and stops), in time orde
     or a chain. A dot there is turned into the cut the hand's flow brings it to (an arc starts on a
     cut); with no block there at all (the rhythm took the moment and a later pass gave it up, or the
     hand's nearest block is too early or too late), one is added where the voice attacks the stretch
-    (or on a clear sound there), no sooner after the hand's last block than the level already swings
+    (or on a clear sound there; for a held note, where the voice attacks it up to VOICE_LEAD_S early and
+    sings on into it), no sooner after the hand's last block than the level already swings
     that hand (HEAD_GAP_PCT), cut the way the hand's flow brings it. Either is undone with the arc
     when no arc fits;
   - that hand's blocks while the voice is followed are taken out (at most MAX_REMOVE; none that is an
@@ -26,7 +27,12 @@ For each such stretch (t0..t1, where the singing starts and stops), in time orde
     it is taken out too (within MAX_REMOVE);
   - its spot: a few natural places for that hand; one that brings any new preview mark near it (a
     hidden block, crossed or clashing hands, a blocked swing, a shared spot, a block in the arc's way),
-    or crosses the other hand's block at that moment in another row, is not used. An arc the audit
+    or crosses the other hand's block at that moment in another row, is not used. Where the other
+    hand's blocks are on the arc's curve, they step a lane or two outward (as the song builder clears
+    a held note's arc: elements._clear_arc_way); and where every landing is still in the way, the first
+    block's cut is turned a little (45 degrees, the same swing), away from the other hand, so the arc
+    curves out on its own side (until 1.9.0 neither: a long sung ending in a busy level, the other
+    hand playing on under the curve, got no arc). An arc the audit
     would not count (its items do not drop) is taken back and the next spot, cut or hand is tried.
     With none that fits, the stretch stays as it was, and each hand's reason is given in words
     (try_span's `why`, complete's `missed`: fix_arcs.py prints them).
@@ -52,6 +58,8 @@ KINDS = {"held notes with no arc": "held", "hook words sung on with no arc": "ho
 HEAD = {"held": (0.12, 0.12, 0.15), "hook": (0.03, 0.03, 0.32), "ending": (0.1, 0.26, 0.35)}
 VOICE_LEAD_S = 0.6     # a held note's arc may start this long before it ...
 SUNG_SHARE = 0.6       # ... on the hand's block there, when the voice sings this share of the time from it to the note
+CLEAR_FREE_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}   # (as make_arcs: a spot
+#                        the other hand's block steps to is free this long)
 HEAD_GAP_PCT = 10      # an added first block comes no sooner after the hand's block before it than this share of
                        # the level's own swings of that hand do (its quickest tenth): no faster than the level plays
 
@@ -95,6 +103,30 @@ def cuts_for(head_d: int, next_d: int | None, gap_next: float, c: int | None = N
                 continue
         out.append(d)
     return sorted(out, key=lambda d: -angle(head_d, d))
+
+
+def turned_heads(c: int, head_d: int) -> list[int]:
+    """Cuts the arc's first block may turn to when the arc's way is blocked: 45 degrees off its own, the same
+    swing (the hand's flow into it stays), the one pointing away from the other hand first."""
+    if head_d not in DIR_VEC or head_d == 8:
+        return []
+    out = [d for d in range(8) if d != head_d and angle(head_d, d) <= 45.5 and swing_parity(c, d) == swing_parity(c, head_d)]
+    return sorted(out, key=lambda d: -(DIR_VEC[d][0] if c == 1 else -DIR_VEC[d][0]))
+
+
+def undo(lv: Level, arcs: list[dict], e: dict) -> None:
+    """An edit try_span returned taken back: the arc, its landing block, the blocks it took out, its first block
+    as it was (added: taken out; turned: its cut back) and the other hand's blocks it stepped aside."""
+    lv.notes.remove(e["added"])
+    lv.notes.extend(e["gone"])
+    if e.get("head_fix") == "added":
+        lv.notes.remove(e["first"])
+    else:
+        e["first"].d = e["head_was"]
+    for n, x, y in e.get("stepped", []):
+        n.x, n.y = x, y
+    lv.notes.sort(key=lambda o: o.t)
+    arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
 
 
 def spots(c: int, head: Note, d: int, diff: str | None = None) -> list[tuple[int, int]]:
@@ -190,14 +222,14 @@ def quick_gap(hand: list) -> float:
 
 
 def added_head(lv: Level, hand: list, c: int, t0: float, lo: float, hi: float, music: TM.Music, grid: TM.Grid,
-               beat_of, voice_onsets, rest: float) -> Note | None:
+               beat_of, voice_onsets, rest: float, sounds: bool = True) -> Note | None:
     """A first block for hand c's arc where it has none (not in lv.notes yet): on the voice's attack
-    nearest t0 between lo and hi (else on a clear sound there), at least quick_gap after the hand's block
-    before it and before none of its own blocks that the arc keeps, cut the way its flow brings it,
-    in its home lanes (the bottom row), on its own side of the other hand's block there. None when
+    nearest t0 between lo and hi (else, with `sounds`, on a clear sound there), at least quick_gap after the
+    hand's block before it and before none of its own blocks that the arc keeps, cut the way its flow brings
+    it, in its home lanes (the bottom row), on its own side of the other hand's block there. None when
     there is no such place."""
     va = [u for u in voice_onsets if lo <= u <= hi]
-    on = [float(u) for u in music.onsets if lo <= u <= hi and TM.clear_sound(float(u), music, grid)]
+    on = [float(u) for u in music.onsets if lo <= u <= hi and TM.clear_sound(float(u), music, grid)] if sounds else []
     gap = quick_gap(hand)
     for u in sorted(va, key=lambda u: abs(u - t0)) + sorted(on, key=lambda u: abs(u - t0)):
         prev = [n for n in hand if n.t < u]
@@ -254,6 +286,12 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             dots = [n for n in hand if n.d == 8 and (round(n.b, 3), c) not in ends and -lead <= n.t - t0 <= late]
             nb = None if dots else added_head(lv, hand, c, t0, t0 - lead, t0 + late, music, grid, beat_of,
                                               voice_onsets, rest)
+            if nb is None and not dots and kind == "held" and sung is not None:
+                # (where the voice attacks the note up to VOICE_LEAD_S early and sings on into it, as an arc
+                # may start from the hand's block there: until 1.9.0 a first block was added only by t0)
+                sung_in = [u for u in voice_onsets if t0 - VOICE_LEAD_S <= u < t0 - lead and sung(u, t0) >= SUNG_SHARE]
+                nb = added_head(lv, hand, c, t0, t0 - VOICE_LEAD_S, t0 - lead, music, grid, beat_of, sung_in, rest,
+                                sounds=False) if sung_in else None
             if dots:
                 x = min(dots, key=lambda n: abs(n.t - t0))
                 hd, fix = (1 if flow_swing(hand, x.t, rest) == "fore" else 0), "turned"
@@ -297,44 +335,61 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
         if fix == "added":
             lv.notes.append(x)
             lv.notes.sort(key=lambda o: o.t)
-        x.d = hd
         for n in gone:
             lv.notes.remove(n)
-        placed = None
-        cuts = cuts_for(hd, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0, c, rest)
+        placed, stepped, any_cuts, heads_tried = None, [], False, 0
         miss = {"spot": 0, "path": 0, "marks": {}, "audit": {}}     # (what kept each landing out, how often)
-        for d in cuts:
-            for sx, sy in spots(c, x, d, lv.difficulty):
-                if any(abs(o.t - tt) < 0.03 and (o.x, o.y) == (sx, sy) for o in lv.notes):
-                    miss["spot"] += 1
-                    continue
-                # crossed hands with the other hand's block there, in any rows (the preview marks a
-                # crossing in one row only; check.py, any crossing in a generated level)
-                if any(abs(o.t - tt) <= DOUBLE_S and o.c != c and (sx > o.x if c == 0 else sx < o.x) for o in lv.notes):
-                    miss["spot"] += 1
-                    continue
-                land = Note(round(beat_of(tt), 4), sx, sy, c, d, 0, tt)
-                lv.notes.append(land)
-                lv.notes.sort(key=lambda o: o.t)
-                if E.arc_path_clear(x, land, lv.notes):
-                    arc = {"b": round(x.b, 4), "c": c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
-                           "tb": land.b, "tx": sx, "ty": sy, "tc": d, "tmu": 1, "m": 0}
-                    arcs.append(arc)
-                    new_marks = local_marks(lv, arcs, x.t, tt, spb) - before
-                    ok = (accept() if accept is not None else True) if not new_marks else False
-                    if ok and not isinstance(ok, str):
-                        placed = land
-                        break
-                    if new_marks:
-                        for k in {k for k, _ in new_marks}:
-                            miss["marks"][k] = miss["marks"].get(k, 0) + 1
+        used = {id(n) for n in lv.notes if (round(n.b, 3), n.c) in ends}
+        for h_d in [hd] + turned_heads(c, hd):
+            if h_d != hd and not miss["path"]:
+                break                                       # (a turned first block only for an arc's way blocked)
+            x.d = h_d
+            heads_tried += 1
+            cuts = cuts_for(h_d, y.d if y is not None else None, (y.t - tt) if y is not None else 9.0, c, rest)
+            any_cuts = any_cuts or bool(cuts)
+            for d in cuts:
+                for sx, sy in spots(c, x, d, lv.difficulty):
+                    if any(abs(o.t - tt) < 0.03 and (o.x, o.y) == (sx, sy) for o in lv.notes):
+                        miss["spot"] += 1
+                        continue
+                    # crossed hands with the other hand's block there, in any rows (the preview marks a
+                    # crossing in one row only; check.py, any crossing in a generated level)
+                    if any(abs(o.t - tt) <= DOUBLE_S and o.c != c and (sx > o.x if c == 0 else sx < o.x) for o in lv.notes):
+                        miss["spot"] += 1
+                        continue
+                    land = Note(round(beat_of(tt), 4), sx, sy, c, d, 0, tt)
+                    lv.notes.append(land)
+                    lv.notes.sort(key=lambda o: o.t)
+                    stepped = []
+                    clear = E.arc_path_clear(x, land, lv.notes)
+                    if not clear:                           # (the other hand's blocks on the curve: a lane or two out)
+                        was_xy = [(n, n.x, n.y) for n in lv.notes if n.c != c and x.t < n.t < tt + 0.2]
+                        clear = E._clear_arc_way(x, land, lv.notes, used, CLEAR_FREE_S.get(lv.difficulty, 0.3), lv.difficulty)
+                        stepped = [(n, ox, oy) for n, ox, oy in was_xy if (n.x, n.y) != (ox, oy)]
+                    if clear:
+                        arc = {"b": round(x.b, 4), "c": c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
+                               "tb": land.b, "tx": sx, "ty": sy, "tc": d, "tmu": 1, "m": 0}
+                        arcs.append(arc)
+                        new_marks = local_marks(lv, arcs, x.t, tt, spb) - before
+                        ok = (accept() if accept is not None else True) if not new_marks else False
+                        if ok and not isinstance(ok, str):
+                            placed = land
+                            break
+                        if new_marks:
+                            for k in {k for k, _ in new_marks}:
+                                miss["marks"][k] = miss["marks"].get(k, 0) + 1
+                        else:
+                            r = ok if isinstance(ok, str) and ok else "the caller's check"
+                            miss["audit"][r] = miss["audit"].get(r, 0) + 1
+                        arcs.remove(arc)
                     else:
-                        r = ok if isinstance(ok, str) and ok else "the caller's check"
-                        miss["audit"][r] = miss["audit"].get(r, 0) + 1
-                    arcs.remove(arc)
-                else:
-                    miss["path"] += 1
-                lv.notes.remove(land)
+                        miss["path"] += 1
+                    for n, ox, oy in stepped:              # (taken back with the arc)
+                        n.x, n.y = ox, oy
+                    stepped = []
+                    lv.notes.remove(land)
+                if placed:
+                    break
             if placed:
                 break
         if placed is None:
@@ -344,22 +399,24 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             x.d = was
             lv.notes.sort(key=lambda o: o.t)
             arc_at = f"an arc from {'a block added' if fix == 'added' else 'its dot turned' if fix == 'turned' else 'its block'} at {_clock(x.t)} to {_clock(tt)}"
-            if not cuts:
+            if not any_cuts:
                 no(c, f"{arc_at}: no landing cut turns far enough from that block's and from its next block's")
                 continue
-            told = [f"refused at {k} landing{'s' if k > 1 else ''} ({r})" for r, k in miss["audit"].items()]
+            told = [f"its first cut turned {heads_tried - 1} way{'s' if heads_tried > 2 else ''} too"] if heads_tried > 1 else []
+            told += [f"refused at {k} landing{'s' if k > 1 else ''} ({r})" for r, k in miss["audit"].items()]
             told += [f"a new preview mark ({m}) at {k}" for m, k in miss["marks"].items()]
-            told += [f"a block in its way at {miss['path']}"] if miss["path"] else []
+            told += [f"a block in its way at {miss['path']} (the other hand's could not step aside)"] if miss["path"] else []
             told += [f"{miss['spot']} landing spot{'s' if miss['spot'] > 1 else ''} taken or across the other hand's block"] \
                 if miss["spot"] else []
             no(c, f"{arc_at}, {len(cuts)} landing cut{'s' if len(cuts) > 1 else ''} tried: " + "; ".join(told))
             continue
         arcs.sort(key=lambda s: s["b"])
         # (head_fix: the first block "turned" from a dot or "added"; first, head_was: that block and its
-        # cut before, for taking the arc back)
+        # cut before (a block's own cut turned off the other hand too), stepped: the other hand's blocks
+        # stepped out of the arc's way and where they were, for taking the arc back: undo)
         return {"kind": kind, "t0": round(t0, 2), "t1": round(t1, 2), "hand": "LR"[c], "head": round(x.t, 3),
                 "land": round(tt, 3), "removed": len(gone), "gone": gone, "added": placed,
-                "head_fix": fix, "first": x, "head_was": was}
+                "head_fix": fix, "first": x, "head_was": was, "stepped": stepped}
     return None
 
 
@@ -375,8 +432,11 @@ def count(items: dict) -> int:
 def level_audit(ctx, lv: Level, arcs: list[dict], sec_of) -> dict:
     """audit.level_items for a level whose arcs are given in beats (sec_of(b): seconds of beat b)."""
     import audit
+    rec = audit.level_record(ctx, lv)
+    if rec and rec.get("no_arc"):                          # (what an earlier pass found no arc for is tried again)
+        rec = {k: v for k, v in rec.items() if k != "no_arc"}
     return audit.level_items(ctx, lv.notes, [(sec_of(float(s["b"])), int(s["c"]), sec_of(float(s["tb"]))) for s in arcs],
-                             lv.difficulty)[0]
+                             lv.difficulty, rec)[0]
 
 
 def off_count(lv: Level, arcs: list[dict], music: TM.Music, grid: TM.Grid, sec_of) -> tuple[int, int]:
@@ -434,7 +494,11 @@ def complete(lv: Level, arcs: list[dict], chains: list[dict], ctx, music: TM.Mus
             # the reason in words)
             new = level_audit(ctx, lv, arcs, sec_of)
             new_off = off_count(lv, arcs, music, grid, sec_of)
-            if count(new) < count(cur) and no_worse(new_off, off):
+            # (and it lists nothing it did not list before: until 1.9.0 a repair could trade a shout's
+            # down double for an arc, one item fewer in all with a new one among them)
+            had_ = {(k_, round(it_["t0"], 2)) for k_ in cur for it_ in cur[k_]}
+            if count(new) < count(cur) and no_worse(new_off, off) and \
+                    all((k_, round(it_["t0"], 2)) in had_ for k_ in new for it_ in new[k_]):
                 got.update(new=new, off=new_off)
                 return True
             return refusal(cur, new, off, new_off)

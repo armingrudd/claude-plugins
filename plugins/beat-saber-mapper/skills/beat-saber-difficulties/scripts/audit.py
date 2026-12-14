@@ -20,6 +20,10 @@ For each level it lists:
   - shouted one-word lines ("Go!") with no down double where the voice shouts them.
 Exit code 1 when anything is listed. --all lists every item, not only the first ten of each.
 The song builder and fix_arcs.py use the same checks (level_items) on levels in memory.
+What a level's build left without an arc on purpose (.bsmapper/voice_record.json, written with the
+levels: held notes past its budget of voice arcs, singing a dance danced on its words keeps the hands
+off, held notes sung into a powerful double, the hooks it found) is listed "(by design)"; a song made
+before 1.9.0 has none.
 """
 from __future__ import annotations
 
@@ -37,15 +41,31 @@ import audio as A  # noqa: E402
 import elements as E  # noqa: E402
 import placement as P  # noqa: E402
 import vocals  # noqa: E402
-from bsmap import arc_ends, load_song  # noqa: E402
+import words as LW  # noqa: E402
+from bsmap import arc_ends, audio_shift, load_song, shift_note  # noqa: E402
 
 OFF_S = 0.05            # a block this far from every sound is off
 ARC_START_S = 0.12      # an arc starts this close to its held note (or on the hook's hit up to VOICE_WORD_LEAD_S before)
 ARC_SUNG = 0.6          # ... the voice sings at least this share of the time from its start to the note's end
 ARC_END_EARLY_S = 0.15  # ... and it lands no earlier than this before the note ends
+ENDING_OWN_LEAD_S = 0.15  # an arc starting this close before a sung ending (or in it) is the ending's own
+RECORD_FILE = "voice_record.json"   # (in the song's .bsmapper folder: create_song.save_voice_record)
 KINDS = ("blocks off any sound", "doubles off any sound", "arcs that do not fit the voice", "held notes with no arc",
          "sung line endings with no arcs", "hook words sung on with no arc", "shouts with no down double")
-WORD = re.compile(r"[^\W_]+")
+WORD = re.compile(LW.WORD_PLAIN_PAT)
+
+
+def _union_len(spans) -> float:
+    """The length the spans (t0, t1) cover together (each moment once)."""
+    tot, end = 0.0, None
+    for t0, t1 in sorted(sp for sp in spans if sp[1] > sp[0]):
+        if end is None or t0 > end:
+            tot += t1 - t0
+            end = t1
+        elif t1 > end:
+            tot += t1 - end
+            end = t1
+    return tot
 
 
 def mmss(t: float) -> str:
@@ -80,9 +100,12 @@ class Context:
     def __init__(self, a, voice, lyr: list, music=None, grid=None, spb: float | None = None):
         self.a, self.voice, self.lyr = a, voice, lyr
         self.music, self.grid, self.spb = music, grid, spb
-        part_on = getattr(music, "part_onsets", None) if music is not None else None   # (the parts' buried hits: timing.py)
+        self.records: dict = {}                             # (the levels' build records: read_records)
+        # (with music: every sound check.py hears, the parts' buried hits, the sounds of the recording before
+        # a lead-in moved it and where the voice starts a shouted word too: timing.py)
+        heard = getattr(music, "onsets", None) if music is not None else None
         self.sounds = np.array(sorted(set(np.round(np.concatenate([a.onsets, voice.a.onsets if voice else [],
-                                                                    part_on if part_on is not None else []]), 4))))
+                                                                    heard if heard is not None else []]), 4))))
         self.lines = [(t0 - 0.5, t1 + 0.5) for t0, _, t1 in lyr]
         self.hook_est = P.hook_word_times(lyr, a.hook_words) + [t0 for t0, text, _ in lyr if len(WORD.findall(text)) == 1]
         if voice is not None:
@@ -101,6 +124,31 @@ class Context:
             return bool(len(near))
         import timing as TM
         return any(TM.clear_sound(float(x), self.music, self.grid) for x in near)
+
+
+def read_records(folder: Path, song) -> dict:
+    """What each level's build left without an arc on purpose ({"<characteristic>/<difficulty>": record},
+    placement.build_level's voice_record), when it was built on the song's audio as it is now (a song
+    whose audio swap_audio.py changed is judged without it)."""
+    p = Path(folder) / ".bsmapper" / RECORD_FILE
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        audio = Path(folder) / song.song_file
+        if d.get("audio_size") != audio.stat().st_size:
+            return {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return d.get("levels") or {}
+
+
+def level_record(ctx: Context, lv) -> dict | None:
+    """A level's build record (its own, as built in memory, or the song's file's, when that names the
+    level's file: a mapper's level put in a generated one's place has none)."""
+    own = getattr(lv, "voice_record", None)
+    if own is not None:
+        return own
+    rec = (getattr(ctx, "records", None) or {}).get(f"{lv.characteristic}/{lv.difficulty}")
+    return rec if rec and rec.get("file") == getattr(lv, "filename", None) else None
 
 
 def song_context(folder: Path, song=None, source: Path | None = None) -> Context:
@@ -124,7 +172,7 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     import timing as TM
     # the lyrics as the generator reads them: section labels are no lines, and the singing a label
     # stands for is a line with no words
-    a.voice, a.lyrics = voice, CS.song_lyrics(folder) or []
+    a.voice, a.lyrics = voice, CS.song_lyrics(folder, on_voice=True) or []   # (the lines where the build found them sung)
     CS.unwritten_singing(a)
     lyr = a.lyrics
     a.parts = vocals.parts(source or path) if voice else None   # (the held-lead measure of flow arcs)
@@ -134,19 +182,62 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     a.hook_words = CS.hook_words(title, lyr)                 # (as the generator picks them)
     # (the hits of the separated parts the mix buries are sounds too, as check.py hears them)
     parts = a.parts or vocals.cached_parts(source or path) or (vocals.cached_parts(path) if source else None)
-    music = TM.Music(a, voice.a if voice else None, parts)
-    return Context(a, voice, lyr, music, TM.Grid(music, song.bpm), TM.spb_of(song))
+    music = TM.Music(a, voice.a if voice else None, parts, TM.shout_starts(a))
+    music.src = source or path                               # (its beat as the build had it: on the beat model's
+    # beats when the model heard this audio, as check.py judges it; until 1.9.0 the tracker's alone)
+    ctx = Context(a, voice, lyr, music, TM.Grid(music, song.bpm), TM.spb_of(song))
+    ctx.records = read_records(folder, song)
+    return ctx
+
+
+def two_hands(g) -> bool:
+    """A hit both hands cut: a double, also with a stack in one hand's swing (until 1.9.0 only a hit
+    of exactly two blocks counted, so a shout's down double with a stacked block was listed)."""
+    return {n.c for n in g} == {0, 1}
+
+
+def one_way(g) -> bool:
+    """Every block of the hit cut the same way: a powerful double (a stack with it too)."""
+    return len({n.d for n in g}) == 1
 
 
 def _item(text: str, t0: float, t1: float | None = None, **kw) -> dict:
     return {"text": text, "t0": round(float(t0), 3), "t1": round(float(t1 if t1 is not None else t0), 3), **kw}
 
 
-def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, list]:
+def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | None = None) -> tuple[dict, list]:
     """The audit of one level: ({kind: [item]}, [by-design notes]). notes: the level's blocks (with
     .t in seconds); arcs: (head s, colour, tail s). An item is {"text", "t0", "t1", ...}: for a
-    missing arc the stretch it should cover; for an arc that does not fit, the arc (and "c")."""
+    missing arc the stretch it should cover; for an arc that does not fit, the arc (and "c").
+    record: what the level's build left without an arc on purpose (level_record), or None."""
     a, voice, lyr, lines, sounds = ctx.a, ctx.voice, ctx.lyr, ctx.lines, ctx.sounds
+    record = record or {}
+
+    def recorded(key: str, t0: float, t1: float, kind: str) -> list | None:
+        """The build's record `key` has this singing of this kind ("held", "ending", "hook"; a record with no
+        kind is a held note's): a sung ending by most of it, the others by where they start. Its entry, or None"""
+        for r in record.get(key, []):
+            r0, r1, k = r[0], r[1], (r[2] if len(r) > 2 else "held")
+            if k != kind:
+                continue
+            if kind == "ending" and min(r1, t1) - max(r0, t0) >= 0.5 * max(0.05, t1 - t0):
+                return r
+            if kind != "ending" and abs(r0 - t0) < 0.05:
+                return r
+        return None
+
+    def no_way(t0: float, t1: float, kind: str) -> str | None:
+        """Why the build found no arc for this singing (voice_arcs.complete tried every hand, first block and
+        landing: create_song.follow_voice's record "no_arc"), or None"""
+        r = recorded("no_arc", t0, t1, kind)
+        return None if r is None else (r[3] if len(r) > 3 and r[3] else "no reason given")
+
+    def danced(t0: float, t1: float, kind: str) -> bool:
+        """The build left this singing without an arc for a dance danced on its words (its counts keep
+        both hands on their two-hand poses: placement.arc_onto_count), or one of that dance's two-hand counts
+        is inside it (the build's dance_counts: an arc there would keep a hand off it; until 1.9.0 singing the
+        build left for another reason was listed, and voice_arcs took a count's block away for its arc)"""
+        return recorded("dance_spans", t0, t1, kind) or any(t0 + 0.02 < u < t1 - 0.02 for u in record.get("dance_counts", []))
     issues: dict[str, list[dict]] = {k: [] for k in KINDS}
     by_design: list[str] = []
     by_t: dict = {}
@@ -163,15 +254,47 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
     for t, g in sorted(by_t.items()):
         dist = float(np.min(np.abs(sounds - t))) if len(sounds) else 0.0
         if dist > OFF_S and (silent is None or (len(silent) and float(np.min(np.abs(silent - t))) < 0.002)):
-            key = "doubles off any sound" if len(g) == 2 else "blocks off any sound"
+            key = "doubles off any sound" if two_hands(g) else "blocks off any sound"
             issues[key].append(_item(f"{mmss(t)} ({dist * 1000:.0f} ms from a sound)", t))
     if not voice:
         return issues, by_design
     holds = voice.holds
     phrases, end_arcs = ctx.phrases, ctx.end_arcs
+    # a line's sung ending with the hook's doubles in it, or so near its start that a hand cannot cut
+    # both (made up: "...te-va KO-LU (oh)", the hook's doubles on KO-LU): both hands cut them, and its
+    # arc starts on the last of them
+    # (placement.mark_voice_runs), unless it has its own arc from its start; the ending then reaches
+    # back to the first of them (no hook word's own arc there: placement.mark_voice_runs, phrase_reach)
+    # An ending whose first hit neither hand could cut (both cut a double just before it, less than a
+    # hand's gap ago) has its arc from that double (placement.build_level): one that starts an arc
+    # counts as where the ending gave way too
+    dbl_t = sorted(t for t, g in by_t.items() if two_hands(g))
+    # (a hook's double cut down as a V, one hand down-left, the other down-right, or up as one, is cut
+    # one way too: the ending gave way to it; until 1.9.0 only cuts all alike counted, and such an
+    # ending's arc from the hook was judged as covering a fifth of it)
+    same_way = [t for t in dbl_t if one_way(by_t[t]) or all(n.d in (1, 6, 7) for n in by_t[t])
+                or all(n.d in (0, 4, 5) for n in by_t[t])]
+    end_from, end_reach = {}, []
+    for p0, p1 in end_arcs:
+        g = [t for t in same_way if p0 - P.ENDING_GIVE_MAX_S <= t < p1 - 0.4]
+        g += [t for t in dbl_t if p0 - P.ENDING_GIVE_MAX_S <= t < p0 - 0.15 and t not in g
+              and any(abs(th - t) < 0.02 for th, _, _ in arcs)]
+        own = any(p0 - ENDING_OWN_LEAD_S <= th <= p0 + 0.26 for th, _, _ in arcs)
+        end_from[p0] = max(g) if g and not own else p0
+        end_reach.append((min([p0] + g) if g and not own else p0, p1))
 
     def misfit(th, c, tt, why, **kw):
         issues["arcs that do not fit the voice"].append(_item(f"{mmss(th)}-{mmss(tt)} {'LR'[c]}: {why}", th, tt, c=c, **kw))
+
+    def onto_count(th, tt) -> bool:
+        """The build cut this arc short on a two-hand count of a dance danced on its words (placement.cut_onto_count,
+        its record): its early landing is by design."""
+        for r0, r1, r2 in record.get("onto_count", []):
+            if abs(r0 - th) < 0.05 and abs(r1 - tt) < 0.05:
+                by_design.append(f"{mmss(th)}-{mmss(tt)} arc landing on a count of a dance danced on its words (the "
+                                 f"singing goes on to {mmss(r2)})")
+                return True
+        return False
 
     hand_t = {c: sorted(n.t for n in notes if n.c == c) for c in (0, 1)}
 
@@ -201,12 +324,21 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
         # an arced burst's link (short, one syllable to the next): both ends on a syllable attack
         va = voice.a.onsets
         off = max(float(np.min(np.abs(va - th))), float(np.min(np.abs(va - tt)))) if len(va) else 0.0
+        # from the hook's double a line's sung ending gave way to: to where the ending's singing stops
+        ge = next(((p0, p1) for p0, p1 in end_arcs if end_from[p0] != p0 and abs(th - end_from[p0]) < 0.02), None)
+        if ge is not None:
+            if tt < ge[1] - 0.35 or tt > ge[1] + P.ARC_TAIL_SLACK_S + 0.02:
+                misfit(th, c, tt, f"from the double the sung ending gave way to, but the ending runs to {mmss(ge[1])}",
+                       end=ge[1], kind="ending")
+            continue
         # inside a line's sung ending ("my way, oh-ooh"): ONE arc, from the ending's arc point (an
-        # exclamation's first syllable, or the held word) to where the singing stops
-        st = next(((r[0]["t"], r[-1]["end"]) for r in phrases if r[0]["t"] - 0.1 <= th <= r[-1]["end"]), None)
+        # exclamation's first syllable, or the held word) to where the singing stops; from as early before it
+        # as an ending's own arc starts (ENDING_OWN_LEAD_S: its head on the beat before a first syllable sung a
+        # little late. Until 1.9.0 from 0.1 s here, and such an arc 0.12 s before was "no held note there")
+        st = next(((r[0]["t"], r[-1]["end"]) for r in phrases if r[0]["t"] - ENDING_OWN_LEAD_S <= th <= r[-1]["end"]), None)
         if st is not None:
             pt = next((p0 for p0, p1 in end_arcs if st[0] - 0.01 <= p0 <= st[1]), None)
-            if pt is None or not (pt - 0.15 <= th <= pt + 0.26):
+            if pt is None or not (pt - ENDING_OWN_LEAD_S <= th <= pt + 0.26):
                 misfit(th, c, tt, f"in a sung ending but not from its start ({mmss(pt) if pt else '-'})")
             elif tt < st[1] - 0.35 or tt > st[1] + P.ARC_TAIL_SLACK_S + 0.02:
                 misfit(th, c, tt, f"the sung ending runs to {mmss(st[1])}", end=st[1], kind="ending")
@@ -217,14 +349,18 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             if far > OFF_S:
                 issues["arcs that do not fit the voice"].append(_item(f"{mmss(th)}-{mmss(tt)} word pair off the sound", th, tt, c=c))
             continue
+        # an arced burst's link (one saber's block on each syllable of a run, "to-o-o-o", a hook word's
+        # too, each linked to the next): judged as a burst, below, not as one arc over the whole word
+        linked = any(abs(o[0] - tt) < 0.02 or abs(o[2] - th) < 0.02 for o in arcs if o != (th, c, tt) and o[1] == c)
+        burst = tt - th <= 0.55 and linked
         # a hook word sung on from its double ("Go!", "to-mor-rooow"): to where it stops (an arc
         # from a double where the lyrics sing a hook word or a shout: a double alone is no hook, a
         # held note may start on any strong hit)
-        at_hook = (any(abs(th - he) <= 1.5 for he in ctx.hook_est)      # (a lyric estimate: up to a second or so off)
-                   or in_hook_line(th, lyr, a.hook_words))              # (... or further, in a long line)
+        at_hook = not burst and (any(abs(th - he) <= 1.5 for he in ctx.hook_est)   # (a lyric estimate: up to a second or so off)
+                                 or in_hook_line(th, lyr, a.hook_words))           # (... or further, in a long line)
         # (from a double; or from a single block where no held note starts: a hook's double made a
         # single where the level was too busy for two)
-        dbl_at = len(by_t.get(round(th, 3), [])) == 2 or any(abs(t - th) < 0.02 and len(g) == 2 for t, g in by_t.items())
+        dbl_at = two_hands(by_t.get(round(th, 3), [])) or any(abs(t - th) < 0.02 and two_hands(g) for t, g in by_t.items())
         hw = P.hook_word_spans(a, [th]) if at_hook and (dbl_at or h is None) else []
         # (a hook word's arc reaches the word: one that ends before the word is sung, a burst's
         # link over an instrument's run left in the voice stem right before the first word, or an
@@ -233,10 +369,12 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
         if hw and att is not None and att > tt:
             hw = []
         if hw:
-            if not (hw[0]["t1"] - 0.32 <= tt <= hw[0]["t1"] + P.ARC_TAIL_SLACK_S + 0.02):
+            # (as the song builder lands it, up to 0.32 s early, with the same 20 ms of slack as the late side:
+            # the word's end measured on the song's own audio can come a little later than in the build)
+            if not (hw[0]["t1"] - 0.32 - 0.02 <= tt <= hw[0]["t1"] + P.ARC_TAIL_SLACK_S + 0.02) \
+                    and not (tt < hw[0]["t1"] and onto_count(th, tt)):
                 misfit(th, c, tt, f"hook word sung to {mmss(hw[0]['t1'])}", end=hw[0]["t1"], kind="hook")
             continue
-        linked = any(abs(o[0] - tt) < 0.02 or abs(o[2] - th) < 0.02 for o in arcs if o != (th, c, tt) and o[1] == c)
         if tt - th <= 0.55 and (linked or off <= OFF_S):
             if off > OFF_S:
                 issues["arcs that do not fit the voice"].append(_item(f"{mmss(th)}-{mmss(tt)} burst link off the syllables", th, tt, c=c))
@@ -254,7 +392,10 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
             why.append(f"starts {th - h['t']:.2f} s late")
         if sung_share(voice, th, min(tt, h["end"])) < ARC_SUNG:
             why.append("the voice is mostly silent under it")
-        if tt < h["end"] - ARC_END_EARLY_S:
+        if tt < h["end"] - ARC_END_EARLY_S and not any(abs(o[0] - tt) < 0.02 for o in arcs if o != (th, c, tt)) \
+                and not onto_count(th, tt):
+            # (an arc landing where another starts, a hook word's or a sung ending's, the note sung on into
+            # that word: the singing goes on along it; or on a dance's count, cut short there by the build)
             why.append(f"lands {h['end'] - tt:.2f} s before the note ends")
         if tt > h["end"] + P.ARC_TAIL_SLACK_S + 0.02:
             why.append(f"runs {tt - h['end']:.2f} s past the note")
@@ -271,7 +412,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
         spans = P.voice_spans(a, d, every=True)[:cap]       # (those the level would follow)
     finally:
         a.phrase_stretches = saved
-    dbls = [t for t, g in by_t.items() if len(g) == 2]
+    dbls = [t for t, g in by_t.items() if two_hands(g)]
     for sp in spans:
         if not any(l0 <= sp["t0"] <= l1 for l0, l1 in lines):
             continue
@@ -284,38 +425,80 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
                 by_design.append(f"{mmss(sp['t0'])} held note among powerful doubles (both hands busy)")
             elif not ctx.landable(sp["t1"]):
                 by_design.append(f"{mmss(sp['t0'])} held note where nothing sounds in time as it ends (no block to land on)")
+            elif any(abs(p0 - sp["t0"]) < 0.05 for p0, _ in record.get("past_budget", [])):
+                by_design.append(f"{mmss(sp['t0'])} held note past the level's budget of voice arcs (its hook words and "
+                                 f"sung endings took it first)")
+            elif recorded("into_double", sp["t0"], sp["t1"], "held"):
+                by_design.append(f"{mmss(sp['t0'])} held note sung into a powerful double (an arc over it would take the "
+                                 f"double's down cut)")
+            elif danced(sp["t0"], sp["t1"], "held"):
+                by_design.append(f"{mmss(sp['t0'])} held note under the counts of a dance danced on its words")
+            elif no_way(sp["t0"], sp["t1"], "held"):
+                by_design.append(f"{mmss(sp['t0'])} held note the build found no arc for ({no_way(sp['t0'], sp['t1'], 'held')})")
             else:
                 issues["held notes with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
     # a line's sung ending ("my way, oh-ooh"): arcs over most of it (from Normal up)
     if d != "Easy":
         for s0, s1 in end_arcs:
-            covered = sum(max(0.0, min(s1, tt) - max(s0, th)) for th, _, tt in arcs)
-            reach = max((tt for th, _, tt in arcs if s0 - 0.1 <= th <= s1), default=0.0)
-            if covered < 0.75 * (s1 - s0) or reach < s1 - 0.35:
+            e0 = end_from[s0]                               # (where its arc starts: on a hook it gave way to)
+            c0 = max(s0, e0)
+            covered = _union_len([(max(c0, th), min(s1, tt)) for th, _, tt in arcs])   # (two hands' arcs side by side
+            # count once: until 1.9.0 they were added, an ending covered 40% by both read 80%, as covered)
+            # (how far the arcs over it reach: one that covers it from before its start counts too, as one
+            # whose head the timing put on the beat before its first syllable; until 1.9.0 only those starting
+            # ENDING_OWN_LEAD_S before it or later, an ending covered 92% by an arc from 0.16 s before read "to -")
+            reach = max((tt for th, _, tt in arcs if th <= s1 and tt >= c0), default=0.0)
+            if covered < 0.75 * (s1 - c0) or reach < s1 - 0.35:
                 if by_t and s0 <= max(by_t) <= s1 + 0.3:
-                    by_design.append(f"{mmss(s0)} sung ending over the song's final hit (the finale)")
+                    by_design.append(f"{mmss(s0)} sung ending over the level's last block (the song ends there)")
+                    continue
+                if danced(s0, s1, "ending"):
+                    by_design.append(f"{mmss(s0)} sung ending under the counts of a dance danced on its words")
+                    continue
+                if recorded("into_double", s0, s1, "ending"):
+                    by_design.append(f"{mmss(s0)} sung ending into a powerful double (its arc would take the double's "
+                                     f"down cut)")
+                    continue
+                if no_way(s0, s1, "ending"):
+                    by_design.append(f"{mmss(s0)} sung ending the build found no arc for ({no_way(s0, s1, 'ending')})")
                     continue
                 issues["sung line endings with no arcs"].append(
-                    _item(f"{mmss(s0)}-{mmss(s1)} (arcs over {covered / (s1 - s0):.0%} of it, to {mmss(reach) if reach else '-'})", s0, s1))
+                    _item(f"{mmss(s0)}-{mmss(s1)} (arcs over {covered / (s1 - c0):.0%} of it, to {mmss(reach) if reach else '-'})", s0, s1))
     # every hook word or shout the voice sings on from ("Go!", "to-mor-rooow"): an arc from its
     # double, every time it comes (not inside a run of doubles); where the hook word is sung, by
     # its syllables in the line, and where each shout starts
-    est = list(P.hook_word_times(lyr, a.hook_words)) + [vs for vs in (P._voice_start(a, t0) for t0, text, _ in lyr
-                                                                      if len(WORD.findall(text)) == 1) if vs is not None]
+    shouts = [vs for vs in (P._voice_start(a, t0) for t0, text, _ in lyr if len(WORD.findall(text)) == 1) if vs is not None]
     dbl = sorted(dbls)
     # (every hook is a powerful double, both hands cutting the same way: a syllable guess can fall
     # nearer a lighter double on the next line's first word (an echo word), and with no same-way
     # double near, the hook is elsewhere: no other double is it)
-    same = [t for t in dbl if {n.c for n in by_t[t]} == {0, 1} and by_t[t][0].d == by_t[t][1].d]
-    cand = sorted({min(near, key=lambda u: abs(u - e)) for e in est
-                   for near in [[u for u in same if -0.7 <= u - e <= 0.9]] if near})
-    cand = [t for t in cand if not any(0.05 < abs(u - t) < 0.6 for u in dbl)]    # (not in a run of doubles)
+    same = [t for t in dbl if one_way(by_t[t])]
+    if record.get("hooks") is not None:
+        # (the hooks the build found, where it put their doubles, and the shouts: the lyrics' guesses
+        # at the hook word, up to a second off, fell on a move's step cutting both hands one way too)
+        est = [(h, -0.05, 0.05) for h in record["hooks"]] + [(vs, -0.7, 0.9) for vs in shouts]
+    else:
+        est = [(e, -0.7, 0.9) for e in list(P.hook_word_times(lyr, a.hook_words)) + shouts]
+    cand = sorted({min(near, key=lambda u: abs(u - e)) for e, lo, hi in est
+                   for near in [[u for u in same if lo <= u - e <= hi]] if near})
+    # (not in a run of doubles: the level's, or the hook's run the build planned, its syllables chanted on doubles,
+    # where one came out with no double, the hands not free that soon after the one before. Until 1.9.0 the first
+    # of such a run then read as a lone hook, and an arc was wanted from it)
+    run_ = dbl + list(record.get("hooks") or [])
+    cand = [t for t in cand if not any(0.05 < abs(u - t) < 0.6 for u in run_)]
     for sp in (P.hook_word_spans(a, cand) if d != "Easy" else []):     # (Easy: few arcs)
         if not any(abs(th - sp["t0"]) < 0.03 for th, _, _ in arcs):
-            if P.hook_in_ending(sp["t0"], sp["t1"], end_arcs):
+            if P.hook_in_ending(sp["t0"], sp["t1"], end_reach):
                 by_design.append(f"{mmss(sp['t0'])} hook word sung on into a line's sung ending (its arc follows the singing)")
             elif not ctx.landable(sp["t1"]):
                 by_design.append(f"{mmss(sp['t0'])} hook word held where nothing sounds in time as it ends (no block to land on)")
+            elif danced(sp["t0"], sp["t1"], "hook"):
+                by_design.append(f"{mmss(sp['t0'])} hook word held under the counts of a dance danced on its words")
+            elif recorded("into_double", sp["t0"], sp["t1"], "hook"):
+                by_design.append(f"{mmss(sp['t0'])} hook word held into a powerful double (its arc would take the "
+                                 f"double's down cut)")
+            elif no_way(sp["t0"], sp["t1"], "hook"):
+                by_design.append(f"{mmss(sp['t0'])} hook word the build found no arc for ({no_way(sp['t0'], sp['t1'], 'hook')})")
             else:
                 issues["hook words sung on with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
     # shouts
@@ -325,7 +508,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str) -> tuple[dict, li
         vs = P._voice_start(a, t0)
         if vs is None:
             continue
-        hit = [g for t, g in by_t.items() if -0.2 <= t - vs <= 0.08 and len(g) == 2]
+        hit = [g for t, g in by_t.items() if -0.2 <= t - vs <= 0.08 and two_hands(g)]
         if not hit or not any(all(n.d in (1, 6, 7) for n in g) for g in hit):
             issues["shouts with no down double"].append(_item(f"{mmss(vs)} \"{text}\"", vs))
     return issues, by_design
@@ -342,15 +525,17 @@ def audit(folder: Path, levels: list[str] | None = None, show_all: bool = False,
     song = load_song(folder)
     ctx = song_context(folder, song, source)
     total = 0
-    out = {"song": song.folder.name, "voice": ctx.voice is not None, "levels": {}}
+    out = {"song": song.folder.name, "voice": ctx.voice is not None, "levels": {}, "shift_s": audio_shift(folder)}
     if not as_json:
         print(f"{song.title} - sync audit" + ("" if ctx.voice else " (no separated voice: block timing only)"))
+        if shift_note(folder):
+            print(f"({shift_note(folder)})")
     for lv in song.levels:
         d = lv.difficulty
         if levels and d not in levels:
             continue
         arcs = level_arcs(song, lv)
-        issues, by_design = level_items(ctx, lv.notes, arcs, d)
+        issues, by_design = level_items(ctx, lv.notes, arcs, d, level_record(ctx, lv))
         n_issues = sum(len(v) for v in issues.values())
         total += n_issues
         out["levels"][f"{lv.characteristic}/{d}"] = {"items": n_issues, "issues": issues, "by_design": by_design}

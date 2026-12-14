@@ -61,8 +61,9 @@ no such spot is taken out, together with an arc or chain that starts or ends on 
 hit left swinging into each other (side by side, a hand cutting towards the other) is parted.
 Walls are not touched: run fix_walls.py --only-generated afterwards if check.py reports walls.
 
-Only *.generated.dat levels, v2 or v3 (human mappers' levels are theirs; there these are warnings).
-One fix runs on every v2 or v3 level, a mapper's too, before the others: a block drawn twice (the
+Only *.generated.dat levels (human mappers' levels are theirs; there these are warnings), v2, v3 and v4 (a v4
+level is worked on as v3 data and written back as v4).
+One fix runs on every level, a mapper's too, before the others: a block drawn twice (the
 same moment, spot, colour and direction: a copy in the file, which the player sees as one block
 and can cut once) loses its copy (the report's copies_removed).
 Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_cubes; --undo puts it back.
@@ -402,7 +403,7 @@ def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
         PL.clear_vision(notes, diff)
         PL.clear_crossings(notes, diff)
         _fix_doubles(notes, diff)
-        clear_entry_sides(notes, mode_entry_window(mode, njs))
+        clear_entry_sides(notes, mode_entry_window(mode, njs), diff not in ("Easy", "Normal"))
         PL.smooth_turns(notes, diff, njs)                  # (the build's last flow pass: no turn under 90 degrees)
         if not any(problems(notes, diff, njs, mode)):
             break

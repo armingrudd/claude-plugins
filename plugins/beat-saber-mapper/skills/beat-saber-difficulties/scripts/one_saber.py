@@ -222,7 +222,10 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     if figs and secs_:
         twins = {k: v for k, v in twins.items()
                  if FG.section_key(bar_t0.get(k, -1.0), secs_) == FG.section_key(bar_t0.get(v[0], -1.0), secs_)}
-    fig_bars = FG.plan_bars(bar_t0, twins, figs, secs_, rng) if figs else {}
+    fig_bars = FG.plan_bars(bar_t0, twins, figs, secs_, rng, beats, bar) if figs else {}
+    if any(fb.get("anchor") is not None for fb in fig_bars.values()):
+        twins = {k: v for k, v in twins.items() if FG.same_dance(fig_bars, k, v[0])}
+        twins.update(FG.worded_twins(fig_bars))             # (a dance on its words: its first place's rhythm again)
     counts: dict[int, set] = {}
     for k_, fb in fig_bars.items():
         f_ = figs[fb["fig"]]
@@ -232,7 +235,7 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
                     counts.setdefault(k_ // 2, set()).add(P.grid_off((k_ % 2) * 4 + at - fb["phase"]))
     target = tg["sps"] * SHARE[diff] * span_keep
     picked = P.pick_rhythm(moms, a, diff, target, gap, whole_share, bar, twins, counts, P.COUNT_PICK)
-    chosen = P.repeat_rhythm(picked, moms, a, bar, twins, gap)
+    chosen = P.repeat_rhythm(picked, moms, a, bar, twins, gap, counts)
     fin = next((m for m in moms if m.get("final")), None)
     if fin is not None:                                     # (the song's last hit is always played)
         chosen = [m for m in chosen if m is fin or not (0.0 < fin["t"] - m["t"] < gap + 0.01)]
@@ -264,6 +267,7 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     lvl = Level(diff, "OneSaber", f"{diff}OneSaber.generated.dat", "2.6.0", tg["njs"], offset, notes, [], [])
     lvl.vocal_spans = spans
     lvl.beatless_spans = quiet_spans
+    lvl.body_moves = FG.body_moves(fig_bars, figs, beats, bar, None, stop)     # (the dance's leans: walls)
     lvl.stats_note = {"hits_chosen": len(chosen), "cubes": len(notes), "voice_arcs": len(spans),
                       "figure_bars": len(fig_bars), "twin_bars": len(twins), "bar_phase": bar, **got,
                       "kinds": {k: round(sum(1 for n in notes if n.d != 8 and KIND[n.d] == k) / max(1, len(notes)), 2)

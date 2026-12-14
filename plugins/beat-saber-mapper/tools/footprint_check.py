@@ -13,12 +13,15 @@ Reads the library at run time (nothing of it is written anywhere) and searches e
 the repository (the plugin, the marketplace's README and manifest, the GitHub workflows), except the
 vendored three.js and the game's own names: its environments, and their lights and light groups in
 references/environment-lights.json (a light group named like a song is the game's, not the library's).
+A name or a line of lyrics broken over two lines of a docstring, a comment or a paragraph, or written as
+Python strings one after the other, is found too, and so is a quote that runs over a line break.
 Exit code 1 when anything is found, with the file, line and what matched; 2 when the folder holds no
 songs (a wrong path must not pass).
 """
 from __future__ import annotations
 
 import ast
+import functools
 import io
 import json
 import re
@@ -33,6 +36,9 @@ SKIP_DIRS = {"vendor", "__pycache__", ".git"}
 BINARY = {".png", ".webp", ".jpg", ".jpeg", ".gif", ".ico", ".ogg", ".egg", ".mp3", ".wav", ".flac", ".pyc", ".zip"}
 LRC = re.compile(r"^\[\d+:\d+(?:\.\d+)?\]\s*(.*)$")
 QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”')
+# a space in a name as a file may write it: on one line, or the line break the name is broken over (the break,
+# the next line's indentation and the mark a comment or a quoted block starts its lines with)
+GAP = r"(?:[ \t]*\r?\n[ \t]*(?:(?:#+|//+|\*+|>+)[ \t]*)?|[ \t]+)"
 FRAGMENT_WORDS = 3       # this many words of a lyric line in a row, inside quotes: a quote from the song
 CODE_CHARS = set("=[]{}#<>|\\")   # (a "quote" with these in it is two strings of code paired up wrongly)
 GAME_WORDS = {"beat saber", "beat games"}   # the game and its maker: the plugin names them everywhere
@@ -56,7 +62,7 @@ NAME_SPLIT = re.compile(r",|&| and | x ", re.I)
 
 
 def norm(s: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s']", " ", s.lower())).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s']", " ", s.lower().replace("\u2019", "'"))).strip()
 
 
 def subtitle_names(sub: str) -> list[str]:
@@ -127,7 +133,7 @@ def quotes(text: str, python: bool) -> list[str]:
     if python:
         try:
             tree = ast.parse(text)
-            comments = [t.string for t in tokenize.generate_tokens(io.StringIO(text).readline)
+            comments = [t for t in tokenize.generate_tokens(io.StringIO(text).readline)
                         if t.type == tokenize.COMMENT]
         except (SyntaxError, ValueError, tokenize.TokenError):
             tree = None
@@ -140,12 +146,21 @@ def quotes(text: str, python: bool) -> list[str]:
                         out += quotes(" ".join(node.value.split()), False)
                     else:
                         out.append(node.value)
-            for c in comments:
-                out += quotes(c, False)
+            # (comments on lines one after the other are one text: a quote may run on into the next one)
+            block, last = [], -2
+            for t in comments:
+                if t.start[0] != last + 1 and block:
+                    out += quotes(" ".join(block), False)
+                    block = []
+                block.append(t.string.lstrip("#").strip())
+                last = t.start[0]
+            if block:
+                out += quotes(" ".join(block), False)
             return out
         text = text.replace('"' * 3, " ")       # (a file the parser cannot read: no docstring's marks)
     out = []
-    for q in QUOTED.finditer(text.replace("\n  ", " ").replace("\n", " \n")):
+    # (a line break inside a paragraph is a space: a quote may run over one, indented or not)
+    for q in QUOTED.finditer(re.sub(r"[ \t]*\r?\n[ \t]*(?=\S)", " ", text)):
         raw = q.group(1) or q.group(2)
         if not CODE_CHARS & set(raw):
             out.append(raw)
@@ -184,21 +199,53 @@ def own_words(files: list[tuple[Path, str]]) -> set[str]:
     return {w for w, n in count.items() if n >= OWN_FILES}
 
 
+@functools.lru_cache(maxsize=None)
+def term_rx(term: str, case: bool) -> tuple[re.Pattern, frozenset]:
+    """A term's pattern, and the word pieces a text must hold for it to be there. A title, artist or mapper
+    as written, capitals and all, each space in it also a line break (GAP); a line of lyrics in any case, its
+    words apart by anything that is no part of a word (as norm() takes them; a line break and a comment's mark
+    too). At its ends no letter or digit next to it: a word boundary would miss a title that ends in "!", and
+    norm()'s words would miss a line of lyrics in single quotes or with an "'s" after it."""
+    if case:
+        return (re.compile(r"(?<!\w)" + GAP.join(map(re.escape, term.split())) + r"(?!\w)"),
+                frozenset(re.findall(r"\w+", term)))
+    words = [re.escape(w).replace("'", "['\u2019]") for w in term.split()]
+    return (re.compile(r"(?<!\w)" + r"[^\w'\u2019]+".join(words) + r"(?!\w)", re.I),
+            frozenset(re.findall(r"\w+", term.lower())))
+
+
+def python_strings(text: str) -> list[tuple[int, str]]:
+    """A Python file's strings as the parser reads them, with the line each starts on (strings written one
+    after the other, over several lines, are one)."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return []
+    return [(n.lineno, n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+
+
 def find_in(text: str, where: Path, whole: list[tuple[str, str, bool]], frags: set[str],
             own: set[str] = frozenset()) -> list[str]:
-    """What of the library a file holds: a title, name or lyric line on any of its lines; a piece of a
-    lyric line in a quote (quotes()), unless its words are all everyday ones or the repository's own
-    (own_words)."""
+    """What of the library a file holds: a title, name or line of lyrics anywhere in it, also one broken
+    over two lines of a docstring, a comment or a paragraph (term_rx) or, in Python, written as strings one
+    after the other; a piece of a lyric line in a quote (quotes()), unless its words are all everyday ones or
+    the repository's own (own_words)."""
     found = []
-    for i, line in enumerate(text.splitlines(), 1):
-        low = norm(line)
-        for term, what, case in whole:
-            # (no letter or digit next to it: a word boundary misses a title that ends in "!" or ".")
-            hit = re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", line) if case \
-                else (" " + term + " ") in (" " + low + " ")
-            if hit:
-                found.append(f"{where}:{i}: {what} from the library: {term!r}")
-    for raw in quotes(text, Path(where).suffix.lower() == ".py"):
+    python = Path(where).suffix.lower() == ".py"
+    have = set(re.findall(r"\w+", text))
+    have_low = {w.lower() for w in have}
+    strings = None
+    for term, what, case in whole:
+        rx, pieces = term_rx(term, case)
+        if not pieces or not pieces <= (have if case else have_low):
+            continue
+        hits = [(text.count("\n", 0, m.start()) + 1, "\n" in m.group(0)) for m in rx.finditer(text)]
+        if not hits and python:
+            strings = python_strings(text) if strings is None else strings
+            hits = [(i, True) for i, s in strings if rx.search(s)]
+        for i, over in hits:
+            found.append(f"{where}:{i}: {what} from the library{' (over a line break)' if over else ''}: {term!r}")
+    for raw in quotes(text, python):
         words = norm(raw).split()
         for k in range(len(words) - FRAGMENT_WORDS + 1):
             g = " ".join(words[k:k + FRAGMENT_WORDS])

@@ -13,6 +13,10 @@ After swap_audio.py --lead-in the sounds heard in the recording before it moved 
 again, puts some faint hits just under the onset picker's bar (and others just over it), and their
 blocks would read as having no sound under them.
 
+Where the voice starts a line of the timed lyrics that is one shouted word ("Vela!") is a sound of the
+voice too (shout_starts): a "w", a "y" or a vowel starts a word too softly for the onset picker, and the
+song builder hits the shout there.
+
 Off-time blocks, in levels made from the audio (they promise every block on a sound):
   - "no sound": no hit of the mix, no syllable attack of the voice and no hit of a part within SILENT_S;
   - "off the beat": further than ODD_S from every quarter and third of the mapped beat on the
@@ -35,11 +39,14 @@ after the detected hits (the median of 96 human levels), so offsets are measured
 from __future__ import annotations
 
 import json
+import re
 import zlib
 from pathlib import Path
 
 import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import numpy as np
+
+import words as LW  # noqa: E402
 
 SOUNDS_FILE = "sounds.json"   # in the song's .bsmapper: the sounds of its recording before a lead-in moved it
 
@@ -155,7 +162,9 @@ class Music:
     """The song's onset strength (the mix and, when given, the separated voice) and its sounds (with the
     hits of the separated parts, when given: part_onsets)."""
 
-    def __init__(self, mix, voice=None, parts=None):
+    def __init__(self, mix, voice=None, parts=None, starts=None):
+        """starts: where the voice starts each line that is one shouted word (shout_starts), counted
+        among the voice's sounds."""
         self.mix, self.voice, self.parts = mix, voice, parts
         self.hop = float(mix.hop_s)
         f = np.asarray(mix.flux, dtype=float)
@@ -174,6 +183,10 @@ class Music:
             self.mix_onsets = np.sort(np.concatenate([self.mix_onsets, carried["mix"]]))
             if voice is not None and carried["voice"] is not None:
                 self.voice_onsets = np.sort(np.concatenate([self.voice_onsets, carried["voice"]]))
+        if voice is not None and starts is not None and len(starts):
+            # (where the voice starts a shouted word is a sound of the voice: a "w", a "y" or a vowel
+            # starts it too softly for the onset picker, and the block for the shout goes there)
+            self.voice_onsets = np.unique(np.concatenate([self.voice_onsets, np.asarray(starts, dtype=float)]))
         # the sounds heard in the song itself (the mix's and the voice's: how clear a sound is, salience, is
         # measured among these), and with them the hits of the separated parts the mix buries (never clear)
         self.clear_onsets = np.unique(np.round(np.concatenate([self.mix_onsets, self.voice_onsets]), 4))
@@ -205,13 +218,29 @@ class Music:
         return float(np.mean(self.at(near) <= float(self.at(t)) + 1e-12))
 
 
+def tracked_beat(mix, src=None) -> tuple[float, np.ndarray]:
+    """The recording's beat as the song builder tracks it (audio.find_beats), on the beat model's beats
+    when the model heard this recording already (`src`, its audio file: beat_model.on_beat with the
+    model's cached beats, as create_song.on_model_beat put the build's blocks on them), and a studio
+    band's on its one grid (create_song.studio_beats, as the build's)."""
+    import audio as A
+    import create_song as CS
+    bpm, beats = A.find_beats(mix)
+    if src is not None:
+        try:
+            import beat_model as BM
+            beats = BM.on_beat(mix, Path(src), bpm, beats, run=False)[0]
+        except Exception:                                   # (never let the model stop a check)
+            pass
+    return bpm, CS.studio_beats(mix, round(float(bpm), 3), beats)
+
+
 class Grid:
-    """The song's beat as tracked from the audio, in quarters and thirds of the mapped beat."""
+    """The song's beat as tracked from the audio (tracked_beat), in quarters and thirds of the mapped beat."""
 
     def __init__(self, music: Music, map_bpm: float | None = None, bpm: float | None = None, beats=None):
         if beats is None:
-            import audio as A
-            bpm, beats = A.find_beats(music.mix)
+            bpm, beats = tracked_beat(music.mix, getattr(music, "src", None))
         self.bpm = float(bpm or 0.0)
         self.beats = np.asarray(beats, dtype=float)
         self.mult = grid_mult(map_bpm, self.bpm)
@@ -267,6 +296,51 @@ class Grid:
 _CACHE: dict = {}
 
 
+def shout_starts(a) -> np.ndarray:
+    """Where the voice starts each line of the song's timed lyrics that is one shouted word ("Vela!"):
+    the voice's first strong attack near the line, as the song builder hits the shout
+    (placement._shout_starts; a.voice: vocals.Voice, a.lyrics: its lines). Its attack is often too
+    soft for the onset picker (a "w", a "y" or a vowel starts it), but the voice starts the word
+    there: Music counts it among the voice's sounds. Empty without the voice or lyrics."""
+    lyr = getattr(a, "lyrics", None) or []
+    v = getattr(a, "voice", None)
+    if v is None or not lyr or getattr(v, "notes", None) is None:
+        return np.zeros(0)
+    key = (id(v), id(lyr), len(lyr))
+    hit = getattr(a, "_shout_starts", None)                # (found once per voice and lyrics)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    import placement as P
+    out = np.array(sorted(P._shout_starts(a, lyr).values()), dtype=float)
+    try:
+        a._shout_starts = (key, out)
+    except AttributeError:
+        pass
+    return out
+
+
+def _song_shouts(path: Path, stem) -> tuple:
+    """(the separated voice's analysis, where it starts each shouted word) for a song's audio file in
+    its song folder, the lyrics saved with it (.bsmapper) read as the song builder reads them; the
+    voice's notes are found (vocals.Voice) only when a line is one word. (None, None) when the voice
+    is not separated."""
+    import audio as A
+    if stem is None:
+        return None, None
+    lyr = []
+    try:
+        import create_song as CS
+        lyr = CS.song_lyrics(path.parent, on_voice=True) or []
+    except Exception:
+        lyr = []
+    if not any(len(re.findall(LW.WORD_PLAIN_PAT, text)) == 1 for _, text, _ in lyr):
+        return A.analyze(stem), None
+    import types
+    import vocals
+    v = vocals.Voice(stem)
+    return v.a, shout_starts(types.SimpleNamespace(voice=v, lyrics=list(lyr)))
+
+
 def music_of(path: str | Path, mix=None) -> Music | None:
     """The music of an audio file, with the voice and the parts when vocals.py has them separated already.
     `mix`: the file's audio.analyze result, when the caller has it. None without the audio
@@ -288,25 +362,33 @@ def music_of(path: str | Path, mix=None) -> Music | None:
         pf_key = f"{pf}:{pf.stat().st_mtime_ns}" if pf is not None else ""
     except Exception:
         pf, pf_key = None, ""
-    key = (str(path.resolve()), st.st_mtime_ns, st.st_size, str(stem) if stem else "", pf_key)
+    lf_key = []                                             # (its shouted words: shout_starts, on the lines' moves)
+    for name in ("lyrics.lrc", "lyrics_on_voice.json"):     # (create_song's LYRICS_FILE and LYRIC_MOVES_FILE)
+        lf = path.parent / ".bsmapper" / name
+        try:
+            lf_key.append(lf.stat().st_mtime_ns if lf.exists() else 0)
+        except OSError:
+            lf_key.append(0)
+    key = (str(path.resolve()), st.st_mtime_ns, st.st_size, str(stem) if stem else "", pf_key, tuple(lf_key))
     if key in _CACHE:
         return _CACHE[key][0]
     try:
         import audio as A
         mix = mix if mix is not None else A.analyze(path)
-        voice = None
+        voice = starts = None
         if stem is not None:
             try:
-                voice = A.analyze(stem)
+                voice, starts = _song_shouts(path, stem)
             except Exception:
-                voice = None
+                voice, starts = None, None
         parts = None
         if pf is not None:
             try:
                 parts = vocals.cached_parts(path)
             except Exception:
                 parts = None
-        m = Music(mix, voice, parts)
+        m = Music(mix, voice, parts, starts)
+        m.src = path                                        # (its beat: tracked_beat)
     except Exception:
         return None
     while len(_CACHE) >= 4:
@@ -322,7 +404,7 @@ def music_for(mix) -> Music:
         if m.mix is mix:
             return m
     voice = getattr(getattr(mix, "voice", None), "a", None)
-    m = Music(mix, voice)
+    m = Music(mix, voice, starts=shout_starts(mix) if voice is not None else None)
     while len(_CACHE) >= 4:
         _CACHE.pop(next(iter(_CACHE)))
     _CACHE[("memory", id(mix))] = (m, {})
@@ -346,6 +428,47 @@ def grid_of(music: Music, map_bpm: float | None) -> Grid:
 
 
 # ---- off-time blocks ----
+
+OFF_PLACE = 0.4      # a level built from the audio whose block moments sit this share or more on the half beats (or
+#                      the thirds) of the music's beat, more than on its beats, was built on a beat that far off the
+#                      music's: of the library's levels built before the beat model, the easiest generated levels of
+#                      7 songs had 53-97% of their blocks on the half beats and 1 song's 53% on the thirds; built on the
+#                      music's beat, none had more than 36% on its half beats or 36% on its thirds (a 6/8 song)
+OFF_PLACE_MIN = 40   # (judged on a level with this many block moments or more)
+
+
+def beat_place(times, beats) -> tuple[float, float, float]:
+    """Of the block moments `times` inside the beat `beats` (beat times): the shares on its beats, on its
+    half beats and on its thirds (within 0.12, 0.12 and 0.08 of a beat)."""
+    g = np.asarray(beats, dtype=float)
+    ts = moments(times)
+    if len(g) < 8 or not len(ts):
+        return 0.0, 0.0, 0.0
+    j = np.searchsorted(g, ts)
+    ok = (j >= 1) & (j < len(g))
+    if not ok.any():
+        return 0.0, 0.0, 0.0
+    fr = (ts[ok] - g[j[ok] - 1]) / np.maximum(g[j[ok]] - g[j[ok] - 1], 1e-9)
+    return (float(np.mean(np.minimum(fr, 1 - fr) < 0.12)), float(np.mean(np.abs(fr - 0.5) < 0.12)),
+            float(np.mean(np.minimum(np.abs(fr - 1 / 3), np.abs(fr - 2 / 3)) < 0.08)))
+
+
+def off_place(times, grid: "Grid") -> str | None:
+    """A level built from the audio whose blocks as a whole sit off the music's beat (beat_place on the
+    grid check.py judges by, on the beat model's beats when it heard the song): its problem, naming where
+    they sit; None when they sit on the beat, and for a grid not trusted or at another multiple of the
+    mapped beat (a map at twice the tracked tempo has every other beat on the tracked half beats)."""
+    if not grid.trusted or grid.mult != 1 or len(moments(times)) < OFF_PLACE_MIN:
+        return None
+    on, half, third = beat_place(times, grid.beats)
+    for share, where, how in ((half, "half beats", "half a beat"), (third, "thirds", "a third of a beat")):
+        if share >= OFF_PLACE and share > on:
+            return (f"its blocks sit on the {where} of the music's beat ({share:.0%} of them, {on:.0%} on the "
+                    f"beats): it was built on a beat {how} off the music's, and so was every level built with it; "
+                    "build them again (with the beat model installed, beat_model.py, the build puts the beat on "
+                    "the music's)")
+    return None
+
 
 def moments(times) -> np.ndarray:
     """The distinct block moments (s), sorted."""
@@ -420,17 +543,17 @@ def for_build(a, beats) -> tuple[Music, Grid]:
     beats = np.asarray(beats, dtype=float)
     key = (len(beats), round(float(beats[0]), 4) if len(beats) else 0.0, round(float(beats[-1]), 4) if len(beats) else 0.0)
     hit = getattr(a, "_timing_for_build", None)
+    starts = shout_starts(a)
     if hit is not None and hit[0] == key and hit[1].voice is getattr(getattr(a, "voice", None), "a", None) \
-            and hit[1].parts is getattr(a, "parts", None):
+            and hit[1].parts is getattr(a, "parts", None) and np.array_equal(hit[3], starts):
         return hit[1], hit[2]
-    music = Music(a, getattr(getattr(a, "voice", None), "a", None), getattr(a, "parts", None))
+    music = Music(a, getattr(getattr(a, "voice", None), "a", None), getattr(a, "parts", None), starts)
     bpm = 60.0 / float(np.median(np.diff(beats))) if len(beats) > 1 else 120.0
     tracked = getattr(a, "_tracked_beat", None)
     if tracked is None:
-        import audio as A
-        tracked = a._tracked_beat = A.find_beats(a)
+        tracked = a._tracked_beat = tracked_beat(a, getattr(a, "src", None))
     grid = Grid(music, bpm, tracked[0], tracked[1])
-    a._timing_for_build = (key, music, grid)
+    a._timing_for_build = (key, music, grid, starts)
     return music, grid
 
 

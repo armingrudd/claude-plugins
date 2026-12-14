@@ -91,25 +91,49 @@ def estimate_tempo(a: "Audio", lo: float = 70.0, hi: float = 200.0) -> float:
     return 60.0 / (lag * a.hop_s)
 
 
-def track_beats(a: "Audio", bpm: float, tightness: float = 120.0) -> np.ndarray:
+PRIOR_WEIGHT = 1.5       # a beat the beat model hears raises the onset envelope near it by this much of its 95th percentile
+PRIOR_WIDTH = 0.1        # ... evenly over this share of a beat before and after it
+
+
+def track_beats(a: "Audio", bpm: float, tightness: float = 120.0, prior=None, down=None,
+                stretches=None) -> np.ndarray:
     """Beat times (s) by dynamic programming (Ellis 2007): follow strong onsets
     while keeping beat-to-beat spacing close to the tempo. Handles songs whose
-    tempo drifts (live recordings)."""
+    tempo drifts (live recordings). prior (and down): beat (and downbeat) times a trained beat
+    tracker heard (beat_model): each raises the envelope evenly around it (PRIOR_WIDTH), so the
+    beat follows them where the song's strongest onsets are its off-beats (hi-hats, an off-beat
+    bass), at the same tempo, and within that stretch still sits where the onsets are: the model's
+    beats come 10-40 ms after them in some songs, and a beat already on them does not move.
+    stretches: (from s, to s, beat s) where the song keeps another tempo (beat_model.tempo_stretches:
+    a slower chorus): the spacing kept close to that beat there."""
     period = 60.0 / bpm / a.hop_s
     env = a.flux / (a.flux.std() + 1e-9)
     # smooth with a short window so near-misses still count
     win = np.exp(-0.5 * (np.arange(-int(period / 8) - 1, int(period / 8) + 2) / max(period / 32, 1)) ** 2)
     env = np.convolve(env, win / win.sum(), mode="same")
+    if prior is not None and len(prior):
+        h = PRIOR_WEIGHT * float(np.percentile(env, 95))
+        w = max(1, int(round(PRIOR_WIDTH * period)))
+        bump = np.zeros_like(env)
+        for t in list(prior) + list(down if down is not None else ()):
+            f = int(round(float(t) / a.hop_s))
+            bump[max(f - w, 0):max(min(f + w + 1, len(env)), 0)] = h
+        env = env + bump
     n = len(env)
     score = env.copy()
     back = -np.ones(n, dtype=int)
-    lo, hi = int(round(period / 2)), int(round(period * 2))
+    per = np.full(n, period)                               # (the beat expected to end at each frame)
+    for s0, s1, b_s in stretches or ():
+        per[max(int(s0 / a.hop_s), 0):max(int(s1 / a.hop_s) + 1, 0)] = float(b_s) / a.hop_s
+    lo, hi = int(round(per.min() / 2)), int(round(per.max() * 2))
     taus = np.arange(lo, hi + 1)
     penalty = -tightness * (np.log(taus / period)) ** 2
+    log_taus = np.log(taus)
     for t in range(lo, n):
         prev = t - taus
         ok = prev >= 0
-        cand = score[prev[ok]] + penalty[ok]
+        pen = penalty[ok] if per[t] == period else -tightness * (log_taus[ok] - np.log(per[t])) ** 2
+        cand = score[prev[ok]] + pen
         j = int(np.argmax(cand))
         if cand[j] > 0:
             score[t] = env[t] + cand[j]
@@ -204,6 +228,15 @@ def comb_tempo(a: "Audio", bpm: float, span: float = 0.015) -> float:
     return best[1]
 
 
+BPM_RANGE = (70.0, 220.0)    # the tempos find_beats takes a song's beat at (and beat_model a tempo change at)
+# A whole BPM (as songs are made at) for the tempo measured when its grid keeps within BPM_WHOLE_DRIFT_S of the
+# measured tempo's from the song's middle to its ends: the blocks on the grid's lines go there (SNAP_S 12 ms) and
+# the wiki keeps a measured decimal BPM that fits better. (Of 160 songs, 115 measured within 0.05 BPM of a whole
+# one: 101 within 4.5 ms, the measuring's own noise on songs made at a whole BPM; 11 at 5.4-17.5 ms, a rip a hair
+# fast or a band without a click, were rounded until 1.9.0, their grid up to 35 ms off the music by the end.)
+BPM_WHOLE_DRIFT_S = 0.005
+
+
 def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
     """Tempo + beat times. Tries tempos related by 3:2 / 4:3 (the usual mistakes
     with swung or triplet-feel music) and keeps the one whose beats land on the
@@ -214,7 +247,7 @@ def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
     best = None
     for r in (1.0, 1.5, 2 / 3, 4 / 3, 0.75):
         bpm = base * r
-        if not 70 <= bpm <= 220:
+        if not BPM_RANGE[0] <= bpm <= BPM_RANGE[1]:
             continue
         beats = track_beats(a, bpm)
         if len(beats) < 8:
@@ -233,19 +266,23 @@ def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
     exact = kick_tempo(a, exact)                           # (the kick's beat over a riff 3:2 from it)
     if abs(exact - best[1]) / best[1] > 0.003:           # tracked at a period that was off: track again
         beats = track_beats(a, exact)
-    # a whole BPM (as songs are made at) when it fits practically as well as the best
-    whole = float(round(exact))
-    if abs(exact - whole) < 0.02 or (abs(exact - whole) < 0.05 and comb_score(a, whole) >= 0.98 * comb_score(a, exact)):
-        exact = whole
-    return round(exact, 3), beats
+    return round(whole_bpm(exact, a.duration), 3), beats
+
+
+def whole_bpm(bpm: float, duration: float) -> float:
+    """The whole BPM nearest a measured tempo when its grid keeps within BPM_WHOLE_DRIFT_S of the measured
+    one's from the song's middle to its ends (a song made at a whole BPM), else the tempo as measured."""
+    whole = float(round(bpm))
+    return whole if duration / 2 * abs(bpm - whole) / bpm <= BPM_WHOLE_DRIFT_S else float(bpm)
 
 
 BALLAD_BPM = 80.0        # a felt pulse slower than this is a ballad's (music_profile)
 # rock by its guitars: the louder frames' median share of their energy in the guitar band (1-6 kHz) at least
 # GUITAR_ROCK, with a kick on at most GUITAR_KICK_MAX of the beats (more is a dance song's four on the floor).
 # (Tried on songs whose type was known, it found about two in five rock songs, half of them typed hip-hop or
-# four-on-the-floor before, against one in a hundred and thirty of the others; the older rule by brightness
-# and backbeat still finds some of the rest.)
+# four-on-the-floor before, against one in a hundred and thirty of the others. On a library of 160 songs,
+# 2026-12-14: 10 of 20 rock and metal songs, and 2 others with loud guitars; the older rule by brightness and
+# backbeat, dropped in 1.9.0, found 1 more and took 5 others for rock, pop and dance songs and a disco cover.)
 GUITAR_ROCK = 0.27
 GUITAR_KICK_MAX = 0.93
 
@@ -296,8 +333,6 @@ def music_profile(a: "Audio", beats: np.ndarray, bpm: float) -> dict:
         fam = "hiphop"
     elif 110 <= eff <= 140 and kick_every_beat >= 0.7 and kick_spread < 0.45:
         fam = "four_on_floor"
-    elif bright >= 3300 and loud_steady >= 0.55 and backbeat >= 1.15:
-        fam = "rock"
     else:
         fam = "pop"
     return {"family": fam, "bpm": round(bpm, 1), "felt_bpm": round(eff, 1), "kick_every_beat": round(kick_every_beat, 2),

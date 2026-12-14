@@ -16,7 +16,8 @@ Hard and Expert the same level, a top level labelled Expert. Every Standard leve
      is set aside; so is a human level still more than 1.0 off its label, and an Easy above
      1.6. The hardest human level always stays. (--keep / --rebuild override.)
   3. AI levels (this tool's own) are made again when they are out of order, too close to a
-     neighbour, or far off their label.
+     neighbour, or far off their label; and an AI level beside levels made again when they would have
+     less than ROOM_STEP a step between the levels that stay (made again with them, over more room).
   4. The free slots are made from the song's audio (create_song.py --into), tuned to fall
      evenly between the levels that stay, with the song's own moves when it has them.
   5. When the level just above the hardest human level, made again, still rates less than MIN_STEP
@@ -24,6 +25,10 @@ Hard and Expert the same level, a top level labelled Expert. Every Standard leve
      time), the human level moves up into that slot instead (an Expert becomes the Expert+, its label
      "Expert (mapper)" becoming "Expert+ (mapper)"), the level made there goes, and the human level's
      old slot is made between the levels below and it. Not with --keep for that human level.
+  6. A level made again that still rates less than MIN_STEP from an AI level that stayed beside it
+     (a human level above it plays less busy than its label, so it could not be made busier): that AI
+     level is made again too, once, between its own neighbours. A pair still that close is named in
+     the result's "uneven".
 
 One Saber levels have a ladder of their own, rated the same way (without the crossover share:
 one saber cannot cross). Of two One Saber levels closer than MIN_STEP or out of order, the one this
@@ -55,6 +60,7 @@ from bsmap import DIFF_RANK, DIFF_SHOWN, DIFFS, GENERATED_LABEL, load_song  # no
 
 TYPICAL = {"Easy": 1.0, "Normal": 1.9, "Hard": 2.8, "Expert": 3.7, "ExpertPlus": 4.6}   # a level's usual rating
 MIN_STEP = 0.35          # neighbours closer than this are "the same level"
+ROOM_STEP = 0.45         # the room planned for each step between levels made again (MIN_STEP and what a build misses by)
 FAR_OFF = 0.6            # a label this far from the level's rating (and another one clearly closer) is wrong
 EASY_MAX = 1.6
 
@@ -172,6 +178,34 @@ def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) ->
                     remake.add(x)
                     final.pop(x, None)
                     break
+    # room for the levels made again: a run of free slots between two levels that stay needs ROOM_STEP a
+    # step (a level made between two is tuned towards their middle, never as busy as the one above it,
+    # and lands a little off it), or two of them end up closer than MIN_STEP; then the AI level beside
+    # the run (the one further from its label's usual rating) is made again with it, over more room
+    stuck: set = set()                                      # (runs between two levels that cannot be made again)
+
+    def _shy() -> tuple | None:
+        lo, run = None, []
+        for d in DIFFS:
+            if d not in final:
+                run.append(d)
+                continue
+            if run and lo is not None and final[d] - final[lo] < (len(run) + 1) * ROOM_STEP and (lo, d) not in stuck:
+                return lo, run, d
+            lo, run = d, []
+        return None
+    while (shy := _shy()) is not None:
+        lo, run, hi = shy
+        cands = [x for x in (lo, hi) if x in ai and x not in slot.values() and x not in keep]
+        if not cands:
+            stuck.add((lo, hi))                             # (and the runs above it are still looked at: until
+            continue                                        # 1.9.0 the search stopped at the first such run)
+        x = max(cands, key=lambda c: abs(final[c] - TYPICAL[c]))
+        notes.append(f"the {' and '.join(run)} made again need{'s' if len(run) == 1 else ''} more room than the "
+                     f"{final[hi] - final[lo]:.2f} between the {lo} ({final[lo]:.2f}) and the {hi} ({final[hi]:.2f}): "
+                     f"the {x} is made again with {'it' if len(run) == 1 else 'them'}")
+        final.pop(x)
+        remake.add(x)
     free = [d for d in DIFFS if d not in final]
     one = one_saber_plan(song)
     return {"ratings": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
@@ -261,6 +295,54 @@ def _lift_top(folder: Path, p: dict, created: list[str], remake_args) -> dict | 
                             f"became the {up} and the {top} was made between the levels below and it"}
 
 
+def _part_close(folder: Path, p: dict, created: list[str], moved: list[str], bdir: Path, args,
+                made: set | None = None) -> list[str]:
+    """Step 6: a level this run made (`made`: the plan's remade levels, after step 5's lift) that still rates
+    less than MIN_STEP from an AI level that stayed beside it (the build could not tune it further: a human
+    level above it plays less busy than its label): that AI level is made again too, once, tuned between its
+    own neighbours. Returns the levels made again."""
+    song = load_song(folder)
+    rated = ratings(song)
+    order = sorted(rated, key=lambda x: DIFF_RANK[x])
+    made = set(p["remake"]) if made is None else set(made)
+    again = []
+    for lo, hi in zip(order, order[1:]):
+        if rated[hi][0] - rated[lo][0] >= MIN_STEP:
+            continue
+        for x, other in ((lo, hi), (hi, lo)):
+            if other in made and x not in made and x not in again and rated[x][1].generated and x not in p.get("keep", []):
+                again.append(x)
+                break
+    if not again:
+        return []
+    v4 = song.info_version.startswith("4")
+    dkey, fkey = ("difficulty", "beatmapDataFilename") if v4 else ("_difficulty", "_beatmapFilename")
+    info = json.loads(song.info_path.read_text(encoding="utf-8-sig"))
+    for e in _entries(info):
+        if e[dkey] in again:
+            f = folder / e[fkey]
+            if f.name in created:
+                f.unlink()                                  # (made in this run: nothing to keep)
+                created.remove(f.name)
+            elif f.is_file():
+                shutil.move(str(f), str(bdir / f.name))
+                moved.append(f.name)
+    ents = [e for e in _entries(info) if e[dkey] not in again]
+    if v4:
+        info["difficultyBeatmaps"] = [e for e in info["difficultyBeatmaps"] if e.get("characteristic") != "Standard"] + ents
+    else:
+        for st in info.get("_difficultyBeatmapSets", []):
+            if st.get("_beatmapCharacteristicName") == "Standard":
+                st["_difficultyBeatmaps"] = ents
+    song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+    from create_song import add_into
+    before = {x.name for x in folder.iterdir()}
+    with contextlib.redirect_stdout(io.StringIO()):
+        add_into(folder, args, sorted(again, key=lambda x: DIFF_RANK[x]))
+    created += sorted({x.name for x in folder.iterdir()} - before)
+    return sorted(again, key=lambda x: DIFF_RANK[x])
+
+
 def apply(folder: Path, p: dict) -> dict:
     song = load_song(folder)
     v4 = song.info_version.startswith("4")
@@ -301,7 +383,7 @@ def apply(folder: Path, p: dict) -> dict:
                 s["_difficultyBeatmaps"] = keep_entries
     song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
     created = []
-    lifted = None
+    lifted, parted = None, []
     if p["remake"]:
         from create_song import add_into
         before = {x.name for x in folder.iterdir()}
@@ -311,6 +393,12 @@ def apply(folder: Path, p: dict) -> dict:
             add_into(folder, args, p["remake"])
         created = sorted({x.name for x in folder.iterdir()} - before)
         lifted = _lift_top(folder, p, created, args)            # (step 5)
+        made = set(p["remake"])
+        for top, up in (lifted or {}).items():                 # (the human level lifted is none this run made; the
+            if top != "why":                                    # one made in its old place is)
+                made.discard(up)
+                made.add(top)
+        parted = _part_close(folder, p, created, moved, bdir, args, made)   # (step 6)
     one = (p.get("one_saber") or {}).get("remake") or []
     if one:
         # the One Saber levels made again: their files kept with the rest, then built between the
@@ -335,7 +423,11 @@ def apply(folder: Path, p: dict) -> dict:
     after = load_song(folder)
     import preview
     rated = ratings(after)
+    order = sorted(rated, key=lambda x: DIFF_RANK[x])
+    uneven = [f"{lo} {rated[lo][0]:.2f} / {hi} {rated[hi][0]:.2f}" for lo, hi in zip(order, order[1:])
+              if rated[hi][0] - rated[lo][0] < MIN_STEP]
     res = {"song": folder.name, "backup": bdir.name, **({"lifted": lifted} if lifted else {}),
+           **({"parted": parted} if parted else {}), **({"uneven": uneven} if uneven else {}),
            "now": {d: round(r, 2) for d, (r, _) in sorted(rated.items(), key=lambda kv: DIFF_RANK[kv[0]])},
            "made_by": {d: ("AI" if lv.generated else "human") for d, (_, lv) in rated.items()},
            "problems": {d: sum(x["sev"] == "error" for x in preview.find_problems(lv)) for d, (_, lv) in rated.items()}}

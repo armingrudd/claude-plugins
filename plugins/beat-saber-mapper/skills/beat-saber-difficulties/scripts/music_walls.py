@@ -22,6 +22,16 @@
   Normal only leans in the gaps between phrases (the mapping wiki: no lean or crouch walls with
   blocks there). Never on a block, bomb, arc or chain, never in a cut's way, never hiding a block that
   comes after, never beside another wall; at most the official rate, less in smooth songs.
+- **The dance's own leans** (body_walls): where the song's moves file says the dancers lean to one
+  side or go down on a count (a pose's body mark: song-moves.md), a lean wall over the other two
+  lanes or a crouch wall makes the player do the same there, before any wall the blocks alone allow,
+  up to official maps' median rate of moving walls (BODY_RATE). Where blocks come soon after in those
+  two lanes' lower rows (a sway's other side, a beat later), the lean wall is a head-height one (from
+  the top row up, as move_walls' "high" walls): the head still leans out of it, and the bottom and
+  middle rows behind it stay in sight. The same rules as move_walls: never
+  on anything in the lanes or in a cut's way, crouches only from Hard, on Easy and Normal leans only
+  where no block comes, timed for the body. A move that cannot get its wall is counted, with why,
+  in the report (body_walls).
 - **Timed for the body** (the mapping wiki and the fitness mapping guide it links): the body moves
   slower than the hands, so a wall comes a little after the sound it belongs to: a lean wall
   LEAN_LAG after it (1/4 beat, 1/3 from 150 BPM, 1/2 above 250), a crouch wall DUCK_LAG after it
@@ -37,12 +47,14 @@
 from __future__ import annotations
 
 import random
+import zlib
 
 import numpy as np
 
 from bsmap import WALL_HIDE_S, Wall, entry_cells
 
-BEATLESS_PCT = 0.6       # the bar's beats' onset strength (median percentile; the bar and its neighbours) below this,
+BEATLESS_PCT = 0.6       # the bar's beats' onset strength (median percentile of four beats in a row, the bar's or a
+                         # half bar before or after it: the best; the bar and its neighbours) below this,
 BEATLESS_LOUD = 0.6      # the bar this quiet against the song's median bar (BEATLESS_HUSH: whatever its beats),
 BEATLESS_DRUMS = 0.6     # the drums (when separated) below this share of their median bar,
 BEATLESS_VOICE = 0.3     # and no singing: the voice below this share of its loud bars (separated), or of the clearest notes
@@ -77,6 +89,9 @@ DUCK_LAG = ((150.0, 1 / 2), (float("inf"), 2 / 3))                   # (... a cr
 LEAN_GAP_S = {"Easy": 1.0, "Normal": 1.0, "Hard": 1.0, "Expert": 1.0, "ExpertPlus": 0.6}   # leans this far apart at least
 DUCK_GAP_S = 3.0         # crouch walls this far apart at least (the wiki: about 3 s; under 2 s is extremely hard)
 DUCK_MAX_S = 0.4         # a crouch wall this long at most
+BODY_RATE = {"Easy": 1.3, "Normal": 2.9, "Hard": 4.1, "Expert": 4.4, "ExpertPlus": 5.9}   # the dance's own leans
+                         # and crouches: up to official maps' median of moving walls a minute (all of them, times the
+                         # song's wall factor; move_walls adds its own only below MOVE_RATE)
 DOWN_CUTS = (1, 6, 7)    # forehands: a lean starts on one, a crouch comes with one
 UP_CUTS = (0, 4, 5)
 
@@ -112,8 +127,14 @@ def beatless_spans(a, beats, bar: int) -> list[tuple[float, float]]:
     dr, vo = parts.get("drums"), parts.get("vocals")
     sing = getattr(a, "sing", None)
     pc, ld, dl, vl = [], [], [], []
-    for t0, t1, bt in bars:
-        pc.append(float(np.median([a.percentile(t) for t in bt])))
+    # a bar's beats: the four of it, or four in a row half a bar or less before or after it, whichever
+    # sound clearest (until 1.9.0 the bar's own four alone: a motif on beats 3, 4 and 1, two of each
+    # bar's beats, was no beat to play where the bars start on its beat 1, a beat where they start on
+    # its beat 3: a piano intro with no blocks as the beat model's downbeats moved the bars)
+    pb = [a.percentile(float(t)) for t in beats]
+    for k, (t0, t1, bt) in enumerate(bars):
+        i0 = bar + 4 * k
+        pc.append(max(float(np.median(pb[j:j + 4])) for j in range(max(0, i0 - 2), min(i0 + 2, len(pb) - 4) + 1)))
         ld.append(a.loudness(t0, t1))
         dl.append(dr.loud(t0, t1) if dr is not None else np.nan)
         if vo is not None:
@@ -287,6 +308,14 @@ def _points(notes, bombs, arcs, chains, bpm: float) -> list[tuple[float, int, in
     return pts
 
 
+def _high_clear(pts, t0: float, t1: float, lanes) -> bool:
+    """Is there room for a head-height lean wall (from the top row up) over `lanes` from t0 to t1:
+    nothing in those lanes from MOVE_PAD_S before it to MOVE_PAD_S after it, nothing in their middle row
+    for HIGH_SEEN_S after it, nothing in their top row while it hides that row (WALL_HIDE_S)?"""
+    return not any(t0 - MOVE_PAD_S <= t <= t1 + (WALL_HIDE_S + 0.01 if y == 2 else HIGH_SEEN_S if y == 1 else MOVE_PAD_S)
+                   and x in lanes for t, x, y in pts)
+
+
 def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: str, factor: float = 0.8,
                seed: int = 0, spans=()) -> list[Wall]:
     """Lean and crouch walls with the blocks (see the module's notes): candidates on the beats (and
@@ -354,8 +383,7 @@ def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: st
             if kind.startswith("lean"):                     # (full height: hides all it passes in front of)
                 ok = clear(tw, t1, cells)
             else:                                           # (head height: the top row behind it, the middle row a moment)
-                ok = not any(tw - MOVE_PAD_S <= p[0] <= t1 + (WALL_HIDE_S + 0.01 if p[2] == 2 else HIGH_SEEN_S if p[2] == 1
-                                                                   else MOVE_PAD_S) and p[1] in lanes for p in pts)
+                ok = _high_clear(pts, tw, t1, lanes)
             if not ok or near_wall(tw, t1):
                 continue
             close = [n for n in notes if t - GAP_CLEAR_S <= n.t <= t1 + GAP_CLEAR_S]
@@ -410,3 +438,147 @@ def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: st
     out.sort(key=lambda w: w.b)
     return out
 
+
+def _accent(w) -> bool:
+    """An accent wall (elements.make_walls): one lane wide on an outer lane, nothing to move for."""
+    return w.w == 1 and w.x in (0, 3) and not _moving(w)
+
+
+def body_walls(moves, notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: str, factor: float = 0.8,
+               spans=()) -> tuple[list[Wall], list, dict]:
+    """Walls that make the player lean or crouch with the dancers (see the module's notes): `moves`,
+    [(s, "left" | "right" | "down"[, key])] the counts the song's dance leans or goes down on
+    (figures.body_moves; key: the figure and count, so a part that comes back gets the same walls).
+    -> (the walls, the accent walls they take the place of (to be taken out: the dance's wall comes
+    first), {"moves": counts in reach, "walls": walls made, "left_out": {why: how many}})."""
+    note: dict = {"moves": 0, "walls": 0, "left_out": {}}
+    if not moves or len(notes) < 8 or diff not in BODY_RATE:
+        return [], [], note
+
+    def why(r, n=1):
+        note["left_out"][r] = note["left_out"].get(r, 0) + n
+    beat = 60.0 / bpm
+    t_first, t_last = min(n.t for n in notes), max(n.t for n in notes)
+    minutes = max((t_last - t_first) / 60.0, 0.5)
+    want = int(BODY_RATE[diff] * min(max(factor, 0.3), 1.2) * minutes + 0.5) - sum(1 for w in walls if _moving(w))
+    pts = _points(notes, bombs, arcs, chains, bpm)
+    hard = diff in ("Hard", "Expert", "ExpertPlus")
+    from bsmap import DIR_VEC, wall_covers
+    lean_lag, duck_lag = lag_beats(bpm, LEAN_LAG) * beat, lag_beats(bpm, DUCK_LAG) * beat
+    duck_s = {d_: min(DUCK_BEATS[d_] * beat, DUCK_MAX_S) for d_ in DUCK_BEATS}
+    ducks_there = [w.t for w in walls if _crouch(w)]
+
+    def near_wall(t0, t1) -> bool:                         # (an accent wall makes way)
+        return any(not _accent(w) and w.t < t1 + WALL_NEAR_S and w.t_end > t0 - WALL_NEAR_S
+                   and any(wall_covers(w, x, y) for x in range(4) for y in range(3)) for w in walls)
+
+    def clear(t0, t1, cells) -> bool:
+        return not any(t0 - MOVE_PAD_S <= t <= t1 + WALL_HIDE_S + 0.01 and (x, y) in cells for t, x, y in pts)
+
+    cands = []
+    for mv in sorted(moves):
+        t, kind = float(mv[0]), mv[1]
+        key = str(mv[2]) if len(mv) > 2 else kind
+        if t < max(LEAD_S, t_first + beat) or t > t_last - beat:
+            continue                                        # (out of the blocks' reach: no move to make)
+        note["moves"] += 1
+        if in_spans(t, spans):
+            why("in a stretch with no beat (its own walls)")
+            continue
+        st = a.percentile(t)
+        on = [n for n in notes if abs(n.t - t) <= WITH_S]   # (the cuts on the count)
+        same = (zlib.crc32(key.encode()) % 1000) / 1e4      # (the same count of the same move: the same pick)
+        if kind == "down":
+            if diff not in DUCK_BEATS:
+                why("a crouch below Hard")
+                continue
+            tw = t + duck_lag
+            t1 = tw + duck_s[diff]
+            if any(t - MOVE_PAD_S <= p[0] <= t1 + MOVE_PAD_S and p[2] >= 1 for p in pts) or \
+                    any(t1 < p[0] <= t1 + WALL_HIDE_S + 0.01 and p[2] == 2 for p in pts):
+                why("a block above the bottom row")
+                continue
+            if any(n.d not in DOWN_CUTS for n in on):       # (the hands come down into a crouch)
+                why("a cut that rises into the crouch")
+                continue
+            if near_wall(tw, t1) or any(abs(x - tw) < DUCK_GAP_S for x in ducks_there):
+                why("another wall too close")
+                continue
+            cands.append((3.0 + st + same, tw, "duck", t1))
+            continue
+        x0 = 2 if kind == "left" else 0                     # (a lean to the left: the wall over the right lanes)
+        tw = t + lean_lag
+        t1 = tw + LEAN_BEATS[diff] * beat
+        lanes = (x0, x0 + 1)
+        cells = {(x, y) for x in lanes for y in range(3)}
+        tall = clear(tw, t1, cells)
+        if not tall:
+            # (blocks soon after it in those lanes' lower rows, a sway's other side: a head-height wall over
+            # them instead, as move_walls' "high" walls; the head still leans out of it)
+            if not _high_clear(pts, tw, t1, lanes):
+                why("a block on the wall's side")
+                continue
+            cells = {(x, 2) for x in lanes}
+        if near_wall(tw, t1):
+            why("another wall too close")
+            continue
+        close = [n for n in notes if t - GAP_CLEAR_S <= n.t <= t1 + GAP_CLEAR_S]
+        with_ = [n for n in notes if t - WITH_S <= n.t <= t1 + WITH_S]
+        toward = -1 if x0 == 0 else 1                       # (a cut that way sways the head into the wall)
+        if close and not hard:
+            why("blocks with it (Easy and Normal lean only between phrases)")
+            continue
+        if any(n.y == 2 or entry_cells(n.x, n.y, n.d) & cells or DIR_VEC.get(n.d, (0, 0))[0] == toward for n in with_):
+            why("a cut toward the wall or in the top row")
+            continue
+        fore = 0.4 if on and all(n.d in DOWN_CUTS for n in on) else -0.4 if any(n.d in UP_CUTS for n in on) else 0.0
+        cands.append((3.0 + st + fore + same - (0.0 if tall else 0.4), tw, ("lean" if tall else "high") + str(x0), t1))
+    if want <= 0:
+        if cands:                                           # (each move left out counts)
+            why("the level's walls already make the player move as often as official maps do", len(cands))
+        return [], [], note
+    leans = [(t, k[-1]) for _, t, k, _ in cands if k != "duck"]
+    cands = [(sc + (0.5 if k != "duck" and any(s2 != k[-1] and ZIG_BEATS[0] * beat <= abs(t2 - t) <= ZIG_BEATS[1] * beat
+                                                 for t2, s2 in leans) else 0.0), t, k, t1) for sc, t, k, t1 in cands]
+    cands.sort(key=lambda c: (-c[0], c[1]))
+    chosen: list[tuple[float, str, float, int]] = []     # (t, kind, t1, group)
+    ducks_max = max(1, int(DUCK_SHARE.get(diff, 0) * want + 0.5)) if diff in DUCK_SHARE else 0
+    groups: dict[int, int] = {}
+    for sc, t, kind, t1 in cands:
+        if len(chosen) >= want:
+            why("over the official rate of moving walls")
+            continue
+        if kind == "duck" and (sum(1 for c in chosen if c[1] == "duck") >= ducks_max
+                               or any(c[1] == "duck" and abs(c[0] - t) < DUCK_GAP_S for c in chosen)):
+            why("crouches too close together or too many")
+            continue
+        if any(abs(c[0] - t) < max(ZIG_BEATS[0] * beat, LEAN_GAP_S[diff]) for c in chosen):
+            why("another of the dance's walls too close")
+            continue
+        zig = [c for c in chosen if kind != "duck" and c[1] != "duck" and c[1][-1] != kind[-1]
+               and ZIG_BEATS[0] * beat <= abs(c[0] - t) <= ZIG_BEATS[1] * beat and groups[c[3]] < ZIG_MAX]
+        others = [c for c in chosen if abs(c[0] - t) < GROUP_BEATS * beat and not any(c is z for z in zig)]
+        if zig and all(any(o[3] == z[3] for z in zig) for o in others):
+            g = zig[0][3]
+        elif not others:
+            g = len(groups)
+        else:
+            why("another of the dance's walls too close")
+            continue
+        groups[g] = groups.get(g, 0) + 1
+        chosen.append((t, kind, t1, g))
+    out = []
+    for t, kind, t1, _ in chosen:
+        if kind == "duck":
+            out.append(_wall(t, duck_s[diff] / beat, bpm, 0, 2, 4, 3))
+        elif kind.startswith("lean"):
+            out.append(_wall(t, LEAN_BEATS[diff], bpm, int(kind[-1]), 0, 2, 5))
+        else:                                               # (head height)
+            out.append(_wall(t, LEAN_BEATS[diff], bpm, int(kind[-1]), 2, 2, 3))
+    out.sort(key=lambda w: w.b)
+    note["walls"] = len(out)
+    dropped = [w for w in walls if _accent(w) and any(w.t < c[2] + WALL_NEAR_S and w.t_end > c[0] - WALL_NEAR_S
+                                                       for c in chosen)]
+    if dropped:
+        note["accent_walls_replaced"] = len(dropped)
+    return out, dropped, note

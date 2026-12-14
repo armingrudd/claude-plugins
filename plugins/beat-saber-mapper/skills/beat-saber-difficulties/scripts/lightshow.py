@@ -155,7 +155,8 @@ def _kind(name: str) -> str:
 class Cue:
     """One event box group: a light group's events from `t` (seconds) on, each (offset in beats, ...).
     Colour events: (offset, "on" | "to" | "hold", colour 0 left / 1 right / 2 white, brightness);
-    rotation events: (offset, easing -1 instant / 3 in and out, degrees)."""
+    rotation events: (offset, easing -1 instant / 3 in and out, degrees, way: 0 the short way, 1 up
+    (clockwise), 2 down (counter-clockwise))."""
     t: float
     g: int
     kind: str                      # "color" or "rotation"
@@ -1005,45 +1006,70 @@ def _group_show(show: Show, plan: _Plan, ch: dict, sp: dict, white: bool) -> Non
 def _group_turns(show: Show, plan: _Plan, r: dict) -> None:
     """The lights that turn: home from the song's start, swaying from side to side in the louder
     sections (further the louder, the right side mirroring the left), settling in the calm ones,
-    swaying faster and further into a drop's dark beat; always back the other way, never round."""
+    swaying faster and further into a drop's dark beat; always back the other way, never round: each
+    swing's way is written (up clockwise, down counter-clockwise), as the game turns the short way
+    round unless told, and a ring's swing of half a turn or more would then go round instead of back.
+    The ways come from the swings in time order: nothing of the sections before a drop (a sway on the
+    bar that ends at the drop, a calm section's swing home) comes into its wind-up, which runs from its
+    first swing to the drop's own hold."""
     spb = plan.spb
     winds = {round(t, 4): t - BLACKOUT * spb for t, _ in plan.drops}
     windows = [(t - (BLACKOUT + 4) * spb, t) for t, _ in plan.drops]
+    steps = (4.0, 3.0, 2.0, 1.5, 1.0, 0.5)
+    # (one swing a moment, in this order: an eased swing before a hold of the angle it reaches)
+    keep_first = {"wind": 0, "drop": 1, "sway": 2, "back": 3, "end": 4, "hold": 5, "home": 6}
     for gi, g in enumerate(r["turn"]):
         axis, more = _axis(g)
         sign = -1.0 if _side(g["name"]) == "R" or (gi % 2 and _side(g["name"]) == "C") else 1.0
+        swings: list = []                               # (t, degrees, easing, kind, last)
 
-        def turn(t, deg, ease, g=g, axis=axis, last=False):
+        def turn(t, deg, ease, kind, last=False):
             if t >= 0 and (last or t < plan.end):       # (after the fade begins only the way back)
-                fan = abs(deg) * 0.5
-                show.cues.append(Cue(round(t, 4), g["id"], "rotation", [(0, ease, round(deg - fan / 2, 2))],
-                                     dist=round(fan, 2), axis=axis))
-        turn(0.0, 0.0, -1)
+                swings.append((round(t, 4), deg, ease, kind))
+        turn(0.0, 0.0, -1, "home")
         angle = 0.0
+        wound = []                                      # (first wind-up swing, drop): nothing else comes in
         for t0, t1, lv, _ in plan.sections:
             dark0 = winds.get(round(t0, 4))
             if dark0 is not None:                       # into a drop: faster and further, every half beat at the end
                 amp = more * SWAY_DEG[max(1, lv)]
-                steps = (4.0, 3.0, 2.0, 1.5, 1.0, 0.5)
+                first = None
                 for k, back in enumerate(steps):
                     if dark0 - back * spb >= plan.start:
                         angle = sign * amp * (0.3 + 0.7 * k / (len(steps) - 1)) * (1 if k % 2 == 0 else -1)
-                        turn(dark0 - back * spb, angle, 3)
-            turn(t0, angle, -1)                         # (holds until the section's first sway)
+                        turn(dark0 - back * spb, angle, 3, "wind")
+                        first = dark0 - back * spb if first is None else first
+                wound.append((round(first if first is not None else t0, 4), round(t0, 4)))
+            turn(t0, angle, -1, "drop" if dark0 is not None else "hold")    # (holds until the section's first sway)
             if lv == 0:
                 if angle:
-                    turn(min(t1, t0 + 8 * spb), 0.0, 3)
+                    turn(min(t1, t0 + 8 * spb), 0.0, 3, "back")
                     angle = 0.0
                 continue
             per = 1 if lv == 3 else 2
             sec_bars = [b for b in plan.bars if t0 <= b.t0 < t1]
             for i in range(per - 1, len(sec_bars), per):
                 t = sec_bars[i].t1
-                if any(w0 <= t < w1 for w0, w1 in windows):
+                if any(w0 <= t <= w1 for w0, w1 in windows):
                     continue
                 angle = sign * more * SWAY_DEG[lv] * (1 if (i // per) % 2 == 0 else -1)
-                turn(t, angle, 3)
-        turn(plan.out, 0.0, 3, last=True)
+                turn(t, angle, 3, "sway")
+        turn(plan.out, 0.0, 3, "end", last=True)
+        # in time order, one a moment, none of another section's inside a drop's wind-up; each
+        # swing's way from the angle the one before it left
+        swings = [w for w in swings if w[3] in ("wind", "drop") or not any(a_ <= w[0] <= b_ for a_, b_ in wound)]
+        swings.sort(key=lambda w: (w[0], keep_first[w[3]]))
+        prev, last_t = 0.0, None
+        for t, deg, ease, kind in swings:
+            if t == last_t:
+                continue
+            last_t = t
+            fan = abs(deg) * 0.5
+            # (every element swings the way the group does: its spread grows with the angle)
+            way = 0 if ease < 0 or abs(deg - prev) < 1.0 else 1 if deg > prev else 2
+            show.cues.append(Cue(t, g["id"], "rotation", [(0, ease, round(deg - fan / 2, 2), way)],
+                                 dist=round(fan, 2), axis=axis))
+            prev = deg
 
 
 def _boost(show: Show, plan: _Plan, sp: dict) -> None:
@@ -1117,15 +1143,19 @@ def v3_parts(show: Show, to_beat) -> dict:
     for c in show.cues:                     # (fields left at their defaults are left out, as the editors write v3)
         b = round(float(to_beat(c.t)), 4)
         filt = {"f": 1, "p": 1, "t": 0, **({"r": 1} if c.reverse else {})}
+        # (a spread of brightness or turn leaves a box's first event alone unless it is set to reach it
+        # too, as the wiki says: a cue's spread is meant for its first event as well)
+        first = 1 if c.dist else 0
         if c.kind == "color":
             color.append({"b": b, "g": c.g, "e": [{
-                "f": filt, "w": c.w, "d": 1, "r": c.dist, "t": 1,
+                "f": filt, "w": c.w, "d": 1, "r": c.dist, "t": 1, "b": first,
                 "e": [{"b": round(float(off), 4), "i": {"on": 0, "to": 1, "hold": 2}[mode], "c": col, "s": round(br, 3)}
                       for off, mode, col, br in c.events]}]})
         else:
             rotation.append({"b": b, "g": c.g, "e": [{
-                "f": filt, "w": c.w, "d": 1, "s": c.dist, "t": 1, "a": c.axis,
-                "l": [{"b": round(float(off), 4), "e": ease, "r": deg} for off, ease, deg in c.events]}]})
+                "f": filt, "w": c.w, "d": 1, "s": c.dist, "t": 1, "b": first, "a": c.axis,
+                "l": [{"b": round(float(off), 4), "e": ease, "r": deg, **({"o": way} if way else {})}
+                      for off, ease, deg, way in c.events]}]})
     return {"basicBeatmapEvents": [{"b": e["_time"], "et": e["_type"], "i": e["_value"], "f": e["_floatValue"]}
                                    for e in show.basic_events(to_beat)],
             "colorBoostBeatmapEvents": [{"b": round(float(to_beat(t)), 4), "o": bool(on)} for t, on in show.boost],
@@ -1156,14 +1186,15 @@ def v4_lightshow(show: Show, to_beat) -> dict:
     for c in show.cues:
         fi = filters.add(f=1, p=1, t=0, r=1 if c.reverse else 0, c=0, n=0, s=0, l=0, d=0)
         if c.kind == "color":
-            bi = cbox.add(w=c.w, d=1, s=c.dist, t=1, b=0, e=0)
+            bi = cbox.add(w=c.w, d=1, s=c.dist, t=1, b=1 if c.dist else 0, e=0)
             lst = [{"b": round(float(off), 4),
                     "i": cev.add(p=1 if mode == "hold" else 0, e=-1 if mode in ("on", "hold") else 0, c=col,
                                  b=round(br, 3), f=0, sb=0, sf=0)} for off, mode, col, br in c.events]
             kind = 1
         else:
-            bi = rbox.add(w=c.w, d=1, s=c.dist, t=1, b=0, e=0, a=c.axis, f=0)
-            lst = [{"b": round(float(off), 4), "i": rev.add(p=0, e=ease, l=0, r=deg, d=0)} for off, ease, deg in c.events]
+            bi = rbox.add(w=c.w, d=1, s=c.dist, t=1, b=1 if c.dist else 0, e=0, a=c.axis, f=0)
+            lst = [{"b": round(float(off), 4), "i": rev.add(p=0, e=ease, l=0, r=deg, d=way)}
+                   for off, ease, deg, way in c.events]
             kind = 2
         groups.append({"t": kind, "b": round(float(to_beat(c.t)), 4), "g": c.g, "e": [{"f": fi, "e": bi, "l": lst}]})
     return {"version": "4.0.0",

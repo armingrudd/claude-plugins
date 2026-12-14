@@ -9,7 +9,11 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   2 s, a song whose music starts at once gets a short silent lead-in so the first block comes about
   2 s in (never a block in the face the moment the song starts), and the song ends 1.5 s after its
   music is last heard (30 dB under its body: a fade-out past hearing or a long ring is cut there and
-  faded out; official songs end about 1 s after it, never more than 2.6 s). Everything below, the
+  faded out; official songs end about 1 s after it, never more than 2.6 s). Once its levels are
+  built, a song whose last block (bomb, wall to move for) would come 2 s or less before its end (one
+  that stops on its last hit) gets silence after the music up to 3 s after it: the ranking criteria
+  ask more than 2 s, the mapping wiki plans 3-4 s, official levels end about 3.2 s after their last
+  block (until 1.9.0 such a song ended 1.4 s after it). Everything below, the
   lyrics and the game's audio use the prepared audio. A song that
   already has levels (`--into`) keeps its audio as it is (they are timed to it); when its music
   starts at once, its new levels put no block in its first 2 s or so (they leave out its opening
@@ -17,7 +21,16 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   beats; the generated levels then get those beats from the level that would be made now, joined
   so the hands flow on, the rest of each kept as it is.
 
-- Finds the tempo, every beat (follows tempo drift in live recordings) and where the
+- Finds the tempo, every beat (follows tempo drift in live recordings, and a tempo change: where
+  the beat model's beats keep another steady tempo for 16 beats or more (the beats it missed there put
+  back), 8% or more off the song's, between 70 and 220 BPM and not twice or half it (the model counting
+  another level of the same beat: a half-time feel), the beat is tracked at that tempo there when that
+  lands at least 10% better on the song's hits; one in a 3:2 or 4:3 ratio to the song's tempo only where
+  the song's own beat drifts across its beats (a dotted beat it holds is another level too); of 160
+  library songs three change tempo so (a chorus a fifth slower, which had a quarter of its blocks on
+  the beat until 1.9.0, a slower last minute, and a medley's waltz and its part at two thirds of its
+  tempo), and the report's `beat_model` lists them; the level keeps one BPM in its file, its blocks
+  sit on the music's beat all the same) and where the
   bars start (a riff a third slower than the beat can win the beat tracker, as a dotted line over
   a dance song's four-on-the-floor does: the tempo 3:2 from the one found is taken when its grid
   lands clearly better on the kick and as well on the whole mix; a tempo found over 180 BPM is kept,
@@ -34,8 +47,46 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   grid set for another edit), and the rest sit where the mapper's blocks sit, often 10-25 ms
   after the hits.
 
+- **Where the beat sits** (with the beat model installed, `beat_model.on_beat`): the tracker follows
+  the song's strongest onsets, and where those are its off-beats (hi-hats, an off-beat bass) its beat
+  sits half a beat off the music's. It is pulled onto the beats the model hears: its beats when it
+  counts the song's beat, its every other beat from its bars' first when it counts twice as fast, its
+  bars' first beats and the beats a beat and a half after them when it counts a 6/8 song's dotted beat
+  in two eighths (3:2 to the song's beat, in bars of three of its beats; one at 3:2 in bars of four
+  hears another beat and is not used). A model whose beat wavers between two levels of the song's
+  (no level holds) still says where the beat is with its downbeats: where most of them sit between
+  the tracked beats (on the half beats or the thirds), the beat is tracked again with them and the
+  song's beats filled in between them, and kept when clearly more of them land on it. Until 1.9.0
+  neither was used: a 6/8 song tracked a third of a beat off had 60% of its Easy blocks on the
+  weakest eighth of the groove (now 96% on the beat), and a song whose model wavered kept its
+  generated blocks on the off-beats (Easy 24% on the beat, now 78%). The report's `beat_model` says
+  which (`counts`, `by`, `note`). The model's beats are used where they run evenly: a stretch of them a
+  share of a beat off the stretches on both sides, while those keep one beat across it at its tempo
+  (the model followed another layer of the music there: a soundtrack's beats ran a sixteenth early for
+  5-8 s twice), is left out and the song's beat carried across from both sides, where that beat lands on
+  the music's hits over the three as well as the stretch's own carried over them does (a chorus where
+  the model found the kick after verses on a quieter layer keeps its own); so is a gap of four beats or
+  less, or a longer one where the model counts sixteenths unevenly (`beat_model.left_out`). Of a model
+  counting twice as fast, each even stretch's every other beat is the half its downbeats sit on: counted
+  from each downbeat over the song, its beat switched halves wherever it put in a beat of its own (the
+  soundtrack's beat came out half a beat off for 20 s at a time, every block there with it).
+- **A studio band's beat** (built in): a song whose sounds keep one place in the beat over the song
+  (a sequencer's grid; a band recorded without a click drifts, and gets a tempo map) has its beats on
+  that one grid, at the place most of the beats' sounds are (their densest place: a mean was pulled
+  20 ms off the kicks by a stretch on another layer). The tracker follows the loudest layer near the
+  beat: in a drop whose bass swells 60 ms after each kick its beats sat 65 ms late, in an outro it took
+  the hits on the half beats for the beat, and in a quiet stretch it rushed or dragged a few beats and
+  came back; there they go back on the grid (the report's `studio_grid`), and check.py judges the blocks
+  on the same grid. A part keeps its tracked beats where they land on the music's hits much better than
+  the grid's (beats and half beats alike): an intro recorded 45 ms off the rest's grid; and so does an
+  intro or ending at a tempo of its own (played freely, slowing down: its beats gain or lose half a beat
+  or more on the grid over it) where they land on the hits better than the grid's. The report names
+  those parts ("as tracked in ...").
+
 - **Rhythm**: hits are chosen bar by bar, strong places first (beat 1, then 3, then 2 and
-  4, then half and quarter beats). Easy keeps a steady pulse (mostly every two beats, like
+  4, then half and quarter beats). Beat 1 is the song's moves file's bar line where it gives one
+  (`song-moves.md`: read from the video and the music, the report's `bars_from`), else the beat
+  where the bass drum and the song's changes (a new chord, a new part) fall most often. Easy keeps a steady pulse (mostly every two beats, like
   official Easy maps), harder levels add the music's own syncopation; loud sections get
   more hits, quiet ones fewer. A song in a triplet feel (a shuffle, a 6/8 or 12/8 song: its
   sounds between the beats fall on the thirds of the beat, at least 15% of them there and three
@@ -45,9 +96,30 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **Moves**: with the song's own moves file (SKILL.md, section A; `song-moves.md`), every bar
   dances one of its **figures**: poses on the counts of the music, read count by count from the
   video, played as written (a block where the dancer's arm arrives, cut the way it travels). Each
-  part of the song plays the figures its section lists, in turn (a one-bar figure twice in a row;
-  a long part with few figures mixes in the song's others); the rhythm takes the counts a pose is
-  on first, and every block still sits on a sound. A two-hand pose (both arms moving) is a two-hand
+  part of the song plays the figures its section lists, in turn (a one-bar figure twice in a row; a
+  figure shorter than its bar, a two-beat move, danced again to the bar line, as dancers do a short move
+  twice in the bar: until 1.9.0 the rest of the bar danced none of it; a long part with few figures
+  mixes in the song's others); a section danced on its words (a
+  signature move on the chorus's title words) dances its figures from the beat the first word is
+  sung on (the word aligner's time, else the line's; a line's first word only within 0.5 s of where the
+  line starts, as the lines start where the voice sings them and a first word further off is the aligner
+  gone wrong: an unsure one a backing voice misled, or a sure one the line's start left as a slip, a word
+  the aligner stretched back to the end of the line before (until 1.9.0 a dance on its words started 0.8 s
+  early on one sure to 0.89); or where the line's next word, sure, follows it within 0.6 s: a first word sung over a beat,
+  which the aligner is often unsure of, is where the line's dance starts; a later word of the line
+  where the aligner put it when it is sure of a word after it, else the line's words spread over it only
+  as far as the aligner's last word of it: a line before a long instrumental runs on to the next time
+  tag, up to 10 s, unless the separated voice shows where it stops, "Lines that run on"), every time
+  the lyrics sing them, the same way
+  each time, on to the bar line after it ends (its counts are its own: none is given up to set the
+  hands up for a hook, and on a hook word its two-hand pose stays: the dance is played the way up,
+  or upside down, that brings the hooks and shouts sung on its counts down on a two-hand pose, a
+  hook's powerful down double and the dance's pose at once; a held note's arc that would keep a hand
+  off one of its two-hand poses lands on that pose, and is not made where that leaves it under
+  0.5 s; a hit closer before a count than a hand can swing again, the level's quickest swing of one
+  hand, leaves that count's hands alone: until 1.9.0 a title's held hook word took a hand off the
+  dance's first count, and a set-up swing a sixteenth before it took both); the rhythm takes the counts a
+  pose is on first, and every block still sits on a sound. A two-hand pose (both arms moving) is a two-hand
   hit, kept as two hands Easy 30%, Normal 60%, Hard 85%, on Expert and Expert+ always (else one
   hand plays it: the one that did not hit last, as the hands take turns in human maps; after a
   two-hand hit, the one set up for its cut), so a song danced
@@ -68,7 +140,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   empty a stretch anew). Two hits
   in a row between the counts are one hand's swing there and back, so the next pose still comes
   as written; a single one turns that hand's next blocks over (the same spots, the other way) until
-  a later swing between the counts (given to it first) or a pose it sits out sets it back. The
+  a later swing between the counts (given to it first) or a pose it sits out sets it back. A hand
+  whose next block is a dot is free to cut between the counts (a dot is cut from either swing:
+  until 1.9.0 a hit before a pose of two dots was left out, emptying nearly 2 s of a chorus). The
   hands never cut a pose opposite ways where its arms move together (both cutting on the same
   swing: thrown up, dropped): a hand that comes into such a pose on the other swing (after such a
   hit, a rest or the figure before) sits it out, the hand set up plays it alone, and the rest
@@ -100,7 +174,16 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   maps of the difficulty use for it there, nearly always the bottom one. A hand that
   would cut the same way twice in a row is turned over (the report's `move_notes` names the
   figure; it also says when a moves file's figures cut straight up or down more than a third of the
-  time they are danced: human dance maps keep that to a tenth to a third). Without a moves file every bar plays a short move from the general moves of the song's
+  time they are danced: human dance maps keep that to a tenth to a third, and how many joins of
+  figures a part dances in turn have both hands come in on the swing the next one starts on). A
+  play of a figure comes as written, or mirrored, when the hands arrive set up for it; else upside
+  down (each hand at the same spots, coming from the other way: arms thrown up come down). Where a
+  hit between the counts comes before the play's first count, the play is decided there, as written
+  (or mirrored), and that hit swings a hand set up the other way once more, unless the count is too
+  close for it to swing again: until 1.9.0 the play was turned to fit the hands as they were before
+  that hit. On three dance songs this took the plays that come upside down from 28-45% to 14-32% on
+  each level (Hard of one 15% -> 5%), with the levels as busy, as rated, and no more items in
+  check.py or the audit (one sharp-turn note fewer). Without a moves file every bar plays a short move from the general moves of the song's
   kind of music (read from the audio: under 80 BPM felt, a ballad; a song whose louder moments fill
   the guitar band, 1-6 kHz, with a kick on not quite every beat, rock; a hip-hop backbeat or a
   dance song's kick on every beat by the drums; set by hand with `--music-type`), or an **idiom**, a 4-hit pattern that many human maps share (learned by
@@ -170,9 +253,16 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   feels strongest, then an up cut, a sideways cut, a dot; two blocks cut down side by side in
   the middle on one row feel strongest of all, a sideways pair on mixed rows weak. So the song's
   strongest moments (the hook, the biggest drum hits, the final hit) get the strong shapes:
-  before each powerful double the hands are set up so both come down on it (on a hook's or a
-  shout's, hands that rested the difficulty's reset time come down even when both came down last:
-  on Easy a hook sung every second comes down every time; on any other strong hit that would break
+  before each powerful double the hands are set up so both come down on it (with no free sound for
+  a hand's set-up swing before a hook's double, it joins a hit the other hand cuts alone, the two a
+  tidy pair; on a hook's or a
+  shout's, hands that rested the difficulty's reset time come down even when both came down last;
+  only on Easy a hook word chanted again right after a double that came down, both hands, nothing
+  cut between, under 2 s ("la-ra, la-ra, la-ra"), swings back up (a shout still comes down): down,
+  up, down, as Easy levels
+  flow, where no block between can set the hands up again (until 1.9.0 such a chant came down every
+  time: the Easy level of a chanted hook broke its flow on a third of its swings, three times the
+  human Easy maps' upper quartile); on any other strong hit that would break
   the flow, the same swing again, and on a drum loop it would at every big hit; powerful doubles
   closer than a hand resets in, 0.9 s, alternate down and up, the hook among them coming down), and the
   strongest single hits cut straight down or up, not sideways (the strongest 8% of hits on
@@ -180,14 +270,34 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   mend the flow (after a bar played again, and where a hand would swing the same way twice) never
   turn a hook's, a shout's or the final hit's down cut up: where a run of turns would reach one,
   the run's first swing goes instead (every block after it already swings the other way from the
-  one before), or, where the hook starts the run, the hand's swing just before it.
+  one before), or, where the hook starts the run, the hand's swing just before it; where neither
+  may go (each starts an arc or a chain), a bar played again stays as it was (until 1.9.0 the run
+  was turned and a shout came up for that hand). The last flow
+  pass (no turn under 90 degrees) never turns such a hit's cut either, sideways or into a dot: the
+  hand's swing before it turns instead, or becomes a dot (until 1.9.0 a shout's down double could
+  come out as a sideways cut and a dot).
 
 - **The ending** (built in): the song's final hit (the hardest hit in its last seconds) is a
   powerful down double with a breath before it; when the music only rings out after it,
   nothing is mapped there. It is played on every level: a hit too soon before it for a hand to
   swing again gives way to it. The finale's hits are doubles, so on a slow level only those a
   hand can reach (counted back from the last) are played, and a hand that has rested can start
-  on either swing.
+  on either swing. A hook or a shout right before the finale's first hit stays a powerful down
+  double where both hands come down on it and can swing back on a sound in between, arriving set
+  up for the finale; only where they cannot does one hand cut it alone, setting up. Where the
+  finale's first hit comes down and there is no time for that swing back (the swing back on a
+  sound in between is for Expert and Expert+ only), the finale's first hit gives way instead: the
+  hook keeps its down double and the finale goes on from its second hit, going up (never the
+  finale's only hit). Until 1.9.0 the hook gave way, and on Hard a shouted title word right before
+  the ending had no block. A line the singer goes on with after the band's last hit (a word or a
+  line sung or spoken alone, or over a held chord) is no ringing: the level goes on to its last
+  syllable, a block on each syllable it picks and none on the other sounds after the hit, as human
+  maps of such songs end. Its syllables are the voice's attacks inside the timed lyrics' lines, at
+  least 40% of the voice's loud level, the first a quarter second or more after the hit (sooner is
+  the hit's own word) and each within 2 s of the one before; a quiet sung outro (a fifth of that
+  loudness or less, an echo) stays unmapped, and so does every song without lyrics (there a
+  separated "voice" can be an instrument). Until 1.9.0 the levels ended on the hit and lost the
+  singer's last 0.3 to 2.4 s, on some levels of a song and not others.
 
 - **A fade-out ends the blocks where the ear stops hearing it** (built in): a song that fades out
   still has beats long after they can be heard. Past the point where its music, over a second, lies
@@ -202,8 +312,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   syllable of an arced burst); nothing crowds them.
 
 - **No quick crossovers** (built in): right after one hand's block, the other hand's block is never in
-  its lane or beyond (the arms would cross): within 0.6 s on Easy down to 0.15 s on Expert+ (human
-  maps: none on Easy/Normal, a few slower ones on harder levels). Both hands moving over together
+  its lane or beyond (the arms would cross): closer than 0.6 s on Easy down to 0.15 s on Expert+ (two
+  blocks just that far apart are fine, however the level file rounds their times; human maps: none on
+  Easy/Normal, a few slower ones on harder levels). Both hands moving over together
   is no crossover (a sway: both left, then both right, each pair stacked on its own side). The
   check and preview mark any.
 
@@ -211,10 +322,16 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   few accents (1.7% of Hard blocks, 4.7% of Expert, 17% of Expert+); arms held up tire fast. A level
   keeps at most Hard 6%, Expert 10%, Expert+ 16% of its blocks in the top row and 2%, 4%, 6% in its
   outer corners, and no hand more than two top-row blocks in a row (three on Expert+). Blocks come
-  down where the cap asks (a down cut to the bottom row, where official maps cut it, others a row,
-  a two-hand side stack together), those that belong up least first: up cuts and both-arms-up
+  down where the cap asks (a down cut to the bottom row, where official maps cut it, and a block in a
+  middle lane, which one row down would put at eye height straight ahead, where human maps keep 2-4% of
+  their blocks; others a row, a two-hand side stack together; a hand with another block of its own within
+  0.3 s comes down one row only, unless that block is lower still), those that belong up least first:
+  up cuts and both-arms-up
   poses danced on strong moments stay longest. A block only comes down to a spot that is free,
-  hides nothing and leaves a two-hand hit clear of itself.
+  hides nothing and leaves a two-hand hit clear of itself. A song's own dance (its moves file, from
+  the video) holding a hand up keeps it up as long as the figure does (8 counts at most: an arm
+  circling over the head), and its blocks up there come down last, only while the level keeps more than
+  twice those shares up there (until 1.9.0 such an arm came down to the chest after two counts).
 
 - **Crossed arms, now and then** (built in, Hard and up): official maps cross the arms on 1.5% of
   their Hard two-hand hits, 2.9% of Expert and 8.8% of Expert+, most often both hands cutting down
@@ -224,7 +341,22 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   by side, each hand's own blocks at least 0.5 s (Hard), 0.4 s (Expert), 0.3 s (Expert+) away and
   no quick crossover, hidden block or blocked swing coming of it. A dance figure written with crossed
   wrists (`song-moves.md`: hands crossed in front of the body) keeps its cross and both hands
-  wherever it is danced, two or more in a row too. Easy and Normal never cross. check.py accepts
+  wherever it is danced, two or more in a row too: a hit between two of its crossed counts, or just
+  before the first or after the last (closer than the hands need to cross: 0.5 s on Hard, 0.4 s on
+  Expert, 0.3 s on Expert+), is left out (a hook, a shout, a sung ending's or a held note's hit, a
+  line's first word and the last hit
+  stay; a hit that echoes the song's ending figure gives way), so the hands have room to cross on
+  every count (until 1.9.0 a strong eighth there took the cross from the counts around it: a ride
+  of eight crossed counts came out with three crossed). Its last count before a big hit (a hook,
+  the ending, a part played again) stays crossed where its cut, made with the swing each hand comes
+  in on, already sets the hands up for that hit (until 1.9.0 it gave way to an uncrossed pair that
+  set them up). From Hard on, a hook sung on a pickup just before one of the crossed counts of a dance
+  danced on its words (closer than the hands need to cross) moves onto that count: the crossed pose is
+  the hook's powerful double, the pickup a plain hit left out (until 1.9.0 the hook's double on the
+  pickup left the count no time to cross, and it came uncrossed). Such a dance takes no voice arc
+  starting or landing on its crossed pose (the arc is left out, by design), and another figure's
+  crossed count where an arc starts or lands is played uncrossed.
+  Easy and Normal never cross. check.py accepts
   the shapes official maps play (`bsmap.arm_cross`) and warns of any other crossed pair; the
   preview marks the other crossed pairs in one row, and hands cutting into each other in any.
 
@@ -258,7 +390,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **Every block exactly on a sound, and in time** (built in): a block's moment is a hit in the mix or
   a syllable the voice attacks within 50 ms of a beat-grid place, and the block goes exactly on that
   sound, not on the grid (a band's hits drift from a strict grid by tens of milliseconds, which
-  players feel as "beats feel off"); a grid place with nothing sounding near gets no block. The
+  players feel as "beats feel off"), but on the grid's place when the sound is within 12 ms of it (the
+  analysis times a sound to a frame, 11.6 ms: as near as it can tell, the sound is on the place, and an
+  editor shows the block on its line); a grid place with nothing sounding near gets no block. The
   sounds are heard in the song's own audio (song.egg, encoded before the levels are built), the file
   check.py, the audit and the preview judge the blocks by: the encoding can drop a faint hit the
   source file has. A sound more than 30 ms off the beat grid (its quarters and thirds) gets a block
@@ -311,6 +445,90 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   of 30 s failed (a loud chorus in the piece drowned a quiet verse: it landed in the intro). The
   rebuild's four songs with plain lyrics only kept 27-77 lines each (87-96%).
 
+- **Lyric lines where they are sung** (built in, with the word aligner): time tags are often early
+  or late, many by the same amount all through a song (of 125 library songs whose lyrics came with
+  time tags, 33 had them 0.3-1.2 s off where the aligner was sure of the lines' first words; one
+  second is two beats at 120 BPM). Every place a line's time is used (a hook word or a dance on its
+  words the aligner was not sure of, a sung entrance, a shout, a sung ending) would be off with it. So
+  once the words are aligned, a line whose first word the aligner placed surely (0.6) starts there,
+  unless that is half a second or more further from its tag than the lines near it are (a slip);
+  another line moves by the median of the lines within 30 s that have one (at least 3, agreeing to
+  0.15 s), else by the song's (at least 4, as well agreed), else it stays. Such a line still keeps
+  to its own words where the aligner placed two or more of them surely (not a chant's repeats, which
+  it places loosely): it starts no later than the first of them and no earlier than 2 s before it,
+  0.8 s more for each word between (a held first word), and between those at its first word where
+  the aligner placed that fairly surely (0.3), else at the nearer of them. Its first word starts it
+  outright where that is sure (0.6) and at most 0.6 s a word before its first sure word, or less sure
+  (0.15) right before its very next word, which is sure: a first word sung over a beat, which the
+  aligner is often unsure of, or one taken for a slip because the lines near it moved the other way.
+  On the library a chorus line whose question comes 1.4 s after its tag had been moved half a second
+  earlier with the lines near it, lines whose first word was unsure stayed at tags up to 0.8 s after
+  their sung words, and a line whose tag was 1.3 s before its first word, placed 0.04 s from where it
+  is sung, had been put 2 s before its sure words. On 23 lines timed by hand in 7 songs, where they
+  are sung was a mean 0.76 s from their tags and 0.44 s from the lines' starts before these rules,
+  0.13 s after (70% within 0.15 s); over 145 songs the 1252 lines that moved start on the voice:
+  their nearest voice onset from a median 0.056 s to 0.032 s. Moves under 0.05 s are left out, and
+  so are moves over 3 s (lyrics timed to another version, which `align.py --find-shift` is for),
+  except that a line whose own first word is further from its tag moves 3 s toward it (it had stayed
+  in the silence before its singing), and all the way to that word where the lines near it agree
+  (they have a median move) and the word still comes before the next line's tag: a line timed in the
+  pause before it, sung 4 s after its tag, then starts on its voice (the line before it ends as the
+  lyrics end it, with the pause, not where this line now starts). On the library this moved two
+  lines, each from about a second before its singing to within 0.05 s of it, and no other. A line
+  never moves before the one before it; its end moves with it. Where a line is followed by a pause
+  (its end tag before the next line's) and two or more of its own words the aligner placed surely
+  all come after that end, the first of them before the next line's tag, the build prints
+  `lyrics timing:` and the report's `lyrics_timing` names it: the lyrics most likely have that line
+  and the pause swapped (an empty time tag written before the line instead of after it). Look at
+  the lyrics there and swap the two tags: the build only moves the line's start (by the rule above,
+  where it applies) and keeps the file's pause. A line started in the middle of its singing (its
+  first word 0.15-1.6 s before its start, wherever the rules above left it) starts at that word when
+  the word, however unsure, lies where the voice comes in after a pause (the voice 15 dB under its
+  sung level just before, then rising 12 dB or more: the first 10 ms 10 dB over the quiet) and the
+  line before it is no longer sung there: a pickup word the aligner was unsure of, which had left the
+  line starting on its second word. On the library this moved 79 lines in 50 songs, a median 0.25 s
+  earlier; their nearest voice onset went from a median 0.040 s to 0.011 s, and the voice rises more at
+  the new start in 96% of them (the report's way "where the voice comes in after a pause"). A line
+  timed into a silence before its singing (its tag 1-15 s before its first word, however unsure,
+  where the voice comes in after a pause, the voice singing under 5% of the time between: a line
+  timed early into an intro or a solo, which no other way moves when the aligner is not sure of its
+  first word) starts there too, the line before it ending where it did (the report's way "from a
+  silence before them to where the voice comes in"; in ten trial songs two lines, each 6 s early,
+  both moved to within 0.02 s of where they are heard). The
+  report's `lyrics_on_voice` says how many lines moved, which way and how far; the build keeps the
+  moves in the song's `.bsmapper/lyrics_on_voice.json` (the lyrics file stays as given, so the next
+  build aligns the same words again), and check.py and the audit read the lines from it.
+  `swap_audio.py` moves it with the lyrics.
+- **Lines that run on** (built in, `align.voice_stops`): a timed line ends where the next one
+  starts, as the lyrics give no end, so a line sung before an instrumental with no empty time tag
+  after it lasts the instrumental (up to 10 s), and a hook word placed by the line's words, or the
+  line's ending, comes seconds late. With the voice separated, such a line ends where the voice
+  stops (and 0.25 s on), as plain lyrics' lines do: its last sung stretch (0.2 s, mostly sung),
+  read back from the next line's tag so a breath inside the line never ends it, and never before
+  the aligner's last word of the line, at least 2 s before the next line, with the voice quiet
+  after it (its median 12 dB and its loud moments 6 dB under the line's sung level: a violin the
+  separator left in the voice, or a held note sung softly, keeps the line as it is). The report's
+  `lyrics_stops` says how many, and the ends are kept with the moves in `lyrics_on_voice.json`. In
+  ten trial songs it ended 5 of 579 lines (two before an instrumental in each of two songs, one
+  before a 2.2 s pause); in a song with a violin lead, the violin left in the voice kept its line.
+- **The aligner's second look** (built in, `align.voice_words`): the aligner searches each line from
+  a second before its time tag to a second past the next line's, as tags are often early or late.
+  Where the tags are right, that window takes in a second of the next line's singing, and the
+  aligner is less sure of the line's words; where they are a second early, the window happens to end
+  just before the next line's words, so badly timed lyrics came out surer than well timed ones (the
+  comparison of lrclib's results then chose a file a second early, with lines missing, over the
+  right ones). So the lines moved where the first look found them sung are searched again, from
+  0.5 s before each to just before the next line's first word (at least 0.5 s and 0.3 s a word),
+  and each line keeps the look the aligner fits better (its mean score; never a line starting
+  before the last word of the line before it starts; one that starts before that word ends cuts it
+  short there, as the aligner stretches a line's last word over a held note or the pause after it:
+  judged by those ends, 17 of one song's 78 lines had lost their words); the lines are then moved by
+  those words. On 12 library songs the
+  aligner was sure of more words in every one (61 -> 110, 105 -> 139, 113 -> 134) and placed more
+  lines (23 -> 34, 47 -> 67); the second look alone, without the choice line by line, lost words
+  where lines stay early (no agreeing neighbours to move them). `align.py --lyrics` compares
+  candidates with both looks.
+
 - **Saved lyrics in the recording's timing** (built in, `--into` with the song's saved lyrics and
   the voice separated): a song's saved lyrics are on its audio (the build moves them by the
   silence it adds before the music, or the start it cuts). Lyrics saved by other tools can be
@@ -327,9 +545,15 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   seconds or more without blocks (Easy, a slow song), one hand cuts there anyway (a hand whose
   swing keeps it set up, or one that swings back on a heard sound in between), or, before a hook
   or the ending, touches a dot: a dot needs no swing back, so the hand still comes down on the
-  big hit. Expert and Expert+ play on into it where they can: one hand cuts the hit and swings
+  big hit (the dot is taken on the way up, whatever the hand cut before; until 1.9.0 a dot after a
+  rest could be counted as the hand's down swing, and a shout right after it came up). Expert and Expert+ play on into it where they can: one hand cuts the hit and swings
   back on a sound in between (human Expert and Expert+ maps play half their same-way doubles
   half a beat or less after the block before; Hard a quarter, as the generated Hard does).
+  A dance danced again where the music now sounds on counts it rested on the first time (its
+  words' first place in a quieter intro, the chorus with the drums on every count) keeps its own
+  hits on the dance's counts, the first time's places added, and its bar is not given the first
+  time's blocks: it dances every count (until 1.9.0 it took the first place's gaps, a crossed figure
+  danced on 5 of its 8 counts).
 
 - **No stretch busier than human maps** (built in): a double is two swings, so a run of doubles
   on every beat (an ending's figure, a chorus of stabs) can make the busiest 4 s busier than
@@ -417,14 +641,24 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   one hand's poses stays as it was. The flow mend after the copies does the same. A bar whose
   copy, with the blocks it leaves out, would leave two seconds without blocks where the bar has
   them (the earlier bar rested where this one plays) stays as it was. A part with the song's
-  figures dances its earlier figures again and replays their blocks the same way.
+  figures dances its earlier figures again and replays their blocks the same way. A copy never
+  takes a voice arc away: each variant is checked against the arcs that land, and a part whose
+  copy (or the flow mend around it) would leave an arc with no block to start or land on, or turn
+  its first block so the arc starts and lands on the same swing, stays as it was (until 1.9.0 a
+  copy could turn a sung ending's first block, and its arc went).
 
 - **A dot is a swing, and resets come as often as in human maps** (built in): a dot is cut with
   a swing too, the one the flow needs (the other way from the hand's cut before it), as the game
   is played and check.py counts the flow: the cut after a dot swings the other way from the dot,
   in the moves, the figures, the replayed parts and the flow mend alike. A hand that has rested
   (the times above) may come in on either swing, and human Easy and Normal maps do that now and
-  then; a level that does it so often that its flow breaks (check.py's count: the same swing
+  then. A dot it comes in on after a rest of 2 s is a fresh swing, counted from nothing before it (until
+  1.9.0 from the hand's cut before the rest, so the cut after the dot was turned over), and a dance
+  figure's count it comes in on is cut as the figure writes it: an arm thrown up after a rest comes up
+  (until 1.9.0 the swing due from the hand's last cut before the rest turned it down). Inside one play of
+  a figure, a hand that waits between two of its cuts (up to 4.5 s, an arm cutting once a bar) dances on
+  from its last one, as the figure goes. A level that comes in fresh so often that its flow breaks
+  (check.py's count: the same swing
   again within 2 s) come to more than 90% of the human maps' upper quartile for its difficulty
   (per 100 swings: Easy 10.7, Normal 10.1, Hard 3.8, Expert 2.9, Expert+ 3.3) turns some of
   those resets back. Each time it turns the lone block that takes away the most breaks (a
@@ -440,7 +674,14 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   sixteenth, Normal about every other one), the blocks linked by arcs (continuing the arc of a note
   held just before), while the other saber rests. Runs sung right after a held note come first, and
   a run in a repeat of a part that has one gets one too (every chorus). Never over a powerful double
-  (the hook and the finale come first).
+  (the hook and the finale come first): a note sung on into one at its very end (0.15 s or less
+  before the note ends, a hook word on its last syllable) lands on it, followed as far as the level
+  follows a note, where the hand comes into the double on its down swing; else the note gets no arc,
+  and the audit lists it as by design (until 1.9.0 every such note had none). A line's sung ending and
+  a held hook word go the same way: one whose arc would run over a hook's, a shout's, the finale's or
+  the last hit's powerful double, land on one coming up, or land coming down so close before one that
+  the hand cannot swing back up in time, is not followed (the hand keeps the double's down cut: until
+  1.9.0 the arc took it), and the audit lists it as by design.
 
 - **Held notes in a rough voice** (built in, with the voice separated): a raspy or shouted voice
   ("Go!", a rough "to-mor-row") is only half pitched, and its wobble splits a held note into pieces.
@@ -457,12 +698,24 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   the hook's double too, and a note held in a hook line counts however short. An arc lands on a block
   as the held note ends: the hand following it cuts the hit there (or its next block comes within
   0.65 s of the note's end, and no later than the next syllable the voice attacks: never on over the
-  next words); with no such block, no arc. With the voice separated and timed lyrics, every arc
+  next words); with no such block, no arc. It never lands sooner than 0.15 s before the note ends, as the audit
+  takes it, and a bar played again that would bring the hand a block sooner is not played again (until
+  1.9.0 one could, and the arc landed 0.22 s early). With the voice separated and timed lyrics, every arc
   follows the voice: the looser arcs on a sound ringing on in the mix are not made (they land
   between lines over silence). An arc ending in the air with no block reads as broken to players, and
   one running on over silence reads wrong; the check reports any arc with no block at its end. The
   level follows as many held notes as human maps have arcs (about 3.5 a minute on Easy up to 9.5 on
-  Expert+).
+  Expert+), the hook words' and the sung endings' first, with no cap on those; a held note past that
+  budget gets none, and a lead instrument's held notes are still followed after it (until 1.9.0 the
+  voice's budget used up left the lead's out too). A held note, a sung ending or a hook word sung under
+  the counts of a dance danced on its words gets no arc either: the dance keeps both hands on its
+  two-hand poses (one of its two-hand counts inside the singing is enough: until 1.9.0 the audit listed
+  those). The build writes what it left without an arc on purpose, what `voice_arcs.py` (below) found
+  no arc for with each hand's reason, and the hooks it found, in
+  the song's `.bsmapper/voice_record.json` (for each level it built; on the song's audio as it was
+  then), and the audit reads it: those show as "by design", not as faults, and the audit looks for hook
+  words where the build found them (until 1.9.0 it guessed from the lyrics, up to a second off, and
+  took a dance's down double for a hook).
 
 - **A line's sung ending gets ONE arc** (built in, with the voice and timed lyrics): a line ending
   in an exclamation ("my way, oh-ooh") is sung straight through at its end (0.6 s or more without a
@@ -497,7 +750,10 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   word (under 0.5 s sung) and one inside a run of powerful doubles (both hands busy) get none, and
   so does a hook word sung inside a line's sung ending or straight on into it ("ve-la mi-ra
   to-saaa"): the ending's one arc follows that singing, the hook keeps its powerful double
-  (two arcs over one stretch of singing read as a stray). No two of these arcs ever overlap.
+  (two arcs over one stretch of singing read as a stray). No two of these arcs ever overlap: a held
+  note sung on into a word whose arc was taken first (a hook word's, a line's sung ending's) lands
+  where that arc starts, the singing going on along it, when as much of the note is left before it
+  as the level follows (until 1.9.0 it had none).
 
 - **A held last word gets its arc too** (built in): any line whose last word is held out
   ("hold on tiiight", 1.4 s or more with at most 2.5 clear syllable breaks a second; a rapped
@@ -513,19 +769,47 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 
 - **A hand following an arc is not resting** (built in): an arc can run 2 s or more, but the
   landing block still swings the other way (no reset because the hand made no cut meanwhile), and
-  no block is added for that hand while the arc runs (not even to set it up for a big hit). An
+  no block is added for that hand while the arc runs (not even to set it up for a big hit, nor
+  where the arc lands on the big hit itself; until 1.9.0 that set-up block could sit inside the
+  arc). An
   arced burst over syllables that runs into a line's sung ending is left out (the ending gets
   its one arc), and a burst given up releases only the hands it took.
 
 - **Sung endings land on a block** (built in): when the singing stops right before the next line's
   first word (or a hook), the arc lands on that hit itself (a hit squeezed in just before it would
-  be dropped for it, leaving the arc nowhere to land). A sung ending's arc may run up to 5 s (other
-  arcs 2.8 s); its first and last hits are always taken (also off the beat). A hook word's arc with
+  be dropped for it, leaving the arc nowhere to land). Right before a hook (a shout, the finale) is
+  closer than one of the level's hand gaps and a bit (at least 0.3 s): the hand that landed on a
+  hit there, on the swing its flow brings, could not swing again in time to come down on the hook
+  with the other (until 1.9.0 0.3 s on every level: on Normal a shout 0.35 s after the landing was
+  cut up, by one hand). Along an arc the hand does not reset, so it lands on the other swing from
+  the arc's first block: an arc that started on an up cut lands coming down, and where that landing
+  is the hit right before a hook, a shout or the last hit (closer than the hand resets, 0.9 s at
+  most), the arc lands on the hook itself, as late as 0.65 s after the singing stops, and the hit
+  before it goes to the other hand (until 1.9.0 the hook came up for that hand). So does a sung
+  ending's arc from the hook's double the ending gave way to, and a sung ending's planned first or
+  last hit that no arc starts from is a plain hit, on the swing the hand comes in on (until 1.9.0 the
+  first landed short of a shout right after the singing, the second kept the swing its flow
+  brought: either way the shout came up, the other hand joining it). A sung ending's arc may run up to 5 s (other
+  arcs 2.8 s); its first and last hits are always taken (also off the beat). It lands from 0.35 s
+  before the singing stops to 0.65 s after it, as the audit takes it (a landing moved onto a hook just
+  after the singing stays; until 1.9.0 the hand's block before the planned hit was taken, up to half a
+  second early). A hook word's arc with
   no hit where the voice stops lands on a block made on the voice's last attack there; with no sound
   at all there (a quiet intro), it gets no arc, and the audit says so (by design: a block needs a
   sound under it). An exclamation's arc needs 0.6 s (a shorter one is a stray flick). An arced burst
   needs at least 3 blocks (4 on Normal; Easy has none), and a burst on a line the song sings three
   times or more but on fewer than half of its repeats is left out (a one-off reads as a stray).
+  A sung ending's first hit is never left out: one between a dance figure's counts is played (by a
+  hand whose next pose is a dot first, as a dot takes either swing; else the next pose comes turned
+  over), and a dot there becomes an arrow cut the way the hand's flow brings it. Where the hook's
+  doubles come in the ending, or so near its start that a hand cannot cut both, both hands cut them
+  and the arc starts on the last of them (the ending then reaches back to the first: no hook word's
+  own arc inside it). Where neither hand can cut the ending's first hit because both cut a double
+  just before it, less than a hand's gap ago (a beat's powerful double), the arc starts on that
+  double. The audit takes an ending's arc from either. An arc may land on a dot, coming in the
+  other way from its first block: on a dot an arc follows the flow (the wiki's ranking rules); the
+  flow pass keeps an arc's first block an arrow by turning the hand's cut before it instead, never
+  a hook's or the final hit's.
 
 - **No bomb where a hand reaches up** (built in): a bomb in the middle or top row is never
   placed a lane or less from a block coming in that row within 1.2 s (the hand rises to where the
@@ -552,14 +836,18 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   before the pitched note), also when the shout is the song's hook: the hook word the aligner
   placed goes where the voice starts it too, and `--hook-offset` moves it from there. A hit 0.1 s
   before the voice reads as early, an eighth after it as late. With no attack heard there it goes
-  on the nearest hit within 0.05 s of where the voice starts, and with none it stays (a block needs
-  a sound under it). A shout right after the line's own hook word ("...vela suni? | Suni!") is the
+  on the nearest hit within 0.05 s of where the voice starts, and with none where the voice starts
+  it: a "w", a "y" or a vowel starts a word too softly for the onset picker, so where the voice
+  starts a shouted word counts as a sound of the voice everywhere (`timing.py`: check.py, the
+  audit, fix_timing.py, fix_arcs.py and the preview hear it too). Moved by `--hook-offset`, where
+  no sound may be, it stays on its hit (a block needs a sound under it). A shout right after the line's own hook word ("...vela suni? | Suni!") is the
   one that comes down: the hook word's double before it gives way to an ordinary hit that sets the
   hands up (two powerful doubles that close would alternate down and up). Another word shouted
   right after the hook word (a hook line ending "...tolu dena", then "Hoka!") is a shout of its own,
   placed the same way (until 1.8.0 it was taken for the hook, already placed, and got nothing).
   Where no hit is near where the voice starts a shout, its double goes on the voice's own attack
-  there, a hit made on it; with no attack heard, no shout is placed.
+  there, a hit made on it; with no attack heard (or one out of reach), where the voice starts it
+  (until 1.9.0 no shout was placed: a soft "Yoma!" sung between two drum hits got nothing).
   A singer who goes straight on from the line before into the shout, with no breath, starts it
   as a new note only when it comes in at least 1.5 times as strong as the note before it:
   that jump is the shout (a note sung on at the same strength is still the line before).
@@ -578,7 +866,10 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   turns (down to up), with the blocks that hand played since it last rested; where they lead
   back to a double, the single block just before the arc's first one is left out instead; where
   the first block is tied (half of a double, the end of the arc before it), the last block turns
-  (or, with a long run after it, the single block right after it goes). The check reports any
+  (or, with a long run after it, the single block right after it goes). Each way is tried in turn,
+  and none is taken that would put a block in the arc's own way (a first block turned the other way
+  swings the curve onto the other hand's blocks beside it): until 1.9.0 the first way the hand's
+  blocks allowed was taken, and the arc then went as crowded. The check reports any
   left ("arcs whose two blocks swing the same way"); `fix_cubes.py` fixes older songs the same way.
 
 - **Held-note arcs only inside sung lines** (built in, with timed lyrics): in an intro or an
@@ -596,7 +887,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **The other hand keeps clear of an arc** (built in): while one saber follows the voice on an
   arc, the other plays at least a lane beyond it on its own side. An arc still left with a block
   in its way when the level is finished (on its curve, or crowding where it lands) is taken out;
-  its blocks stay.
+  its blocks stay. An arced burst's link left alone once the links beside it go is taken out with
+  them (on its own it reads as a hook word's arc landing short).
 
 - **Every held note, hook word and sung ending the level follows gets its arc** (built in, with
   the voice separated and timed lyrics; `voice_arcs.py`): where the arcs above leave one of these
@@ -624,7 +916,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   one is added where the voice attacks the stretch (else on a clear sound there), in the hand's
   home lanes on the bottom row and on its own side of the other hand's block, cut the way its
   flow brings it, and no sooner after the hand's block before it than the level's own quickest
-  tenth of that hand's swings. Both are undone with an arc that is not kept.
+  tenth of that hand's swings. Both are undone with an arc that is not kept. What it finds no arc
+  for is written in the song's build record with each hand's reason, and the audit lists it by design
+  with that reason (until 1.9.0 as a fault, though every hand, first block and landing had been tried).
   `fix_arcs.py --follow-voice` gives levels made earlier the same arcs: on 76 songs made before
   these rules (380 levels) it found arcs for a third of the items their audit listed (535 to
   359), taking out under two of that hand's blocks for each. Each item it leaves is printed with
@@ -709,19 +1003,36 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     the head into it); leans 1 s apart at least (0.6 s on Expert+). A crouch comes on a down cut in
     the bottom row (the hands come down into it), lasts 0.4 s at most and is 3 s from any other crouch
     wall; the beatless stretches' lean and crouch walls lag the same way.
-  - **No beat, walls instead of blocks** (`music_walls.py`): a stretch of 4 s or more with no beat
-    to play (a sound-effect or spoken intro, a quiet break: weak and uneven beats or hardly any
-    sound, no drums, no singing and no line of the lyrics) gets no blocks but the song's most
-    important hits, as human maps leave such intros to their walls, and the rest of the level
-    keeps its pace. Walls follow its sounds instead, in one of three looks that take turns from
-    stretch to stretch: *pulse*, a thin wall on each clear sound, as tall as it is loud, on the
+  - **Lean and crouch with the dance** (`music_walls.body_walls`): where the song's moves file says
+    the dancers lean to one side or go down on a count (`song-moves.md`, a pose's `|<`, `|>`, `|v`),
+    the level makes the player do the same, before any lean the blocks alone allow: a lean to the
+    left a full-height wall over the two right lanes, to the right one over the two left lanes (a
+    head-height one, from the top row up, where blocks come in those lanes' lower rows soon after: a
+    sway's other side a beat later stays in sight), a
+    move down a crouch wall over the whole width (from Hard on), on the counts the level dances (a
+    mirrored play leans the other way), timed for the body as above. The same rules as the leans
+    with the blocks (nothing in the wall's way, no cut toward it, on Easy and Normal only between
+    phrases, crouches 3 s apart and a fifth to three tenths of the walls), up to official maps'
+    median of walls to move for (1.3 a minute on Easy, 2.9 Normal, 4.1 Hard, 4.4 Expert, 5.9
+    Expert+, times the song's wall factor, every wall to move for counted); an accent wall in the
+    way gives way to it. The report's `body_walls` says how many got their wall and why the others
+    did not; the leans the blocks allow then fill up to the rate above.
+  - **No beat, walls instead of blocks** (`music_walls.py`): a stretch of 4 s or more with no beat to
+    play (a sound-effect or spoken intro, a quiet break: weak and uneven beats or hardly any sound,
+    no drums, no singing and no line of the lyrics) gets no blocks but the song's most important hits
+    (a quiet motif on the beats is a beat to play: a bar's beats are the clearest four in a row that
+    share two or more with it, so a motif across the bar line counts wherever the bars start; until
+    1.9.0 a bar's own four alone, and a piano intro on beats 3, 4 and 1 went blockless once the beat
+    model's downbeats set the bars), as human maps leave such intros to their walls, and the rest of
+    the level keeps its pace. Walls follow its sounds instead, in one of three looks that take turns
+    from stretch to stretch: *pulse*, a thin wall on each clear sound, as tall as it is loud, on the
     outer lanes in turn, like the bars of a spectrum display (Easy at most one every 0.9 s, Expert+
     every 0.3 s), and from Normal a wall in a middle lane to lean away from on the strongest sounds
     (every 4 s at most, Expert+ every 2 s), on Expert every third and on Expert+ every second of them
     one to crouch under; *sway*, the bars outside the lanes and a lean wall two lanes wide on the
     strongest sounds, the sides in turn; *gate*, the bars on both outer lanes at once, with a crouch
-    now and then on Expert and Expert+. Nothing in the song's first 2.5 s, and 1.5 s clear before
-    and after every block.
+    now and then on Expert and Expert+. Nothing in the song's first 2.5 s, and 1.5 s clear before and
+    after every block.
   - **The beat beside the track** (`music_walls.py`, format v3 and v4; v2 walls are full height
     or crouch walls only, so a v2 level leaves them out): in the song's loudest four bars with
     blocks, a thin wall outside the grid on both sides on each beat, as tall as the beat is strong.
@@ -886,14 +1197,19 @@ flute, a synth lead) gets no double hit. Each line's first sung note is a vocal 
 (the lines with the title's words) is found by its sound: timed lyrics are often half a second or
 more off, so the generator takes the sung note near those lines that they all sound alike on, and
 every beat or groove hit that sounds like it is the hook again, also in chants the lyrics leave out
-(an outro). Every one becomes a powerful same-way double hit. The hook words are the title's words
+(an outro). Where every hit sounds like it (a loop that repeats unchanged, or a song built with no
+voice separated, where the drums drown the voice), the sound cannot tell the hook: each line that
+sings it gets one, the hit near its time that sounds most sung (until 1.9.0 every strong hit within
+a second of the line: one sung word came out as two to four powerful doubles in a row). Every one
+becomes a powerful same-way double hit. The hook words are the title's words
 without little ones ("the", "you") and without a title word the song sings in more than twice as
 many lines as the others (an everyday word there, in nearly every line). A title phrase of three
 such words or more is one hook carried by its last sung word (each of them a powerful double would
 fill a whole line with them). A hook found by its sound needs the voice singing on it (a hit in a
 breath or at a line's time tag before the first word is not the hook). A hit that sounds like the
-hook but sits inside a line that does not sing it (another word held on the hook's note) is not the
-hook. A line sung again (every chorus) gets its hook wherever any repeat of it has one: the repeats
+hook but sits inside a line of two words or more that does not sing it (another word held on the
+hook's note, a word rhyming with it) is not the hook (until 1.9.0 a line of two words was left out
+of this: a rhyme at the end of one got a hook's arc). A line sung again (every chorus) gets its hook wherever any repeat of it has one: the repeats
 are lined up by the separated voice around the hook, and a hook missing in one is added there (one
 already found nearby is never moved: the hooks found are a little off from chorus to chorus). A line
 that opens with the hook word gets its first word as the hook too (a powerful double, an arc where
@@ -901,7 +1217,12 @@ it is held), also where the hook's sound was not found there (sung over other ba
 where the voice comes in after its breath near the line's time (a strong beat just before can be the
 last syllable of the line before). Where the aligner places the hook words, a hook found by its
 sound in that line further than 0.4 s from them goes (a syllable before it on the same note), and a
-hook word it is sure of gets its hook. A line that sings the hook and still has none (a line of just
+hook word it is sure of gets its hook. A hook word sung on two notes or more can be found by its sound on a
+later one of them in every chorus alike: where the aligner is sure of the word in two lines or more and puts it
+0.12 s or more before (or after) every hook found by its sound there, all alike within 0.06 s, every hook found
+by its sound moves by that much, onto the hit there the voice starts a note on, so the word is hit where it
+starts in every chorus (until 1.9.0 the lines the aligner was sure of had it there and the others half a beat
+later). A line that sings the hook and still has none (a line of just
 the title, sung over other backing: too short for the aligner, unlike any other chorus by its sound)
 gets it on the strong hit near where the line's syllables put the word (never on the words after it)
 that the voice sings on from; no such hit, no hook. A hook found by its sound outside the sung lines
@@ -916,9 +1237,11 @@ at the line's start, and a line that sings it twice (often to different notes) h
 by its own sound. A line that is one shouted word ("Go!") is a powerful double where the voice
 starts it: the line's first strong attack (raspy ones too) from 0.4 s before its time tag to 0.9 s
 after (tags are often half a second early), on the nearest hit. Every hook comes down: where only
-one of a hook and a stab of the ending's figure fits (Easy), the hook is taken; in a run of stabs on
-every beat, the run starts (or is broken) so the hooks come down; and a hand that cut just before
-and cannot swing again in time leaves that last ordinary block out. An ordinary line's big first hit
+one of a hook and a stab of the ending's figure (or the finale's first hit, on a stronger beat) fits,
+on any level, the hook is taken, also in the breath kept free before the finale (the last line's
+shouted title word an eighth before the ending starts; until 1.9.0 it was left out on every level);
+in a run of stabs on every beat, the run starts (or is broken) so the hooks come down; and a hand
+that cut just before and cannot swing again in time leaves that last ordinary block out. An ordinary line's big first hit
 is not worth two empty seconds: there the hands play on and it may come up.
 
 ## In short

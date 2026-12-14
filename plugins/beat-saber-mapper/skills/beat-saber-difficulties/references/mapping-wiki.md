@@ -418,7 +418,10 @@ and Expert+ stay near 24-26 m with the human maps' reaction times).
   (BPM changes at downbeats, few and far apart, jumps not ramps) rather than bending the audio; not
   every crash lands on the beat (some come 1/2 or 1/4 early), and a tempo map is good enough once the
   metronome sounds right, slowed down too. Keep a measured decimal BPM when it fits better than a round
-  one. In the plugin: the beat tracker, tempo maps, `swap_audio.py --retempo`.
+  one. In the plugin: the beat tracker, the measured tempo (a whole BPM only when its grid keeps within
+  5 ms of the measured one's), the silence before the music set so the sounds on the beats fall on the
+  grid's whole beats (create_song), tempo maps for bands that drift (none in v2), `swap_audio.py
+  --retempo`.
 - **First block**: no intro → leave at least 2 s before the first block (otherwise a hot start); an
   intro under about 8 s can stay as it is; a long, uneventful intro over about 10 s is better trimmed
   so the first blocks come within about 8 s (move the song earlier, trim before 0, fade in over

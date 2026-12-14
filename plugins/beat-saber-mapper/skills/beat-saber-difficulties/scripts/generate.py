@@ -331,7 +331,7 @@ def plan_notes(chosen: list[list[Note]], diff: str, tg: dict) -> list[Note]:
                     b.d = {2: 1, 4: 0, 6: 1}.get(b.d, b.d)
     # never a block on the side another block's swing enters from
     from bsmap import clear_entry_sides, entry_window
-    clear_entry_sides(out, entry_window(tg["njs"]))
+    clear_entry_sides(out, entry_window(tg["njs"]), diff not in ("Easy", "Normal"))
     # ...and that fix must not create hands swinging into each other: check two-hand hits again
     for group in {round(n.t, 2): None for n in out}:
         grp = [n for n in out if round(n.t, 2) == group]

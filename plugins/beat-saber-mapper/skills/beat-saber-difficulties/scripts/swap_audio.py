@@ -830,6 +830,44 @@ def moved_lyrics(folder: Path, f) -> str | None:
     return move_lrc(p.read_text(encoding="utf-8-sig"), f) if p.exists() else None
 
 
+def moved_lyric_moves(folder: Path, f) -> str | None:
+    """Where the song's last build found its lyric lines sung (create_song.LYRIC_MOVES_FILE) with every
+    time moved by f, as moved_lyrics moves the lyrics (a line f drops goes). None when there is none."""
+    from create_song import LYRIC_MOVES_FILE
+    p = folder / ".bsmapper" / LYRIC_MOVES_FILE
+    if not p.exists():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    out = []
+    for x in data.get("lines") or []:
+        t, to = f(float(x["t"])), f(float(x["to"]))
+        end = f(float(x["end"])) if "end" in x else None   # (a line ended where the voice stops)
+        if t is not None and to is not None:
+            y = {**x, "t": round(max(0.0, t), 2), "to": round(max(0.0, to), 3)}
+            if "end" in x:
+                y.pop("end")
+                if end is not None:
+                    y["end"] = round(max(0.0, end), 3)
+            out.append(y)
+    return json.dumps({**data, "lines": out}, indent=1, ensure_ascii=False)
+
+
+def lyrics_extra(folder: Path, f) -> dict:
+    """The song's saved lyrics, and where its build found their lines sung, on the new timeline."""
+    from create_song import LYRIC_MOVES_FILE
+    extra = {}
+    lyr = moved_lyrics(folder, f)
+    if lyr:
+        extra[".bsmapper/lyrics.lrc"] = lyr
+        mv = moved_lyric_moves(folder, f)
+        if mv:
+            extra[".bsmapper/" + LYRIC_MOVES_FILE] = mv
+    return extra
+
+
 def write_moved(folder: Path, song, files: dict, audio_src: Path, f, duration: float, report: dict,
                 extra: dict | None = None) -> None:
     """Write the song on its new timeline: the old audio and the old files wait in the pending folder
@@ -1127,8 +1165,7 @@ def swap(folder: Path, src: Path, dry_run: bool = False, no_fill: bool = False) 
         return report
 
     # 3. write: old files wait in the pending folder; the new audio is song.egg
-    lyr = moved_lyrics(folder, f)
-    write_moved(folder, song, files, src, f, new_a.duration, report, {".bsmapper/lyrics.lrc": lyr} if lyr else None)
+    write_moved(folder, song, files, src, f, new_a.duration, report, lyrics_extra(folder, f) or None)
     # problems in the result, and whether the filled parts are on the beat like the rest
     if filled and any(filled.values()):
         report["timing"] = timing_check(folder, gaps, new_a)
@@ -1287,11 +1324,8 @@ def lead_in(folder: Path, dry_run: bool = False, fill: bool = True, src: Path | 
                 report["opening"] = ("the generated levels get their opening from the audio once the lead-in is written: "
                                      + ", ".join(lv.difficulty for lv in gens))
             return report
-        extra = {}
-        lyr = moved_lyrics(folder, f)
-        if lyr:
-            extra[".bsmapper/lyrics.lrc"] = lyr
-        report["lyrics"] = "moved" if lyr else "none"
+        extra = lyrics_extra(folder, f)
+        report["lyrics"] = "moved" if extra else "none"
         # the sounds the checks heard in the old recording move with it (timing.carried_sounds): the
         # same music, shifted by whole beats, not whole analysis frames, and encoded again, puts some
         # faint hits just under the onset picker's bar, and blocks on them would read as on no sound

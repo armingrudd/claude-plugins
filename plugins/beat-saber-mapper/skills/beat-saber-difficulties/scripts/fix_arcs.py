@@ -263,14 +263,7 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
             refit += 1
             continue
         if e is not None:                                  # (it left a block out of time: as it was)
-            lv.notes.remove(e["added"])
-            lv.notes.extend(e["gone"])
-            if e.get("head_fix") == "added":               # (its first block added, or turned from a dot)
-                lv.notes.remove(e["first"])
-            elif e.get("head_fix") == "turned":
-                e["first"].d = e["head_was"]
-            lv.notes.sort(key=lambda o: o.t)
-            arcs[:] = [s for s in arcs if not (abs(s["tb"] - e["added"].b) < 1e-4 and s["c"] == e["added"].c)]
+            VA.undo(lv, arcs, e)
             why.append("the new arc would leave a block out of time")
         arcs.append(old)
         arcs.sort(key=lambda s: s["b"])
@@ -328,8 +321,9 @@ def _voice_setup(folder: Path, song):
         print(f"{folder.name}: --follow-voice needs the song's voice separated already and its timed lyrics "
               "(.bsmapper/lyrics.lrc); nothing changed by it")
         return None, None, None, set()
-    music = TM.Music(ctx.a, ctx.voice.a)
-    grid = TM.Grid(music, song.bpm)
+    # (the music as check.py hears it: the parts' buried hits and where the voice starts a shouted word
+    # count as sounds, so an arc check.py takes is never refused here)
+    music, grid = ctx.music, ctx.grid
     std = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes]
     return ctx, music, grid, TM.human_timed(std)
 

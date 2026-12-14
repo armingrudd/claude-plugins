@@ -40,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import audio as A  # noqa: E402
 from bsmap import (DIFF_RANK, Level, lights_v4_to_v3, load_song, offset_for_reaction,  # noqa: E402
-                   reaction_time_ms, read_json, swing_parity, v4_to_v3, FLIP, STACK_S)
+                   reaction_time_ms, read_json, swing_parity, v4_to_v3, STACK_S)
 from difficulty import score  # noqa: E402
 from metrics import level_metrics  # noqa: E402
 
@@ -320,8 +320,14 @@ def covered_intervals(tmap, own_duration: float, step: float = 0.25):
     return out
 
 
+JOIN_S = 2.0     # (s) a hand's swing this soon after its last one keeps the flow (alternates); after a longer pause
+                 # it may start again either way
+
+
 def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float, float]], base_bpm: float, min_gap: float) -> int:
-    """Add generated notes (same difficulty) inside base-time gaps the level never covered."""
+    """Add generated notes (same difficulty) inside base-time gaps the level never covered: none closer than
+    `min_gap` to a block of the level's own of the same hand, none inside a wall, and each hand's swing flow kept
+    across the joins without turning a block over (fill_joins)."""
     if not gaps:
         return 0
     major = version.split(".")[0]
@@ -352,31 +358,10 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
         if any(a0 <= n.t <= a1 and x0 <= n.x < x1 for a0, a1, x0, x1 in wall_spans):
             continue
         added.append(n)
-    # keep each hand's swing flow continuous across the join, swing by swing: the blocks of one hand at
-    # one moment (a stack, cut by one swing) turn over together, never one against the other (an
-    # awkward curve), and a moment that holds a block of the level's own is left as it is
-    allnotes = sorted([(t, c, None) for t, c in ex] + [(n.t, n.c, n) for n in added], key=lambda x: x[0])
-    for hand in (0, 1):
-        prev_p, prev_t = None, None
-        dmap = {round(t_of(o), 3): (o.get("_cutDirection", 0) if major == "2" else o.get("d", 0)) for o in existing if c_of(o) == hand}
-        items = [(t, n) for t, c, n in allnotes if c == hand]
-        i = 0
-        while i < len(items):
-            j = i + 1
-            while j < len(items) and items[j][0] - items[i][0] <= STACK_S:
-                j += 1
-            grp = items[i:j]
-            mine = [n for _, n in grp if n is not None]
-            ds = [n.d if n is not None else dmap.get(round(t, 3), 8) for t, n in grp]
-            p = next((swing_parity(hand, d) for d in ds if swing_parity(hand, d) is not None), None)
-            if mine and len(mine) == len(grp) and p is not None and prev_p is not None and p == prev_p \
-                    and grp[0][0] - prev_t < 2.0:
-                for n in mine:
-                    n.d = FLIP[n.d]
-                p = next((swing_parity(hand, n.d) for n in mine if swing_parity(hand, n.d) is not None), None)
-            if p is not None:
-                prev_p, prev_t = p, grp[-1][0]
-            i = j
+    dirs = {(round(t_of(o), 3), c_of(o)): (o.get("_cutDirection", 0) if major == "2" else o.get("d", 0))
+            for o in existing if (major != "2" or o.get("_type", 0) in (0, 1))}
+    out = fill_joins(ex, added, dirs)
+    added = [n for n in added if id(n) not in out]
     for n in added:
         b = round(n.t * base_bpm / 60.0, 4)
         if major == "2":
@@ -386,6 +371,48 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
     existing.sort(key=lambda o: o.get("_time", 0) if major == "2" else o.get("b", 0))
     raw[notes_key] = existing
     return len(added)
+
+
+def fill_joins(own: list[tuple[float, int]], added: list, dirs: dict) -> set[int]:
+    """The generated blocks (`added`) to leave out so each hand's swings alternate across the joins with the
+    level's own (`own`: (time, hand); `dirs`: their cut directions by (round(time, 3), hand)), as ids. Where
+    the fill's first swing of a hand would cut the way the hand's last swing of the level's own did (within
+    JOIN_S), it is left out: the generated level's swings alternate, so its next one does; turning it over
+    instead would turn every swing after it over too (its whole stretch cut the other way, its two-hand shapes
+    swinging into each other, its bombs on the blades' paths). The same for the fill's last swing before the
+    level's own next one. A swing is one hand's blocks within STACK_S (a stack); dots set no way."""
+    out: set[int] = set()
+    for hand in (0, 1):
+        items = sorted([(t, None) for t, c in own if c == hand] + [(n.t, n) for n in added if n.c == hand],
+                       key=lambda x: x[0])
+        groups, i = [], 0
+        while i < len(items):
+            j = i + 1
+            while j < len(items) and items[j][0] - items[i][0] <= STACK_S:
+                j += 1
+            grp = items[i:j]
+            mine = [n for _, n in grp if n is not None]
+            ds = [n.d if n is not None else dirs.get((round(t, 3), hand), 8) for t, n in grp]
+            p = next((swing_parity(hand, d) for d in ds if swing_parity(hand, d) is not None), None)
+            groups.append((grp[0][0], grp[-1][0], len(mine) == len(grp), mine, p))
+            i = j
+        k = 0
+        while k < len(groups):
+            if not groups[k][2]:
+                k += 1
+                continue
+            r0 = k
+            while k < len(groups) and groups[k][2]:
+                k += 1
+            run = [g for g in groups[r0:k] if g[4] is not None]           # (the fill's swings that cut a way)
+            before = next((g for g in reversed(groups[:r0]) if g[4] is not None), None)
+            after = next((g for g in groups[k:] if g[4] is not None), None)
+            if run and before is not None and run[0][4] == before[4] and run[0][0] - before[1] < JOIN_S:
+                out.update(id(n) for n in run[0][3])
+                run = run[1:]
+            if run and after is not None and run[-1][4] == after[4] and after[0] - run[-1][1] < JOIN_S:
+                out.update(id(n) for n in run[-1][3])
+    return out
 
 
 # ---------------------------------------------------------------------------

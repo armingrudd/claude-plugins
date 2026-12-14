@@ -228,6 +228,62 @@ def crowded_arcs(notes: list[Note], arcs: list[dict]) -> list[dict]:
     return out
 
 
+BURST_LINK_S = 0.55       # an arc this short sharing a block with another of its hand: an arced burst's link (audit.py)
+TAIL_STOP_EARLY_S = 0.35  # a sung ending's arc lands no sooner than this before the singing stops (audit.py's limit)
+HELD_END_EARLY_S = 0.15   # a held note's arc lands no sooner than this before the note ends (audit.ARC_END_EARLY_S)
+
+
+def tail_window(sp: dict) -> tuple[float, float]:
+    """Where a sung ending's arc, or a held hook word's (a followed span with "tail"), may land: near the hit planned
+    for it (t1: from 0.32 s before, a hook word's from 0.32 s before where it is sung to, "sung", to 0.42 s after) and,
+    for an ending, no sooner than TAIL_STOP_EARLY_S before the singing stops ("stop") nor later than ARC_TAIL_SLACK_S
+    after it, as the audit takes it. Until 1.9.0 only near the hit: one planned 0.2 s before the singing stopped let
+    the arc land half a second early, and the audit listed it (a second arc was then added beside it)."""
+    t1 = float(sp["t1"])
+    lo, hi = max(t1, float(sp.get("sung") or t1)) - 0.32, t1 + 0.42
+    if sp.get("stop") is not None:
+        lo, hi = max(lo, float(sp["stop"]) - TAIL_STOP_EARLY_S), min(hi, max(t1, float(sp["stop"]) + ARC_TAIL_SLACK_S))
+    return lo, hi
+
+
+def landing_window(sp: dict) -> tuple[float, float]:
+    """Where a voice span's arc (a followed span of kind "arc") may land, as audit.py takes it: a sung ending's or a
+    held hook word's in tail_window; a held note's from HELD_END_EARLY_S before the note ends (t1: where the build
+    has it end, cut at the start of another arc it is sung on into or at a dance's count) to ARC_TAIL_SLACK_S after
+    it; a lead instrument's phrase by ARC_TAIL_SLACK_S after its end. Until 1.9.0 a held note's arc took the hand's
+    next block however early (a bar played again could bring one 0.22 s before the note ended), and the audit
+    listed it."""
+    t1 = float(sp["t1"])
+    if sp.get("tail"):
+        return tail_window(sp)
+    if sp.get("lead"):
+        return float("-inf"), t1 + ARC_TAIL_SLACK_S
+    return t1 - HELD_END_EARLY_S, t1 + ARC_TAIL_SLACK_S
+
+
+def run_orphans(notes: list[Note], arcs: list[dict], gone: set) -> set:
+    """The ids of arced bursts' links left alone once the links beside them go (gone: those arcs' ids, a block in
+    their way: crowded_arcs). A link (an arc at most BURST_LINK_S long, timed by its blocks) that shares a block with
+    a gone arc of its hand and with none of its hand left reads as a stray arc on its own: it goes too, its blocks
+    staying. Until 1.9.0 it stayed, and the audit took it for a hook word's arc landing far short."""
+    def ends(s):
+        c = int(s.get("c", 0))
+        return {(round(float(s.get("b", 0.0)), 3), c), (round(float(s.get("tb", 0.0)), 3), c)}
+    out = set()
+    for s in arcs:
+        if id(s) in gone:
+            continue
+        hs, ts = arc_spots(s)
+        head = cube_at(notes, float(s.get("b", 0.0)), s.get("c", 0), spot=hs)
+        tail = cube_at(notes, float(s.get("tb", 0.0)), s.get("c", 0), spot=ts)
+        if head is None or tail is None or tail.t - head.t > BURST_LINK_S:
+            continue
+        nb = [o for o in arcs if o is not s and int(o.get("c", 0)) == int(s.get("c", 0)) and ends(o) & ends(s)]
+        if nb and all(id(o) in gone for o in nb):
+            out.add(id(s))
+    return out
+
+
 def arc_path(arc: dict, bpm: float, steps: int = 16) -> list[tuple[float, float, float]]:
     """Where an arc runs: (seconds, x, y) along its curve, which leaves the head block in its cut
     direction and comes into the tail block against the tail's cut direction."""
@@ -305,11 +361,16 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
     for sp in spans or []:
         if sp["kind"] != "pairarc":
             continue
+        links = []
         for c in (0, 1):
             x = next((n for n in notes if n.c == c and abs(n.t - sp["t0"]) < 0.02 and n.d != 8), None)
             y = next((n for n in notes if n.c == c and abs(n.t - sp["t1"]) < 0.02 and n.d != 8), None)
             if x is None or y is None or id(x) in heads or not arc_path_clear(x, y, notes):
-                continue
+                break
+            links.append((x, y))
+        if len(links) < 2:
+            continue                                        # (both sabers or neither: one saber's short link alone,
+        for x, y in links:                                  # where a double became one hand's hit, reads as a stray)
             heads.add(id(x))
             used.add(id(x))
             used.add(id(y))
@@ -338,7 +399,9 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
     # then the voice's held notes: the saber that hit where the note starts follows it to its
     # next block, which comes as the note ends (placement gives that hand the hit there); with no
     # block of that hand by then, no arc (an arc running on over silence, or ending in the air
-    # with no block, reads wrong)
+    # with no block, reads wrong). A dot there takes the arc too, the arc coming into it the other
+    # way from its start, as the hand's flow goes on (the wiki's ranking rules: on a dot an arc
+    # follows the parity)
     for sp in spans or []:
         if sp["kind"] != "arc":
             continue
@@ -349,8 +412,7 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
         # (a chain's last syllable or a hook word: a short last link is fine, landing near the end)
         short = 0.2 if sp.get("tail") else 0.4
         long_ = 5.0 if sp.get("tail") else 2.8                # (a sung ending is followed to where it stops)
-        if y is None or y.d == 8 or not short <= y.t - x.t <= long_ or y.t > sp["t1"] + ARC_TAIL_SLACK_S \
-                or (sp.get("tail") and not sp["t1"] - 0.32 <= y.t <= sp["t1"] + 0.42):
+        if y is None or not short <= y.t - x.t <= long_ or not landing_window(sp)[0] <= y.t <= landing_window(sp)[1]:
             continue
         # ... and not on over the next words: it lands by the next syllable the voice attacks (a
         # lead instrument's phrase: by its next note)
@@ -362,13 +424,20 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
             nxt = [u for u in (va if va is not None else []) if u >= sp["t1"] - 0.05]
         if nxt and y.t > min(nxt) + 0.15:
             continue
-        if not arc_path_clear(x, y, notes) and not _clear_arc_way(x, y, notes, used, {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3), diff):
+        tc, dot = (REVERSE[x.d], y.d) if y.d == 8 else (y.d, None)
+        y.d = tc                                            # (its way judged as the arc comes in)
+        try:
+            clear = arc_path_clear(x, y, notes) or _clear_arc_way(x, y, notes, used, {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3), diff)
+        finally:
+            if dot is not None:
+                y.d = dot
+        if not clear:
             continue
         heads.add(id(x))
         used.add(id(x))
         used.add(id(y))
         arcs.append({"b": round(x.b, 4), "c": x.c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
-                     "tb": round(y.b, 4), "tx": y.x, "ty": y.y, "tc": y.d, "tmu": 1, "m": 0})
+                     "tb": round(y.b, 4), "tx": y.x, "ty": y.y, "tc": tc, "tmu": 1, "m": 0})
     for score, x, y in cands:
         if len(arcs) >= want or score < ARC_MIN_FIT:
             break
@@ -564,6 +633,7 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
 ARC_REST_S = 0.9          # a hand still this long before its next block may reset (swing the same way again)
 ARC_TURN_MAX = 6          # at most this many blocks turn with an arc's first one
 FLIP = {0: 1, 1: 0, 4: 6, 6: 4, 5: 7, 7: 5, 2: 3, 3: 2}
+REVERSE = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5}     # a cut the other way along its line
 
 
 def same_way_arcs(notes: list[Note], arcs: list[dict]) -> list[dict]:
@@ -590,8 +660,13 @@ def turn_arc_heads(notes: list[Note], arcs: list[dict]) -> int:
     to a double, the single block right before the arc's first one is taken out instead, and the
     first one alone turns (down, [right], arc, down becomes down, up, arc, down). Where the first
     block is tied (half of a double, the end of the arc before it), the last block turns instead,
-    with the hand's blocks after it until it rests. Else the arc goes (taken out of arcs, in
-    place). Returns how many arcs were turned."""
+    with the hand's blocks after it until it rests (or, with a long run after it, the single block
+    right after it goes and the last one alone turns). Each way is tried in that order, the first
+    that works kept; one that puts a block in the arc's own way (its curve turned onto the other
+    hand's blocks: arc_path_clear) does not work. Until 1.9.0 the first way the hand's blocks allowed
+    was taken whatever it did to the arc's curve (the arc then went as crowded), and when it failed
+    no other was tried. Else the arc goes (taken out of arcs, in place). Returns how many arcs were
+    turned."""
     ends = {}
     for s in arcs:
         ends.setdefault((round(s["b"], 3), s["c"]), []).append(s)
@@ -604,80 +679,59 @@ def turn_arc_heads(notes: list[Note], arcs: list[dict]) -> int:
             if q.t - p.t >= ARC_REST_S:
                 break
             run.append(p)
+        later = sorted((n for n in notes if n.c == s["c"] and n.b >= s["tb"] - 1e-3), key=lambda n: n.t)
+        tail_run = later[:1]
+        for p, q in zip(later, later[1:]):
+            if q.t - p.t >= ARC_REST_S:
+                break
+            tail_run.append(q)
 
         def single(n):
             return not any(o.c != n.c and abs(o.t - n.t) < 0.02 for o in notes)
 
         def free_end(n):
             return not any(e is not s for e in ends.get((round(n.b, 3), n.c), []))
-        if len(run) > ARC_TURN_MAX or any(n.d not in FLIP for n in run) or not all(map(single, run)) \
-                or not all(map(free_end, run)):
-            # the hand's run leads back to a double: instead the single block right before the
-            # arc's first one goes, so the first one turns with no other change (down, up, arc, down)
-            head = run[0]
-            if len(run) < 3 or head.d not in FLIP or not single(head) or not free_end(head) \
-                    or not single(run[1]) or not free_end(run[1]):
-                # the first block is tied (half of a double, another arc's end): the last block
-                # turns instead, with the hand's blocks after it until it rests
-                later = sorted((n for n in notes if n.c == s["c"] and n.b >= s["tb"] - 1e-3), key=lambda n: n.t)
-                tail_run = later[:1]
-                for p, q in zip(later, later[1:]):
-                    if q.t - p.t >= ARC_REST_S:
-                        break
-                    tail_run.append(q)
-                if not tail_run or len(tail_run) > ARC_TURN_MAX or any(n.d not in FLIP for n in tail_run) \
-                        or not all(map(single, tail_run)) or not all(map(free_end, tail_run)):
-                    # a long run after it: the single block right after the last one goes, and the
-                    # last one alone turns (down, arc, down, [left], down-right: ..., up, down-right)
-                    if len(tail_run) < 3 or tail_run[0].d not in FLIP or not single(tail_run[0]) \
-                            or not free_end(tail_run[0]) or not single(tail_run[1]) or not free_end(tail_run[1]):
-                        continue
-                    t0n, gone = tail_run[0], tail_run[1]
-                    rest = [n for n in notes if n is not gone]
-                    before = len(blocked_entry(rest))
-                    t0n.d = FLIP[t0n.d]
-                    if len(blocked_entry(rest)) > before or swing_parity(t0n.c, t0n.d) == swing_parity(tail_run[2].c, tail_run[2].d):
-                        t0n.d = FLIP[t0n.d]
-                        continue
-                    notes.remove(gone)
-                    s["tc"] = t0n.d
-                    turned += 1
-                    continue
-                before = len(blocked_entry(notes))
-                for n in tail_run:
-                    n.d = FLIP[n.d]
-                if len(blocked_entry(notes)) > before:
-                    for n in tail_run:
-                        n.d = FLIP[n.d]
-                    continue
-                s["tc"] = tail_run[0].d
-                turned += 1
-                continue
-            before = len(blocked_entry([n for n in notes if n is not run[1]]))
-            head.d = FLIP[head.d]
-            if len(blocked_entry([n for n in notes if n is not run[1]])) > before or \
-                    swing_parity(run[2].c, run[2].d) == swing_parity(head.c, head.d):
-                head.d = FLIP[head.d]
-                continue
-            notes.remove(run[1])
-            s["d"] = head.d
-            turned += 1
-            continue
-        before = len(blocked_entry(notes))
-        for n in run:
-            n.d = FLIP[n.d]
-        if len(blocked_entry(notes)) > before:
-            for n in run:
+        was_clear = not crowded_arcs(notes, [s])
+
+        def turn_run(blocks, key):
+            """The arc's head run (key "d") or tail run ("tc") turned, when nothing blocks."""
+            if not blocks or len(blocks) > ARC_TURN_MAX or any(n.d not in FLIP for n in blocks) \
+                    or not all(map(single, blocks)) or not all(map(free_end, blocks)):
+                return False
+            before = len(blocked_entry(notes))
+            for n in blocks:
                 n.d = FLIP[n.d]
-            continue
-        s["d"] = run[0].d
-        turned += 1
+            if len(blocked_entry(notes)) > before or (was_clear and crowded_arcs(notes, [s])):
+                for n in blocks:
+                    n.d = FLIP[n.d]
+                return False
+            s[key] = blocks[0].d
+            return True
+
+        def turn_one(blocks, key):
+            """blocks[0] (the arc's first or last block) alone turned and blocks[1] (the hand's block right
+            before or after it) left out, where the hand's flow then alternates (blocks[2])."""
+            if len(blocks) < 3 or blocks[0].d not in FLIP or not single(blocks[0]) or not free_end(blocks[0]) \
+                    or not single(blocks[1]) or not free_end(blocks[1]):
+                return False
+            end, gone = blocks[0], blocks[1]
+            rest = [n for n in notes if n is not gone]
+            before = len(blocked_entry(rest))
+            end.d = FLIP[end.d]
+            if len(blocked_entry(rest)) > before or swing_parity(end.c, end.d) == swing_parity(blocks[2].c, blocks[2].d) \
+                    or (was_clear and crowded_arcs(rest, [s])):
+                end.d = FLIP[end.d]
+                return False
+            notes.remove(gone)
+            s[key] = end.d
+            return True
+        if turn_run(run, "d") or turn_one(run, "d") or turn_run(tail_run, "tc") or turn_one(tail_run, "tc"):
+            turned += 1
     # an arc that still swings the same way at both ends (a single block into a powerful double,
     # both ends tied to the hands' flow) goes: a wrong arc reads as broken, a missing one does not
     left = {id(s) for s in same_way_arcs(notes, arcs)}
     arcs[:] = [s for s in arcs if id(s) not in left]
     return turned
-
 
 ARC_TAIL_SLACK_S = 0.65   # (as in placement.py) an arc on a held note lands this soon after it ends
 ROLL_GAP_S = (0.045, 0.09)  # a drum roll's hits come this fast (a thirty-second note at most tempos) ...

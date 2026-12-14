@@ -652,7 +652,8 @@ function fillPanel() {
         return `${f(Math.min(...ds, +level.njs), 1)} – ${f(Math.max(...ds, +level.njs), 1)}`; })(),
        "NJS events (level files v4.1) ease the note speed from its base to these (lower: the blocks float in slower, as in a calm passage). ScoreSaber ranks only levels with one note speed."]] : []),
     ["Arcs / chains", `${level.arcs.length} / ${level.chains.length}`],
-    ["Bombs / walls", `${level.bombs.length} / ${level.walls.length}`],
+    ["Bombs / walls", `${level.bombs.length} / ${level.walls.length}` + (level.walls.length && darkWalls(level) ? " · walls too dark" : ""),
+     level.walls.length && darkWalls(level) ? "The level's wall colour is darker than any of the game's own schemes: the game draws a wall by its colour's glow, so these walls are hard to see in the game (the preview draws them brighter, to be read)." : undefined],
     ["Environment", (level.environment || "-").replace(/Environment$/, "") + (window.GL3D && GL3D.ok ? ` · ${GL3D.family(GL3D.opts.env || level.environment)} scene` : "")],
     ["File", level.file.replace(/([._])/g, "$1\u200b")],   // (may break after a dot)
   ];
@@ -901,35 +902,54 @@ let COL = COLORS, WALLC = [255, 48, 48];
 let fx = true;          // lights, environment and effects (E); off: the plain review look
 
 // ---------- the level's look: its colours and its own lightshow ----------
+// The scene has five light roles: 0 the back lights, 1 the structure's own lights ("rings"), 2 and 3
+// the left and right lasers, 4 the centre lights. A level's show (SONG.shows, from preview.py) gives
+// its basic events in slots (0-4 the classic lights, 100 + type the others, each with its role),
+// colour boost, and its light groups' show per role; a role takes the brightest of what lights it.
 function look(lv) {
   if (lv._look) return lv._look;
-  const c = lv.colors || {};
+  const c = lv.colors || {}, sh = SONG.shows ? SONG.shows[lv.show] : null;
   const L = { hands: [vivid(c.left || COLORS[0]), vivid(c.right || COLORS[1])], envL: vivid(c.envLeft || [200, 20, 20]),
-              envR: vivid(c.envRight || [48, 152, 255]), walls: c.walls || [255, 48, 48], by: {} };   // walls keep their colour (dark ones stay dark)
-  for (const e of lv.lights || []) (L.by[e[1]] = L.by[e[1]] || []).push(e);
+              envR: vivid(c.envRight || [48, 152, 255]), walls: c.walls || [255, 48, 48], by: {},   // walls keep their colour (dark ones stay dark)
+              envLB: c.envLeftBoost ? vivid(c.envLeftBoost) : null, envRB: c.envRightBoost ? vivid(c.envRightBoost) : null,
+              white: c.envWhite ? vivid(c.envWhite) : WHITE };
+  L.cL = L.envL; L.cR = L.envR;
+  for (const e of (sh ? sh.ev : lv.lights) || []) (L.by[e[1]] = L.by[e[1]] || []).push(e);
+  L.roleOf = sh ? sh.roles : { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4 };
+  L.slots = [[], [], [], [], []];                    // each role's basic light slots
+  for (const [slot, role] of Object.entries(L.roleOf)) if ((L.by[slot] || []).length) L.slots[role].push(slot);
+  L.grp = (sh && sh.groups) || {};                   // each role's light groups' show
+  L.turns = (sh && sh.turns) || {};                  // ... and their turn
+  L.boost = (sh && sh.boost) || [];
   // a level that lights its environment itself; otherwise the lights pulse with the hits
-  L.own = [0, 1, 2, 3, 4].some(k => (L.by[k] || []).length >= 4);
+  L.own = [0, 1, 2, 3, 4].some(k => L.slots[k].some(s => L.by[s].length >= 4) || (L.grp[k] || []).length >= 4);
+  L.groups = !!(sh && Object.keys(L.grp).length);
   for (const k of [12, 13]) {                       // laser speed events -> how far the lasers have turned
     let ang = 0, lt = 0, spd = 0;
     L["las" + k] = (L.by[k] || []).map(e => { ang += spd * (e[0] - lt); lt = e[0]; spd = e[2]; return [e[0], ang, spd]; });
   }
   return (lv._look = L);
 }
-// one light group at time t from the map's events: colour and brightness (1 = fully on)
-// values: 0 off; 1-4 right colour, 5-8 left colour, 9-12 white; each as on / flash / fade / transition
+// colour boost: the lights take the boost colours while it is on
+function boostOn(L, t) {
+  const b = L.boost, i = b.length ? lowerBound(b, t + 1e-6) - 1 : -1;
+  return i >= 0 && b[i][1] === 1;
+}
+// one basic light at time t from the map's events: colour and brightness (1 = fully on)
+// values: 0 off; 1-4 the secondary (right) colour, 5-8 the primary (left), 9-12 white; each as on / flash / fade / transition
 function lightEvent(L, e, dt) {
   const [, , v, f] = e;
-  if (v === 0) return { br: 0, col: L.envR };
+  if (v === 0) return { br: 0, col: L.cR };
   let col, kind;
   if (v >= 2000000000) { const n = v - 2000000000; col = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; kind = 1; }
-  else { col = v <= 4 ? L.envR : v <= 8 ? L.envL : WHITE; kind = (v - 1) % 4 + 1; }
+  else { col = v <= 4 ? L.cR : v <= 8 ? L.cL : L.white; kind = (v - 1) % 4 + 1; }
   let br = f == null ? 1 : f;
   if (kind === 2) br *= 1 + 0.8 * Math.exp(-dt / 0.12);            // flash: bright, then on
   else if (kind === 3) br *= Math.max(0, 1 - dt / 1.2) ** 2;      // fade out
   return { br, col, kind };
 }
-function lightAt(L, k, t) {
-  const ev = L.by[k], off = { br: 0, col: L.envR };
+function slotAt(L, s, t) {
+  const ev = L.by[s], off = { br: 0, col: L.cR };
   if (!ev || !ev.length) return off;
   const i = lowerBound(ev, t + 1e-6) - 1;
   if (i < 0) return off;
@@ -942,23 +962,69 @@ function lightAt(L, k, t) {
   }
   return cur;
 }
+// a role's light groups at time t: [s, brightness, primary share, secondary share, 1 = moves there from the point before]
+function groupAt(L, g, t) {
+  const i = lowerBound(g, t + 1e-6) - 1;
+  if (i < 0) return { br: 0, col: L.cR };
+  const p = g[i], nx = g[i + 1];
+  let br = p[1], wl = p[2], wr = p[3];
+  if (nx && nx[4] === 1 && nx[0] > p[0]) {
+    const u = Math.min(1, (t - p[0]) / (nx[0] - p[0]));
+    br += (nx[1] - br) * u; wl += (nx[2] - wl) * u; wr += (nx[3] - wr) * u;
+  }
+  const ww = Math.max(0, 1 - wl - wr);
+  return { br, col: [0, 1, 2].map(j => L.cL[j] * wl + L.cR[j] * wr + L.white[j] * ww) };
+}
+// a role at time t: the brightest of its lights, in their colours mixed by brightness (null: nothing lights it)
+function roleAt(L, k, t) {
+  let best = null, sum = 0;
+  const acc = [0, 0, 0];
+  const add = st => {
+    if (!best || st.br > best.br) best = st;
+    const w = Math.max(0, st.br); sum += w;
+    for (let j = 0; j < 3; j++) acc[j] += st.col[j] * w;
+  };
+  for (const s of L.slots[k]) add(slotAt(L, s, t));
+  if (L.grp[k]) add(groupAt(L, L.grp[k], t));
+  if (!best) return null;
+  return sum > 1e-3 ? { br: best.br, col: acc.map(v => v / sum) } : best;
+}
 // no lightshow of its own: the rings flash in the colour of the hand that hit, the rest breathes with the bars
 function hitLight(lv, L, k, t) {
   const i = lowerBound(lv.notes, t + 1e-6) - 1, bar = Math.floor(t * SONG.bpm / 240);
-  if (i < 0) return { br: 0.15, col: L.envR };
+  if (i < 0) return { br: 0.15, col: L.cR };
   const n = lv.notes[i], dt = t - n[0];
   const both = i > 0 && lv.notes[i - 1][0] > n[0] - 0.02 && lv.notes[i - 1][3] !== n[3];
-  const col = both ? mix(L.envL, L.envR, 0.5) : n[3] === 0 ? L.envL : L.envR, pulse = Math.exp(-dt / 0.3);
+  const col = both ? mix(L.cL, L.cR, 0.5) : n[3] === 0 ? L.cL : L.cR, pulse = Math.exp(-dt / 0.3);
   if (k === 1) return { br: 0.2 + 0.9 * pulse, col };
   if (k === 4) return { br: 0.45 + 0.4 * pulse, col };
-  if (k === 0) return { br: 0.25 + 0.6 * pulse, col: bar % 2 ? L.envL : L.envR };
-  return { br: 0.55, col: (bar + k) % 2 ? L.envL : L.envR };
+  if (k === 0) return { br: 0.25 + 0.6 * pulse, col: bar % 2 ? L.cL : L.cR };
+  return { br: 0.55, col: (bar + k) % 2 ? L.cL : L.cR };
 }
-// (a level lit by light groups, which the page does not draw: the lights it has no basic events for pulse with the hits)
-const lightOf = (lv, L, k, t) => L.own && !(lv.groupLit && !(L.by[k] || []).length) ? lightAt(L, k, t) : hitLight(lv, L, k, t);
+// a light role at time t. A level lit by light groups lights the scene's other roles too: one its show
+// leaves dark takes the brightest of the rest, dimmer (the scene's shapes are not the environment's own)
+function lightOf(lv, L, k, t) {
+  const bo = boostOn(L, t);
+  L.cL = bo && L.envLB ? L.envLB : L.envL; L.cR = bo && L.envRB ? L.envRB : L.envR;
+  if (!L.own) return hitLight(lv, L, k, t);
+  const st = roleAt(L, k, t);
+  if (st) return st;
+  if (!(lv.groupLit || L.groups)) return { br: 0, col: L.cR };
+  let best = null;
+  for (let j = 0; j < 5; j++) if (j !== k) { const o = roleAt(L, j, t); if (o && (!best || o.br > best.br)) best = o; }
+  return best ? { br: best.br * 0.6, col: best.col } : { br: 0, col: L.cR };
+}
+// a role's turn (degrees) from its turning light groups: [s, degrees, 1 = turns there from the point before]
+function turnAt(g, t) {
+  const i = lowerBound(g, t + 1e-6) - 1;
+  if (i < 0) return 0;
+  const p = g[i], nx = g[i + 1];
+  return nx && nx[2] === 1 && nx[0] > p[0] ? p[1] + (nx[1] - p[1]) * Math.min(1, (t - p[0]) / (nx[0] - p[0])) : p[1];
+}
 // ring rotation events turn the rings a step, eased; ring zoom events pull them together or apart
 function ringTwist(L, t) {
-  const ev = L.by[8] || [];
+  const ev = L.by[8] || [], g = L.turns[1];
+  if (!ev.length && g && g.length > 1) return turnAt(g, t) * Math.PI / 180;   // (the structure's turning light groups)
   if (!ev.length) return t * 0.05;
   const k = lowerBound(ev, t - 1.0);
   let a = k * 0.25;
@@ -972,7 +1038,8 @@ function ringGap(L, t) {
   return from + (to - from) * e;
 }
 function laserTurn(L, k, t) {
-  const ev = L["las" + k];
+  const ev = L["las" + k], g = L.turns[k === 12 ? 2 : 3];
+  if ((!ev || !ev.length) && g && g.length > 1) return turnAt(g, t) * Math.PI / 180 * 1.5;   // (that side's turning light groups)
   if (!ev || !ev.length) return t * 0.5;
   const i = lowerBound(ev, t + 1e-6) - 1;
   return i < 0 ? 0 : (ev[i][1] + ev[i][2] * (t - ev[i][0])) * 0.35;
@@ -1314,6 +1381,18 @@ function drawBomb(o, z, far) {
   ctx.restore();
 }
 
+// a wall's colour, lifted to a readable lightness when a colour scheme's is very dark (the hue kept), as the 3D view does
+// a wall colour darker than the game's own darkest walls (HSL lightness): the game all but hides it
+function darkWalls(lv) {
+  const c = (lv.colors || {}).walls;
+  return !!c && (Math.max(...c) + Math.min(...c)) / 510 < (SONG.wallFloor || 0) - 0.004;
+}
+function readableWall(c) {
+  const lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+  if (lum >= 0.25) return c;
+  const k = 0.25 / Math.max(lum, 0.01);
+  return c.map(v => Math.min(255, Math.round(Math.max(v, 4) * k)));
+}
 function drawWall(w, z0, z1, far) {
   const [, , x, y, wd, h] = w;
   z0 = Math.max(z0, -0.6); z1 = Math.min(z1, far);
@@ -1325,14 +1404,20 @@ function drawWall(w, z0, z1, far) {
   if (![...n, ...f].every(Boolean)) return;
   const faces = [[n[0], n[1], f[1], f[0]], [n[3], n[2], f[2], f[3]], [n[0], n[3], f[3], f[0]], [n[1], n[2], f[2], f[1]], n];
   ctx.save();
-  if (!fx) {
-    ctx.fillStyle = rgb(WALLC, 0.9, 0.1); ctx.strokeStyle = rgb(mix(WALLC, WHITE, 0.3), 1, 0.8); ctx.lineWidth = 1.5;
-    for (const fc of faces) { poly(fc); ctx.fill(); ctx.stroke(); }
-  } else {
-    ctx.fillStyle = rgb(WALLC, 1, 0.07);
+  const wc = readableWall(WALLC);
+  if (!fx) {                                                         // a clear tint, a soft band and a bright edge line
+    ctx.fillStyle = rgb(wc, 1, 0.16);
     for (const fc of faces) { poly(fc); ctx.fill(); }
-    ctx.globalCompositeOperation = "lighter";                       // glowing edges, like the game's
-    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; glow(n[i], n[j], WALLC, 0.9, 1.4); glow(f[i], f[j], WALLC, 0.5, 1); glow(n[i], f[i], WALLC, 0.75, 1.2); }
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = rgb(wc, 1, 0.3); ctx.lineWidth = 6;
+    for (const fc of faces) { poly(fc); ctx.stroke(); }
+    ctx.strokeStyle = rgb(mix(wc, WHITE, 0.45), 1, 1); ctx.lineWidth = 2.2;
+    for (const fc of faces) { poly(fc); ctx.stroke(); }
+  } else {
+    ctx.fillStyle = rgb(wc, 1, 0.08);
+    for (const fc of faces) { poly(fc); ctx.fill(); }
+    ctx.globalCompositeOperation = "lighter";                       // white-hot edges glowing in the wall's colour, as the game's
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; glow(n[i], n[j], mix(wc, WHITE, 0.3), 1, 2.2); glow(f[i], f[j], wc, 0.7, 1.4); glow(n[i], f[i], mix(wc, WHITE, 0.2), 0.9, 1.8); }
   }
   ctx.restore();
 }

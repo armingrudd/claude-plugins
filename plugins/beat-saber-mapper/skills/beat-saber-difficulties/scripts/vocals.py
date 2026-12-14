@@ -20,6 +20,7 @@ other parts as a small file of their sound features (no audio). A voice an older
 """
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 import sys
@@ -141,6 +142,40 @@ def cache_dir() -> Path:
     return Path(base) / "beat-saber-mapper" / "vocals"
 
 
+WHOLE_WAIT_S = 3.0     # how long a cache file another run holds open is waited for (write_whole)
+_TMP_IDS = itertools.count()
+
+
+def write_whole(path: Path, write) -> bool:
+    """Write a file of the cache whole or not at all: write(tmp) makes it beside the old one under a
+    name of its own, then it is moved into place, so another run (a second build, a check, the
+    preview) never reads it half written and two runs separating the same recording at once cannot
+    mix their writes (a voice read while another run was writing it stopped libsndfile in a seek).
+    A write that fails leaves the file as it was. False, and the file as it was, when another run
+    holds it open longer than WHOLE_WAIT_S (Windows cannot replace a file that is open)."""
+    import os
+    import time
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.stem}.{os.getpid()}-{next(_TMP_IDS)}.tmp{path.suffix}")
+    try:
+        write(tmp)
+        end = time.monotonic() + WHOLE_WAIT_S
+        while True:
+            try:
+                os.replace(tmp, path)
+                return True
+            except PermissionError:
+                if time.monotonic() >= end:
+                    return False
+                time.sleep(0.1)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 def cached_stem(src: Path) -> Path | None:
     """The voice already separated from `src` (or from the recording it was converted from:
     alias), without separating anything, whatever model separated it (stem_model). None when there
@@ -173,20 +208,49 @@ def stem_model(stem: Path | None) -> str | None:
 
 def alias(converted: Path, original: Path) -> bool:
     """Record that `converted` (a song's song.egg) is the same recording as `original`, whose
-    voice is separated already, so checking the song later finds that voice."""
+    voice is separated already, so checking the song later finds that voice. The beat model's beats
+    found in `original` are kept for it too, with or without a voice (carry_beats). False when
+    `original` has no voice cached."""
+    carry_beats(original, converted, 0.0, float("inf"))
     stem = cached_stem(original)
     if stem is None:
         return False
-    (cache_dir() / f"{_crc(Path(converted))}.json").write_text(
-        json.dumps({"audio_crc": _crc(Path(converted)), "same_as": stem.stem}), encoding="utf-8")
+    note = json.dumps({"audio_crc": _crc(Path(converted)), "same_as": stem.stem})
+    write_whole(cache_dir() / f"{_crc(Path(converted))}.json", lambda p: p.write_text(note, encoding="utf-8"))
     return True
+
+
+def carry_beats(old: Path, new: Path, shift_s: float, duration_s: float) -> bool:
+    """Keep the beat model's beats found in `old` for `new`, the same recording (converted, or with silence
+    added or cut at its start): moved shift_s later, those before its start or past duration_s left out, so
+    the checks judge `new` on the beats its levels were built on. Until 1.9.0 they were kept only through a
+    separated voice: a song built with the beat model and no separator, or moved by swap_audio.py or
+    upgrade_song.py, was checked on the plain tracker's beat (a false "built on a beat half a beat off").
+    False when `old` has none."""
+    key = _key_of(Path(old))
+    p = cache_dir() / f"{key}.beats.npz" if key is not None else None
+    if p is None or not p.exists():
+        return False
+    try:
+        with np.load(p) as z:
+            bt, db, model = np.asarray(z["beats"], float), np.asarray(z["downbeats"], float), str(z["model"])
+    except Exception:
+        return False
+
+    def moved(x):
+        x = x + shift_s
+        return x[(x >= 0.0) & (x <= duration_s)]
+    return write_whole(cache_dir() / f"{_crc(Path(new))}.beats.npz",
+                       lambda t: np.savez(t, beats=moved(bt), downbeats=moved(db), model=model))
 
 
 def carry_over(old: Path, new: Path, shift_s: float, duration_s: float, gain_db: float = 0.0) -> bool:
     """Keep the voice separated from `old` for `new`, the same recording with silence added or cut
     at its start (swap_audio.py --lead-in), so it is not separated again: the voice moved shift_s
     later (earlier when < 0), cut or padded to duration_s, and made gain_db louder as `new` was (its
-    loudness set to the game's). False when `old` has none cached."""
+    loudness set to the game's). The beat model's beats move with it (carry_beats), with or without a
+    voice. False when `old` has no voice cached."""
+    carry_beats(old, new, shift_s, duration_s)
     stem = cached_stem(old)
     if stem is None:
         return False
@@ -202,10 +266,10 @@ def carry_over(old: Path, new: Path, shift_s: float, duration_s: float, gain_db:
     if gain_db:
         x = x * np.float32(10 ** (gain_db / 20.0))
     key = _crc(Path(new))
-    cache_dir().mkdir(parents=True, exist_ok=True)
-    _write_flac(cache_dir() / f"{key}.flac", x)
-    (cache_dir() / f"{key}.json").write_text(json.dumps({"audio_crc": key, "model": stem_model(stem), "moved_from": stem.stem,
-                                                        "shift_s": round(shift_s, 6)}), encoding="utf-8")
+    if not _write_flac(cache_dir() / f"{key}.flac", x):
+        return cached_stem(new) is not None                 # (another run has it open: its voice is there)
+    note = json.dumps({"audio_crc": key, "model": stem_model(stem), "moved_from": stem.stem, "shift_s": round(shift_s, 6)})
+    write_whole(cache_dir() / f"{key}.json", lambda p: p.write_text(note, encoding="utf-8"))
     return True
 
 
@@ -305,10 +369,13 @@ def _free_gpu() -> None:
         pass
 
 
-def _write_flac(path: Path, x: np.ndarray) -> None:
-    with sf.SoundFile(str(path), "w", samplerate=SR, channels=1, format="FLAC") as f:
-        for i in range(0, len(x), 65536):                  # (in blocks: libsndfile and a whole song at once)
-            f.write(x[i:i + 65536])
+def _write_flac(path: Path, x: np.ndarray) -> bool:
+    """A voice into the cache, whole (write_whole: False when another run holds the old one open)."""
+    def write(p: Path) -> None:
+        with sf.SoundFile(str(p), "w", samplerate=SR, channels=1, format="FLAC") as f:
+            for i in range(0, len(x), 65536):              # (in blocks: libsndfile and a whole song at once)
+                f.write(x[i:i + 65536])
+    return write_whole(path, write)
 
 
 def _key_of(src: Path) -> str | None:
@@ -362,13 +429,15 @@ def stem_path(src: Path, folder: Path | None = None) -> Path | None:
             voc, model = stems["vocals"], "htdemucs"
     if voc is None:
         return have
-    cache.mkdir(parents=True, exist_ok=True)
-    _write_flac(out, voc)
-    meta.write_text(json.dumps({"audio_crc": key, "model": model}), encoding="utf-8")
+    if not _write_flac(out, voc):                           # (another run holds the voice there open: that one)
+        print(f"the voice of {src.name} is open in another run: using the one separated there", file=sys.stderr)
+        return out if out.exists() else have
+    note = json.dumps({"audio_crc": key, "model": model})
+    write_whole(meta, lambda p: p.write_text(note, encoding="utf-8"))
     if stems is not None:
         _save_parts(key, stems)
     elif kept_parts.exists() and kept_parts.name != f"{key}.parts.npz":
-        shutil.copy2(kept_parts, cache / f"{key}.parts.npz")   # (the same recording: its parts as kept)
+        write_whole(cache / f"{key}.parts.npz", lambda p: shutil.copy2(kept_parts, p))   # (the same recording: its parts as kept)
     return out
 
 
@@ -408,7 +477,7 @@ def _save_parts(key: str, stems: dict) -> Path:
             mono = x.mean(axis=1) if x.ndim == 2 else x
             feats[f"{name}_midi"] = _pitch_track(mono, n)
     p = cache_dir() / f"{key}.parts.npz"
-    np.savez_compressed(p, hop_s=np.float32(A.HOP / SR), **feats)
+    write_whole(p, lambda t: np.savez_compressed(t, hop_s=np.float32(A.HOP / SR), **feats))
     return p
 
 

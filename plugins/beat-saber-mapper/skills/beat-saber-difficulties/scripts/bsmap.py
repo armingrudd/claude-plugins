@@ -170,13 +170,57 @@ def blocked_entry(notes: list, window: float = 0.2) -> list[tuple]:
     return out
 
 
-def clear_entry_sides(notes: list, window: float = 0.2) -> int:
+INWARD_CUTS = ((3, 5, 7), (2, 4, 6))   # the left hand cutting right, the right hand cutting left: towards the other hand
+MOMENT_S = 0.011                       # (s) blocks of both hands this close are one two-hand hit
+
+
+def swing_clash(rx: int, ry: int, rd: int, bx: int, by: int, bd: int) -> bool:
+    """A two-hand hit whose hands swing into each other (check.py's rule): the left hand's block
+    (rx, ry, cut rd) and the right hand's (bx, by, cut bd) side by side with one cutting towards the
+    other, or both cutting inwards at heights where they meet (one high and one low, two rows
+    apart, pass each other)."""
+    return (ry == by and bx - rx == 1 and (rd in INWARD_CUTS[0] or bd in INWARD_CUTS[1])) or \
+        (rd in INWARD_CUTS[0] and bd in INWARD_CUTS[1] and abs(ry - by) < 2)
+
+
+def _into_mates(n, x: int, d: int, mates: list) -> bool:
+    """Whether block n, at lane x cut d, would swing into a block of the other hand hit with it."""
+    return any(swing_clash(x, n.y, d, m.x, m.y, m.d) if n.c == 0 else swing_clash(m.x, m.y, m.d, x, n.y, d)
+               for m in mates)
+
+
+def _entry_free(near: list, n, window: float) -> bool:
+    """Block n, where it is now, neither on the side the swing of a block of `near` enters from (one
+    arriving with n or up to `window` seconds before it) nor with one of them on its own swing's
+    entry side (as blocked_entry pairs them; a stack-mate is cut by the same swing)."""
+    own = entry_cells(n.x, n.y, n.d)
+    for m in near:
+        if m is n or stack_mates(m, n):
+            continue
+        dt = n.t - m.t
+        if (-0.02 <= dt <= window and (n.x, n.y) in entry_cells(m.x, m.y, m.d)) or (-window <= dt <= 0.02 and (m.x, m.y) in own):
+            return False
+    return True
+
+
+def clear_entry_sides(notes: list, window: float = 0.2, top: bool = True) -> int:
     """Fix blocks whose swing would enter through another block: first try another direction
     with the same forehand/backhand (so the hand's flow is unchanged) whose entry side is free,
     else move the other block one lane away (from a block in the same lane: towards its own hand's
-    side, so it does not cross over). Returns how many were fixed."""
+    side, so it does not cross over), else one row away in its lane (away from the first block's
+    row first; `top`: the top row may be used). The block moved goes only where it is in no other
+    block's way and none in its own (else the two blocks' fixes would move it to and fro), crosses
+    no hand it was clear of, and leaves eye height straight ahead free. Neither makes a two-hand hit
+    swing into each other (a down cut turned inward beside the other hand's turned the same way).
+    Returns how many were fixed."""
     fixed = 0
     srt = sorted(notes, key=lambda n: n.t)
+
+    def mates(n):
+        return [m for m in srt if m.c != n.c and m.c in (0, 1) and abs(m.t - n.t) <= MOMENT_S]
+
+    def crossed(n, x, others):
+        return any((x >= o.x) if n.c == 0 else (x <= o.x) for o in others)
     for _ in range(8):
         bad = blocked_entry(srt, window)
         if not bad:
@@ -186,18 +230,31 @@ def clear_entry_sides(notes: list, window: float = 0.2) -> int:
                 continue                                   # already fixed in this pass
             near = [(n.x, n.y) for n in srt if n is not a and -0.02 <= n.t - a.t <= window]
             par = swing_parity(a.c, a.d)
-            options = [d for d in range(8) if swing_parity(a.c, d) == par and not (entry_cells(a.x, a.y, d) & set(near))]
+            am = mates(a)
+            options = [d for d in range(8) if swing_parity(a.c, d) == par and not (entry_cells(a.x, a.y, d) & set(near))
+                       and not _into_mates(a, a.x, d, am)]
             if options:
                 # closest direction to the original
                 a.d = min(options, key=lambda d: (DIR_VEC[d][0] - DIR_VEC[a.d][0]) ** 2 + (DIR_VEC[d][1] - DIR_VEC[a.d][1]) ** 2)
-            else:
-                taken = set(near) | {(a.x, a.y)}
-                away = 1 if b.x > a.x else -1 if b.x < a.x else (-1 if b.c == 0 else 1)
-                for nx in (b.x + away, b.x - away):
-                    if 0 <= nx <= 3 and (nx, b.y) not in taken:
-                        b.x = nx
-                        break
-            fixed += 1
+                fixed += 1
+                continue
+            around = [n for n in srt if n is not b and abs(n.t - b.t) <= window + 0.02]
+            taken = set(near) | {(a.x, a.y)} | {(n.x, n.y) for n in around}
+            other = [n for n in around if n.c in (0, 1) and n.c != b.c]
+            away = 1 if b.x > a.x else -1 if b.x < a.x else (-1 if b.c == 0 else 1)
+            rows = sorted((y for y in (b.y - 1, b.y + 1) if 0 <= y <= (2 if top else 1)),
+                          key=lambda y: (-abs(y - a.y), y))
+            spots = [(nx, b.y) for nx in (b.x + away, b.x - away) if 0 <= nx <= 3
+                     and (crossed(b, b.x, other) or not crossed(b, nx, other))] + [(b.x, y) for y in rows]
+            bm, was = mates(b), (b.x, b.y)
+            for sx, sy in spots:
+                if (sx, sy) in taken or (sx in (1, 2) and sy == 1):
+                    continue                               # (taken, or eye height straight ahead)
+                b.x, b.y = sx, sy
+                if not _into_mates(b, sx, b.d, bm) and _entry_free(around, b, window):
+                    fixed += 1
+                    break
+                b.x, b.y = was
     return fixed
 
 
@@ -712,6 +769,28 @@ def level_format(song: "Song") -> str:
         return "v3"
     files = [lv.version for lv in song.levels]
     return "v4" if not files or any(v.startswith("4") for v in files) else "v3"
+
+
+def audio_shift(folder: str | Path) -> float:
+    """How much later everything sounds in a generated song's own audio than in the recording it was
+    made from (the build's audio prep, .bsmapper/audio_prep.json: a lead-in added, silence cut at its
+    start); 0.0 when not known. The tools' times are the song's own: minus this, the recording's (as
+    its lyrics file and its video have them)."""
+    prep = Path(folder) / ".bsmapper" / "audio_prep.json"
+    try:
+        return float(json.loads(prep.read_text(encoding="utf-8")).get("shift_s", 0.0)) if prep.exists() else 0.0
+    except (ValueError, OSError, AttributeError, TypeError):
+        return 0.0
+
+
+def shift_note(folder: str | Path) -> str | None:
+    """A line saying which clock the tools' times are on, for a song whose audio was moved from its
+    recording (audio_shift); None when it was not."""
+    s = audio_shift(folder)
+    if abs(s) <= 0.001:
+        return None
+    return (f"times on the song's own audio, {abs(s):.2f} s {'later' if s > 0 else 'earlier'} than on the recording "
+            f"it was made from ({'a lead-in added' if s > 0 else 'silence cut at its start'})")
 
 
 def load_song(folder: str | Path, with_levels: bool = True) -> Song:

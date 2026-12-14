@@ -72,6 +72,10 @@ is made for judging a level before you play it:
   style notes instead (being out of sync is never style).
 - **Numbers for every level:** the 1-5 rating, problem count, blocks and swings per second,
   busiest stretches, note speed, reaction time, cut turns and saber travel.
+- **The scene as the game lights it:** each environment's own lights by the game's names for them,
+  its light groups played as the game plays them (waves, spreads, turns) and colour boost; walls
+  with burning edges and bombs of dark glossy metal that show on any scene (a level whose walls are
+  too dark to see in the game is told so).
 - **Sabers and dodging:** the sabers swing through every cut like a player's, so resets and
   long reaches show; the view dodges walls and the sabers ease 0.4 m clear of every bomb they
   can. The same saber motion runs in Python (`sabers.py`), so the song builder keeps its bombs

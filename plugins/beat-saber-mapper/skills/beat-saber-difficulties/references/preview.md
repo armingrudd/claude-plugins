@@ -5,9 +5,25 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
 - The page: the levels flying at you in real 3D (WebGL, with the three.js library that ships with
   the plugin; without WebGL it falls back to a 2D drawing) with the song, in the colours the game
   would use (the environment's palette from `references/environment-colors.json`, then the map's own
-  colours) and lit by its own lightshow (lasers, platform lights and the scene's structure; a level
-  without one gets lights that pulse with the hits, and so do the lights a level in a newer
-  environment leaves to its light groups, which the page does not draw), with the game's glow (bloom). The scene follows
+  colours, the boost colours while colour boost is on) and lit by its own lightshow, with the game's
+  glow (bloom). The scene has five lights: the back lights, the structure's own lights, the left and
+  right lasers and the centre lights. Each environment's basic lights and light groups light them by
+  the game's own names for them (`references/environment-lights.json`: a newer environment's
+  "Runway" and "Chevron" the centre, a laser on the left the left lasers, "Background" or "Towers" the
+  back; a classic environment's types 0-4 as they are), and its other events by what they do there
+  (ring spin and zoom, laser speeds, boost; switches such as a tower's height are left out). Light
+  groups (v3 event box groups, a v4 lightshow file) are played as the game plays them: index filters,
+  waves of light running through a group, spreads of brightness and turn (which leave a box's first
+  event alone unless set to reach it), a later event box cancelling what an earlier one still had to
+  come, transitions and their easing; each light shows half its elements' mean brightness and half the
+  brightest, so one lit laser of sixteen still shows. Turning light groups swing the lasers and turn
+  the structure. A level with no lightshow gets lights that pulse with the hits; in a level lit by
+  light groups, a light its show leaves dark takes the brightest of the others, dimmer (the scene's
+  shapes are not the environment's own). Walls are clear boxes with white-hot edges glowing in the
+  wall colour and crackling lines of light across their faces, as in the game (a very dark wall colour
+  is lifted to a readable one, its hue kept, and the review panel says "walls too dark" when it is
+  darker than any of the game's own schemes: the game all but hides such walls); bombs are dark glossy
+  metal with a rim of the scene's light, so they show against a dark stretch too. The scene follows
   the map's environment: environments that look alike share one of eight scene families (square or
   triangle frame tunnels, crossing lasers over open space, spiral stairs, ray fans, open sky, a
   spooky graveyard, a concert stage). These are the plugin's own shapes after the game's look, not

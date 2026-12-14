@@ -533,6 +533,9 @@ def main(argv=None):
         audio = audio_mod.analyze(song.folder / song.song_file)
         music = TM.music_of(song.folder / song.song_file, mix=audio)
         if music is not None:
+            TM.grid_of(music, song.bpm)          # (the beat first, on the mix's own sounds as the build tracked it:
+            # with the voice's and the parts' among them a studio band's song was taken for none, and the beat
+            # of its drops stayed where the tracker had it, 65 ms late, every block there judged off the beat)
             audio.onsets = music.onsets          # (a block on a sung syllable the mix buries lands on a sound)
 
     results, info_problems = [], []
@@ -575,12 +578,19 @@ def main(argv=None):
             audio_len = sf.info(str(song.folder / song.song_file)).duration
         except Exception:  # noqa: BLE001  (a missing or unreadable file: the other checks say so)
             audio_len = None
+    placed = False                                  # (the easiest level built from the audio: where its blocks sit)
     for lvl in sorted(song.levels, key=lambda lv: (lv.characteristic != "Standard", DIFF_RANK.get(lv.difficulty, 0))):
         if lvl.characteristic not in ("Standard", "OneSaber") or (wanted and lvl.difficulty not in wanted):
             continue
         blades = SB.level_blades(song, lvl, onset, duration) if lvl.bombs and lvl.notes else None
         results.append(check_level(song, lvl, stats, audio, music, grid,
                                    audio_timed=lvl.generated and id(lvl) not in ht, blades=blades, duration=audio_len))
+        if grid is not None and not placed and lvl.characteristic == "Standard" and lvl.generated \
+                and id(lvl) not in ht and lvl.notes:
+            placed = True
+            off = TM.off_place(TM.cut_times(lvl.notes), grid)
+            if off:
+                results[-1]["problems"].append(off)
 
     # each mode's ladder: every level a step (ladder.MIN_STEP) above the one below it, as rated
     # (One Saber levels without the crossover share: one saber cannot cross)
@@ -596,11 +606,14 @@ def main(argv=None):
                                     f"{'out of order' if rhi < rlo else 'about the same level'}: ladder.py evens the ladder")
     bad = bool(info_problems) or any(r["problems"] for r in results)
     if args.json:
-        print(json.dumps({"song": song.folder.name, "info_problems": info_problems, "ladder_notes": ladder_notes,
+        print(json.dumps({"song": song.folder.name, "shift_s": bsmap.audio_shift(song.folder),
+                          "info_problems": info_problems, "ladder_notes": ladder_notes,
                           "audio_notes": audio_notes, "song_notes": song_notes, "levels": results}, indent=1, default=str))
     else:
         print(f"{song.folder.name}  (audio {'used' if audio else 'not used'}"
               + (", voice separated" if music is not None and music.voice is not None else "") + ")")
+        if bsmap.shift_note(song.folder):
+            print(f"  ({bsmap.shift_note(song.folder)})")
         for p in info_problems:
             print(f"  PROBLEM: {p}")
         for p in ladder_notes + audio_notes + song_notes:

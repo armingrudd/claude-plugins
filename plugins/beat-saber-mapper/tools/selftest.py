@@ -45,9 +45,20 @@ finished ladder parted, its type of music kept with it, a song built again named
 before, check.py's range notes as one note where the rating reads the level as another difficulty, and the
 One Saber view marks with no tempo passed; and 1.8.0's lessons: plain lyrics read, timed from the voice (a
 stand-in aligner), kept and saved, the separated parts' buried hits heard as sounds (check.py, the audit and
-the places for blocks), and an arc's first block turned from a dot or added on the voice's attack. Not
-covered: merging itself
-(it needs two recordings of one song). Uses no real music. Exit code 1 on any failure.
+the places for blocks), and an arc's first block turned from a dot or added on the voice's attack; and
+1.9.0's: moves danced on their words (a made-up moves file's words, the body's marks read, mirrored and
+given walls to lean by), the bar line from a moves file or the beat model's downbeats, the beat model's
+beat (an off-beat loop) and a tempo change tracked, rested hands coming in fresh, short figures filling
+their bar, a dance danced again on every count its first place rested on, a hook found where its sound
+is the beat's, the chorus template's words, word pairs' arcs, voice arcs kept through the passes after
+placing and the build's record of the arcs it left out (the audit's "by design"), lyric lines timed on
+the voice (where they start and stop, the lyrics compare's timing), Easy's chant, silence after a last
+object near the end, the ladder's room, local imports, the preview's lights by environment, and a new
+song's beats on its grid (the silence before the music set or cut, beats and blocks onto the lines, a
+whole BPM only when its grid keeps within 5 ms, a tempo map only for a band that drifts, decided before the
+lead and starting at 0 s with the music's first tempo, read back from v4 and v3 at the same moments, none
+in v2). Not covered: merging itself (it needs two recordings of one song). Uses no real music. Exit code 1
+on any failure.
 """
 from __future__ import annotations
 
@@ -120,6 +131,8 @@ def preview_checks(song, fmt: str) -> list[str]:
     # another song's server takes over starts afresh instead of keeping the old level and place
     if data["start"] != "Hard":
         fails.append(f"preview ({fmt}): the page opens on {data['start']}, not on Hard")
+    if not 0.1 < (data.get("wallFloor") or 0) < 0.5 or "function darkWalls" not in html:
+        fails.append(f"preview ({fmt}): the review cannot tell walls too dark for the game ({data.get('wallFloor')})")
     if not re.fullmatch(r"[0-9a-f]{8}", str(data.get("song"))) or 'p.get("song") !== SONG.song' not in html:
         fails.append(f"preview ({fmt}): the page does not know which song it shows")
     if not data["audio"] or len(re.search(r'<script id="audio" type="text/plain">([^<]*)<', html).group(1)) < 1000:
@@ -137,9 +150,17 @@ def preview_checks(song, fmt: str) -> list[str]:
         # in every format) and draws it in the level's colours
         if not any(e[1] in (0, 1, 2, 3, 4) for e in pl["lights"]):
             fails.append(f"preview ({fmt}) {lv.difficulty}: the level's lightshow was not read")
-        if sorted(pl["colors"]) != ["envLeft", "envRight", "left", "right", "walls"] or \
+        need = {"envLeft", "envRight", "left", "right", "walls"}
+        if not need <= set(pl["colors"]) <= need | {"envLeftBoost", "envRightBoost", "envWhite"} or \
                 any(len(v) != 3 or not all(0 <= x <= 255 for x in v) for v in pl["colors"].values()):
             fails.append(f"preview ({fmt}) {lv.difficulty}: colours missing or out of range: {pl['colors']}")
+        # the scene plays the level's show: its basic lights in the environment's own layout, and its
+        # light groups per role where it has them
+        sh = data.get("shows", {}).get(pl.get("show"))
+        if sh is None or not sh["ev"] and not sh["groups"]:
+            fails.append(f"preview ({fmt}) {lv.difficulty}: the scene has no lightshow ({pl.get('show')})")
+        elif pl["groupLit"] and not sh["groups"]:
+            fails.append(f"preview ({fmt}) {lv.difficulty}: its light groups were not read")
         # a generated level follows the strict rules: anything marked is an error, and nothing
         # should be marked (flow breaks included: placement.smooth_turns removes them)
         if any(p["sev"] != "error" for p in pl["problems"]):
@@ -525,7 +546,23 @@ def timing_checks(song, tmp: Path) -> list[str]:
     p1 = [p for p in _check(load_song(f), "Expert", stats) if " late " in p or " early " in p]
     if p1:
         fails.append(f"fix_timing: the late stretch is still there after it: {p1}")
-    print(f"timing: off-time blocks found {len(p0) > 0 and added}, drift found {p0[:1]}, fixed: {not p1}")
+    # a level whose blocks sit as a whole on the half beats (or the thirds) of the music's beat: built on a beat
+    # that far off; not one on the beat with eighths among them, nor on a grid not trusted or at twice the tempo
+    import types
+    import timing as TM
+    g = types.SimpleNamespace(trusted=True, mult=1, beats=np.arange(0.0, 120.0, 0.5))
+    beats_t = list(np.arange(2.0, 100.0, 1.0))
+    half_t = [t + 0.25 for t in beats_t]
+    third_t = [t + 0.5 / 3 for t in beats_t]
+    eighths = beats_t + [t + 0.25 for t in beats_t[::3]]
+    got = {k: TM.off_place(v, g) for k, v in (("half", half_t), ("third", third_t), ("on", eighths))}
+    if "half beats" not in str(got["half"]) or "thirds" not in str(got["third"]) or got["on"] is not None \
+            or TM.off_place(half_t, types.SimpleNamespace(trusted=False, mult=1, beats=g.beats)) is not None \
+            or TM.off_place(half_t, types.SimpleNamespace(trusted=True, mult=2, beats=g.beats)) is not None:
+        fails.append(f"timing: a level built half a beat (a third) off the music's beat not found, or one on it "
+                     f"flagged: {got}")
+    print(f"timing: off-time blocks found {len(p0) > 0 and added}, drift found {p0[:1]}, fixed: {not p1}, a level "
+          f"built off the beat found: {bool(got['half'] and got['third'])}")
     return fails
 
 
@@ -583,9 +620,11 @@ def shout_checks() -> list[str]:
     # a word shouted 0.3 s after the hook word's hit ("...tolu dena | Hoka!"), the voice starting it 0.2 s
     # after a beat (no hit within 0.12 s), its attack 0.07 s before the pitched note: a shout of its own,
     # on that attack (a moment made there); with the voice's attack far from there, or just out of reach
-    # after it, no shout and no moment left behind
+    # after it, where the voice starts it (a "w" or a vowel starts a word too softly for the onset
+    # picker: timing.Music counts that start as a sound), one moment made there and none left behind
     vs = 20 * beat + 0.2
-    for atk, want, n_want in ((vs - 0.07, [round(vs - 0.07, 3)], 61), (vs - 0.3, [], 60), (vs + 0.058, [], 60)):
+    for atk, want, n_want in ((vs - 0.07, [round(vs - 0.07, 3)], 61), (vs - 0.3, [round(vs, 3)], 61),
+                              (vs + 0.058, [round(vs, 3)], 61)):
         ms = [{"t": k * beat, "grid_t": k * beat, "pos": float(k), "sub": 1.0, "metric": 1.0, "pct": 0.8, "low": 0.5,
                "high": 0.5, "sing": 0.5, "sing_lead": 0.5, "groove": 0.0, "in_groove": False, "sing_mix": 0.5} for k in range(60)]
         min(ms, key=lambda m: abs(m["t"] - (vs - 0.3)))["lyric"] = "hook"
@@ -601,9 +640,548 @@ def shout_checks() -> list[str]:
         if len(ms) != n_want:
             fails.append(f"shouts: {len(ms)} moments after placing a word shouted after the hook word, not {n_want} "
                          f"(attack {atk:.3f} s, the voice starting it at {vs:.3f} s: a moment made for no shout left behind)")
+    # no attack heard where the voice starts a shouted hook and no hit within 0.05 s: the hook moves onto the
+    # voice's start (a moment made there); moved by --hook-offset, it stays on its hit (no sound there)
+    vs = 24 * beat + 0.2
+    a5 = types.SimpleNamespace(voice=types.SimpleNamespace(rough=[{"t": vs, "strength": 1.0, "joined": False}], notes=[]),
+                               voice_attacks=np.array([vs - 0.4]), hook_offset=0.0)
+    ms = [dict(m) for m in moms]
+    m24 = next(m for m in ms if abs(m["t"] - 24 * beat) < 1e-9)
+    got = P.shouts_on_voice(ms, a5, [m24], [(vs - 0.1, "Vela", vs + 1.0)])
+    if abs(got[0]["t"] - vs) > 0.001 or len(ms) != len(moms) + 1:
+        fails.append(f"shouts: a shouted hook with no attack heard where the voice starts it is hit at {got[0]['t']:.3f} s, "
+                     f"not there ({vs:.3f} s; {len(ms) - len(moms)} moments made)")
+    a5.hook_offset = beat / 4
+    ms = [dict(m) for m in moms]
+    m24 = next(m for m in ms if abs(m["t"] - 24 * beat) < 1e-9)
+    got = P.shouts_on_voice(ms, a5, [m24], [(vs - 0.1, "Vela", vs + 1.0)])
+    if abs(got[0]["t"] - 24 * beat) > 0.001 or len(ms) != len(moms):
+        fails.append(f"shouts: moved by --hook-offset, a shouted hook with no sound there is hit at {got[0]['t']:.3f} s, "
+                     f"not on its hit ({24 * beat:.3f} s)")
+    # the voice's start of a shouted word is a sound (timing.Music), its block no block with no sound under it;
+    # one of a line of two words is not
+    import timing as TM
+    hop = 0.01
+    n = 1200
+    mix = types.SimpleNamespace(hop_s=hop, flux=np.zeros(n), onsets=np.array([1.0, 2.0, 3.0, 4.0]), path=None)
+    vo = types.SimpleNamespace(hop_s=hop, flux=np.zeros(n), onsets=np.array([1.0]))
+    sv = types.SimpleNamespace(voice=types.SimpleNamespace(notes=[{"t": 5.33, "strength": 0.9, "joined": False},
+                                                                  {"t": 8.41, "strength": 0.9, "joined": False}], rough=None),
+                               lyrics=[(5.2, "Vela!", 6.0), (8.3, "Mira tolu", 9.0)])
+    st = TM.shout_starts(sv)
+    if [round(float(x), 2) for x in st] != [5.33]:
+        fails.append(f"shouts: the shouted words' starts are {list(st)}, not [5.33]")
+    mu = TM.Music(mix, vo, None, st)
+    grid = types.SimpleNamespace(trusted=False, dev=lambda T: np.zeros(len(T)))
+    silent = [o["t"] for o in TM.off_time([5.33, 8.41], mu, grid, 0.5) if o["kind"] == "silent"]
+    if silent != [8.41]:
+        fails.append(f"shouts: blocks with no sound under them at {silent}, not only 8.41 s (5.33 s: where the voice starts "
+                     f"a shouted word)")
+    # a shout or hook right before the finale, while the hands set up for it: both hands cut it (its powerful
+    # down double) when both are free and coming down; else one hand, the one that cut least recently
+    lt = {0: 9.0, 1: 9.2}
+    for name, hands, m, par, want in (("a shout, both coming down", [0, 1], {"lyric": "hook", "shout": True}, {0: "fore", 1: "fore"}, [0, 1]),
+                                      ("a plain hit", [0, 1], {}, {0: "fore", 1: "fore"}, [0]),
+                                      ("a shout, the hands going up", [0, 1], {"lyric": "hook"}, {0: "back", 1: "back"}, [0]),
+                                      ("a shout, one hand free", [1], {"lyric": "hook"}, {1: "fore"}, [1])):
+        if P.prep_cutters(hands, m, par, lt) != want:
+            fails.append(f"shouts: setting up for the finale, {name} is cut by {P.prep_cutters(hands, m, par, lt)}, not {want}")
+    # a sung line ending (singing stops at 9.19) right before a shout (9.34): its arc lands on the shout itself where
+    # the hand that lands could not swing again in time for the shout (a hand gap and a bit), else on the plain hit
+    # at 8.99 (it lands on the swing its flow brings and comes down on the shout with the other hand)
+    for gap, want in ((0.334, 9.34), (0.216, 8.99), (0.14, 8.99)):
+        def mo(t, **k):
+            return {"t": t, "pos": t * 2.0, "sub": 1.0, "pct": 0.9, **k}
+        ms = [mo(7.5, phrase=True), mo(8.17), mo(8.99, sub=0.55), mo(9.34, lyric="hook", shout=True), mo(9.48)]
+        got = P.ending_landings(ms, ms[0], 9.19, gap)
+        em = min(got, key=lambda m: abs(m["t"] - 9.19)) if got else None
+        if em is None or em["t"] != want:
+            fails.append(f"shouts: a sung ending 0.35 s before a shout (hand gap {gap}) lands on "
+                         f"{em and em['t']}, not {want}")
+    # a shout one beat (0.55 s) before the finale, whose first hit comes down: with no time for both hands to swing
+    # back up between them (Hard: no swing back) the finale's first hit gives way (the shout keeps its down
+    # double); Expert swings back on the sound 0.17 s after the shout; never the finale's only hit, nor when its
+    # first hit goes up anyway, nor for a hit that is no hook
+    def fm(t, **k):
+        return {"t": t, "pos": t * 2.0, "sub": 1.0, "pct": 0.9, **k}
+    shout_, fms = fm(10.0, lyric="hook", shout=True), [fm(10.17), fm(10.37, pct=0.85)]
+    for name, args, want in (("Hard", ("Hard", shout_, 10.55, 0.216, fms, "fore", 4, False), True),
+                             ("Expert", ("Expert", shout_, 10.55, 0.17, fms, "fore", 4, False), False),
+                             ("the finale's first hit going up", ("Hard", shout_, 10.55, 0.216, fms, "back", 4, False), False),
+                             ("the finale's only hit", ("Hard", shout_, 10.55, 0.216, fms, "fore", 1, True), False),
+                             ("a stab, no hook", ("Hard", fm(10.0, stab=True), 10.55, 0.216, fms, "fore", 4, False), False)):
+        if P.finale_gives_way(*args) != want:
+            fails.append(f"shouts: a shout right before the finale ({name}): the finale's first hit gives way "
+                         f"{P.finale_gives_way(*args)}, not {want}")
+    # a dot touched to stay set up for a shout leaves the hand set up for it (taken on the other swing), whatever
+    # the hand cut before; an ordinary dot is the swing the flow needs
+    for prev, keep, want in (("back", None, "fore"), ("fore", None, "back"), (None, None, None),
+                             ("back", "fore", "back"), ("fore", "fore", "back"), (None, "fore", "back")):
+        if P.dot_parity(prev, keep) != want:
+            fails.append(f"shouts: a dot after a {prev} swing (staying set up for {keep}) leaves the hand on "
+                         f"{P.dot_parity(prev, keep)}, not {want}")
+    # ... and a dot the hand comes in fresh with (after a rest) leaves it on neither swing, unless it stays set up
+    for prev, keep, want in (("back", None, None), ("fore", None, None), ("fore", "fore", "back")):
+        if P.dot_parity(prev, keep, True) != want:
+            fails.append(f"shouts: a dot after a rest (a {prev} swing before it, staying set up for {keep}) leaves the "
+                         f"hand on {P.dot_parity(prev, keep, True)}, not {want}")
+    # a sung ending's arc whose first block cut up lands coming down: right before a hook (closer than a
+    # reset) it lands on the hook itself, else the hook would come up for that hand
+    ch = [{"t": 9.0}, {"t": 9.2}, {"t": 9.4, "lyric": "hook"}, {"t": 12.0}, {"t": 12.3, "final": True},
+          {"t": 15.0}, {"t": 16.0, "lyric": "hook"}]
+    for name, (t1, stop, par, skip), want in (("an up start, the hook next", (9.2, 9.3, "back", set()), 9.4),
+                                               ("a down start", (9.2, 9.3, "fore", set()), 9.2),
+                                               ("a plain hit next", (9.0, 9.1, "back", set()), 9.0),
+                                               ("the plain hit next skipped", (9.0, 9.1, "back", {1}), 9.4),
+                                               ("the hook past the slack", (9.2, 8.7, "back", set()), 9.2),
+                                               ("the last hit next", (12.0, 12.1, "back", set()), 12.3),
+                                               ("the hook after a reset", (15.0, 15.4, "back", set()), 15.0)):
+        got = P.tail_onto_hook(ch, skip, t1, stop, par, "Expert")
+        if abs(got - want) > 1e-9:
+            fails.append(f"shouts: a sung ending's arc ({name}) lands at {got}, not {want}")
+    # ... it lands on the first hit from where its hand is free again (0.12 s before its end) up to 0.42 s after
+    for name, (t1, skip), want in (("the hit at its end", (9.2, set()), 9.2), ("a hit just before its end", (9.3, set()), 9.2),
+                                   ("the next hit in reach", (8.7, set()), 9.0), ("none in reach", (13.0, set()), 13.0),
+                                   ("the hit at its end skipped", (9.2, {1}), 9.4)):
+        got = P.arc_landing_hit(ch, skip, t1)
+        if abs(got - want) > 1e-9:
+            fails.append(f"shouts: a sung ending's arc ({name}) is taken to land at {got}, not {want}")
+    # ... and is not followed where it would keep a powerful double from its down cut: one inside it, one it lands
+    # on coming up, or a shout right after a landing coming down with no room to swing back up (until 1.9.0 the
+    # shout came up for that hand, or the arc ran on over it)
+    for name, (t0, land, par, very, big, room), want in (
+            ("no double near", (5.0, 6.0, "fore", [8.0], [8.0], False), False),
+            ("a double inside", (5.0, 6.0, "back", [5.5], [5.5], True), True),
+            ("a double at its start", (5.0, 6.0, "fore", [5.0], [5.0], False), False),
+            ("landing on a double coming up", (5.0, 6.0, "fore", [6.0], [6.0], True), True),
+            ("landing on a double coming down", (5.0, 6.0, "back", [6.0], [6.0], False), False),
+            ("a shout right after a landing down", (5.0, 6.0, "back", [6.8], [6.8], False), True),
+            ("... with room to swing back", (5.0, 6.0, "back", [6.8], [6.8], True), False),
+            ("... after a reset", (5.0, 6.0, "back", [7.0], [7.0], False), False),
+            ("... an accent, no shout", (5.0, 6.0, "back", [6.8], [], False), False),
+            ("a shout right after a landing up", (5.0, 6.0, "fore", [6.8], [6.8], False), False)):
+        got = P.tail_into_double(t0, land, par, very, big, lambda a_, b_, r_=room: r_, 0.9)
+        if got != want:
+            fails.append(f"shouts: a sung ending's arc ({name}) {'is' if got else 'is not'} left for the double")
+    # the rhythm: a shouted hook word an eighth before the finale's first hit is taken in the breath before the
+    # finale (another hit there is not), and a window takes the hook before a stab on a stronger beat
+    if P.in_finale_breath(fm(10.3, lyric="hook", shout=True), 10.55) or not P.in_finale_breath(fm(10.3), 10.55) \
+            or P.in_finale_breath(fm(10.0), 10.55) or P.in_finale_breath(fm(10.3), None):
+        fails.append("shouts: the breath before the finale is not kept for every hit but the hook")
+    ordered_ = [fm(10.55, finale=True, stab=True), fm(10.0), fm(10.3, lyric="hook", shout=True), fm(10.8, stab=True)]
+    if [m["t"] for m in P.hooks_first(ordered_)] != [10.3, 10.55, 10.0, 10.8]:
+        fails.append(f"shouts: a window takes {[m['t'] for m in P.hooks_first(ordered_)]}, not the hook first, the rest "
+                     "as they were")
     print("shouts: on the voice an eighth early, late, after the aligner's time and on its consonant; a shouted hook "
           "word goes where the voice starts it; --hook-offset reaches them; a word shouted after the hook word on "
-          "its own attack" if not fails else "shouts: FAILED")
+          "its own attack, else where the voice starts it, a sound; a shout before the finale keeps its double; "
+          "a sung ending's arc lands on a shout too close after it; the finale's first hit gives way to a shout; "
+          "the hook taken in the breath before the finale and before a stab; a set-up dot keeps the hand set up; "
+          "an ending's arc landing coming down lands on the hook right after it"
+          if not fails else "shouts: FAILED")
+    return fails
+
+
+def pair_arc_checks() -> list[str]:
+    """A word sung twice (a pair of doubles) gets its arcs from both sabers or none: where one saber has
+    no block on the first word (it was busy with a held word), the other saber's short link alone would
+    read as a stray arc (and the audit takes it for a hook word's arc that lands early)."""
+    import random
+    import types
+    import elements as E
+    from bsmap import Note
+    fails = []
+    a = types.SimpleNamespace(voice=object(), lyrics=[(0.0, "sema tolu", 9.0)])
+
+    def nt(t, c, x, y, d):
+        return Note(round(t * 2.0, 4), x, y, c, d, 0, t)    # (120 BPM: two beats a second)
+    span = [{"kind": "pairarc", "c": -1, "t0": 1.0, "t1": 1.4, "n": 2, "times": [1.0, 1.4]}]
+    both = [nt(1.0, 0, 1, 0, 1), nt(1.0, 1, 2, 0, 1), nt(1.4, 0, 1, 1, 0), nt(1.4, 1, 2, 1, 0)]
+    one = [nt(1.0, 1, 2, 0, 1), nt(1.4, 0, 1, 1, 0), nt(1.4, 1, 2, 1, 0)]
+    got2 = sorted(s["c"] for s in E.make_arcs(both, a, 120.0, "Hard", random.Random(1), span))
+    got1 = E.make_arcs(one, a, 120.0, "Hard", random.Random(1), span)
+    if got2 != [0, 1]:
+        fails.append(f"pair arcs: a word sung twice with both sabers on both words got arcs for {got2}, not both sabers")
+    if got1:
+        fails.append(f"pair arcs: one saber alone on the first word still got a pair arc ({[s['c'] for s in got1]})")
+    # an arced burst (left hand, 2.0-2.3-2.45-2.7 s) whose first link goes (a block in its way): its second link,
+    # left alone, goes too, the third staying linked to it... unless that one goes as well; a long arc beside it stays
+    run_ = [nt(2.0, 0, 1, 0, 1), nt(2.3, 0, 1, 1, 0), nt(2.45, 0, 1, 0, 1), nt(2.7, 0, 1, 1, 0), nt(4.0, 0, 1, 0, 1)]
+    def lk(t0, t1, c=0):
+        return {"b": round(t0 * 2.0, 4), "c": c, "x": 1, "y": 0, "d": 1, "tb": round(t1 * 2.0, 4), "tx": 1, "ty": 0, "tc": 0}
+    l1, l2, l3, lng = lk(2.0, 2.3), lk(2.3, 2.45), lk(2.45, 2.7), lk(2.7, 4.0)
+    for name, arcs_, gone_, want in (("the first link gone", [l1, l2, l3], [l1], []),
+                                     ("the middle link gone", [l1, l2, l3], [l2], [l1, l3]),
+                                     ("the first two gone", [l1, l2, l3], [l1, l2], [l3]),
+                                     ("a long arc after a gone link", [l3, lng], [l3], []),
+                                     ("nothing gone", [l1, l2, l3], [], [])):
+        got = E.run_orphans(run_, arcs_, {id(x) for x in gone_})
+        if got != {id(x) for x in want}:
+            fails.append(f"pair arcs: an arced burst with {name} leaves {len(got)} lone links going, not {len(want)}")
+    print("pair arcs: both sabers or none; an arced burst's link left alone goes" if not fails else "pair arcs: FAILED")
+    return fails
+
+
+def voice_arc_keep_checks() -> list[str]:
+    """A voice arc lives through the passes after placing (made up): choreo.arc_lands takes an arc as
+    elements.make_arcs does (the hand's arrow where it starts, its next block an arrow or a dot, in
+    time; a sung ending's near where the singing stops) and arcs_landing finds those that land; a dot
+    takes a voice arc, the arc coming into it the other way from its start (the wiki: on a dot an arc
+    follows the parity); smooth_turns turns the hand's cut before a voice arc's start rather than dot
+    it, never one of the song's most important hits; a sung ending whose start gave way to the hook's
+    doubles reaches back to the first of them, its arc from the last (the audit judges it so)."""
+    import random
+    import types
+    from unittest import mock
+    import audit
+    import choreo
+    import elements as E
+    import placement as P
+    from bsmap import Note
+    fails = []
+    sp = {"kind": "arc", "t0": 10.0, "t1": 11.0}
+    tail = {"kind": "arc", "t0": 10.0, "t1": 11.0, "tail": True}
+    blk = lambda *xs: [(t, c, 1, 0, d) for t, c, d in xs]  # noqa: E731
+    for name, s_, b_, want in (("lands", sp, blk((10.0, 0, 1), (11.0, 0, 0)), True),
+                               ("starts on a dot", sp, blk((10.0, 0, 8), (11.0, 0, 0)), False),
+                               ("lands on a dot", sp, blk((10.0, 0, 1), (11.0, 0, 8)), True),
+                               ("lands too soon", sp, blk((10.0, 0, 1), (10.3, 0, 0)), False),
+                               ("lands past its slack", sp, blk((10.0, 0, 1), (11.7, 0, 0)), False),
+                               ("the other hand's block", sp, blk((10.0, 0, 1), (11.0, 1, 0)), False),
+                               ("an ending's, 0.4 s before the singing stops", tail, blk((10.0, 0, 1), (10.6, 0, 0)), False),
+                               ("an ending's, 0.3 s before", tail, blk((10.0, 0, 1), (10.7, 0, 0)), True),
+                               ("an ending's, 0.45 s after", tail, blk((10.0, 0, 1), (11.45, 0, 0)), False),
+                               # (its hit planned 0.2 s before the singing stops: no sooner than 0.35 s before the stop)
+                               ("an ending's, 0.45 s before the stop", {**tail, "stop": 11.2}, blk((10.0, 0, 1), (10.75, 0, 0)), False),
+                               ("an ending's, 0.3 s before the stop", {**tail, "stop": 11.2}, blk((10.0, 0, 1), (10.9, 0, 0)), True),
+                               ("an ending's, on a hook past the stop", {**tail, "t1": 11.6, "stop": 11.0}, blk((10.0, 0, 1), (11.6, 0, 0)), True),
+                               ("an ending's, 0.7 s past the stop", {**tail, "stop": 10.7}, blk((10.0, 0, 1), (11.4, 0, 0)), False),
+                               # (a held note's no sooner than 0.15 s before it ends, as the audit; a lead's phrase any time)
+                               ("a held note's, 0.22 s before it ends", sp, blk((10.0, 0, 1), (10.78, 0, 0)), False),
+                               ("a held note's, 0.1 s before it ends", sp, blk((10.0, 0, 1), (10.9, 0, 0)), True),
+                               ("a lead's phrase's, 0.5 s before it ends", {**sp, "lead": True}, blk((10.0, 0, 1), (10.5, 0, 0)), True)):
+        if choreo.arc_lands(s_, 0, b_) != want:
+            fails.append(f"voice arcs kept: arc_lands wrong where an arc {name} (want {want})")
+    nts = [Note(20.0, 1, 0, 0, 1, 0, 10.0), Note(22.0, 1, 1, 0, 0, 0, 11.0),
+           Note(20.0, 2, 0, 1, 8, 0, 10.0), Note(22.0, 2, 1, 1, 0, 0, 11.0)]
+    s0, s1 = {"kind": "arc", "t0": 10.0, "t1": 11.0, "c": 0}, {"kind": "arc", "t0": 10.0, "t1": 11.0, "c": 1}
+    s2 = {"kind": "chain", "t0": 10.0, "t1": 11.0, "c": 0}
+    if choreo.arcs_landing(nts, [s0, s1, s2]) != {id(s0)}:
+        fails.append("voice arcs kept: arcs_landing does not find just the arc that lands")
+    # arcs_flowing: of those, the ones that start and land on opposite swings (a landing dot flows too); a start
+    # turned so it lands on the same swing breaks the arc (replay_bars undoes a copy that does it)
+    for land_d, want in ((0, True), (8, True), (1, False), (7, False)):
+        nts2 = [Note(20.0, 1, 0, 0, 1, 0, 10.0), Note(22.0, 1, 1, 0, land_d, 0, 11.0)]
+        if (id(s0) in choreo.arcs_flowing(nts2, [s0])) != want:
+            fails.append(f"voice arcs kept: arcs_flowing takes an arc from a down cut to a block {land_d} as "
+                         f"{'flowing' if not want else 'broken'}")
+    # a dot where a voice arc lands: the arc comes into it the other way from its start; none from a dot
+    a = types.SimpleNamespace(voice=object(), lyrics=[(0.0, "sema tolu", 9.0)])
+    for head_d, land_d, want in ((1, 8, [(0, 1, 0)]), (6, 8, [(0, 6, 5)]), (8, 0, []), (1, 0, [(0, 1, 0)])):
+        notes = [Note(2.0, 1, 0, 0, head_d, 0, 1.0), Note(4.0, 1, 0, 0, land_d, 0, 2.0), Note(6.0, 3, 0, 1, 1, 0, 3.0)]
+        got = [(s_["c"], s_["d"], s_["tc"]) for s_ in E.make_arcs(notes, a, 120.0, "Hard", random.Random(1),
+                                                                  [{"kind": "arc", "c": 0, "t0": 1.0, "t1": 2.0, "n": 1}])]
+        if got != want or notes[1].d != land_d:
+            fails.append(f"voice arcs kept: a voice arc from a cut {head_d} to a block {land_d}: {got} (want {want}), "
+                         f"the block now {notes[1].d}")
+    # ... a held note's arc lands no sooner than 0.15 s before the note ends (the hand's block 0.22 s before: none)
+    for land_t, want in ((1.78, 0), (1.9, 1)):
+        notes = [Note(2.0, 1, 0, 0, 1, 0, 1.0), Note(land_t * 2.0, 1, 0, 0, 0, 0, land_t), Note(6.0, 3, 0, 1, 1, 0, 3.0)]
+        got = E.make_arcs(notes, a, 120.0, "Hard", random.Random(1), [{"kind": "arc", "c": 0, "t0": 1.0, "t1": 2.0, "n": 1}])
+        if len(got) != want:
+            fails.append(f"voice arcs kept: a held note's arc landing {2.0 - land_t:.2f} s before it ends: {len(got)} arcs "
+                         f"(want {want})")
+    # smooth_turns: the hand's cut before a voice arc's start turns (a left cut) rather than the start
+    # become a dot; not when that cut is one of the most important hits
+
+    def cube(t, x, y, c, d):
+        n = Note(round(t * 2.0, 4), x, y, c, d)
+        n.t = t
+        return n
+    for mode, want in (("none", [0, 1, 8]), ("keep", [0, 2, 1]), ("keep+must", [0, 1, 8])):
+        ns = [cube(9.0, 1, 0, 0, 0), cube(9.5, 1, 0, 0, 1), cube(10.1, 1, 0, 0, 1), cube(10.1, 0, 0, 1, 1)]
+        P.smooth_turns(ns, "Expert", 16.0, frozenset({id(ns[2])}) if mode != "none" else frozenset(),
+                       frozenset({id(ns[1])}) if mode == "keep+must" else frozenset())
+        if [n.d for n in ns[:3]] != want:
+            fails.append(f"voice arcs kept: smooth_turns ({mode}) left the hand's cuts {[n.d for n in ns[:3]]}, not {want}")
+    # one of the most important hits (a shout's down double) right after the same hand cut down: its cut stays
+    # and the hand's cut before it turns (until 1.9.0 the shout's block became a dot)
+    for diff in ("Expert", "Easy"):
+        ns = [cube(9.0, 1, 0, 0, 0), cube(9.5, 1, 0, 0, 1), cube(10.1, 1, 0, 0, 1), cube(10.1, 2, 0, 1, 1)]
+        P.smooth_turns(ns, diff, 16.0, frozenset(), frozenset({id(ns[2]), id(ns[3])}))
+        if [n.d for n in ns] != [0, 2, 1, 1]:
+            fails.append(f"voice arcs kept: smooth_turns ({diff}) left a shout's double after a down cut as "
+                         f"{[n.d for n in ns]}, not [0, 2, 1, 1] (its cut kept, the cut before turned)")
+    # a hook word's arc against an ending's whole reach (from the first hook it gave way to)
+    if not P.hook_in_ending(4.7, 4.9, [(4.7, 6.6)]) or P.hook_in_ending(4.7, 4.9, [(5.0, 6.6)]):
+        fails.append("voice arcs kept: a hook word's arc not judged against the sung ending's whole reach")
+    # the audit: an ending (5.0-6.6) whose start gave way to the hook's doubles at 4.7 and 5.4 has its arc
+    # from the last of them; the first one's hook word is the ending's (by design, no arc of its own)
+    hop = 0.01
+    onsets = np.array([4.7, 5.0, 5.4, 6.0, 6.6])
+    vo = types.SimpleNamespace(onsets=onsets, rms=np.ones(1000), frame=lambda t: int(round(t / hop)))
+    voice = types.SimpleNamespace(a=vo, holds=[])
+    au = types.SimpleNamespace(onsets=onsets, hook_words={"kolu"}, duration=10.0, lead=None, phrase_stretches=None)
+    lyr = [(4.0, "teva kolu oh", 6.8)]
+    with mock.patch.object(P, "line_end_phrases", lambda a_: [[{"t": 5.0, "end": 6.0, "exclaim": True}, {"t": 6.0, "end": 6.6}]]), \
+            mock.patch.object(P, "line_end_arcs", lambda a_: [(5.0, 6.6)]), \
+            mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: [4.7]), \
+            mock.patch.object(P, "hook_word_spans", lambda a_, ts: [{"kind": "arc", "t0": t, "t1": t + 0.2, "n": 1} for t in ts]), \
+            mock.patch.object(P, "word_attack", lambda a_, t: t), mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
+            mock.patch.object(P, "_voice_start", lambda a_, t: None), mock.patch.object(E, "flow_fit", lambda *a_: 0.0):
+        ctx = audit.Context(au, voice, lyr)
+        dbl = [Note(0.0, 1, 0, 0, 1, 0, 4.7), Note(0.0, 2, 0, 1, 1, 0, 4.7), Note(0.0, 1, 0, 0, 1, 0, 5.4),
+               Note(0.0, 2, 0, 1, 1, 0, 5.4), Note(0.0, 1, 1, 0, 0, 0, 6.6), Note(0.0, 2, 1, 1, 0, 0, 6.0)]
+        issues, by_design = audit.level_items(ctx, dbl, [(5.4, 0, 6.6)], "Hard")
+        bad = [i["text"] for k in ("arcs that do not fit the voice", "sung line endings with no arcs",
+                                   "hook words sung on with no arc") for i in issues[k]]
+        if bad or not any("into a line's sung ending" in x for x in by_design):
+            fails.append(f"voice arcs kept: the audit does not take a sung ending's arc from the last hook it gave "
+                         f"way to: {bad} {by_design}")
+    # an ending whose first hit neither hand can cut (both cut a double just before it): its arc starts on
+    # that double. The hand: an arrow, not already in another arc, on its own side of the track first
+    lt, ld, lxy = {0: 9.8, 1: 9.8}, {0: 1, 1: 1}, {0: (1, 0), 1: (2, 0)}
+    arc_ = {"kind": "arc", "c": 0, "t0": 9.0, "t1": 9.8}
+    for name, args_, want in (("a double 0.2 s before", (10.0, lt, ld, lxy, [], 0.27), 0),
+                              ("the left hand off its side", (10.0, lt, ld, {0: (2, 0), 1: (3, 0)}, [], 0.27), 1),
+                              ("the left hand's block a dot", (10.0, lt, {0: 8, 1: 1}, lxy, [], 0.27), 1),
+                              ("the left hand's block an arc's landing", (10.0, lt, ld, lxy, [arc_], 0.27), 1),
+                              ("both blocks dots", (10.0, lt, {0: 8, 1: 8}, lxy, [], 0.27), None),
+                              ("no double (the hands cut apart)", (10.0, {0: 9.8, 1: 9.6}, ld, lxy, [], 0.27), None),
+                              ("a double longer ago than a hand's gap", (10.0, lt, ld, lxy, [], 0.15), None)):
+        got = P.ending_double_head(*args_)
+        if got != want:
+            fails.append(f"voice arcs kept: an ending's first hit after {name}: its arc from hand {got}, not {want}")
+    # an ending starting between a dance figure's counts: played, first by a hand whose next pose is a dot
+    for ok_, need_, want in (({0: True, 1: True}, {0: None, 1: "fore"}, [0]),
+                             ({0: True, 1: True}, {0: "fore", 1: "back"}, [0, 1]),
+                             ({0: False, 1: True}, {0: None, 1: None}, [1]),
+                             ({0: False, 1: False}, {0: None, 1: None}, [])):
+        if P.ending_between_hands(ok_, need_) != want:
+            fails.append(f"voice arcs kept: an ending's first hit between a figure's counts (free {ok_}, next pose "
+                         f"needs {need_}): hands {P.ending_between_hands(ok_, need_)}, not {want}")
+    # the audit takes such an arc: an ending (5.0-6.6) after a double (down and up, not the same way) 0.25 s
+    # before it, its arc from there; from a double 0.6 s before (past ENDING_GIVE_MAX_S) it does not
+    au2 = types.SimpleNamespace(onsets=onsets, hook_words=set(), duration=10.0, lead=None, phrase_stretches=None)
+    with mock.patch.object(P, "line_end_phrases", lambda a_: [[{"t": 5.0, "end": 6.0, "exclaim": True}, {"t": 6.0, "end": 6.6}]]), \
+            mock.patch.object(P, "line_end_arcs", lambda a_: [(5.0, 6.6)]), \
+            mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: []), \
+            mock.patch.object(P, "hook_word_spans", lambda a_, ts: []), \
+            mock.patch.object(P, "word_attack", lambda a_, t: t), mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
+            mock.patch.object(P, "_voice_start", lambda a_, t: None), mock.patch.object(E, "flow_fit", lambda *a_: 0.0):
+        ctx = audit.Context(au2, voice, [(4.0, "sema vani oh", 6.8)])
+        for tb, want_ok in ((4.75, True), (4.4, False)):
+            pre = [Note(0.0, 1, 0, 0, 1, 0, tb), Note(0.0, 2, 0, 1, 0, 0, tb), Note(0.0, 1, 1, 0, 0, 0, 6.6),
+                   Note(0.0, 2, 1, 1, 1, 0, 5.6)]
+            issues, _ = audit.level_items(ctx, pre, [(tb, 0, 6.6)], "Hard")
+            bad = [i["text"] for k in ("arcs that do not fit the voice", "sung line endings with no arcs") for i in issues[k]]
+            if bool(bad) == want_ok:
+                fails.append(f"voice arcs kept: the audit {'refuses' if want_ok else 'takes'} a sung ending's arc from the "
+                             f"double {5.0 - tb:.2f} s before it: {bad}")
+        # an arc over the ending from just before its start (its head put on the beat before the first syllable),
+        # covering it to its end: the ending has its arc (until 1.9.0 only one starting 0.15 s before or later
+        # counted for how far the arcs reach, and two hands' arcs side by side counted twice for how much)
+        for arcs_, want_end in (([(4.84, 0, 6.5)], False), ([(5.0, 0, 5.6), (5.0, 1, 5.6), (6.2, 0, 6.6)], True)):
+            pre = [Note(0.0, 1, 0, 0, 1, 0, 4.84), Note(0.0, 1, 0, 0, 0, 0, 6.5), Note(0.0, 2, 1, 1, 1, 0, 5.0),
+                   Note(0.0, 1, 1, 0, 0, 0, 5.0), Note(0.0, 2, 0, 1, 0, 0, 5.6), Note(0.0, 1, 0, 0, 1, 0, 5.6),
+                   Note(0.0, 1, 0, 0, 1, 0, 8.0), Note(0.0, 2, 0, 1, 1, 0, 8.0)]       # (not the song's final hit)
+            issues, _ = audit.level_items(ctx, pre, arcs_, "Hard")
+            if bool(issues["sung line endings with no arcs"]) != want_end:
+                fails.append(f"voice arcs kept: the audit judges an ending (5.0-6.6) with arcs {arcs_} as "
+                             f"{'covered' if not issues['sung line endings with no arcs'] else 'not covered'}")
+        # ... and an ending's own arc from a block 0.12 s before its first syllable (the beat before it, the singer
+        # a little late) fits it, as its own arc (until 1.9.0: "no held note there"); from 0.2 s before it does not
+        for th_, want_fit in ((4.88, True), (4.8, False)):
+            pre = [Note(0.0, 1, 0, 0, 1, 0, th_), Note(0.0, 1, 0, 0, 0, 0, 6.6), Note(0.0, 2, 0, 1, 1, 0, 5.4),
+                   Note(0.0, 2, 0, 1, 0, 0, 6.0), Note(0.0, 1, 0, 0, 1, 0, 8.0), Note(0.0, 2, 0, 1, 1, 0, 8.0)]
+            issues, _ = audit.level_items(ctx, pre, [(th_, 0, 6.6)], "Hard")
+            if bool(issues["arcs that do not fit the voice"]) == want_fit:
+                fails.append(f"voice arcs kept: the audit {'refuses' if want_fit else 'takes'} a sung ending's own arc from "
+                             f"{5.0 - th_:.2f} s before it: {[i['text'] for i in issues['arcs that do not fit the voice']]}")
+    print("voice arcs kept: arc_lands and arcs_landing as make_arcs takes an arc; on a dot by the flow; smooth_turns "
+          "keeps an arc's start, never turning a must hit; an ending's reach from its first hook, its arc from the last; "
+          "an ending's first hit never left out, its arc from the double before it when no hand is free; a shout's cut never turned"
+          if not fails else "voice arcs kept: FAILED")
+    return fails
+
+
+def template_line_checks() -> list[str]:
+    """The chorus template's words (the hook word sung again, echo words) are placed after a hook in a
+    known line only where that line sings them after it: a one-word line ("Dolo!") gets no second hook
+    word right after it, which made it a word sung twice and took its shout out of the powerful doubles;
+    a hook found where no line is keeps them all."""
+    import placement as P
+    fails = []
+    hooks = {"dolo"}
+    lyr = [(10.0, "Dolo sema vani", 13.0), (13.5, "Dolo", 14.5), (16.0, "dolo dolo tani", 19.0)]
+    hits = [10.1, 13.6, 16.1, 16.4, 30.0]
+    stamps = [("sema", 0.6, False), ("dolo", 0.25, True)]
+    want = {10.1: [("sema", 0.6, False)], 13.6: [], 16.1: [("dolo", 0.25, True)], 16.4: [],
+            30.0: [("dolo", 0.25, True), ("sema", 0.6, False)]}
+    for h, w in want.items():
+        got = P.stamps_in_line(stamps, P.line_words_after(h, lyr, hooks, hits), hooks)
+        if got != w:
+            fails.append(f"template: after the hook at {h} s the line's words placed are {got}, not {w}")
+    # a word with an apostrophe is one word, as the aligner reads it ("ka'vo")
+    lyr2 = [(20.0, "Dolo ka'vo sema", 23.0)]
+    got = P.stamps_in_line([("ka'vo", 0.4, False), ("sema", 0.8, False)], P.line_words_after(20.1, lyr2, hooks, [20.1]), hooks)
+    if got != [("ka'vo", 0.4, False), ("sema", 0.8, False)]:
+        fails.append(f"template: an echo word with an apostrophe left out of its line: {got}")
+    print("template: a known line gets only the words it sings after its hook" if not fails else "template: FAILED")
+    return fails
+
+
+def audit_arc_kind_checks() -> list[str]:
+    """The audit judges an arced burst's links (one saber's block on each syllable, each linked to the
+    next) as a burst, also on a hook word, not as one hook arc that lands early; and a hook arc landing
+    up to 0.32 s before the word ends (as the song builder lands it) passes with 20 ms of slack, as on
+    the late side."""
+    import types
+    from unittest import mock
+    import audit
+    import elements as E
+    import placement as P
+    from bsmap import Note
+    fails = []
+    hop = 0.01
+    onsets = np.array([1.0, 1.3, 1.6, 5.0, 5.6, 5.67])
+    vo = types.SimpleNamespace(onsets=onsets, rms=np.ones(1000), frame=lambda t: int(round(t / hop)))
+    voice = types.SimpleNamespace(a=vo, holds=[])
+    a = types.SimpleNamespace(onsets=onsets, hook_words={"dolo"}, duration=10.0, lead=None, phrase_stretches=None)
+    lyr = [(0.5, "dolo dolo vani", 3.0), (4.6, "vani dolo sema", 7.0)]
+    ends = {1.0: 2.4, 1.3: 2.4, 5.0: 6.0}
+
+    def spans(a_, ts):
+        return [{"kind": "arc", "t0": t, "t1": ends.get(round(t, 2), t + 1.0), "n": 1, "tail": True, "hookword": True}
+                for t in ts]
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: []), \
+            mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: [1.0, 5.0]), \
+            mock.patch.object(P, "hook_word_spans", spans), mock.patch.object(P, "word_attack", lambda a_, t: t), \
+            mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), mock.patch.object(P, "_voice_start", lambda a_, t: None), \
+            mock.patch.object(E, "flow_fit", lambda *a_: 0.0):
+        ctx = audit.Context(a, voice, lyr)
+        burst = [Note(0.0, 1, 0, 0, d, 0, t) for t, d in ((1.0, 1), (1.3, 0), (1.6, 1))]
+        issues, _ = audit.level_items(ctx, burst, [(1.0, 0, 1.3), (1.3, 0, 1.6)], "Hard")
+        if issues["arcs that do not fit the voice"]:
+            fails.append(f"audit: an arced burst's links on a hook word judged as hook arcs: "
+                         f"{[i['text'] for i in issues['arcs that do not fit the voice']]}")
+        for tt, ok in ((5.67, True), (5.6, False)):
+            hook = [Note(0.0, 1, 0, 0, 1, 0, 5.0), Note(0.0, 2, 0, 1, 1, 0, 5.0), Note(0.0, 1, 1, 0, 0, 0, tt)]
+            issues, _ = audit.level_items(ctx, hook, [(5.0, 0, tt)], "Hard")
+            bad = [i["text"] for i in issues["arcs that do not fit the voice"]]
+            if bool(bad) == ok:
+                fails.append(f"audit: a hook arc landing {6.0 - tt:.2f} s before the word ends "
+                             f"{'listed' if bad else 'passed'} ({bad})")
+    # a shout's down double with a stacked block in one hand's swing is still its down double
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: []), \
+            mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: []), \
+            mock.patch.object(P, "hook_word_spans", lambda a_, ts: []), mock.patch.object(P, "word_attack", lambda a_, t: t), \
+            mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
+            mock.patch.object(P, "_voice_start", lambda a_, t: 8.0 if abs(t - 8.0) < 0.01 else None), \
+            mock.patch.object(E, "flow_fit", lambda *a_: 0.0):
+        ctx = audit.Context(a, voice, lyr + [(8.0, "Yoma!", 8.6)])
+        for name, cuts, want in (("a stacked down double", ((0, 1, 0, 1), (0, 1, 1, 1), (1, 2, 0, 1)), False),
+                                 ("a down double", ((0, 1, 0, 1), (1, 2, 0, 1)), False),
+                                 ("a stack and the other hand up", ((0, 1, 0, 1), (0, 1, 1, 1), (1, 2, 0, 0)), True),
+                                 ("one hand's stack alone", ((0, 1, 0, 1), (0, 1, 1, 1)), True)):
+            shout = [Note(0.0, x, y, c, d, 0, 8.0) for c, x, y, d in cuts]
+            issues, _ = audit.level_items(ctx, shout, [], "Hard")
+            if bool(issues["shouts with no down double"]) != want:
+                fails.append(f"audit: a shout cut as {name} {'passed' if want else 'listed'}")
+    # the build's record (placement.build_level's voice_record): a held note past the level's budget of voice
+    # arcs, and a held note, a sung ending or a hook word under the counts of a dance danced on its words, are
+    # left without an arc on purpose; the hooks the build found are the audit's hook words (a lyrics guess
+    # near a move's down double is no hook where the build found none)
+    on = np.array([2.0, 3.2, 4.0, 5.0, 6.0, 7.5, 9.0])
+    vo2 = types.SimpleNamespace(onsets=on, rms=np.ones(1000), frame=lambda t: int(round(t / hop)))
+    a2 = types.SimpleNamespace(onsets=on, hook_words={"mira"}, duration=10.0, lead=None, phrase_stretches=None)
+    lyr2 = [(1.5, "kesu tava lemi", 3.5), (3.8, "mira tolu sa", 5.2), (5.8, "vela hoka ru", 7.6)]
+    lv2 = [Note(0.0, 1, 0, 0, 1, 0, 2.0), Note(0.0, 2, 0, 1, 1, 0, 3.2), Note(0.0, 1, 0, 0, 1, 0, 4.0),
+           Note(0.0, 2, 0, 1, 1, 0, 4.0), Note(0.0, 1, 0, 0, 0, 0, 5.0), Note(0.0, 2, 0, 1, 0, 0, 6.0),
+           Note(0.0, 1, 0, 0, 1, 0, 7.5), Note(0.0, 2, 0, 1, 1, 0, 9.0)]
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: [(6.0, 7.5)]), \
+            mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: [4.3]), \
+            mock.patch.object(P, "hook_word_spans", lambda a_, ts: [{"t0": t, "t1": 5.0} for t in ts if abs(t - 4.0) < 0.01]), \
+            mock.patch.object(P, "word_attack", lambda a_, t: t), \
+            mock.patch.object(P, "voice_spans", lambda *a_, **k_: [{"t0": 2.0, "t1": 3.2}]), \
+            mock.patch.object(P, "_voice_start", lambda a_, t: None), mock.patch.object(E, "flow_fit", lambda *a_: 0.0):
+        ctx2 = audit.Context(a2, types.SimpleNamespace(a=vo2, holds=[]), lyr2)
+        kinds = ("held notes with no arc", "sung line endings with no arcs", "hook words sung on with no arc")
+        for name, rec, want, note in (
+                ("no record", None, (1, 1, 1), None),
+                ("past the budget", {"past_budget": [[2.0, 3.2]], "hooks": [4.0]}, (0, 1, 1), "budget of voice arcs"),
+                ("a dance on the held note", {"dance_spans": [[2.0, 3.2, "held"]], "hooks": [4.0]}, (0, 1, 1),
+                 "held note under the counts"),
+                ("a dance on the ending", {"dance_spans": [[6.1, 7.5, "ending"]], "hooks": [4.0]}, (1, 0, 1),
+                 "sung ending under the counts"),
+                ("a dance on the hook", {"dance_spans": [[4.0, 5.0, "hook"]], "hooks": [4.0]}, (1, 1, 0),
+                 "hook word held under the counts"),
+                ("sung into a double", {"into_double": [[2.0, 3.2]], "hooks": [4.0]}, (0, 1, 1),
+                 "held note sung into a powerful double"),
+                ("a dance's count in the held note", {"dance_counts": [2.6], "hooks": [4.0]}, (0, 1, 1),
+                 "held note under the counts"),
+                ("a dance's count in the ending", {"dance_counts": [6.8], "hooks": [4.0]}, (1, 0, 1),
+                 "sung ending under the counts"),
+                ("a dance's count where the held note ends", {"dance_counts": [3.2], "hooks": [4.0]}, (1, 1, 1), None),
+                ("a hook in a run the build planned", {"hooks": [4.0, 4.4]}, (1, 1, 0), None),
+                ("no way for the held note", {"no_arc": [[2.0, 3.2, "held", "left hand: tolu"]], "hooks": [4.0]}, (0, 1, 1),
+                 "held note the build found no arc for (left hand: tolu)"),
+                ("no way for the ending", {"no_arc": [[6.0, 7.5, "ending", "sema"]], "hooks": [4.0]}, (1, 0, 1),
+                 "sung ending the build found no arc for (sema)"),
+                ("no way for the hook word", {"no_arc": [[4.0, 5.0, "hook", "vani"]], "hooks": [4.0]}, (1, 1, 0),
+                 "hook word the build found no arc for (vani)"),
+                ("no way for another kind", {"no_arc": [[2.0, 3.2, "hook", "vani"]], "hooks": [4.0]}, (1, 1, 1), None),
+                ("a hook with the build's next hook far", {"hooks": [4.0, 5.2]}, (1, 1, 1), None),
+                ("sung into a double, its kind given", {"into_double": [[2.0, 3.2, "held"]], "hooks": [4.0]}, (0, 1, 1),
+                 "held note sung into a powerful double"),
+                ("an ending into a double", {"into_double": [[6.1, 7.5, "ending"]], "hooks": [4.0]}, (1, 0, 1),
+                 "sung ending into a powerful double"),
+                ("a hook word into a double", {"into_double": [[4.0, 5.0, "hook"]], "hooks": [4.0]}, (1, 1, 0),
+                 "hook word held into a powerful double"),
+                ("an ending's record on the hook word", {"into_double": [[4.0, 5.0, "ending"]], "hooks": [4.0]},
+                 (1, 1, 1), None),
+                ("no hook found", {"hooks": []}, (1, 1, 0), None)):
+            issues, by_design = audit.level_items(ctx2, lv2, [], "Hard", rec)
+            got = tuple(len(issues[k]) for k in kinds)
+            if got != want or (note and not any(note in b for b in by_design)):
+                fails.append(f"audit: the build's record ({name}) not read: {dict(zip(kinds, got))}, by design {by_design}")
+        # (a held note's arc landing where another arc starts, the note sung on into that one's word: the
+        # singing goes on along it, no early landing; with no arc starting there it lands 0.4 s early)
+        lv3 = lv2 + [Note(0.0, 1, 0, 0, 0, 0, 2.8), Note(0.0, 2, 0, 1, 1, 0, 2.8), Note(0.0, 2, 0, 1, 0, 0, 3.6)]
+        ctx3 = audit.Context(a2, types.SimpleNamespace(a=vo2, holds=[{"t": 2.0, "end": 3.2}]), lyr2)
+        for arcs3, want_early in (([(2.0, 0, 2.8), (2.8, 1, 3.6)], False), ([(2.0, 0, 2.8)], True)):
+            issues, _ = audit.level_items(ctx3, sorted(lv3, key=lambda n: n.t), arcs3, "Hard", {"hooks": [4.0]})
+            early = [i["text"] for i in issues["arcs that do not fit the voice"] if "before the note ends" in i["text"]]
+            if bool(early) != want_early:
+                fails.append(f"audit: a held note's arc landing 0.4 s early {'where another starts listed' if early else 'passed'}"
+                             f" ({early})")
+        # (... nor where the build cut it short on a dance's count: by design, as its record says)
+        issues, notes3 = audit.level_items(ctx3, sorted(lv3, key=lambda n: n.t), [(2.0, 0, 2.8)], "Hard",
+                                           {"hooks": [4.0], "onto_count": [[2.0, 2.8, 3.2]]})
+        if any("before the note ends" in i["text"] for i in issues["arcs that do not fit the voice"]) \
+                or not any("on a count of a dance" in b for b in notes3):
+            fails.append("audit: a held note's arc the build cut short on a dance's count listed, not by design")
+    # the build cuts an arc short on a dance's count with its sung end there too (choreo.arc_lands judges a copied
+    # bar's landing by it) and records the cut for the audit
+    import choreo
+    sp_ = {"kind": "arc", "t0": 4.0, "t1": 5.0, "sung": 5.0, "tail": True}
+    cut_ = P.cut_onto_count(sp_, 4.6)
+    if cut_ != [4.0, 4.6, 5.0] or not choreo.arc_lands(sp_, 0, [(4.0, 0, 1, 0, 1), (4.6, 0, 1, 0, 0)]) \
+            or P.cut_onto_count({"kind": "arc", "t0": 4.0, "t1": 5.0}, 5.0) is not None:
+        fails.append(f"audit: an arc cut short on a dance's count not judged landing there, or not recorded ({cut_}, {sp_})")
+    # voice_arcs judges a level by the audit without what an earlier pass found no arc for (it tries again), the
+    # level's record kept as it is
+    import voice_arcs as VA
+    seen_ = {}
+    lvr_ = types.SimpleNamespace(notes=[], difficulty="Hard", voice_record={"hooks": [4.0], "no_arc": [[2.0, 3.2, "held", "x"]]})
+    with mock.patch.object(audit, "level_items", lambda ctx_, n_, a_, d_, rec_=None: (seen_.update(rec=rec_) or ({}, []))):
+        VA.level_audit(None, lvr_, [], lambda b: b)
+    if "no_arc" in (seen_.get("rec") or {}) or (seen_.get("rec") or {}).get("hooks") != [4.0] \
+            or "no_arc" not in lvr_.voice_record:
+        fails.append(f"audit: voice_arcs judged a level with its no-arc record ({seen_.get('rec')}), or lost it")
+    print("audit: an arced burst on a hook word is a burst; a hook arc may land 0.32 s early, with 20 ms slack; "
+          "a shout's stacked down double is its down double; the build's record of what it left without an arc"
+          if not fails else "audit: arc kinds FAILED")
     return fails
 
 
@@ -805,6 +1383,83 @@ def wall_cut_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def local_import_checks() -> list[str]:
+    """Every script uses a module it imports only inside functions where it imports it: a cache write moved into
+    a function that never imported vocals failed every new word alignment (the script's own main block imported
+    it, so only an import from another script failed), and the build went on without the words (attach_words
+    takes any failure for no aligner). A module used inside a function must be imported at the module's top
+    level (not in its main block), in that function or in a function around it (or be its argument or
+    variable)."""
+    import ast
+    fails = []
+    defs = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+    def imported(nodes) -> set:
+        out = set()
+        for n in nodes:
+            if isinstance(n, ast.Import):
+                out |= {(a.asname or a.name).split(".")[0] for a in n.names}
+            elif isinstance(n, ast.ImportFrom):
+                out |= {a.asname or a.name for a in n.names}
+        return out
+
+    def main_block(n) -> bool:
+        return isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)
+
+    def module_scope(body):                                 # (statements run on import, outside functions)
+        for n in body:
+            if isinstance(n, defs + (ast.ClassDef,)) or main_block(n):
+                continue
+            yield n
+            for f in ("body", "orelse", "finalbody", "handlers"):
+                yield from module_scope(getattr(n, f, []) or [])
+
+    def own(fn):                                            # (a function's nodes, not those of functions in it)
+        stack = list(ast.iter_child_nodes(fn))
+        while stack:
+            n = stack.pop()
+            yield n
+            if not isinstance(n, defs):
+                stack.extend(ast.iter_child_nodes(n))
+
+    def outer(body):                                        # (functions not inside another: module level, methods)
+        for n in body:
+            if isinstance(n, defs):
+                yield n
+            elif isinstance(n, ast.ClassDef):
+                yield from outer(n.body)
+            elif not main_block(n):
+                for f in ("body", "orelse", "finalbody", "handlers"):
+                    yield from outer(getattr(n, f, []) or [])
+
+    for path in sorted(SCRIPTS.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        scope = list(module_scope(tree.body))
+        top = imported(scope) | {n.name for n in tree.body if isinstance(n, defs + (ast.ClassDef,))}
+        top |= {t.id for n in scope if isinstance(n, (ast.Assign, ast.AnnAssign))
+                for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+        local = imported(m for f in ast.walk(tree) if isinstance(f, defs) for m in ast.walk(f)) - top
+        if not local:
+            continue
+
+        def visit(fn, have):
+            nodes = list(own(fn))
+            have = have | imported(nodes) | {n.arg for n in nodes if isinstance(n, ast.arg)} \
+                | {n.id for n in nodes if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)}
+            for name in sorted({n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+                                and n.id in local and n.id not in have}):
+                fails.append(f"{path.name}: {fn.name} uses {name}, imported only in other functions")
+            for n in nodes:
+                if isinstance(n, defs):
+                    visit(n, have)
+
+        for fn in outer(tree.body):
+            visit(fn, set())
+    print("local imports: every module used inside a function is imported where it is used" if not fails
+          else "local imports: FAILED")
+    return fails
+
+
 def page_code_checks() -> list[str]:
     """The preview page's code: its drawing loop survives a frame that fails, and every kind of mark
     the review finds has a name on the page."""
@@ -861,6 +1516,7 @@ def voice_arc_more_checks(song) -> list[str]:
     no block there one is added on the voice's attack (never sooner after the hand's block before it
     than the level swings), both undone when the arc is refused."""
     import audio
+    import elements as E_
     import timing as TM
     import voice_arcs as VA
     from bsmap import Level, Note
@@ -949,6 +1605,55 @@ def voice_arc_more_checks(song) -> list[str]:
     hand = sorted((n for n in lv.notes if n.c == 0), key=lambda n: n.t)
     if VA.added_head(lv, hand, 0, 40.0, 39.88, 40.12, music, grid, beat_of, [40.02], 1.2) is not None:
         fails.append("voice arcs: a first block added 0.1 s after the hand's block before it")
+    # where the voice attacks a held note 0.25 s early and sings on into it, with no block and no clear sound near
+    # its start (between the beats): the first block is added on that attack; over silence, not
+    lv = level([(39.0, 1), (44.0, 1)])
+    e = VA.try_span(lv, [], [], "held", 40.25, 42.0, music, grid, beat_of, [40.0], sung=lambda x, y: 1.0)
+    if e is None or e.get("head_fix") != "added" or abs(e["head"] - 40.0) > 1e-3:
+        fails.append(f"voice arcs: no first block added where the voice attacks a held note early ({e and e['head']})")
+    e = VA.try_span(level([(39.0, 1), (44.0, 1)]), [], [], "held", 40.25, 42.0, music, grid, beat_of, [40.0],
+                    sung=lambda x, y: 0.0)
+    if e is not None and abs(e["head"] - 40.0) < 1e-3:
+        fails.append("voice arcs: a first block added 0.25 s before a held note over silence")
+
+    def mk(spec):
+        return Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 14.0, 0.0,
+                     sorted([Note(round(t * bpb, 4), x, y, c, d, 0, t) for t, x, y, c, d in spec], key=lambda n: n.t), [], [])
+    # the right hand's block on the curve of the left hand's sung ending (lane 1, middle row): it steps out of
+    # the arc's way (to its own side); refused, it is back where it was, and undo puts it back too
+    spec = [(39.0, 1, 0, 0, 1), (40.0, 1, 0, 0, 0), (44.0, 1, 0, 0, 1),
+            (39.5, 3, 0, 1, 1), (40.25, 3, 0, 1, 0), (40.75, 1, 1, 1, 1), (41.5, 3, 0, 1, 0), (42.5, 3, 0, 1, 1)]
+    lv = mk(spec)
+    arcs: list = []
+    e = VA.try_span(lv, arcs, [], "ending", 40.0, 41.6, music, grid, beat_of, [])
+    blk = next(n for n in lv.notes if n.c == 1 and abs(n.t - 40.75) < 1e-3)
+    if e is None or e["hand"] != "L" or blk.x < 2 or not e.get("stepped"):
+        fails.append(f"voice arcs: the other hand's block on a sung ending's curve did not step aside "
+                     f"({e and e['hand']}, at {(blk.x, blk.y)})")
+    elif (VA.undo(lv, arcs, e), (blk.x, blk.y))[1] != (1, 1) or arcs or len(lv.notes) != len(spec):
+        fails.append("voice arcs: a block stepped aside for an arc not put back with it")
+    lv = mk(spec)
+    e = VA.try_span(lv, [], [], "ending", 40.0, 41.6, music, grid, beat_of, [], accept=lambda: False)
+    if e is not None or any((n.x, n.y) != (x, y) for n, (_, x, y, _, _) in zip(lv.notes, sorted(spec))):
+        fails.append("voice arcs: a block stepped aside for a refused arc was left there")
+    # the right hand's sung ending from a block cut up-left, the left hand playing on under that curve (its blocks
+    # cannot step aside here): the first cut is turned up (the same swing) and the arc curves out on its own side;
+    # refused, the cut turns back
+    real_clear = E_._clear_arc_way
+    E_._clear_arc_way = lambda *a_, **k_: False
+    try:
+        spec = [(39.5, 3, 1, 1, 7), (40.0, 2, 1, 1, 4), (43.0, 3, 0, 1, 1), (39.0, 0, 0, 0, 0), (40.5, 0, 0, 0, 1),
+                (40.75, 1, 1, 0, 0), (41.0, 1, 2, 0, 1), (41.25, 0, 1, 0, 0), (42.5, 0, 0, 0, 1)]
+        e = VA.try_span(mk(spec), [], [], "ending", 40.0, 41.6, music, grid, beat_of, [])
+        if e is None or e["hand"] != "R" or e["first"].d != 0 or e["head_was"] != 4 or e["removed"]:
+            fails.append(f"voice arcs: a first cut sending the arc over the other hand's blocks not turned "
+                         f"({e and (e['hand'], e['first'].d, e['removed'])})")
+        lv = mk(spec)
+        e = VA.try_span(lv, [], [], "ending", 40.0, 41.6, music, grid, beat_of, [], accept=lambda: False)
+        if e is not None or next(n for n in lv.notes if n.c == 1 and abs(n.t - 40.0) < 1e-3).d != 4:
+            fails.append("voice arcs: a first cut turned for a refused arc did not turn back")
+    finally:
+        E_._clear_arc_way = real_clear
     import fix_arcs as FA
     line = FA.miss_line({"kind": "held", "t0": 94.6, "t1": 95.21, "why": ["right hand: b", "left hand: a"]})
     if line != "no arc over the held note at 1:34.60-1:35.21: left hand: a; right hand: b":
@@ -956,7 +1661,8 @@ def voice_arc_more_checks(song) -> list[str]:
     print("voice arcs: a held note's arc from 0.4 s before over singing; a sung ending's arc only where the audit "
           "counts it; another landing after a refused one; a next block in the way gives way; no landing on the "
           "first block's swing; each hand's reason for no arc; a dot turned into the hand's cut, or a first block "
-          "added on the voice's attack, both undone with a refused arc" if not fails
+          "added on the voice's attack (a held note's early one too), both undone with a refused arc; the other "
+          "hand's block on the curve stepped aside, a first cut turned off the other hand, both undone too" if not fails
           else "voice arcs (more): FAILED")
     return fails
 
@@ -1040,8 +1746,9 @@ def voice_arc_checks(song) -> list[str]:
 def voice_cache_checks(tmp: Path) -> list[str]:
     """vocals.py's cache knows which model separated a voice: an older model's voice is separated
     again once RoFormer is installed (and kept when that fails), a RoFormer voice is reused; word
-    times are kept per voice content; a lead-in's voice is the old one moved (carry_over). The
-    separators are stood in for: no model runs, and the cache is a temporary one."""
+    times are kept per voice content; a lead-in's voice is the old one moved (carry_over); a cache
+    file is written whole or not at all (write_whole). The separators are stood in for: no model
+    runs, and the cache is a temporary one."""
     import contextlib
     import io
     import os
@@ -1101,12 +1808,56 @@ def voice_cache_checks(tmp: Path) -> list[str]:
                 fails.append("voice cache: the voice moved by a lead-in is not the old one 0.5 s later")
             if vocals.stem_model(vocals.cached_stem(new)) != vocals.stem_model(vocals.cached_stem(src)):
                 fails.append("voice cache: the moved voice lost the note of its model")
+        # a cache file is written whole or not at all: a write that fails leaves the file as it was,
+        # one another run holds open is left as it was (Windows) or replaced (elsewhere), never half
+        # written, and no file of a write is left behind
+        note = cache / f"{key}.json"
+        before = note.read_bytes()
+
+        def half(p):
+            p.write_text('{"audio_crc": "', encoding="utf-8")
+            raise OSError("disk full")
+        try:
+            vocals.write_whole(note, half)
+        except OSError:
+            pass
+        if note.read_bytes() != before:
+            fails.append("voice cache: a write that failed left its file half written")
+        wait, vocals.WHOLE_WAIT_S = vocals.WHOLE_WAIT_S, 0.3
+        try:
+            voice = vocals.cached_stem(src)
+            with open(voice, "rb"):
+                vocals._write_flac(voice, np.full(2 * SR, 0.01, np.float32))
+            if len(sf.read(str(voice), dtype="float32")[0]) not in (2 * SR, 3 * SR):
+                fails.append("voice cache: a voice written while another run read it is half written")
+        finally:
+            vocals.WHOLE_WAIT_S = wait
+        left = sorted(p.name for p in cache.iterdir() if ".tmp" in p.name)
+        if left:
+            fails.append(f"voice cache: writes left their files behind ({', '.join(left)})")
         # the same audio written again as a float WAV (create_song's prepared audio, on every
         # build) keeps its key: libsndfile's PEAK chunk holds the time of writing and is left out;
         # a file without one keeps the key it always had (the whole file's checksum)
         import zlib
         if vocals._crc(src) != f"{zlib.crc32(src.read_bytes()):08x}":
             fails.append("voice cache: a WAV without a PEAK chunk got a new key (its kept voice is lost)")
+        # the beat model's beats go with the audio, with no voice separated: to a song's egg (alias), and moved by a
+        # lead-in (carry_over: 1.5 s later, those past the new end left out); until 1.9.0 the checks then had none
+        import beat_model as BM
+        plain = tmp / "beats-test.wav"
+        sf.write(str(plain), (np.random.default_rng(9).standard_normal(4 * SR) * 0.1).astype(np.float32), SR)
+        np.savez(cache / f"{vocals._crc(plain)}.beats.npz", beats=np.array([0.5, 1.0, 1.5, 2.5, 3.5]),
+                 downbeats=np.array([0.5, 2.5]), model=BM.MODEL)
+        egg_, moved_ = tmp / "beats-test-egg.wav", tmp / "beats-test-moved.wav"
+        sf.write(str(egg_), (np.random.default_rng(10).standard_normal(4 * SR) * 0.1).astype(np.float32), SR)
+        sf.write(str(moved_), (np.random.default_rng(11).standard_normal(4 * SR) * 0.1).astype(np.float32), SR)
+        vocals.alias(egg_, plain)
+        vocals.carry_over(plain, moved_, 1.5, 4.0)
+        got_a, got_m = BM.cached(egg_), BM.cached(moved_)
+        if got_a is None or list(got_a[0]) != [0.5, 1.0, 1.5, 2.5, 3.5]:
+            fails.append(f"voice cache: the beat model's beats not kept for a song's egg with no voice ({got_a})")
+        if got_m is None or list(got_m[0]) != [2.0, 2.5, 3.0, 4.0] or list(got_m[1]) != [2.0, 4.0]:
+            fails.append(f"voice cache: the beat model's beats not moved with a lead-in ({got_m})")
         once, again = tmp / "voice-test-float.wav", tmp / "voice-test-float-again.wav"
         for p in (once, again):
             with sf.SoundFile(str(p), "w", samplerate=SR, channels=1, format="WAV", subtype="FLOAT") as f:
@@ -1125,8 +1876,8 @@ def voice_cache_checks(tmp: Path) -> list[str]:
             os.environ.pop("LOCALAPPDATA", None)
         else:
             os.environ["LOCALAPPDATA"] = env
-    print("voice cache: separated again by model, word times per voice, moved with a lead-in" if not fails
-          else "voice cache: FAILED")
+    print("voice cache: separated again by model, word times per voice, moved with a lead-in, written whole, the beat "
+          "model's beats kept with the audio" if not fails else "voice cache: FAILED")
     return fails
 
 
@@ -1195,8 +1946,42 @@ def lyrics_compare_checks(tmp: Path) -> list[str]:
         fails.append(f"lyrics compare: a shift the aligner agrees with was not kept ({by['late']['shift']:+.2f} s)")
     elif rows[0]["name"] != "late":
         fails.append("lyrics compare: the candidate with the most sure words does not come first")
-    print("lyrics compare: a loudness shift kept only when the aligner agrees; the surest candidate first"
-          if not fails else "lyrics compare: FAILED")
+    # a file that leaves out a sung chant (the aligner is seldom sure of one) is not taken for a better one by
+    # a few sure words more; one clearly surer of the words it has still is (align.ranked: LEFT_OUT_W a word)
+    plain_ = [(t, "Mira tolu sen", e) for t, e in zip(tags, nxt)]
+    full = sorted(plain_ + [(t + 1.5, "Ta lo ta lo ta lo", t + 2.0) for t in tags[:4]])
+
+    def stand_in(sure_lines, sure_chant):
+        def al(_vp, lines):
+            out, seen = [], {"line": 0, "chant": 0}
+            chanted = any(text.startswith("Ta") for _, text, _ in lines)
+            for i, (t0, text, _) in enumerate(lines):
+                kind = "chant" if text.startswith("Ta") else "line"
+                for k, w in enumerate(text.split()):
+                    sure = not chanted or seen[kind] < (sure_chant if kind == "chant" else sure_lines)
+                    seen[kind] += 1
+                    out.append({"t": t0 + 0.2 * k, "word": w, "line": i, "k": k, "score": 0.9 if sure else 0.1})
+            return out
+        return al
+    close = align.compare(vp, [("chant left out", plain_), ("full", full)], align=stand_in(18, 3))
+    clear = align.compare(vp, [("chant left out", plain_), ("full", full)], align=stand_in(10, 2))
+    if [r["name"] for r in close or []][:1] != ["full"] or [r["name"] for r in clear or []][:1] != ["chant left out"]:
+        fails.append(f"lyrics compare: a file leaving out a chant taken by a few sure words, or a clearly surer one not "
+                     f"({[(r['name'], r['sure'], r['total']) for r in close or []]} / {[(r['name'], r['sure'], r['total']) for r in clear or []]})")
+    # one that adds lines the voice never sings (credits, an outro: the aligner fits none of their words) gains
+    # nothing by them: of two as sure, the one without them
+    tail = max(e for _, _, e in plain_)
+    padded = plain_ + [(tail + 2.0 * j, "Rela vin sa kumo", tail + 2.0 * j + 1.5) for j in range(8)]
+
+    def unsung(_vp, lines):
+        return [{"t": t0 + 0.2 * k, "word": w, "line": i, "k": k, "score": 0.9}
+                for i, (t0, text, _) in enumerate(lines) if not text.startswith("Rela") for k, w in enumerate(text.split())]
+    pad = align.compare(vp, [("padded", padded), ("as sung", plain_)], align=unsung)
+    if [r["name"] for r in pad or []][:1] != ["as sung"]:
+        fails.append(f"lyrics compare: a file padded with lines nobody sings taken for a better one "
+                     f"({[(r['name'], r['sure'], r['total'], r.get('left_out')) for r in pad or []]})")
+    print("lyrics compare: a loudness shift kept only when the aligner agrees; the surest candidate first, a file "
+          "leaving out a chant only when clearly surer, none for unsung lines it adds" if not fails else "lyrics compare: FAILED")
     return fails
 
 
@@ -1243,6 +2028,87 @@ def lyrics_shift_peaks_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def lyrics_onset_checks(tmp: Path) -> list[str]:
+    """align.compare's timing check (align.leads, onsets, timed_better): of two lyrics files about as sure,
+    the one whose tags sit where the voice comes in goes first, though the aligner (stood in for) is a few
+    words surer of the other, timed half a second early (as it often is): judged by where the aligner puts
+    the lines' sure first words against their tags, or by the voice's entrances when it is sure of too few
+    first words; one clearly surer stays first. A find-shift the aligner is clearly surer with but that moves
+    the tags off the voice is not kept; one that moves late tags onto it is."""
+    import align
+    fails = []
+    tags = [3.0 + 4.0 * i for i in range(10)]
+    y = np.zeros(45 * SR, np.float32)
+    rng = np.random.default_rng(11)
+    for t in tags:                                          # (the voice: 2.5 s from each tag, quiet between)
+        y[int(t * SR):int((t + 2.5) * SR)] = rng.standard_normal(int(2.5 * SR)).astype(np.float32) * 0.3
+    vp = tmp / "onset-voice.wav"
+    sf.write(str(vp), y, SR)
+    nxt = tags[1:] + [43.0]
+    on = [(t, "Kesu tava lemi sora", e) for t, e in zip(tags, nxt)]
+    early = [(t - 0.5, x, e - 0.5) for t, x, e in on]
+
+    def stand_in(sure_of):
+        """Sure of sure_of(how far the lines' first tag is from the voice's first entrance) words, each where
+        the voice sings it (LEAD_S after its entrance, then a word every 0.3 s), as the aligner finds them."""
+        def al(_vp, lines):
+            n = sure_of(lines[0][0] - tags[0])
+            return [{"t": tags[i] + align.LEAD_S + 0.3 * k, "word": w, "line": i, "k": k,
+                     "score": 0.9 if 4 * i + k < n else 0.1}
+                    for i, (_t0, text, _) in enumerate(lines) for k, w in enumerate(text.split())]
+        return al
+    close = align.compare(vp, [("early", early), ("on the voice", on)],
+                          align=stand_in(lambda off: 32 if off < -0.25 else 30))
+    clear = align.compare(vp, [("early", early), ("on the voice", on)],
+                          align=stand_in(lambda off: 34 if off < -0.25 else 24))
+    got = [(r["name"], r["sure"], r.get("lead"), r.get("lead_n"), r.get("timed_better")) for r in close or []]
+    if not close or close[0]["name"] != "on the voice" or close[0].get("timed_better") != "early" \
+            or abs((close[0].get("lead") or 9) - align.LEAD_S) > 0.01 or abs((close[1].get("lead") or 9) - align.LEAD_S - 0.5) > 0.01:
+        fails.append(f"lyrics onsets: of two files about as sure, the one timed off the voice first: {got}")
+    elif not clear or clear[0]["name"] != "early" or clear[0].get("timed_better"):
+        fails.append(f"lyrics onsets: a clearly surer file not first: "
+                     f"{[(r['name'], r['sure'], r.get('onset')) for r in clear or []]}")
+    # ... but not one that leaves out sung words the other has (its last two lines' "ooh" alone: 6 words)
+    short = on[:8] + [(t, "Kesu", e) for t, _, e in on[8:]]
+    fewer = align.compare(vp, [("early", early), ("on the voice", short)],
+                          align=stand_in(lambda off: 32 if off < -0.25 else 30))
+    if not fewer or fewer[0]["name"] != "early" or fewer[0].get("timed_better"):
+        fails.append(f"lyrics onsets: a file timed better but leaving out 6 sung words taken first: "
+                     f"{[(r['name'], r['sure'], r.get('left_out'), r.get('timed_better')) for r in fewer or []]}")
+    # find-shift: the aligner sure of 36 words (of 40) with the lines 0.45-1.05 s earlier, 12 as they are
+    off_voice = align.compare(vp, [("on the voice", on)], find=True,
+                              align=stand_in(lambda off: 36 if abs(off + 0.75) <= 0.3 else 12))
+    late = [(t + 0.75, x, e + 0.75) for t, x, e in on]
+    onto = align.compare(vp, [("late", late)], find=True,
+                         align=stand_in(lambda off: 36 if abs(off) <= 0.3 else 12))
+    r0, r1 = (off_voice or [{}])[0], (onto or [{}])[0]
+    if r0.get("shift") != 0.0 or r0.get("sure") != 12 or not r0.get("shift_refused"):
+        fails.append(f"lyrics onsets: a shift moving the tags off the voice's entrances kept ({r0.get('shift')} s, "
+                     f"{r0.get('sure')} sure, tried {r0.get('tried')})")
+    elif abs(r1.get("shift", 0.0) + 0.75) > 0.3 or r1.get("shift_refused") or r1.get("sure") != 36:
+        fails.append(f"lyrics onsets: a shift moving late tags onto the voice's entrances not kept "
+                     f"({r1.get('shift')} s, {r1.get('sure')} sure, refused {r1.get('shift_refused')})")
+    # the rule itself: the first words' lead decides when both files have LEAD_MIN of them, else the entrances
+    lines = [(1.0, "Mira tolu", 2.0), (3.0, "Vela hoka", 4.0)]
+    ws = [{"t": 1.2, "line": 0, "k": 0, "score": 0.9}, {"t": 3.1, "line": 1, "k": 0, "score": 0.9},
+          {"t": 3.5, "line": 1, "k": 1, "score": 0.9}, {"t": 1.0, "line": 0, "k": 1, "score": 0.2}]
+    if align.leads(lines, ws) != (0.15, 2):
+        fails.append(f"lyrics leads: the median of the sure first words against their tags is not (0.15, 2): "
+                     f"{align.leads(lines, ws)}")
+    n = align.LEAD_MIN
+    on_t, late_t = {"lead": align.LEAD_S, "lead_n": n}, {"lead": align.LEAD_S - 0.4, "lead_n": n}
+    few = {"lead": align.LEAD_S, "lead_n": n - 1, "onset": 0.1, "onset_n": 10}
+    far = {"lead": align.LEAD_S - 0.4, "lead_n": n, "onset": 0.5, "onset_n": 10}
+    near = {"lead": align.LEAD_S - 0.05, "lead_n": n}
+    if not align.timed_better(on_t, late_t) or align.timed_better(late_t, on_t) or align.timed_better(on_t, near) \
+            or not align.timed_better(few, far) or align.timed_better(far, few):
+        fails.append("lyrics leads: timed_better does not judge by the first words' lead (0.4 s off against on time; "
+                     "0.05 s is no difference), or by the voice's entrances when one file has too few first words")
+    print("lyrics onsets: of files about as sure, the one timed on the voice first (by the first words' lead, or the "
+          "voice's entrances); a shift off the voice not kept, one onto it kept" if not fails else "lyrics onsets: FAILED")
+    return fails
+
+
 def lyrics_checks(tmp: Path) -> list[str]:
     """Badly timed lyrics are flagged (lines crammed faster than anyone sings; a squeezed file that
     ends early) and well timed ones are not; lyrics given with --lyrics move by the song's audio prep
@@ -1259,9 +2125,24 @@ def lyrics_checks(tmp: Path) -> list[str]:
     if not any("squeezed" in n and "last line" in n for n in create_song.lyrics_timing_notes(squeezed, 90.0)):
         fails.append(f"lyrics timing: a squeezed file ending at 0:24 of 1:30 not flagged: "
                      f"{create_song.lyrics_timing_notes(squeezed, 90.0)}")
+    note = tmp / "note.lrc"
+    note.write_text("[00:02.00]Mira tolu sen\n[00:06.00][Muzi kana]\n[00:12.00]Vela hoka\n", encoding="utf-8")
+    if [(t0, text, t1) for t0, text, t1 in create_song.song_lyrics(None, str(note))] != [(2.0, "Mira tolu sen", 6.0),
+                                                                                        (12.0, "Vela hoka", 22.0)]:
+        fails.append(f"lyrics: a note in square brackets read as a sung line: {create_song.song_lyrics(None, str(note))}")
     moved = create_song.move_lrc("[ar:x]\n[00:59.996]la la\n[00:00.50]na\n", lambda t: None if t < 1.0 else t + 2.0)
     if moved != "[ar:x]\n[01:02.00]la la\n":
         fails.append(f"lyrics: LRC times not moved whole: {moved!r}")
+    # a line with several time tags is sung at each; [mm:ss:xx] is a time too; an enhanced lrc's word times are no
+    # words, and move with the line (until 1.9.0: the first tag only, the others and the word times read as words)
+    multi = tmp / "multi.lrc"
+    multi.write_text("[ti:x]\n[00:12.00][00:45.50]Mira tolu\n[01:02:50]Vela <01:03.10>hoka\n[01:10.00]\n", encoding="utf-8")
+    got = [(t0, text) for t0, text, _ in create_song.song_lyrics(None, str(multi)) or []]
+    if got != [(12.0, "Mira tolu"), (45.5, "Mira tolu"), (62.5, "Vela hoka")] or create_song.is_plain(multi):
+        fails.append(f"lyrics: a line's other time tags, a [mm:ss:xx] tag or word times misread: {got}")
+    moved = create_song.move_lrc("[00:12.00][00:45.50]Mira tolu\n[01:02:50]Vela <01:03.10>hoka\n", lambda t: t + 1.0)
+    if moved != "[00:13.00][00:46.50]Mira tolu\n[01:03.50]Vela <01:04.10>hoka\n":
+        fails.append(f"lyrics: a line's other time tags or word times not moved: {moved!r}")
     f = tmp / "lyrics-shift"
     (f / ".bsmapper").mkdir(parents=True)
     (f / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"shift_s": 1.5}), encoding="utf-8")
@@ -1292,7 +2173,281 @@ def lyrics_checks(tmp: Path) -> list[str]:
             fails.append(f"lyrics: the singing after a {label!r} label is no sung line with no words: {got} {wordless}")
         if not want and (got or wordless):
             fails.append(f"lyrics: the singing after {label!r} became a sung line: {got}")
-    print("lyrics: badly timed ones flagged, moved with the audio, labels kept" if not fails else "lyrics: FAILED")
+    # lines starting in the song's last second or after its end (a longer version's repeats) are left out, said
+    end_info = {}
+    ended_l = create_song.after_the_end(create_song.Lyrics([(10.0, "Mira tolu", 14.0), (14.0, "Vela hoka", 19.5),
+                                                            (19.5, "Dolo vani", 24.0)], [(9.0, "Chorus")]), 20.0, end_info)
+    if [tuple(x) for x in ended_l] != [(10.0, "Mira tolu", 14.0), (14.0, "Vela hoka", 19.5)] \
+            or getattr(ended_l, "labels", None) != [(9.0, "Chorus")] or "after the song ends" not in str(end_info) \
+            or create_song.after_the_end([(10.0, "Mira tolu", 14.0)], 20.0) != [(10.0, "Mira tolu", 14.0)]:
+        fails.append(f"lyrics: lines after the song's end not left out: {list(ended_l)} {end_info}")
+    print("lyrics: badly timed ones flagged, moved with the audio, labels kept, lines after the song's end left out"
+          if not fails else "lyrics: FAILED")
+    return fails
+
+
+def lyrics_on_voice_checks(tmp: Path) -> list[str]:
+    """Lyric lines where the voice sings them (align.on_voice): a line whose first word the aligner is
+    sure of starts there, one without moves as the lines near it (or the song's) when they agree, a slip
+    of the aligner moves as its neighbours, a line with no words and lines whose words disagree stay, a
+    line never moves before the one before it, an end that was the next line's start stays it. The build
+    uses the moved lines (attach_words) and keeps the moves (save_lyric_moves); song_lyrics(on_voice)
+    reads them for check.py and the audit, a moves file of other lyrics moves nothing, and swap_audio
+    moves it with the lyrics."""
+    import types
+    import align
+    import swap_audio
+    import vocals
+    fails = []
+    lines = [(10.0, "Mira tolu dena", 14.0), (14.0, "Vela hoka sun", 18.0), (18.0, "Dolo vani", 20.0),
+             (30.0, "Yoma rina", 34.0), (34.0, "Kesu mano", 38.0), (38.0, create_song.UNWRITTEN, 42.0),
+             (42.0, "Sela kori", 46.0)]
+    w = lambda t, i, k, sc: {"t": t, "end": t + 0.3, "word": "x", "line": i, "k": k, "score": sc}   # noqa: E731
+    words = [w(10.8, 0, 0, 0.9), w(14.81, 1, 0, 0.8), w(18.79, 2, 0, 0.7), w(30.82, 3, 0, 0.3), w(31.5, 3, 1, 0.9),
+             w(34.8, 4, 0, 0.9), w(44.0, 6, 0, 0.9)]        # (line 6's first word 2 s after its tag: a slip)
+    out, moves, how = align.on_voice(lines, words)
+    want = [10.8, 14.81, 18.79, 30.8, 34.8, 38.0, 42.8]
+    if [round(x[0], 2) for x in out] != want or how["own"] != 4 or how["near"] != 2:
+        fails.append(f"lyrics on the voice: lines not moved where sung: {[round(x[0], 2) for x in out]} {how}")
+    if round(out[0][2], 2) != 14.81 or round(out[2][2], 2) != 20.79:
+        fails.append(f"lyrics on the voice: a line's end not moved with it: {out[:3]}")
+    spread = [w(10.8, 0, 0, 0.9), w(13.6, 1, 0, 0.9), w(18.3, 2, 0, 0.9), w(31.1, 3, 0, 0.9)]
+    out2, mv2, _ = align.on_voice(lines, spread)
+    if mv2[4] or mv2[6]:
+        fails.append(f"lyrics on the voice: lines moved by words that disagree: {mv2}")
+    far = [w(14.5, 0, 0, 0.9), w(18.5, 1, 0, 0.9), w(22.5, 2, 0, 0.9), w(34.5, 3, 0, 0.9)]
+    if any(align.on_voice(lines, far)[1]):
+        fails.append("lyrics on the voice: lines moved 4.5 s (lyrics of another version)")
+    # a line not moved by its own first word keeps to its own sure words: moved half a second earlier with
+    # the lines near it, a line whose first word comes 1.3 s after its tag (placed unsurely) starts no earlier
+    # than 2 s before its first sure word; one whose first word (fairly sure) is just before its sure words
+    # starts there; a chant's repeats ("su su su") are no such words
+    own_lines = [(10.0, "Mira tolu", 13.0), (14.0, "Vela hoka", 17.0), (18.0, "Dolo vani", 21.0),
+                 (22.0, "Tavi sela kori", 25.0), (26.0, "Su su su", 29.0), (30.0, "Yoma rina", 33.0),
+                 (34.0, "Tana mira sun", 37.0)]
+    wn = lambda t, i, k, sc, word: {"t": t, "end": t + 0.3, "word": word, "line": i, "k": k, "score": sc}   # noqa: E731
+    own_words = [wn(9.5, 0, 0, 0.9, "Mira"), wn(13.5, 1, 0, 0.9, "Vela"), wn(17.5, 2, 0, 0.9, "Dolo"),
+                 wn(23.3, 3, 0, 0.25, "Tavi"), wn(24.3, 3, 1, 0.9, "sela"), wn(24.8, 3, 2, 0.8, "kori"),
+                 wn(25.2, 4, 0, 0.3, "Su"), wn(26.6, 4, 1, 0.9, "su"), wn(27.0, 4, 2, 0.9, "su"),
+                 wn(29.5, 5, 0, 0.9, "Yoma"), wn(33.0, 6, 0, 0.5, "Tana"), wn(33.4, 6, 1, 0.9, "mira"),
+                 wn(33.8, 6, 2, 0.9, "sun")]
+    o_out, _, o_how = align.on_voice(own_lines, own_words)
+    if [round(x[0], 2) for x in o_out] != [9.5, 13.5, 17.5, 22.3, 25.5, 29.5, 33.0] or o_how.get("words") != 2:
+        fails.append(f"lyrics on the voice: a line not kept to its own sure words: {[round(x[0], 2) for x in o_out]} {o_how}")
+    # a line whose sure first word is where its tag is (0.03 s on: no move) stays there, though its next sure words
+    # come 3.5 s later (a first word held long): until 1.9.0 it lost its first word's say, and its later words
+    # pushed it 1.5 s late
+    held_lines = [(6.0, "Kesu lemi", 9.0), (10.0, "Oma tavi sela", 15.0), (16.0, "Yoma rina", 19.0)]
+    held_words = [wn(6.0, 0, 0, 0.9, "Kesu"), wn(10.03, 1, 0, 0.9, "Oma"), wn(13.5, 1, 1, 0.9, "tavi"),
+                  wn(13.8, 1, 2, 0.9, "sela"), wn(16.0, 2, 0, 0.9, "Yoma")]
+    h_out = [round(x[0], 2) for x in align.on_voice(held_lines, held_words)[0]]
+    if h_out != [6.0, 10.0, 16.0]:
+        fails.append(f"lyrics on the voice: a line at its own sure first word moved by its later words: {h_out}")
+    # outside its bounds a line goes to its first word where the aligner placed it (0.39) between them, not the
+    # earliest; a first word 0.2 sure right before its next word, sure, is where its line starts (sung over a
+    # beat), with only that one sure word after it; one 0.1 sure is not (the line moves with the lines near it)
+    at_lines = [(10.0, "Mira tolu", 13.0), (14.0, "Vela hoka", 17.0), (18.0, "Dolo vani", 21.0),
+                (22.0, "Tavi sela kori", 25.0), (26.0, "Yoma rina", 29.0), (30.0, "Tana mira", 33.0),
+                (34.0, "Kesu lemi", 37.0)]
+    at_words = [wn(9.5, 0, 0, 0.9, "Mira"), wn(13.5, 1, 0, 0.9, "Vela"), wn(17.5, 2, 0, 0.9, "Dolo"),
+                wn(23.3, 3, 0, 0.39, "Tavi"), wn(24.3, 3, 1, 0.9, "sela"), wn(24.8, 3, 2, 0.8, "kori"),
+                wn(26.4, 4, 0, 0.2, "Yoma"), wn(26.8, 4, 1, 0.9, "rina"),
+                wn(30.4, 5, 0, 0.1, "Tana"), wn(30.8, 5, 1, 0.9, "mira")]
+    a_out = [round(x[0], 2) for x in align.on_voice(at_lines, at_words)[0]]
+    if a_out != [9.5, 13.5, 17.5, 23.3, 26.4, 29.5, 33.5]:
+        fails.append(f"lyrics on the voice: a line not at its first word within its bounds, or a first word its sure "
+                     f"next word vouches for not where its line starts: {a_out}")
+    # a first word 3.4 s after its tag, its sure next word right after it, starts its line (it had stayed with the
+    # lines near it, in a silence): the lines near it agree where they are sung, so its own time alone is wrong
+    far_lines = [(10.0, "Mira tolu", 13.0), (14.0, "Vela hoka", 17.0), (18.0, "Dolo vani kesu", 24.0),
+                 (24.0, "Yoma rina", 27.0)]
+    far_words = [wn(10.0, 0, 0, 0.9, "Mira"), wn(14.0, 1, 0, 0.9, "Vela"), wn(21.4, 2, 0, 0.5, "Dolo"),
+                 wn(21.7, 2, 1, 0.9, "vani"), wn(22.1, 2, 2, 0.9, "kesu"), wn(24.0, 3, 0, 0.9, "Yoma")]
+    f_out = [round(x[0], 2) for x in align.on_voice(far_lines, far_words)[0]]
+    if f_out != [10.0, 14.0, 21.4, 24.0]:
+        fails.append(f"lyrics on the voice: a line whose first word is over 3 s from its tag not moved there: {f_out}")
+    # a line the lyrics end with a pause whose sure words all come after the pause starts is sung after it (the
+    # line and the pause swapped); one with a sure word before the pause, or followed by the next line, is not
+    p_lines = [(10.0, "Mira tolu", 13.0), (14.0, "Vela hoka sumi", 16.0), (22.0, "Dolo vani kesu", 25.0),
+               (26.0, "Yoma rina tavi", 28.0), (31.0, "Tana mira", 34.0)]
+    p_words = [wn(10.0, 0, 0, 0.9, "Mira"), wn(10.5, 0, 1, 0.9, "tolu"), wn(17.0, 1, 0, 0.5, "Vela"),
+               wn(17.4, 1, 1, 0.9, "hoka"), wn(17.8, 1, 2, 0.9, "sumi"), wn(24.1, 2, 0, 0.9, "Dolo"),
+               wn(24.5, 2, 1, 0.9, "vani"), wn(25.2, 2, 2, 0.9, "kesu"), wn(27.5, 3, 0, 0.9, "Yoma"),
+               wn(28.4, 3, 1, 0.9, "rina"), wn(28.8, 3, 2, 0.9, "tavi"), wn(31.0, 4, 0, 0.9, "Tana")]
+    p_out = align.sung_after_pause(p_lines, p_words)
+    if p_out != [(1, 14.0, 17.4)]:
+        fails.append(f"lyrics on the voice: a line sung after the pause the lyrics end it with not found: {p_out}")
+    # such a line, its first word 7 s after its tag, goes there when the lines near it agree where they are sung
+    # (the line before it ends where it did); with no agreement near it, as far as any line moves
+    s_lines = [(10.0, "Mira tolu", 13.0), (14.0, "Vela hoka", 18.0), (18.0, "Dolo vani kesu", 20.0),
+               (30.0, "Yoma rina", 33.0), (34.0, "Tana mira", 37.0)]
+    s_words = [wn(10.0, 0, 0, 0.9, "Mira"), wn(14.0, 1, 0, 0.9, "Vela"), wn(25.0, 2, 0, 0.5, "Dolo"),
+               wn(25.4, 2, 1, 0.9, "vani"), wn(25.8, 2, 2, 0.9, "kesu"), wn(30.0, 3, 0, 0.9, "Yoma"),
+               wn(34.0, 4, 0, 0.9, "Tana")]
+    s_out = [(round(a, 2), round(c, 2)) for a, _, c in align.on_voice(s_lines, s_words)[0]]
+    lone = [(round(a, 2), round(c, 2)) for a, _, c in
+            align.on_voice(s_lines[1:3], [dict(w, line=w["line"] - 1) for w in s_words if w["line"] in (1, 2)])[0]]
+    if s_out[1:3] != [(14.0, 18.0), (25.0, 27.0)] or lone != [(14.0, 21.0), (21.0, 23.0)]:
+        fails.append(f"lyrics on the voice: a line timed in the pause before it not moved where it is sung: {s_out} {lone}")
+    # a line started in the middle of its singing whose first word, however unsure, lies where the voice comes in
+    # after a pause starts there (a pickup 0.7 s before its sure next word); not where the line already starts on
+    # such a place, where the line before it is still sung, or with no pause there
+    pz_lines = [(10.0, "Mira tolu", 12.0), (14.0, "Vela hoka sumi", 17.0), (18.0, "Dolo vani", 21.0)]
+    pz_words = [wn(10.0, 0, 0, 0.9, "Mira"), wn(10.5, 0, 1, 0.9, "tolu"), wn(13.3, 1, 0, 0.15, "Vela"),
+                wn(14.0, 1, 1, 0.9, "hoka"), wn(14.5, 1, 2, 0.9, "sumi"), wn(18.0, 2, 0, 0.9, "Dolo")]
+    pz = lambda ps, ws=pz_words: [round(x[0], 2) for x in align.on_voice(pz_lines, ws, ps)[0]]   # noqa: E731
+    still = [dict(w, end=13.4) if w["word"] == "tolu" else w for w in pz_words]
+    if pz([13.28]) != [10.0, 13.28, 18.0] or pz([13.28, 14.0]) != [10.0, 14.0, 18.0] or pz([12.0]) != [10.0, 14.0, 18.0] \
+            or pz([13.28], still) != [10.0, 14.0, 18.0] or align.on_voice(pz_lines, pz_words, [13.28])[2].get("pause") != 1:
+        fails.append(f"lyrics on the voice: a line's first word where the voice comes in after a pause not taken (or taken "
+                     f"where it should not be): {pz([13.28])} {pz([13.28, 14.0])} {pz([12.0])} {pz([13.28], still)}")
+    # where the voice comes in after a pause: the first 10 ms 10 dB over the quiet before it (a voice made up of
+    # two notes after silences, a dip of 6 dB in the middle of one not counted)
+    sr_ = 16000
+    tone = lambda d, amp: amp * np.sin(2 * np.pi * 220 * np.arange(int(d * sr_)) / sr_)   # noqa: E731
+    v_ = np.concatenate([np.zeros(sr_), tone(1.0, 0.3), tone(0.3, 0.15), tone(0.7, 0.3), np.zeros(sr_ // 2), tone(1.0, 0.3)])
+    vw = tmp / "pause_voice.wav"
+    sf.write(str(vw), v_.astype(np.float32), sr_)
+    pe = [round(float(t), 2) for t in align.pause_ends(vw)]
+    if pe != [1.0, 3.5]:
+        fails.append(f"lyrics on the voice: where the voice comes in after a pause wrong: {pe}")
+    # a line whose sure first word comes 0.8 s before its tag while the lines near it moved 0.2 s later (taken
+    # for a slip) starts there when its next sure words follow it ("Kesu kesu tava lemi": the repeat left out);
+    # one whose first word is 2 s before them is a slip: the line moves with the lines near it
+    slip_lines = [(10.0, "Mira tolu", 13.0), (14.0, "Vela hoka", 17.0), (18.0, "Dolo vani", 21.0),
+                  (22.0, "Kesu kesu tava lemi", 26.0), (26.0, "Yoma rina", 29.0)]
+    near_words = [wn(10.2, 0, 0, 0.9, "Mira"), wn(14.2, 1, 0, 0.9, "Vela"), wn(18.2, 2, 0, 0.9, "Dolo"),
+                  wn(26.2, 4, 0, 0.9, "Yoma")]
+    sung = near_words + [wn(21.2, 3, 0, 0.7, "Kesu"), wn(21.6, 3, 1, 0.8, "kesu"), wn(22.0, 3, 2, 0.95, "tava"),
+                         wn(22.3, 3, 3, 0.9, "lemi")]
+    slip = near_words + [wn(19.6, 3, 0, 0.7, "Kesu"), wn(22.2, 3, 1, 0.9, "kesu"), wn(22.6, 3, 2, 0.9, "tava"),
+                         wn(22.9, 3, 3, 0.9, "lemi")]
+    got_sung = round(align.on_voice(slip_lines, sung)[0][3][0], 2)
+    got_slip = round(align.on_voice(slip_lines, slip)[0][3][0], 2)
+    if got_sung != 21.2 or got_slip != 22.2:
+        fails.append(f"lyrics on the voice: a sure first word its next words follow not where the line starts "
+                     f"({got_sung}, want 21.2), or a slip taken ({got_slip}, want 22.2)")
+    tight = [(10.0, "Mira tolu", 10.3), (10.3, "Vela hoka", 14.0)]
+    t_out = align.on_voice(tight, [w(10.6, 0, 0, 0.9), w(10.2, 1, 0, 0.9)])[0]
+    if not t_out[1][0] > t_out[0][0]:
+        fails.append(f"lyrics on the voice: a line moved before the one before it: {t_out}")
+    # the build: the lines it uses, the report, the moves it keeps; check.py's and the audit's lines
+    # the second look: each line from the look the aligner fits better, never out of order
+    first_ = [w(10.8, 0, 0, 0.5), w(11.2, 0, 1, 0.5), w(14.8, 1, 0, 0.9), w(18.8, 2, 0, 0.7)]
+    second_ = [w(10.85, 0, 0, 0.9), w(11.25, 0, 1, 0.8), w(14.5, 1, 0, 0.4), w(9.0, 2, 0, 0.95)]
+    best_ = align.better_lines(first_, second_, 3)
+    if [(x["line"], x["t"]) for x in best_] != [(0, 10.85), (0, 11.25), (1, 14.8), (2, 18.8)]:
+        fails.append(f"lyrics on the voice: the better look not kept line by line: {[(x['line'], x['t']) for x in best_]}")
+    real_wt, real_al, real_stem = align.word_times, align._aligned, vocals.stem_path
+    try:
+        align.word_times = lambda voice, lyr: words
+        align._aligned = lambda *args_: []                 # (the second look finds nothing better here)
+        vocals.stem_path = lambda src, folder=None: Path("voice.flac")
+        a = types.SimpleNamespace(lyrics=create_song.Lyrics(list(lines), [(25.0, "Chorus")]), voice=object(),
+                                  voice_src="song.ogg")
+        info = {}
+        create_song.attach_words(a, info)
+    finally:
+        align.word_times, align._aligned, vocals.stem_path = real_wt, real_al, real_stem
+    if [round(x[0], 2) for x in a.lyrics] != want or getattr(a.lyrics, "labels", None) != [(25.0, "Chorus")] \
+            or "6 of 7 lines moved" not in str(info.get("lyrics_on_voice")) or len(a.lyric_moves or []) != 6:
+        fails.append(f"lyrics on the voice: the build's lines not moved: {info.get('lyrics_on_voice')}")
+    f = tmp / "on-voice"
+    (f / ".bsmapper").mkdir(parents=True)
+    (f / ".bsmapper" / "lyrics.lrc").write_text(
+        "".join(f"[00:{t0:05.2f}]{text}\n" for t0, text, _ in lines if text != create_song.UNWRITTEN) + "[00:46.00]\n",
+        encoding="utf-8")
+    create_song.save_lyric_moves(f, a)
+    got = create_song.song_lyrics(f, on_voice=True)
+    given = create_song.song_lyrics(f)
+    if [round(x[0], 2) for x in got] != [10.8, 14.81, 18.79, 30.8, 34.8, 42.8] or [x[0] for x in given][:2] != [10.0, 14.0]:
+        fails.append(f"lyrics on the voice: the kept moves not read back: {[round(x[0], 2) for x in got]}")
+    (f / ".bsmapper" / "lyrics.lrc").write_text("[00:10.00]Kana desu\n[00:14.00]Vela hoka sun\n", encoding="utf-8")
+    other = create_song.song_lyrics(f, on_voice=True)
+    if [round(x[0], 2) for x in other] != [10.0, 14.81]:
+        fails.append(f"lyrics on the voice: a moves file of other lyrics moved them: {list(other)}")
+    (f / ".bsmapper" / "lyrics.lrc").write_text(
+        "".join(f"[00:{t0:05.2f}]{text}\n" for t0, text, _ in lines if text != create_song.UNWRITTEN), encoding="utf-8")
+    shift = lambda t: t + 2.0   # noqa: E731
+    extra = swap_audio.lyrics_extra(f, shift)
+    for name, text in extra.items():
+        (f / name).write_text(text, encoding="utf-8")
+    after = create_song.song_lyrics(f, on_voice=True)
+    if len(extra) != 2 or [round(x[0], 2) for x in after][:2] != [12.8, 16.81]:
+        fails.append(f"lyrics on the voice: the moves not moved with the lyrics on an audio swap: "
+                     f"{sorted(extra)} {[round(x[0], 2) for x in after]}")
+    print("lyrics on the voice: lines moved where sung (own word, near, song), slips and disagreement left, kept "
+          "for check.py and the audit, moved on an audio swap" if not fails else "lyrics on the voice: FAILED")
+    return fails
+
+
+def voice_stop_checks(tmp: Path) -> list[str]:
+    """A timed line that runs on to the next line's tag over a pause in the singing ends where the voice
+    stops (align.voice_stops), read back from the next tag (a breath inside the line never ends it), never
+    before the aligner's last word of the line, only with the voice quiet after it (a soft held note keeps
+    the line); a line with its own end, or followed at once, keeps it; the build keeps the ends with the
+    moves, the tools read them back, and an audio swap moves them."""
+    import types
+    import align
+    import swap_audio
+    fails = []
+    sr_ = 16000
+    tone = lambda d, amp: amp * np.sin(2 * np.pi * 220 * np.arange(int(d * sr_)) / sr_)   # noqa: E731
+    gap = lambda d: np.zeros(int(d * sr_))                  # noqa: E731
+    # sung 1-4 s with a breath at 2.0-2.15, quiet to 9; sung 9-11, a soft held note (-8 dB) to 14, quiet to 15;
+    # sung 15-17, quiet to the end (25 s)
+    v_ = np.concatenate([gap(1.0), tone(1.0, 0.3), gap(0.15), tone(1.85, 0.3), gap(5.0), tone(2.0, 0.3),
+                         tone(3.0, 0.12), gap(1.0), tone(2.0, 0.3), gap(8.0)])
+    vw = tmp / "stop_voice.wav"
+    sf.write(str(vw), v_.astype(np.float32), sr_)
+    lines = [(1.0, "Mira tolu", 9.0), (9.0, "Vela hoka", 15.0), (15.0, "Dolo vani", 25.0)]
+    out, ended = align.voice_stops(vw, lines)
+    if [round(x[2], 2) for x in out] != [4.25, 15.0, 17.25] or ended != [0, 2]:
+        fails.append(f"line ends: a line running on over a pause not ended where the voice stops (or a soft held "
+                     f"note taken for one): {[round(x[2], 2) for x in out]} {ended}")
+    own = [(1.0, "Mira tolu", 6.0), (9.0, "Vela hoka", 15.0)]
+    if [round(x[2], 2) for x in align.voice_stops(vw, own)[0]] != [6.0, 15.0]:
+        fails.append("line ends: a line with an end of its own (an empty tag) moved")
+    wd = [{"t": 7.0, "end": 7.5, "word": "tolu", "line": 0, "k": 1, "score": 0.3}]
+    if [round(x[2], 2) for x in align.voice_stops(vw, lines, wd)[0]][0] != 9.0:
+        fails.append("line ends: a line ended before the aligner's last word of it")
+    f = tmp / "voice-stops"
+    (f / ".bsmapper").mkdir(parents=True)
+    (f / ".bsmapper" / "lyrics.lrc").write_text("[00:01.00]Mira tolu\n[00:09.00]Vela hoka\n", encoding="utf-8")
+    a = types.SimpleNamespace(lyric_moves=[(1.0, "Mira tolu", 1.0, 4.25)], lyrics_moved_by=0.0)
+    create_song.save_lyric_moves(f, a)
+    got = [(round(x[0], 2), round(x[2], 2)) for x in create_song.song_lyrics(f, on_voice=True)]
+    if got != [(1.0, 4.25), (9.0, 19.0)]:
+        fails.append(f"line ends: the build's end not read back for the tools: {got}")
+    for name, text in swap_audio.lyrics_extra(f, lambda t: t + 2.0).items():
+        (f / name).write_text(text, encoding="utf-8")
+    after = [(round(x[0], 2), round(x[2], 2)) for x in create_song.song_lyrics(f, on_voice=True)]
+    if after[0] != (3.0, 6.25):
+        fails.append(f"line ends: the end not moved with the lyrics on an audio swap: {after}")
+    # a line timed 5 s early into a silence of the voice, its first word (unsure) where the voice comes in, starts
+    # there and the line before it keeps its end; not with the voice singing in between, nor 11 s away
+    sl = [(10.0, "Mira tolu", 14.0), (14.0, "Vela hoka sun", 22.0), (22.0, "Dolo vani", 26.0)]
+    sw = lambda t, i, k, sc: {"t": t, "end": t + 0.3, "word": "x", "line": i, "k": k, "score": sc}   # noqa: E731
+    s_words = [sw(10.0, 0, 0, 0.9), sw(12.5, 0, 1, 0.9), sw(19.0, 1, 0, 0.3), sw(19.5, 1, 1, 0.3), sw(20.0, 1, 2, 0.3),
+               sw(22.0, 2, 0, 0.9)]
+    frames = np.zeros(2600, dtype=bool)
+    frames[1000:1350] = frames[1900:2150] = frames[2200:2500] = True
+    s_out, _, s_how = align.on_voice(sl, s_words, [10.0, 19.0, 22.0], (frames, 0.01))
+    sung_between = frames.copy()
+    sung_between[1500:1600] = True
+    s_sung = align.on_voice(sl, s_words, [10.0, 15.0, 19.0, 22.0], (sung_between, 0.01))[0]
+    far_l = [(10.0, "Mira tolu", 14.0), (14.0, "Vela hoka sun", 34.0), (34.0, "Dolo vani", 38.0)]
+    far_w = [sw(10.0, 0, 0, 0.9), sw(30.2, 1, 0, 0.3), sw(34.0, 2, 0, 0.9)]
+    far_f = np.zeros(3800, dtype=bool)
+    far_f[1000:1350] = far_f[3020:3200] = far_f[3400:3700] = True
+    s_far = align.on_voice(far_l, far_w, [10.0, 30.2, 34.0], (far_f, 0.01))[0]
+    if [(round(a_, 2), round(c_, 2)) for a_, _, c_ in s_out][:2] != [(10.0, 14.0), (19.0, 22.0)] or s_how.get("silence") != 1 \
+            or round(s_sung[1][0], 2) != 14.0 or round(s_far[1][0], 2) != 14.0:
+        fails.append(f"line starts: a line timed into a silence before its singing not moved where the voice comes in "
+                     f"(or moved over singing, or 16 s away): {s_out} {s_how} {s_sung[1]} {s_far[1]}")
+    print("line ends and starts: a line running on over a pause ends where the voice stops (not at a breath, a soft "
+          "held note or before its last word), kept for the tools, moved on an audio swap; a line timed into a silence "
+          "starts where the voice comes in" if not fails else "line ends and starts: FAILED")
     return fails
 
 
@@ -1875,8 +3030,11 @@ def footprint_checks(tmp: Path) -> list[str]:
     lyric line is found in a Python string (test data), in a quote inside a docstring or a comment and in a
     page's quote, also with one rare word in it; not in a docstring's own prose, nor when its words are all
     everyday ones or the repository's own (its prose's, in two files). A title that ends in "!" is found in
-    a sentence. The game's own light names in environment-lights.json are no one's, while its note is
-    still searched. Made-up words only."""
+    a sentence. A name broken over two lines of a docstring, a comment or a page, or written as Python
+    strings one after the other, is found, also with an "'s" after it, but not over a blank line; a quote
+    over a page's line break or over two comment lines, and a line of lyrics in single quotes, are found
+    too. The game's own light names in environment-lights.json are no one's, while its note is still
+    searched. Made-up words only."""
     import contextlib
     import io
     import uuid
@@ -1920,8 +3078,23 @@ def footprint_checks(tmp: Path) -> list[str]:
             ("e.md", 'A hook such as "morrow\n  vexil quinth", quoted.\n', 1, "a page's quote over a line break"),
             ("f.py", 'MSG = "tell me what you see"\n', 0, "everyday speech"),
             ("g.py", 'MSG = "we feel the thrum of it"\n', 0, "the repository's own words"),
-            ("h.py", 'HOOK = "you made me a zorvex"\n', 1, "one rare word")]:
+            ("h.py", 'HOOK = "you made me a zorvex"\n', 1, "one rare word"),
+            ("k.md", 'A hook such as "morrow\nvexil quinth", quoted.\n', 1, "a page's quote over an unindented break"),
+            ("l.py", '# a hook like "morrow\n# vexil quinth" sung\nx = 1\n', 1, "a quote over two comment lines")]:
         got = len(footprint_check.find_in(text, Path(name), [], frags, own))
+        if got != want:
+            fails.append(f"footprint check: {what}: {got} found, {want} expected")
+    name = [("Vexil Quarn", "title", True)]
+    lyric = [("dorn morrow vexil quinth", "lyrics", False)]
+    for fname, text, terms, want, what in [
+            ("m.py", 'def f():\n    """Seven of Vexil\n    Quarn\'s lines."""\n', name, 1, "a name over a docstring's line break"),
+            ("n.py", "x = 1  # as Vexil\n# Quarn sings it\n", name, 1, "a name over two comment lines"),
+            ("o.md", "the hook of Vexil\nQuarn's song\n", name, 1, "a name over a page's line break"),
+            ("p.py", 'MSG = ("by Vexil "\n       "Quarn")\n', name, 1, "a name in Python strings one after the other"),
+            ("q.md", "the end of Vexil\n\nQuarn's part\n", name, 0, "a name over a blank line"),
+            ("r.md", "it goes 'Dorn morrow vexil quinth' twice\n", lyric, 1, "a line of lyrics in single quotes"),
+            ("s.md", "Dorn morrow\nvexil quinth, it goes\n", lyric, 1, "a line of lyrics over a line break")]:
+        got = len(footprint_check.find_in(text, Path(fname), terms, set()))
         if got != want:
             fails.append(f"footprint check: {what}: {got} found, {want} expected")
     title = [("Vexil Quarn!", "title", True)]           # (no word boundary after a "!")
@@ -1994,6 +3167,42 @@ def figure_checks() -> list[str]:
     mistakes = [e for e in FG.check_moves(SELFTEST_MOVES) if not FG.is_note(e)]
     if mistakes:
         fails.append(f"figures: the self-test's moves have mistakes: {mistakes}")
+    # a figure danced twice in a row whose hands end on the swing they start on (down, up, down) is danced
+    # upside down the second time, as neither it nor its mirror fits: a note; down, up, down, up flows on
+    thrice = FG.check_moves({"figures": {"thrice": {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.dD."]},
+                                         "four": {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.dD.", ".uU.|....|...."]}},
+                             "sections": [{"from": "0:00", "to": "0:30", "figures": ["thrice", "four"]}]})
+    if sorted(e.split(":")[0] for e in thrice if "into its first" in e) != ["figure thrice", "figure thrice"] \
+            or not all(FG.is_note(e) for e in thrice):
+        fails.append(f"figures: a figure that cannot be danced again as written or mirrored not noted: {thrice}")
+    # one hand ending on the swing it starts on, the other flowing on: danced again as it fits the other
+    # hand, the first hand's first cut turned over (not upside down); a part danced on its words naming
+    # the figure alone dances on to the bar line after them, so into its start again: the same notes
+    lefty = {"figures": {"lefty": {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.d.."]}},
+             "sections": [{"from": "0:00", "to": "0:30", "figures": ["lefty"]}]}
+    said = [e for e in FG.check_moves(lefty) if "into its first" in e]
+    if len(said) != 1 or "left hand" not in said[0] or "first cut turned over" not in said[0] or "upside down" in said[0]:
+        fails.append(f"figures: one hand coming into a figure danced again on the other swing not said as such: {said}")
+    # a hand that touches a dot first comes in on the swing before its first cut's (the dot is that swing); a
+    # part's join into a figure for one hand, and into the figure it has just danced (round again), are noted
+    # where that figure comes upside down
+    dotted = FG.figure_from_spec("dotted", {"poses": ["....|....|.o..", ".u..|....|...."]}).first_parities()
+    if dotted != {0: "fore"}:
+        fails.append(f"figures: a figure starting on a dot and then an up cut does not come in on the forehand: {dotted}")
+    pair = {"poses": ["....|....|.dD.", ".uU.|....|...."]}
+    solo = FG.check_moves({"figures": {"pair": pair, "solo": {"poses": [".u..|....|....", "....|....|.d.."]}},
+                           "sections": [{"from": "0:00", "to": "0:30", "figures": ["pair", "solo"], "repeat": 1}]})
+    round_ = FG.check_moves({"figures": {"b": {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.dD."]},
+                                         "c": {"poses": [".uU.|....|....", "....|....|.dD.", ".uU.|....|...."]}},
+                             "sections": [{"from": "0:00", "to": "0:30", "figures": ["b", "c", "b"], "repeat": 1}]})
+    if sum(1 for e in solo if "1 of the 2 joins" in e and "pair then solo" in e) != 1 \
+            or sum(1 for e in round_ if "1 of the 3 joins" in e and "b then b" in e) != 1:
+        fails.append(f"figures: a join into a one-hand figure, or into the figure just danced, that comes upside "
+                     f"down not noted: {solo} / {round_}")
+    worded = FG.check_moves({"figures": {"thrice": {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.dD."]}},
+                             "sections": [{"words": "kavo lemi", "figures": ["thrice"]}]})
+    if sum(1 for e in worded if "into its first" in e and "upside down" in e) != 2:
+        fails.append(f"figures: a figure danced on its words, alone, not noted where it comes round again: {worded}")
     # a dance cutting straight up or down more than a third of the time it is danced gets a note (human
     # dance maps: a tenth to a third), and its file is still played; arms thrown out and across get none
     pump = {"figures": {"pump": {"poses": ["....|....|.d..", "....|....|..D.", "....|.u..|....", "....|..U.|...."] * 3}}}
@@ -2011,12 +3220,97 @@ def figure_checks() -> list[str]:
     figs = {"one": FG.figure_from_spec("one", {"poses": ["....|....|.d..", "....|....|..D.", "....|.u..|....", "....|..U.|...."]}),
             "two": FG.figure_from_spec("two", {"poses": ["....|....|.dD."] + ["-"] * 7})}
     secs = [{"t0": 0.0, "t1": 16.0, "figures": ["one", "two"]}]
-    plan = FG.plan_bars({k: 2.0 * k for k in range(8)}, {6: (0, "same")}, figs, secs, random.Random(1))
-    got = [(plan[k]["fig"], plan[k]["phase"]) for k in range(6)]
-    if got != [("one", 0.0), ("one", 0.0), ("two", 0.0), ("two", 4.0), ("one", 0.0), ("one", 0.0)]:
-        fails.append(f"figures: a section's figures not danced in turn: {got}")
-    if plan[6].get("copy_of") != 0 or plan[6]["fig"] != "one":
-        fails.append(f"figures: a bar playing an earlier bar again did not take its figure: {plan[6]}")
+    plan = FG.plan_bars({k: 2.0 * k for k in range(8)}, {4: (0, "same"), 5: (1, "same"), 6: (0, "same")}, figs, secs,
+                        random.Random(1))
+    got = [(plan[k]["fig"], plan[k]["phase"]) for k in range(8)]
+    if got != [("one", 0.0), ("one", 0.0), ("two", 0.0), ("two", 4.0), ("one", 0.0), ("one", 0.0), ("two", 0.0), ("two", 4.0)]:
+        fails.append(f"figures: a section's figures not danced in turn (also where its music repeats inside it): {got}")
+    # a bar playing an earlier bar of its own part again is that bar's copy where it dances the same figure at the
+    # same place (its blocks are played again), not where the section's turn dances another figure there
+    if [plan[k].get("copy_of") for k in (4, 5, 6)] != [0, 1, None]:
+        fails.append(f"figures: bars of a part playing its earlier bars again not marked copies just where they "
+                     f"dance the same: {[plan[k].get('copy_of') for k in (4, 5, 6)]}")
+    # a part whose music repeats inside it dances every figure its section lists (a two-bar loop under a dance
+    # of four bars: the figures in turn, none a copy)
+    loop = {k: (k - 2, "same") for k in range(2, 8)}
+    plan = FG.plan_bars({k: 2.0 * k for k in range(8)}, loop, figs, [dict(secs[0], figures=["two", "one"])], random.Random(1))
+    if [plan[k]["fig"] for k in range(8)] != ["two", "two", "one", "one", "two", "two", "one", "one"] \
+            or any(plan[k].get("copy_of") is not None for k in range(8)):
+        fails.append(f"figures: a part whose music repeats inside it did not dance its later figures: "
+                     f"{[(plan[k]['fig'], plan[k].get('copy_of')) for k in range(8)]}")
+    # a part that comes back as another section with the same figures plays the bars again; a copied play of
+    # the section's next figure is its turn (the next figure follows)
+    again = [{"t0": 0.0, "t1": 8.0, "figures": ["one", "two"]}, {"t0": 8.0, "t1": 16.0, "figures": ["one", "two"]}]
+    plan = FG.plan_bars({k: 2.0 * k for k in range(8)}, {4: (0, "same"), 5: (1, "same")}, figs, again, random.Random(1))
+    got = [(plan[k]["fig"], plan[k]["phase"], plan[k].get("copy_of")) for k in range(4, 8)]
+    if got != [("one", 0.0, 0), ("one", 0.0, 1), ("two", 0.0, None), ("two", 4.0, None)]:
+        fails.append(f"figures: a part that comes back did not play the bars again, then its section's next figure: {got}")
+    # ... unless its own part's section names other figures (the video danced that chorus otherwise);
+    # with no section there, the earlier bar's figure comes back
+    two_parts = [{"t0": 0.0, "t1": 8.0, "figures": ["one"]}, {"t0": 8.0, "t1": 16.0, "figures": ["two"]}]
+    plan = FG.plan_bars({k: 2.0 * k for k in range(8)}, {5: (1, "same")}, figs, two_parts, random.Random(1))
+    if plan[5]["fig"] != "two" or plan[5].get("copy_of") is not None:
+        fails.append(f"figures: a part whose section names its own figures danced an earlier part's instead: {plan[5]}")
+    plan = FG.plan_bars({k: 2.0 * k for k in range(8)}, {5: (1, "same")}, figs, two_parts[:1], random.Random(1))
+    if plan[5].get("copy_of") != 1 or plan[5]["fig"] != "one":
+        fails.append(f"figures: a part with no section did not play the earlier part's figure again: {plan[5]}")
+    # a figure shorter than its bar (two beats) is danced again to the bar line where a part placed by its
+    # time dances it (until 1.9.0 the bar's second half danced none of it); on its words it keeps its length
+    short_file = {"figures": {"clap": {"poses": ["....|....|.d..", "....|....|..D.|<"], "length": 2}},
+                  "sections": [{"from": "0:00", "to": "0:16", "figures": ["clap"]},
+                               {"words": "kesu tava", "figures": ["clap"]}]}
+    fs_, ss_ = FG.song_figures(short_file, [(20.0, "Kesu tava lemi", 22.0)], None)
+    got_ = [(at, sorted(p_)) for at, p_ in fs_["clap"].poses]
+    if fs_["clap"].length != 4.0 or got_ != [(0.0, [0]), (1.0, [1]), (2.0, [0]), (3.0, [1])] \
+            or sorted(fs_["clap"].body) != [1.0, 3.0]:
+        fails.append(f"figures: a two-beat figure not danced again to its bar line: {fs_['clap'].length} {got_} "
+                     f"{fs_['clap'].body}")
+    if [s_.get("beats") for s_ in ss_ if "anchor" in s_] != [2.0]:
+        fails.append(f"figures: a two-beat figure danced on its words not as long as written: {ss_}")
+    four = FG.figure_from_spec("four", {"poses": ["....|....|.d..", "....|....|..D."]})
+    if FG.filled_bars(four) is not four:
+        fails.append("figures: a figure that fills its bar was changed by filled_bars")
+    # a figure longer than whole bars gets the bars that cover it, every pose danced (until 1.9.0 a ten-beat one
+    # was rounded to two bars, halves to even, its last two beats never danced)
+    ten = FG.figure_from_spec("ten", {"poses": ["....|....|.d..", "....|....|..D."] * 5, "length": 10})
+    ten_f = FG.filled_bars(ten)
+    if FG.fig_bars(10) != 3 or FG.fig_bars(2) != 1 or FG.fig_bars(8) != 2 or ten_f.length != 12.0 \
+            or [at for at, _ in ten_f.poses][:10] != [at for at, _ in ten.poses]:
+        fails.append(f"figures: a ten-beat figure not planned for the three bars that cover it ({FG.fig_bars(10)}, "
+                     f"{ten_f.length}, {[at for at, _ in ten_f.poses]})")
+    # a section's "repeat": 1 dances its one-bar figures once each, in turn (a video doing one move a bar);
+    # its one-bar figures are then not danced twice in a row (no note on their seam), and a wrong count is a mistake
+    once = {"from": "0:00", "to": "0:16", "figures": ["one", "three"], "repeat": 1}
+    figs_once, sec_once = FG.song_figures({"figures": {"one": {"poses": ["....|....|.d..", "....|....|..D.", "....|.u..|....",
+                                                                        "....|..U.|...."]},
+                                                       "three": {"poses": ["....|....|z..C", "....|....|.dD."]}},
+                                           "sections": [once]}, None, None)
+    plan = FG.plan_bars({k: 2.0 * k for k in range(8)}, {}, figs_once, sec_once, random.Random(1))
+    if [plan[k]["fig"] for k in range(4)] != ["one", "three", "one", "three"]:
+        fails.append(f"figures: a section with repeat 1 did not dance its one-bar figures once each: "
+                     f"{[plan[k]['fig'] for k in range(4)]}")
+    seam_file = {"figures": {"tick": {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.dD."]},
+                             "tock": {"poses": ["....|....|.dD.", ".uU.|....|...."]}},
+                 "sections": [dict(once, figures=["tick", "tock"])]}
+    if any("into its first" in e for e in FG.check_moves(seam_file)) \
+            or not any("into its first" in e for e in FG.check_moves({**seam_file, "sections": [dict(once, figures=["tick", "tock"], repeat=2)]})):
+        fails.append(f"figures: a section's repeat not counted for a figure danced twice in a row: {FG.check_moves(seam_file)}")
+    for bad in (0, 2.5, "x", 9):
+        if not any("repeat is a whole number" in e for e in FG.check_moves({**seam_file, "sections": [dict(once, figures=["tick"], repeat=bad)]})):
+            fails.append(f"figures: a section's repeat of {bad!r} not named as a mistake")
+    # a words section's "except" leaves out places its words are sung but the video does not dance them (song
+    # times, moved with the audio's lead-in like from and to); a time that cannot be read is a mistake
+    import create_song as CS_
+    lyr_ex = [(10.0, "Kavo lemi sa", 13.0), (30.0, "Kavo lemi sa", 33.0), (50.0, "Kavo lemi sa", 53.0)]
+    ex_sec = {"words": "kavo lemi", "figures": ["tick"], "except": ["0:30.40"]}
+    ex_file = {"figures": {"tick": {"poses": ["....|....|.dD.", ".uU.|....|...."]}}, "sections": [ex_sec]}
+    got = [s_["anchor"] for s_ in FG.song_figures(ex_file, lyr_ex, None)[1]]
+    moved = CS_.shift_moves(ex_file, 1.5)
+    got2 = [s_["anchor"] for s_ in FG.song_figures(moved, [(t + 1.5, x, e + 1.5) for t, x, e in lyr_ex], None)[1]]
+    if got != [10.0, 50.0] or got2 != [11.5, 51.5] or FG.check_moves(ex_file):
+        fails.append(f"figures: a words section's except did not leave out its place: {got} {got2} {FG.check_moves(ex_file)}")
+    if not any("except is a list" in e for e in FG.check_moves({**ex_file, "sections": [{**ex_sec, "except": ["soon"]}]})):
+        fails.append("figures: a words section's except that cannot be read not named as a mistake")
     # a pose's diagonals: none on Easy, about a third on Normal, most on Hard, all above (as custom maps
     # that dance a song have them), the same pose always the same way, one kept kept on harder levels too
     import placement as P
@@ -2028,8 +3322,38 @@ def figure_checks() -> list[str]:
         fails.append(f"figures: poses' diagonals kept {', '.join(f'{d_} {v:.0%}' for d_, v in share.items())}")
     if any(a_ and not b_ for lo, hi in (("Normal", "Hard"), ("Hard", "Expert")) for a_, b_ in zip(kept[lo], kept[hi])):
         fails.append("figures: a pose's diagonal kept on an easier level but straightened on a harder one")
-    print("figures: poses, blades, sideways stacks, mistakes and notes, counts, the bars' plan and the poses' "
-          "diagonals" if not fails else "figures: FAILED")
+    # a section written as no object (a bare name) is a mistake the check names, never a crash
+    odd = {"version": 3, "figures": {"one": {"poses": ["....|....|.Dd.", "....|....|.Uu."]}},
+           "sections": ["chorus", {"from": "0:00", "to": "0:30", "figures": ["one"]}]}
+    try:
+        errs = FG.check_moves(odd)
+        secs_ = FG.song_figures(odd, None, None)[1]
+    except Exception as e:
+        errs, secs_ = [f"crashed: {type(e).__name__}: {e}"], []
+    if not any("an object with" in e for e in errs) or len(secs_) != 1:
+        fails.append(f"figures: a section that is no object not named as a mistake, or the rest not danced: {errs} {secs_}")
+    # a dance figure's hand held up (an arm circling overhead: red in the top row eight beats running) stays up
+    # (FIG_TOP_RUN, within FIG_TOP_SHARE of the caps); the same blocks not a figure's come down to TOP_RUN in a row
+    from bsmap import Note as N_
+
+    def overhead():
+        ns = [N_((8.0 + 0.5 * i) * 2, 0 if i % 2 == 0 else 1, 2, 0, 1 if i % 2 == 0 else 2, 0, 8.0 + 0.5 * i)
+              for i in range(8)]
+        ns += [N_(t * 2, 2 + (int(t * 2) % 2), 0, 1, 1 if int(t * 2) % 2 == 0 else 0, 0, t)
+               for t in [x * 0.5 for x in range(30)]]
+        ns += [N_(t * 2, 1, 0, 0, 1 if int(t * 2) % 2 == 0 else 0, 0, t) for t in (1.0, 2.0, 3.0, 4.0, 5.0, 12.0, 13.0, 14.0)]
+        return ns
+    held_ns, free_ns = overhead(), overhead()
+    held_up = {(round(n.t, 2), n.c) for n in held_ns if n.y == 2}
+    P.limit_top_row(held_ns, "ExpertPlus", set(), held_up)
+    P.limit_top_row(free_ns, "ExpertPlus", set())
+    up_held = sum(1 for n in held_ns if n.y == 2 and n.c == 0)
+    up_free = sum(1 for n in free_ns if n.y == 2 and n.c == 0)
+    if up_held != 8 or up_free >= 8 or P.top_runs(free_ns, P.TOP_RUN["ExpertPlus"]):
+        fails.append(f"figures: a figure's hand held up not kept up, or blocks up there not a figure's not brought down: "
+                     f"{up_held} {up_free}")
+    print("figures: poses, blades, sideways stacks, mistakes and notes, counts, the bars' plan, the poses' "
+          "diagonals and a figure's hand held up" if not fails else "figures: FAILED")
     return fails
 
 
@@ -2069,14 +3393,25 @@ def hole_checks() -> list[str]:
         runs.append((done, sorted(n.t for n in ns if 5.9 < n.t < 8.0)))
     if runs != [(1, [6.0]), (0, [6.0, 6.5, 7.0, 7.5])]:
         fails.append(f"holes: a bar's copy leaving 2 s without blocks not kept as it was: {runs}")
-    print("holes: empty stretches filled, quiet ones left, a copy that would empty one kept as it was" if not fails
-          else "holes: FAILED")
+    # a hit between a dance figure's counts: a hand whose next block is a dot (cut from either swing) is free
+    # to cut it, and a pose of two dots is no same-way pair (whose hands would come in on different swings)
+    ok = {0: True, 1: True}
+    got = (P.between_free(ok, {0: None, 1: None}), P.between_free(ok, {0: "fore", 1: None}), P.between_free(ok, {1: "back"}),
+           P.between_free({0: False, 1: True}, {0: None, 1: None}), P.between_free(ok, {0: "fore", 1: "back"}))
+    if got != ([0, 1], [1], [0], [1], []):
+        fails.append(f"holes: the hands free to cut between a figure's counts are {got}, not ([0, 1], [1], [0], [1], [])")
+    pairs = (P.same_way_pair({0: (1, 2, 8), 1: (2, 2, 8)}), P.same_way_pair({0: (1, 0, 1), 1: (2, 0, 1)}),
+             P.same_way_pair({0: (1, 0, 1), 1: (2, 0, 0)}), P.same_way_pair({0: (1, 0, 1)}))
+    if pairs != (False, True, False, False):
+        fails.append(f"holes: same-way pairs taken as {pairs}, not (False, True, False, False): two dots are none")
+    print("holes: empty stretches filled, quiet ones left, a copy that would empty one kept as it was; a hand with a "
+          "dot next cuts between a figure's counts" if not fails else "holes: FAILED")
     return fails
 
 
 def music_wall_checks() -> list[str]:
     """music_walls.py: a stretch with no beat (soft knocks at no steady beat before the drums come
-    in) found, and nothing in the drums; its walls on its sounds, in the lanes and clear of the
+    in) found, and nothing in the drums, nor in a quiet motif on the beats, whatever the bar phase; its walls on its sounds, in the lanes and clear of the
     blocks, a wall to lean away from or crouch under on Expert and none on Easy; the beat beside the
     track outside the grid, eight bars once; a v2 file leaves those out."""
     import audio as A
@@ -2122,8 +3457,23 @@ def music_wall_checks() -> list[str]:
     v2 = E.beatmap_v2(notes, show + MW.span_walls(notes, a, BPM, "Expert", spans, 1), [], [])
     if any(o["_lineIndex"] < 0 or o["_lineIndex"] > 3 for o in v2["_obstacles"]) or not v2["_obstacles"]:
         fails.append("music walls: a v2 level kept walls outside the grid (or lost the others)")
-    print("music walls: the stretch with no beat, its walls, the beat beside the track, v2" if not fails
-          else "music walls: FAILED")
+    # a quiet motif on the beats, two bars long (hits on four of every eight beats, three of them in a row
+    # across the bar line) is a beat to play wherever the bars start (until 1.9.0 a bar's own four beats
+    # decided: where the bars start on two of the four beats, each bar held two hits, and no beat)
+    hit = (np.random.default_rng(6).standard_normal(int(0.25 * SR)) * np.exp(-np.arange(int(0.25 * SR)) / SR * 12)
+           * 0.3).astype(np.float32)
+    y2 = np.zeros(int(intro_s * SR) + len(drums), dtype=np.float32)
+    for i in range(3, 28):                                   # (beats 0.5 s apart; the drums' first kick at 14 s)
+        if i % 8 in (3, 4, 5, 0):
+            y2[int(i * 0.5 * SR):int(i * 0.5 * SR) + len(hit)] += hit
+    y2[int(intro_s * SR):] += drums
+    a2 = A.analyze_array(y2, SR)
+    grid2 = [0.5 * i for i in range(int(len(y2) / SR / 0.5) - 1)]
+    motif = {p: MW.beatless_spans(a2, grid2, p) for p in range(4)}
+    if any(motif.values()):
+        fails.append(f"music walls: a quiet motif on the beats taken for a stretch with no beat (by bar phase): {motif}")
+    print("music walls: the stretch with no beat (a quiet motif on the beats is none, wherever the bars start), its walls, the "
+          "beat beside the track, v2" if not fails else "music walls: FAILED")
     return fails
 
 
@@ -2170,6 +3520,13 @@ def sung_line_checks(tmp: Path) -> list[str]:
             if a2.lyrics[0][0] != want or (want == 12.0) != ("lyrics_moved" in info):
                 fails.append(f"lyrics timing: saved lyrics {'not ' if want == 12.0 else ''}moved by the lead-in: "
                              f"{a2.lyrics[0][0]} {info}")
+            # the song's end cut on the moved lines: the last line, sung before the end in the recording's timing
+            # (30.0), starts after it once moved (32.0 of 32.5 s: in its last second); until 1.9.0 it was kept
+            a3, info3 = types.SimpleNamespace(duration=32.5), {}
+            create_song.song_lines(a3, create_song.Lyrics(list(lines)), tmp / "song.egg", 2.0, info3)
+            if [x[0] for x in a3.lyrics] != ([12.0, 22.0] if want == 12.0 else [10.0, 20.0, 30.0]) \
+                    or any(x[2] > 32.5 for x in a3.lyrics):
+                fails.append(f"lyrics timing: the song's end cut before the saved lyrics were moved: {list(a3.lyrics)}")
     finally:
         if real is not None:
             sys.modules["vocals"] = real
@@ -2298,8 +3655,112 @@ def figure_in_step_checks(wav: Path) -> list[str]:
             or P.torn_hand([(0, 0, 0, 6), (1, 3, 2, 5)], [[0, 4, (0, 0)], [1, 5, (3, 2)]]) is not None
             or not P.in_step_pose({0: (1, 0, 2), 1: (2, 0, 2)}) or P.in_step_pose({0: (0, 0, 6), 1: (3, 2, 5)})):
         fails.append("figure in step: torn_hand / in_step_pose do not tell a torn pose from a whole one or a stretch")
+    # (torn_pair, which every two-hand step the generator takes from a song's own moves must pass: up against
+    # down in the top row is torn; the same way, another row, or sideways against up is not)
+    if not P.torn_pair([[0, 0, (1, 2)], [1, 1, (2, 2)]]) or not P.torn_pair([[0, 5, (0, 2)], [1, 6, (3, 2)]]) \
+            or P.torn_pair([[0, 0, (1, 2)], [1, 0, (2, 2)]]) or P.torn_pair([[0, 0, (1, 1)], [1, 1, (2, 1)]]) \
+            or P.torn_pair([[0, 2, (1, 2)], [1, 0, (2, 2)]]):
+        fails.append("figure in step: torn_pair does not tell a torn two-hand step from a whole one")
+    # (a torn setting-up pair between the counts: one hand swings alone, the one that did not hit last, or
+    # after a two-hand hit, when no hand hit last, the one that rested longer; never both)
+    if P.between_hand(0, {0: 9.0, 1: 3.0}) != 1 or P.between_hand(1, {0: 3.0, 1: 9.0}) != 0 \
+            or P.between_hand(None, {0: 4.0, 1: 6.0}) != 0 or P.between_hand(None, {0: 6.0, 1: 4.0}) != 1:
+        fails.append("figure in step: between_hand does not pick the one hand that swings alone between the counts")
     print("figure in step: no pose cut opposite ways by its hands, the poses two-handed" if not fails
           else "figure in step: FAILED")
+    return fails
+
+
+def rested_figure_checks(wav: Path) -> list[str]:
+    """A dance figure's play keeps its cuts as written where the hand comes in fresh: a hand that rested
+    over 2 s (or starts with a dot after a rest) cuts the figure's first block as written, and a figure
+    whose arms are thrown up after a rest comes up, not upside down (fig_variant, fig_cube); inside one
+    play a hand that pauses up to FIG_PAUSE_S between its cuts dances on, the other swing (fig_swing_due)."""
+    import contextlib
+    import io
+    import audio
+    import placement as P
+    fails = []
+    for args, want, what in (
+            (("back", 12.5, 10.0, 10.0, "fore", True, "fore"), "back", "a pause of 2.5 s inside the play: dances on"),
+            (("back", 15.0, 10.0, 10.0, "fore", True, "fore"), "back", "a pause of 5 s: comes in fresh, as written"),
+            (("fore", 15.0, 10.0, 10.0, "fore", True, "fore"), "fore", "a pause of 5 s: as written (forehand)"),
+            (("back", 12.5, None, 10.0, "fore", True, "fore"), "back", "rested after another figure: as written"),
+            (("back", 10.5, None, 10.0, "back", False, "fore"), "fore", "no rest: the flow's swing"),
+            (("back", 10.5, 10.0, 10.0, None, True, "fore"), "back", "after the play's own dot that left it open: as written")):
+        if P.fig_swing_due(*args) != want:
+            fails.append(f"rested figure: {what}: {P.fig_swing_due(*args)}, not {want}")
+    # Easy and Normal: a figure with a pause in it, then both arms thrown up once every eight beats (4 s), the
+    # hands often resting before it: a hand that rested over 2 s throws its arm up (until 1.9.0 it came down)
+    moves = {"version": 2, "song": "Self Test - Drum Loop", "source": "made up for the self-test",
+             "figures": {
+                 "pause_wave": {"about": "the left arm cuts down, waits, then comes up; the right keeps time", "length": 8,
+                                "poses": [[0, "....|....|.dD."], [2, "....|....|..U."], [4, "....|....|..D."],
+                                          [5, "....|....|.u.."], [6, "....|....|..U."]]},
+                 "arms_up": {"about": "both arms thrown up once in eight beats, resting between, leaning left",
+                             "length": 8, "poses": [[0, ".uU.|....|....|<"]]}},
+             "sections": [{"from": "0:00", "to": "0:34", "figures": ["pause_wave"], "about": "first half"},
+                          {"from": "0:34", "to": "1:10", "figures": ["arms_up"], "about": "second half"}]}
+    raised, down = 0, []
+    for d in ("Easy", "Normal"):
+        with contextlib.redirect_stdout(io.StringIO()):
+            lv = create_song.build_levels(wav, [d], bpm=BPM, seed=1, title="Self Test", artist="Self Test",
+                                          a=audio.analyze(wav), choreo=moves, info={})[4][d]
+        hand = {c: sorted((n for n in lv.notes if n.c == c), key=lambda n: n.t) for c in (0, 1)}
+        # (the figure's count in each play: its body mark's; the song's last hit comes down as an ending's does)
+        counts = sorted({round(s, 2) for s, _, _ in getattr(lv, "body_moves", None) or [] if 33.0 <= s <= 64.0})
+        for c in (0, 1):
+            for i, n in enumerate(hand[c]):
+                if i == 0 or n.t - hand[c][i - 1].t <= 2.0 or n.d == 8 or not any(abs(n.t - s) < 0.06 for s in counts):
+                    continue                                # (only the figure's count, where the hand rested over 2 s)
+                if n.d in (0, 4, 5):
+                    raised += 1
+                else:
+                    down.append(f"{d} {n.t:.2f}")
+    if raised < 3 or down:
+        fails.append(f"rested figure: arms thrown up after a rest came down at {down} ({raised} came up)")
+    print("rested figure: a hand that comes in fresh cuts the figure as written; a pause inside a play dances on"
+          if not fails else "rested figure: FAILED")
+    return fails
+
+
+def danced_again_checks() -> list[str]:
+    """A dance danced again where the music now sounds on counts it rested on the first time (its words'
+    first place in a quieter intro, the chorus with the drums on every count after it) dances them all:
+    repeat_rhythm keeps that bar's own hits on the dance's counts, the earlier bar's places added, and
+    replay_bars leaves the bar as it was, its own play of the figure, rather than putting the earlier
+    bar's blocks there (without the counts, both take the earlier bar's rests, as until 1.9.0)."""
+    import random
+    import types
+    import choreo
+    import placement as P
+    from bsmap import Note
+    fails = []
+
+    def mk(p):
+        return {"pos": float(p), "t": 0.5 * p}
+    # 120 BPM: bar 2 plays bar 0 again; bar 0 has hits on counts 1 and 2 only, bar 2 on all four, each a
+    # count the dance puts a pose on (two-bar window 1, its first bar)
+    moms = [mk(p) for p in (0, 1, 8, 9, 10, 11)]
+    a = types.SimpleNamespace(spare_moments=None)
+    for counts, want in (({1: {0.0, 1.0, 2.0, 3.0}}, [8.0, 9.0, 10.0, 11.0]), (None, [8.0, 9.0])):
+        got = sorted(m["pos"] for m in P.repeat_rhythm(list(moms), moms, a, 0, {2: (0, 1.0)}, 0.2, counts) if m["pos"] >= 8)
+        if got != want:
+            fails.append(f"danced again: repeat_rhythm (counts {counts}) gave the bar played again hits at {got}, not {want}")
+    # bar 3 plays bar 1 again: bar 1 red down, up; bar 3 down, up, down, up on the dance's four counts
+    let = "udlrqezco"
+
+    def cube(t, c, d):
+        return Note(t * 2.0, 1 if c == 0 else 2, 0, c, d, 0, t)
+    for counts, want_done, want in (({3: {0.0, 1.0, 2.0, 3.0}}, 0, "6.0rd 6.5ru 7.0rd 7.5ru"), (None, 1, "6.0rd 6.5ru")):
+        ns = [cube(2.0, 0, 1), cube(2.5, 0, 0), cube(6.0, 0, 1), cube(6.5, 0, 0), cube(7.0, 0, 1), cube(7.5, 0, 0)]
+        done = choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.2,
+                                  random.Random(1), 120.0, {}, rest_s=1.2, counts=counts)
+        got = " ".join(f"{n.t:.1f}{'rb'[n.c]}{let[n.d]}" for n in sorted(ns, key=lambda n: (n.t, n.c)) if n.t >= 6.0)
+        if done != want_done or got != want:
+            fails.append(f"danced again: replay_bars (counts {counts}) replayed {done} bars, the bar played again {got}")
+    print("danced again: a dance danced again on counts its first place rested on keeps them all" if not fails
+          else "danced again: FAILED")
     return fails
 
 
@@ -2341,6 +3802,23 @@ def replay_pose_checks() -> list[str]:
     after = shown([n for n in ns if n.t > 7.9])
     if done != 1 or after != "8.0bd 8.5ru 8.5bu 9.0rd":
         fails.append(f"replay poses: the blocks after a bar played again cut a pose opposite ways ({done} bars): {after}")
+    # bar 3 plays bar 1 again, whose down cuts at the side a sixteenth before its end (red x2, blue x3, the
+    # bottom row) would come right before bar 4's pose of up cuts (red x2 top, blue x3 middle): blue's down
+    # cut entered through its own next block, and no turn or move clears it (turned left it swings into red,
+    # moved anywhere the hands cross or clash): the bar stays as it was; with no entry window it is copied
+    from bsmap import blocked_entry
+    for win, want_done in ((0.127, 0), (None, 1)):
+        spec = [(2.0, 0, 1, 0, 0), (2.0, 1, 2, 0, 0), (3.875, 0, 2, 0, 1), (3.875, 1, 3, 0, 1),
+                (4.0, 0, 1, 0, 0), (4.0, 1, 2, 0, 0), (5.0, 0, 1, 0, 1), (5.0, 1, 2, 0, 1),
+                (6.0, 0, 1, 0, 0), (6.0, 1, 2, 0, 0), (7.5, 0, 1, 0, 1), (7.5, 1, 2, 0, 1),
+                (8.0, 0, 2, 2, 5), (8.0, 1, 3, 1, 5), (8.5, 0, 1, 0, 1), (8.5, 1, 2, 0, 1)]
+        ns = [Note(t * 2.0, x, y, c, d, 0, t) for t, c, x, y, d in spec]
+        done = choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.05,
+                                  random.Random(1), 120.0, {3: {0.0: 6.0, 3.75: 7.875}}, rest_s=1.2, entry_win=win)
+        stuck = blocked_entry(ns, 0.127)
+        if done != want_done or (win is not None and stuck):
+            fails.append(f"replay poses: a bar played again left a block in another's swing that nothing clears "
+                         f"(entry window {win}: {done} bars, {len(stuck)} blocked)")
     print("replay poses: the flow mended after a bar played again without cutting a pose opposite ways"
           if not fails else "replay poses: FAILED")
     return fails
@@ -2352,7 +3830,8 @@ def flow_dot_reset_checks() -> list[str]:
     hook (a keep) is never torn, the hand's swing before it goes instead (mend_flow, and the blocks
     after a bar played again, replay_bars); a hook's or a shout's down cut is never turned up by a run
     of turns: the run's first swing goes instead, or the hand's swing before the hook where the hook
-    starts the run (mend_flow, and the blocks after a bar played again); a level whose resets break the flow too often has some
+    starts the run (mend_flow, and the blocks after a bar played again; where neither may go, the bar played
+    again stays as it was); a level whose resets break the flow too often has some
     lone blocks turned back, under the cap, a keep's block never (limit_resets); a figure whose cut
     after a dot swings the same way as the dot gets a note (figures.check_moves), one cut the
     other way none."""
@@ -2418,6 +3897,15 @@ def flow_dot_reset_checks() -> list[str]:
         if done != 1 or after != want:
             fails.append(f"flow: the blocks after a bar played again {'turned a shout up' if keep else 'not turned'} "
                          f"({done} bars): {after} (want {want})")
+    # the same, but neither the run's first swing (8.0) nor the copy's last block before it (7.0) may go (each
+    # starts a chain): the copy is undone, the shout keeps its down double
+    ns = [cube(t, c, d) for t, c, d in spec]
+    done = choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.2,
+                              random.Random(1), 120.0, {3: {2.0: 7.0}}, keep_times=(9.0,), rest_s=1.2,
+                              spans=[{"kind": "chain", "t0": 7.0, "t1": 7.4}, {"kind": "chain", "t0": 8.0, "t1": 8.4}])
+    after = shown([n for n in ns if n.t > 5.9])
+    if done != 0 or after != "6.0rd 6.0bd 6.5ru 6.5bu 8.0rd 8.0bd 8.5ru 8.5bu 9.0rd 9.0bd":
+        fails.append(f"flow: a bar played again turned a shout up where no block could go ({done} bars): {after}")
     # red chops down every second (each a reset after a rest), blue alternates: 47.5 breaks per 100
     # swings; capped at 10, lone red blocks turn back, red's block at 5.0 (a keep) stays down
     ns = [cube(float(k), 0, 1) for k in range(20)] + [cube(k + 0.5, 1, 1 if k % 2 == 0 else 0) for k in range(20)]
@@ -2428,8 +3916,19 @@ def flow_dot_reset_checks() -> list[str]:
             or any(n.c == 1 and n.d != (1 if int(n.t) % 2 == 0 else 0) for n in ns):
         fails.append(f"flow: limit_resets left {rate:.1f} breaks per 100 swings (cap 10), turned {turned}, or turned a keep "
                      f"or the other hand: {shown(ns)}")
+    # a dot after a rest is hit either way (the hand comes in fresh): down, a rest, a dot, up flows (check.py
+    # counts no break, mend_flow turns nothing); without the rest, down, dot, up is a break and turns
+    for spec, breaks, want in (([(0.0, 1), (3.0, 8), (3.5, 0)], 0, "0.0rd 3.0ro 3.5ru"),
+                               ([(0.0, 1), (0.5, 8), (1.0, 0)], 1, "0.0rd 0.5ro 1.0rd")):
+        ns = [cube(t, 0, d) for t, d in spec]
+        got = parity_breaks(swings(ns))
+        choreo.mend_flow(ns, 0.9)
+        if got != breaks or shown(ns) != want:
+            fails.append(f"flow: a dot {'after a rest' if breaks == 0 else 'right after a cut'}: {got} breaks (want "
+                         f"{breaks}), mended to {shown(ns)} (want {want})")
     errs = FG.check_moves({"figures": {"dot_then_up": {"poses": ["....|....|.d..", "....|....|.o..", "....|....|.u.."]},
-                                       "dot_then_down": {"poses": ["....|....|.d..", "....|....|.o..", "....|....|.d.."]}}})
+                                       "dot_then_down": {"poses": ["....|....|.d..", "....|....|.o..", "....|....|.d.."]}},
+                           "sections": [{"from": "0:00", "to": "0:30", "figures": ["dot_then_up", "dot_then_down"]}]})
     if len(errs) != 1 or "dot_then_up" not in errs[0] or "dot" not in errs[0] or not FG.is_note(errs[0]):
         fails.append(f"flow: a figure's cut after a dot not checked as the dot's swing: {errs}")
     print("flow: a dot is a swing, hooks' poses kept whole and their down cuts never turned up, Easy's resets capped, "
@@ -2526,8 +4025,39 @@ def hook_attack_checks() -> list[str]:
         fails.append(f"hook words: the singer's range not measured from the sung lines: {top} (want {want})")
     if v.top_pitch([(0.0, 5.0)]) is not None:
         fails.append("hook words: a singer's range measured from too little singing")
-    print("hook words: an instrument's run before the word and silence after the hit carry no hook arc; the arc is sung"
-          if not fails else "hook words: FAILED")
+    # a hit that sounds like the hook ("dena") inside a line of two words without it ("Mira sena": a rhyme)
+    # is not the hook; inside the hook's own line, a line of one word (a shout) or no line at all it may be
+    lyr = [(10.0, "Mira sena", 13.0), (13.0, "Tolu dena kova", 16.0), (16.0, "Hoka", 17.0)]
+    for t, want in ((12.4, True), (14.2, False), (16.3, False), (20.0, False)):
+        if P._in_other_line(t, lyr, {"dena"}) != want:
+            fails.append(f"hook words: a hit sounding like the hook at {t} s is {'not ' if want else ''}taken for "
+                         f"another word sung there (lines {lyr})")
+    print("hook words: an instrument's run before the word and silence after the hit carry no hook arc; the arc is sung; "
+          "a rhyme in a line of two words is no hook" if not fails else "hook words: FAILED")
+    return fails
+
+
+def hook_beat_checks() -> list[str]:
+    """Where the hook's sound cannot be told from the beat (a loop that repeats unchanged, a song built
+    with no voice separated: every hit sounds like the hook), each line that sings the hook word gets
+    one hook, the hit nearest its time that sounds most sung (placement.hook_moments); until 1.9.0
+    every strong hit within a second of the line was a hook, one word two to four powerful doubles."""
+    import placement as P
+    fails = []
+    moms = [{"t": i * 0.5, "pos": float(i), "sub": 1.0, "low": 1.0, "sing": 0.0} for i in range(140)]
+    real = P.A.sound_similarity
+    try:
+        P.A.sound_similarity = lambda a, t_ref, times, length=0.4: np.ones(len(times))
+        got = [m["t"] for m in P.hook_moments(moms, None, [12.3, 28.3, 44.3])]
+        moms[24]["sing"] = 0.5                              # (a sung note starting on the beat before the line's time)
+        sung = [m["t"] for m in P.hook_moments(moms, None, [12.3, 28.3, 44.3])]
+    finally:
+        P.A.sound_similarity = real
+    if got != [12.5, 28.5, 44.5]:
+        fails.append(f"hook beat: the hook sounding like every beat not one hit a line, the nearest: {got}")
+    if sung != [12.0, 28.5, 44.5]:
+        fails.append(f"hook beat: a line's hook not on its sung note when the sound cannot tell: {sung}")
+    print("hook beat: one hook a line where every beat sounds like it" if not fails else "hook beat: FAILED")
     return fails
 
 
@@ -2677,6 +4207,16 @@ def level_rule_checks(wav: Path) -> list[str]:
     if not all(before) or any(after) or len(after_) != 5:
         fails.append(f"thinned level: a quick crossover or a hidden block left (before {before}, after {after}, "
                      f"{len(after_)} blocks of 5)")
+    # two hands crossing exactly the window apart (half a beat at 150 BPM, 43.5 s and 43.7 s: 0.20000000000000284 s
+    # in floats, 0.19999 s as the file's rounded beats read them) are no quick crossover either way (until 1.9.0 the
+    # build let them cross, and check.py found them crossing); 0.19 s apart is one
+    edge = [Note(2.0, 1, 0, 1, 5, 0, 43.5), Note(2.0, 2, 0, 0, 3, 0, 43.7)]       # (the right hand in lane 1, then
+    edge_r = [Note(2.0, 1, 0, 1, 5, 0, 43.5), Note(2.0, 2, 0, 0, 3, 0, 43.5 + 0.19999)]   # the left in lane 2)
+    near_ = [Note(2.0, 1, 0, 1, 5, 0, 43.5), Note(2.0, 2, 0, 0, 3, 0, 43.69)]
+    if P.crossovers(edge, P.CROSS_S["Expert"]) or P.crossovers(edge_r, P.CROSS_S["Expert"]) \
+            or len(P.crossovers(near_, P.CROSS_S["Expert"])) != 1 \
+            or P._crosses(edge_r, edge_r[1], 2, P.CROSS_S["Expert"]) or not P._crosses(near_, near_[1], 2, P.CROSS_S["Expert"]):
+        fails.append("quick crossovers: two hands crossing exactly the window apart not judged alike however the floats round")
     # a song with a tempo map (BPMInfo.dat): new levels move onto its beat numbers and carry its
     # tempos as their own BPM events, so both readings give the times they were built on
     from bsmap import parse_beatmap
@@ -3799,8 +5339,9 @@ def lead_checks() -> list[str]:
 
 def crossed_figure_checks(wav: Path) -> list[str]:
     """A dance with crossed wrists (a moves file's pose written crossed, red right of blue) keeps its
-    cross from Hard on, with both hands, in the shapes official maps cross (bsmap.arm_cross); Normal
-    plays it uncrossed."""
+    cross from Hard on, with both hands, in the shapes official maps cross (bsmap.arm_cross), on every
+    count: a hit between two crossed counts (an eighth of the busy part's hi-hat) is left out so the
+    hands have room to cross (placement's cross_room); Normal plays it uncrossed."""
     import contextlib
     import io
     import audio
@@ -3826,7 +5367,1222 @@ def crossed_figure_checks(wav: Path) -> list[str]:
             fails.append(f"crossed wrists: {d} kept the dance's cross {len(crossed)} times ({pairs} two-hand hits)")
         if any(not arm_cross(r, b) for r, b in crossed):
             fails.append(f"crossed wrists: {d} crossed the arms in a shape official maps do not play")
-    print(f"crossed wrists: the dance's cross kept from Hard on ({got})" if not fails else "crossed wrists: FAILED")
+        # (the dance's poses side by side in the middle lanes, both hands cutting down or up in one row:
+        # from Hard on crossed, every count; one pair the other figure moved in there may stay)
+        by_t: dict = {}
+        for n in lv.notes:
+            by_t.setdefault(round(n.t, 3), []).append(n)
+        side = [g for g in by_t.values() if len(g) == 2 and {n.c for n in g} == {0, 1} and g[0].y == g[1].y
+                and g[0].d == g[1].d and g[0].d in (0, 1) and {n.x for n in g} == {1, 2}]
+        plain = [round(g[0].t, 2) for g in side if next(n for n in g if n.c == 1).x == 2]
+        room = (getattr(lv, "stats_note", None) or {}).get("crossed_room")
+        if d != "Normal" and (len(plain) > 1 or not room):
+            fails.append(f"crossed wrists: {d} left counts of the crossed dance uncrossed ({plain} of {len(side)}),"
+                         f" {room} hits between its counts left out")
+        if d == "Normal" and room:
+            fails.append(f"crossed wrists: Normal left out {room} hits to cross arms it never crosses")
+    print(f"crossed wrists: the dance's cross kept from Hard on, on every count ({got})" if not fails else "crossed wrists: FAILED")
+    return fails
+
+
+DANCE_WORDS_MOVES = {
+    "version": 3, "song": "Self Test - Drum Loop", "source": "made up for the self-test",
+    "figures": {
+        "side_sway": {"about": "both arms down and up on one side as the body leans that way, then the other side",
+                      "poses": ["....|....|zZ..|<", "....|qQ..|....", "....|....|zZ..", "q..E|....|....",
+                                "....|....|..cC|>", "....|..eE|....", "....|....|..cC", "q..E|....|...."]},
+        "open": {"about": "arms down at the sides, then up and out", "poses": ["....|....|d..D", "....|q..E|...."]},
+        "dip": {"about": "both hands dropped low as the body goes down", "count": 2,
+                "poses": ["....|....|.dD.|v", ".qE.|....|...."]},
+    },
+    "sections": [{"words": "dolo vani", "figures": ["side_sway"], "bars": 2, "about": "made-up words"},
+                 {"from": "0:00", "to": "1:10", "figures": ["open", "dip"], "about": "the rest"}],
+}
+
+
+def dance_count_checks() -> list[str]:
+    """A dance on its words keeps its counts and a hook word is hit where it starts (1.9.0): a held
+    note's arc with a two-hand count of the dance in its way lands on that count, none where that leaves
+    it under ARC_ON_COUNT_MIN_S (placement.arc_onto_count); a hook word found by its sound on its second
+    note in every chorus alike moves onto its start where the aligner, sure of the word in two lines,
+    puts it there alike (hooks_onto_word_starts), onto a hit the voice starts a note on (none: it stays);
+    a shift the aligner's words disagree on, a small one, or one word alone moves nothing."""
+    import types
+    import placement as P
+    fails = []
+    for t0, t1, counts, want in ((10.0, 11.0, [], 11.0), (10.0, 11.0, [11.2], 11.0), (10.0, 11.0, [10.8, 10.6], 10.6),
+                                 (10.0, 11.0, [10.3], None), (10.0, 11.0, [10.02, 10.7], 10.7)):
+        got = P.arc_onto_count(t0, t1, counts)
+        if got != want:
+            fails.append(f"dance counts: an arc {t0}-{t1} s with the dance's counts at {counts} lands at {got}, not {want}")
+    # three lines singing a two-note hook word ("ve-lo"): found by its sound on "lo", a quarter beat after
+    # the word starts; the aligner sure of it in two of the lines
+    moms = [{"t": k * 0.125, "pos": k / 4} for k in range(400)]
+    starts = [11.0, 21.0, 31.0]
+
+    def run(sure_t, onsets, lines=(0, 1)):
+        hits = [next(m for m in moms if abs(m["t"] - (s_ + 0.25)) < 1e-9) for s_ in starts]
+        line_of = {id(h): [i] for i, h in enumerate(hits)}
+        sure = [{"t": t_, "line": i, "score": 0.9} for i, t_ in zip(lines, sure_t)]
+        a = types.SimpleNamespace(voice=types.SimpleNamespace(a=types.SimpleNamespace(onsets=np.array(onsets))))
+        return [round(m["t"], 3) for m in P.hooks_onto_word_starts(moms, a, hits, line_of, sure)], getattr(a, "hook_shift", None)
+    word_ons = [s_ + 0.01 for s_ in starts] + [s_ + 0.26 for s_ in starts]
+    got, shift = run([11.01, 20.99], word_ons)
+    if got != [11.0, 21.0, 31.0] or shift is None or abs(shift + 0.25) > 0.02:
+        fails.append(f"dance counts: hooks found on a hook word's second note not moved onto its start: {got} ({shift})")
+    got, _ = run([11.01, 20.99], [s_ + 0.01 for s_ in starts[:2]] + [s_ + 0.26 for s_ in starts])
+    if got != [11.0, 21.0, 31.25]:
+        fails.append(f"dance counts: a hook moved where the voice starts no note: {got}")
+    for sure_t, why in (([11.0, 21.13], "the aligner's words disagreeing"), ([11.2, 21.19], "a small shift"),
+                        ([11.01], "one word alone")):
+        got, _ = run(sure_t, word_ons, (0, 1)[:len(sure_t)])
+        if got != [11.25, 21.25, 31.25]:
+            fails.append(f"dance counts: hooks moved with {why}: {got}")
+    # the hands of a dance's counts and the voice arcs landing there (1.9.0): a two-hand pose played with one hand
+    # goes to the hand an arc lands with (else the hands' turns); a torn pose too; a sung ending's first hit right
+    # before a count both its hands hold: one hand on another figure's count, none on a dance on its words (listed
+    # by design); no crossed double where an arc starts or lands
+    hands_ = [[0, 1, 0, 1], [1, 2, 0, 1]]
+    both_ = {0: True, 1: True}
+    if P.thinned_hand(hands_, [0], both_, 0, [], {0: 1.0, 1: 0.5}) != [hands_[0]] \
+            or P.thinned_hand(hands_, [], both_, 0, [], {0: 1.0, 1: 0.5}) != [hands_[1]] \
+            or P.thinned_hand(hands_, [1], {0: True, 1: False}, None, [], {0: 0.5, 1: 1.0}) != [hands_[0]]:
+        fails.append("dance counts: a pose played with one hand not given to the hand an arc lands with")
+    if [P.torn_keeper(0, d_) for d_ in ([], [0], [0, 1], [1])] != [1, 0, 1, 1]:
+        fails.append("dance counts: a torn pose not played by the hand an arc lands with")
+    got_ = [P.before_count_hands(*a_) for a_ in (([0], {0, 1}, False, False), ([0, 1], {1}, True, True),
+                                                 ([0], {0, 1}, True, False), ([0], {0, 1}, True, True), ([], {0, 1}, True, True))]
+    if got_ != [([], False), ([0], False), ([0], False), ([], True), ([], False)]:
+        fails.append(f"dance counts: a sung ending's first hit before a count's hands not decided as designed: {got_}")
+    if P.arc_end_times([{"kind": "arc", "t0": 10.0, "t1": 11.004}, {"kind": "chain", "t0": 12.0, "t1": 12.2}]) != {10.0, 11.0}:
+        fails.append("dance counts: the arcs' ends wrong")
+    from bsmap import Note as N_
+
+    def pair_at(t_):
+        out_ = []
+        for c_, x_ in ((0, 1), (1, 2)):
+            n_ = N_(t_ * 2, x_, 0, c_, 1)
+            n_.t = t_
+            out_.append(n_)
+        return out_
+    crossing = [pair_at(11.0), pair_at(11.0)]
+    P.cross_arms(crossing[0], "Expert", {}, [11.0], 16.0, 0.5)
+    P.cross_arms(crossing[1], "Expert", {}, [u for u in [11.0] if round(u, 2) not in P.arc_end_times(
+        [{"kind": "arc", "t0": 9.0, "t1": 11.0}])], 16.0, 0.5)
+    if [sorted((n_.c, n_.x) for n_ in g_) for g_ in crossing] != [[(0, 2), (1, 1)], [(0, 1), (1, 2)]]:
+        fails.append(f"dance counts: a dance's crossed count an arc lands on crossed, or another not: "
+                     f"{[sorted((n_.c, n_.x) for n_ in g_) for g_ in crossing]}")
+    # a hook word sung on a pickup an eighth before a crossed count of a dance on its words: played on the count
+    # (not a shout, a line's first hit, a hook on a count, or one too far before it)
+    def hits_(marks):
+        return [{"t": t_, **mk_} for t_, mk_ in marks]
+    for marks, starts_, want in (([(10.0, {}), (10.8, {"lyric": "hook", "sing": 0.9}), (11.0, {})], set(), [(10.8, 11.0)]),
+                                 ([(10.8, {"lyric": "hook", "shout": True}), (11.0, {})], set(), []),
+                                 ([(10.8, {"lyric": "hook"}), (11.0, {})], {0}, []),
+                                 ([(10.5, {"lyric": "hook"}), (11.0, {})], set(), []),
+                                 ([(10.8, {"lyric": "hook"}), (10.9, {}), (11.0, {})], set(), [])):
+        hs_ = hits_(marks)
+        got_ = P.hooks_onto_crossed_counts(hs_, lambda m_: m_["t"] == 11.0, lambda m_: m_["t"] in (10.0, 10.9, 11.0),
+                                           starts_, 0.4)
+        if got_ != want or (want and (hs_[-1].get("lyric") != "hook" or hs_[-2].get("lyric") or hs_[-1].get("sing") != 0.9)):
+            fails.append(f"dance counts: a hook before a dance's crossed count moved as {got_}, not {want} ({marks})")
+    # a dance's words at a line's start: a first word far from the line's time gives way to it, one the aligner
+    # is only fairly sure of (a backing voice over it) and a sure one alike (the build starts each line where
+    # the voice sings it, align.on_voice: a sure first word it left is a slip, a word stretched back to the line
+    # before); one close to it is kept
+    import figures as FG
+    lyr = [(10.0, "Tava lemi, ko", 12.0), (20.0, "tava lemi ru", 22.0), (30.0, "tava lemi", 32.0), (40.0, "su tava lemi", 44.0)]
+    words = [{"t": 11.1, "word": "Tava", "line": 0, "k": 0, "score": 0.37},
+             {"t": 20.3, "word": "tava", "line": 1, "k": 0, "score": 0.37},
+             {"t": 31.1, "word": "tava", "line": 2, "k": 0, "score": 0.9},
+             {"t": 42.6, "word": "tava", "line": 3, "k": 1, "score": 0.37}]
+    got = FG.word_anchors("tava lemi", lyr, words)
+    if got != [(10.0, False), (20.3, True), (30.0, False), (42.6, True)]:
+        fails.append(f"dance counts: a dance's words at a line's start placed by a word far from the line: {got}")
+    # ... unless the word after it, sure, follows it closely (a first word sung over a beat: where it is sung);
+    # not one that follows it a second later, nor one before it, nor a first word the aligner is all but blind to
+    lyr2 = [(50.0, "Tava lemi", 52.0), (60.0, "Tava lemi", 62.0), (70.0, "Tava lemi", 72.0), (80.0, "Tava lemi", 82.0)]
+    words2 = [{"t": 50.9, "word": "Tava", "line": 0, "k": 0, "score": 0.17},
+              {"t": 51.25, "word": "lemi", "line": 0, "k": 1, "score": 0.8},
+              {"t": 60.9, "word": "Tava", "line": 1, "k": 0, "score": 0.2},
+              {"t": 62.0, "word": "lemi", "line": 1, "k": 1, "score": 0.8},
+              {"t": 70.9, "word": "Tava", "line": 2, "k": 0, "score": 0.2},
+              {"t": 70.7, "word": "lemi", "line": 2, "k": 1, "score": 0.8},
+              {"t": 80.9, "word": "Tava", "line": 3, "k": 0, "score": 0.05},
+              {"t": 81.2, "word": "lemi", "line": 3, "k": 1, "score": 0.8}]
+    got = FG.word_anchors("tava lemi", lyr2, words2)
+    if got != [(50.9, True), (60.0, False), (70.0, False), (80.0, False)]:
+        fails.append(f"dance counts: an unsure first word a sure one follows closely not taken (or another taken): {got}")
+    # an unsure word later in a line is where the aligner put it when a sure word of the line comes after it (in
+    # the line's order between them); else it is spread over the line only as far as the aligner's last word of
+    # it: a line running on to a time tag 10 s on (a long instrumental after it) put one sung 1.6 s in 6 s in
+    wd = lambda t, i, k, sc, word: {"t": t, "end": t + 0.4, "word": word, "line": i, "k": k, "score": sc}   # noqa: E731
+    lyr3 = [(90.0, "Tava lemi sora kesu mira", 100.0), (110.0, "Tava lemi sora kesu mira", 120.0)]
+    words3 = [wd(90.0, 0, 0, 0.9, "Tava"), wd(90.5, 0, 1, 0.8, "lemi"), wd(91.0, 0, 2, 0.1, "sora"),
+              wd(91.6, 0, 3, 0.05, "kesu"), wd(92.0, 0, 4, 0.7, "mira"),
+              wd(110.0, 1, 0, 0.9, "Tava"), wd(110.5, 1, 1, 0.8, "lemi"), wd(111.0, 1, 2, 0.1, "sora"),
+              wd(111.6, 1, 3, 0.05, "kesu"), wd(112.1, 1, 4, 0.1, "mira")]
+    got = [(round(t, 2), s) for t, s in FG.word_anchors("kesu mira", lyr3, words3)]
+    if got != [(91.6, False), (111.5, False)]:
+        fails.append(f"dance counts: an unsure word late in a line spread over the line's whole time: {got}")
+    print("dance counts: arcs land on the dance's counts; hook words hit where they start; a first word far from"
+          " its line gives way unless a sure word follows it closely; an unsure later word where the aligner"
+          " put it before a sure one, else spread only as far as the line's words" if not fails else "dance counts: FAILED")
+    return fails
+
+
+def offbeat_track() -> tuple[np.ndarray, list[float]]:
+    """A made-up loop the plain beat tracker hears half a beat off: soft kicks on the beats, loud open
+    hats and stabs on the off-beats (as in songs whose strongest onsets are their off-beats). Returns
+    it and its true beat times."""
+    rng = np.random.default_rng(5)
+    sec = 40
+    y = np.zeros(sec * SR, dtype=np.float32)
+    beat = 60.0 / BPM
+
+    def add(t, sound):
+        i = int(t * SR)
+        seg = sound[:max(0, len(y) - i)]
+        y[i:i + len(seg)] += seg
+    tt = np.arange(int(0.25 * SR)) / SR
+    kick = (np.sin(2 * np.pi * (90 * np.exp(-tt * 18) + 45) * tt) * np.exp(-tt * 14) * 0.35).astype(np.float32)
+    n = int(0.12 * SR)
+    hat = (rng.standard_normal(n) * np.exp(-np.arange(n) / SR * 30) * 0.9).astype(np.float32)
+    stab = (np.sign(np.sin(2 * np.pi * 220 * np.arange(n) / SR)) * np.exp(-np.arange(n) / SR * 25) * 0.4).astype(np.float32)
+    beats = [b * beat for b in range(2, int(sec / beat) - 2)]
+    for t in beats:
+        add(t, kick)
+        add(t + beat / 2, hat)
+        add(t + beat / 2, stab)
+    return y / max(1.0, float(np.abs(y).max())), beats
+
+
+def grid_alignment_checks(tmp: Path) -> list[str]:
+    """A new song's beats on its levels' grid (create_song): grid_lead moves the audio so that the beats' own
+    sounds fall on the grid's whole beats, the nearer way (a little silence added, or cut from the silence
+    before the music, never more than GRID_CUT_MAX_S of its lead-in; the sounds a frame off the tracked beats
+    count where they are), and prepare_audio adds or cuts it; grid_beats puts a tracked beat within SNAP_S of
+    the grid's beat on it and leaves one further off, on the plain grid and on a tempo map's; a TempoMap counts
+    a moment to its beat and back; fit_tempo_map gives a band that keeps one tempo no map, one that drifts from
+    it (no click) a few regions that start at 0 s, meet on bar lines, last TEMPO_MIN_BEATS or more and end with
+    the song, every beat near the map's, a band that starts at another tempo a lead-in up to the bar line at or
+    before its first beat and that tempo from there, and no map for a tracker half a beat off the kick drum for
+    a while, nor for one wandering around a studio band's steady sounds; a band whose steady beats start late
+    counted from 0 s at its first tempo (no tempo made up for the intro), and grid_lead, for a band that
+    drifts, sets the silence so its first tempo puts a whole beat at 0 s (the map then starts with it, no
+    lead-in at a tempo of its own). The tempo found is a whole BPM only when its grid keeps within
+    BPM_WHOLE_DRIFT_S of the measured one's over the song (clicks at 122.013 BPM stay at it, at 114 at 114)."""
+    import math
+    import types
+    import audio
+    fails = []
+    CS = create_song
+    real_track, real_model = audio.track_beats, CS.on_model_beat
+    try:
+        CS.on_model_beat = lambda a, src, bpm, beats, info: beats
+        for bpm_, first, want in ((120.0, 2.37, 0.13), (120.0, 2.10, -0.10), (120.0, 1.70, -0.20),
+                                  (120.0, 2.002, 0.0), (60.0, 2.6, 0.4), (60.0, 2.3, 0.7)):
+            spb_ = 60.0 / bpm_
+            audio.track_beats = lambda a, bpm, *args, _f=first, _s=spb_, **kw: np.array([_f + k * _s for k in range(80)])
+            got = CS.grid_lead(None, Path("x.wav"), bpm_)
+            if abs(got - want) > 1e-3:
+                fails.append(f"grid lead: beats at {first} s + k * {spb_} s got {got:+.4f} s, not {want:+.4f}")
+        # (the sounds at the beats a frame, 11.6 ms, before the tracked beats every other bar: the grid between)
+        audio.track_beats = lambda a, bpm, *args, **kw: np.array([2.37 + k * 0.5 for k in range(80)])
+        snd = types.SimpleNamespace(onsets=np.array([2.37 + k * 0.5 - (0.0116 if (k // 4) % 2 else 0.0) for k in range(80)]))
+        got = CS.grid_lead(snd, Path("x.wav"), 120.0)
+        if abs(got - 0.1358) > 1e-3:
+            fails.append(f"grid lead: the beats' sounds half a frame before them on average, a lead of {got:+.4f} s, not +0.1358")
+    finally:
+        audio.track_beats, CS.on_model_beat = real_track, real_model
+    # the tempo found: a whole BPM only when its grid keeps within BPM_WHOLE_DRIFT_S of the measured one's
+    for bpm_, dur_, want in ((122.013, 189.0, 122.013), (113.998, 223.0, 114.0), (128.0094, 256.0, 128.0094),
+                             (131.998, 220.0, 132.0), (90.01, 60.0, 90.0), (90.02, 60.0, 90.02)):
+        if abs(audio.whole_bpm(bpm_, dur_) - want) > 1e-9:
+            fails.append(f"tempo: {bpm_} BPM over {dur_:.0f} s taken as {audio.whole_bpm(bpm_, dur_)}, not {want}")
+    sr_ = 22050
+    rng_c = np.random.default_rng(3)
+    click = (rng_c.standard_normal(int(0.02 * sr_)) * np.exp(-np.arange(int(0.02 * sr_)) / (0.003 * sr_))).astype(np.float32) * 0.5
+    for bpm_ in (122.013, 114.0):
+        y = np.zeros(int(190.0 * sr_), dtype=np.float32)
+        for k in range(int((188.0 - 2.0) * bpm_ / 60.0)):
+            i0 = int(round((2.0 + k * 60.0 / bpm_) * sr_))
+            y[i0:i0 + len(click)] += (1.0 if k % 4 == 0 else 0.6) * click
+        w = tmp / f"clicks-{bpm_}.wav"
+        sf.write(str(w), y, sr_)
+        got, _ = audio.find_beats(audio.analyze(w))
+        if abs(got - bpm_) > 0.003:
+            fails.append(f"tempo: clicks at {bpm_} BPM found at {got}")
+    # prepare_audio: the lead added before the music, or cut from the silence before it
+    sr_ = 22050
+    for head_in, extra, head_want in ((2.1, -0.09, 2.01), (2.1, 0.13, 2.23), (0.3, -0.2, 1.8)):
+        y = np.zeros(int((head_in + 4.0) * sr_), dtype=np.float32)
+        n0 = int(round(head_in * sr_))
+        tt = np.arange(len(y) - n0) / sr_
+        y[n0:] = (0.3 * np.sin(2 * np.pi * 220 * tt) * np.minimum(1.0, tt / 0.005)).astype(np.float32)
+        w = tmp / f"grid-lead-{head_in}-{extra}.wav"
+        sf.write(str(w), y, sr_)
+        got_w, info = CS.prepare_audio(w, tmp, extra=extra)
+        yo, sro = sf.read(str(got_w), dtype="float32", always_2d=True)
+        head = int(np.argmax(np.abs(yo[:, 0]) > 1e-3)) / sro
+        if abs(head - head_want) > 0.003 or abs(float(info.get("shift_s", 0.0)) - (head_want - head_in)) > 1e-3:
+            fails.append(f"grid lead: music {head_in} s in, {extra:+.2f} s for the grid: it starts {head:.3f} s in "
+                         f"(shift {info.get('shift_s')}), not {head_want} s")
+    # grid_beats: within SNAP_S onto the grid's beat, further off left; the plain grid and a tempo map's
+    b = np.array([2.0 + 0.5 * k for k in range(20)])
+    off = np.array([0.005, -0.011, 0.02, -0.03] * 5)
+    want_b = np.where(np.abs(off) <= CS.SNAP_S, b, b + off)
+    if float(np.max(np.abs(CS.grid_beats(b + off, 120.0) - want_b))) > 1e-9:
+        fails.append("grid beats: a tracked beat near the grid's beat not put on it, or one further off moved")
+    tm = CS.TempoMap([(0.0, 10.0, 0.0, 20.0), (10.0, 30.0, 20.0, 60.4)])
+    sec = np.array([tm.beat_to_sec(float(k)) for k in range(4, 56)])
+    off2 = np.tile([0.008, -0.004, 0.025, -0.019], len(sec) // 4)
+    want2 = np.where(np.abs(off2) <= CS.SNAP_S, sec, sec + off2)
+    if float(np.max(np.abs(CS.grid_beats(sec + off2, 120.0, tm) - want2))) > 1e-9:
+        fails.append("grid beats: on a tempo map, a tracked beat near the map's beat not put on it, or one further off moved")
+    if any(abs(tm.beat_to_sec(tm.sec_to_beat(x)) - x) > 1e-9 for x in (0.0, 3.3, 9.999, 10.0, 17.25, 29.9, 33.0)) \
+            or abs(tm.sec_to_beat(10.0) - 20.0) > 1e-9 or abs(tm.sec_to_beat(35.0) - 70.5) > 1e-9:
+        fails.append("tempo map: a moment not counted to its beat and back, or past the last region not at its tempo")
+    # fit_tempo_map on made-up beats, kick drum (flux_low) and sounds (onsets)
+    hop = 0.01
+
+    def heard(kicks, dur, onsets=None):
+        fl = np.zeros(int(dur / hop) + 1)
+        for t in kicks:
+            if 0 <= int(round(t / hop)) < len(fl):
+                fl[int(round(t / hop))] = 1.0
+        return types.SimpleNamespace(flux_low=fl, hop_s=hop, duration=dur, onsets=onsets)
+
+    def on_grid_phase(bt, bpm):                        # (as grid_lead leaves them: their place on the grid's beat)
+        spb_ = 60.0 / bpm
+        ang = 2 * np.pi * (bt % spb_) / spb_
+        ph = (math.atan2(float(np.sin(ang).sum()), float(np.cos(ang).sum())) / (2 * np.pi) * spb_) % spb_
+        return bt + (spb_ - ph) % spb_
+
+    def off_map(regs, bt):
+        tm_ = CS.TempoMap(regs)
+        return np.array([abs(tm_.beat_to_sec(round(tm_.sec_to_beat(x))) - x) for x in bt])
+    rng = np.random.default_rng(7)
+    steady = np.array([2.0 + 0.5 * k for k in range(296)]) + rng.normal(0, 0.002, 296)
+    if CS.fit_tempo_map(steady, 120.0, heard(steady[::2], 152.0), 152.0, 0):
+        fails.append("tempo map: a band keeping one tempo got one")
+    bt, t = [], 2.0
+    while t < 150.0:
+        bt.append(t)
+        t += 0.5 * (1 + 0.003 * math.sin(2 * math.pi * t / 120))
+    bt = np.array(bt)
+    bpm = round(60.0 / float(np.mean(np.diff(bt))), 3)
+    bt = on_grid_phase(bt, bpm)
+    end = float(bt[-1]) + 2.0
+    regs = CS.fit_tempo_map(bt, bpm, heard(bt[::2], end, np.sort(np.concatenate([bt, (bt[:-1] + bt[1:]) / 2]))), end, 0)
+    if len(regs) < 2:
+        fails.append(f"tempo map: a band drifting from its tempo (no click) got none: {regs}")
+    else:
+        inner = [r[2] for r in regs[1:]]
+        o, plain = off_map(regs, bt), np.array([abs(round(x * bpm / 60) * 60 / bpm - x) for x in bt])
+        if regs[0][0] != 0.0 or regs[0][2] != 0.0 or abs(regs[-1][1] - end) > 1e-6 \
+                or any(abs(r[1] - q[0]) > 1e-6 or abs(r[3] - q[2]) > 1e-6 for r, q in zip(regs, regs[1:])):
+            fails.append(f"tempo map: its regions do not run from 0 s to the song's end one after another: {regs}")
+        if any(abs(x - round(x)) > 1e-6 or (round(x) - round(inner[0])) % 4 for x in inner) \
+                or any(r[3] - r[2] < CS.TEMPO_MIN_BEATS for r in regs[1:-1]):
+            fails.append(f"tempo map: a tempo changing off a bar line, or held under {CS.TEMPO_MIN_BEATS} beats: {regs}")
+        if float(np.median(o)) > 0.012 or float(o.max()) > 0.035 or float(plain.max()) < 0.05:
+            fails.append(f"tempo map: the drifting band's beats {1000 * float(np.median(o)):.0f} ms off the map's beats "
+                         f"(the most {1000 * float(o.max()):.0f} ms; one tempo's grid {1000 * float(plain.max()):.0f} ms)")
+    # (a band starting at 117.6 BPM, then at 120: a lead-in up to its first beat's bar line, then those tempos)
+    late = np.array([35.0 - 0.51 * (70 - k) for k in range(6, 70)] + [0.5 * k for k in range(70, 300)])
+    regs = CS.fit_tempo_map(late, 120.0, heard(late[::2], 152.0), 152.0, 0)
+    if len(regs) < 3 or regs[0][1] > late[0] + 1e-6 or abs((regs[1][3] - regs[1][2]) / (regs[1][1] - regs[1][0]) * 60 - 60 / 0.51) > 0.3 \
+            or float(off_map(regs, late).max()) > 0.012:
+        fails.append(f"tempo map: a band starting at another tempo not followed from its first beat: {regs}")
+    # (grid_lead puts that first tempo's whole beat at 0 s: the map then starts with it, no lead-in of its own)
+    def lead_for(bt_, dur_, tm_=True):
+        real_track, real_model, real_bar = audio.track_beats, CS.on_model_beat, CS.music_bar
+        try:
+            audio.track_beats = lambda a, bpm, *args, **kw: bt_.copy()
+            CS.on_model_beat = lambda a, src, bpm, beats, info: beats
+            CS.music_bar = lambda a, beats, lines=(), mapper_grid=False, downbeats=None: (0, [], "")
+            plan_: dict = {}
+            return CS.grid_lead(heard(bt_[::2], dur_), Path("x.wav"), 120.0, tempo_map=tm_, plan=plan_), plan_
+        finally:
+            audio.track_beats, CS.on_model_beat, CS.music_bar = real_track, real_model, real_bar
+    lead, plan = lead_for(late, 152.0)
+    sh = late + lead
+    regs = CS.fit_tempo_map(sh, 120.0, heard(sh[::2], 152.0 + lead), 152.0 + lead, 0, keep=plan.get("tempo_map", False))
+    if abs(lead - 0.19) > 0.002 or plan != {"tempo_map": True} or not regs \
+            or abs((regs[0][3] - regs[0][2]) / (regs[0][1] - regs[0][0]) * 60 - 60 / 0.51) > 0.05 or float(off_map(regs, sh).max()) > 0.012:
+        fails.append(f"tempo map: the silence for a band starting at another tempo {lead:+.3f} s (not +0.19, {plan}), then {regs}")
+    # (also where one tempo from 0 s keeps that band's first beats before the lead, its first tempo through 0 s
+    # already: until 1.9.0's last fix the lead went to the beats' place over the song, and the map started with a
+    # tempo of its own up to the music's first beats)
+    by0 = np.array([0.01 + 0.51 * j for j in range(60, 177)] + [0.01 + 0.51 * 176 + 0.5 * (j - 176) for j in range(177, 300)])
+    end0 = float(by0[-1]) + 2.0
+    lead, plan = lead_for(by0, end0)
+    sh = by0 + lead
+    regs = CS.fit_tempo_map(sh, 120.0, heard(sh[::2], end0 + lead), end0 + lead, 0, keep=plan.get("tempo_map", False))
+    if abs(lead + 0.01) > 0.002 or plan != {"tempo_map": True} or not regs or regs[0][1] < sh[60] \
+            or abs((regs[0][3] - regs[0][2]) / (regs[0][1] - regs[0][0]) * 60 - 60 / 0.51) > 0.05 \
+            or float(off_map(regs, sh[sh < regs[0][1]]).max()) > 0.012:
+        fails.append(f"tempo map: a band whose first tempo runs through 0 s given silence {lead:+.3f} s (not -0.01, {plan}), "
+                     f"then {regs[:2]}")
+    # (a band keeping one tempo: grid_lead plans no map, also not in a format that keeps none; keep makes one)
+    lead, plan = lead_for(steady, 152.0)
+    lead2, plan2 = lead_for(steady, 152.0, tm_=False)
+    kept_ = CS.fit_tempo_map(steady, 120.0, heard(steady[::2], 152.0), 152.0, 0, keep=True)
+    if plan != {"tempo_map": False} or plan2 != {"tempo_map": False} or abs(lead - lead2) > 1e-9 \
+            or not kept_ or float(off_map(kept_, steady).max()) > 0.012:
+        fails.append(f"tempo map: a band keeping one tempo planned one ({plan}, {plan2}), or keep made none ({kept_})")
+    # (a band rushing 60 ms for a few bars: whether it gets a map is the same wherever its audio starts; until
+    # 1.9.0's last fix the one tempo's grid was judged where 0 s put it, off the music before the lead)
+    g_ = 2.0 + 0.5 * np.arange(296)
+    rush = g_ + 0.06 * np.exp(-((g_ - 75.0) / 9.0) ** 2)
+    got_ = []
+    for d_ in (0.0, 0.03, 0.06, 0.09, 0.13, 0.19, 0.25):
+        b_ = rush + d_
+        e_ = float(b_[-1]) + 2.0
+        got_.append(bool(CS.fit_tempo_map(b_, 120.0, heard(b_[::2], e_, np.sort(np.concatenate([b_, (b_[:-1] + b_[1:]) / 2]))), e_, 0)))
+    if len(set(got_)) > 1:
+        fails.append(f"tempo map: a band rushing for a few bars got one or none by where its audio starts: {got_}")
+    # (a band whose steady beats start late, 15.3 s in, its count from 0 s at its first tempo one off one tempo's)
+    late2 = np.array([0.51 * k for k in range(30, 94)] + [0.51 * 93 + 0.5 * (k - 93) for k in range(94, 330)])
+    end2 = float(late2[-1]) + 2.0
+    regs = CS.fit_tempo_map(late2, 120.0, heard(late2[::2], end2), end2, 0)
+    if not regs or regs[0][1] < late2[60] or abs((regs[0][3] - regs[0][2]) / (regs[0][1] - regs[0][0]) * 60 - 60 / 0.51) > 0.1:
+        fails.append(f"tempo map: a band whose steady beats start late given a tempo of its own before them: {regs}")
+    # (a tracker half a beat off the kick drum for 64 beats; one wandering 40 ms around a studio band's sounds)
+    slip = np.array([2.0 + 0.5 * k for k in range(296)])
+    kick = slip[::2].copy()
+    slip[100:164] += 0.25
+    if CS.fit_tempo_map(slip, 120.0, heard(kick, 152.0), 152.0, 0):
+        fails.append("tempo map: a tracker half a beat off the kick drum for a while made one")
+    grid_ = np.array([2.0 + 0.25 * k for k in range(592)])
+    wander = grid_[::2] + 0.04 * np.sin(2 * np.pi * grid_[::2] / 40.0)
+    if CS.fit_tempo_map(wander, 120.0, heard([], 152.0, grid_), 152.0, 0):
+        fails.append("tempo map: a tracker wandering around a studio band's steady sounds made one")
+    print("grid: the beats' sounds on the grid's beats (lead added or cut), beats onto the grid, tempo maps for a "
+          "drifting band only" if not fails else "grid: FAILED")
+    return fails
+
+
+def studio_grid_checks() -> list[str]:
+    """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
+    the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
+    (beat_sound_phase: its densest, not the mean that a stretch on another layer pulls off it), also where
+    the tracker sat 60 ms late on a swelling bass for 20 s and half a beat off after a break (the report says
+    so); a part recorded off the rest's grid (an intro 45 ms after it) or at a tempo of its own (an intro
+    at 133 BPM) keeps its beats as tracked (off_grid_parts), a tracker that wavers around the grid's beat
+    for 16 beats does not; a band that drifts keeps them all, and so does a tracked beat that changes tempo
+    for a part where the music's onset strength is not known."""
+    import types
+    CS = create_song
+    fails = []
+    rng = np.random.default_rng(11)
+    spb, ph = 0.5, 0.137
+    k = np.arange(4, 236)
+    grid = ph + spb * k
+    # (sixteenths on the grid, a frame of jitter; a swelling bass 60 ms after the beats from 40 to 60 s)
+    six = np.sort(np.concatenate([grid + q * spb / 4 for q in range(4)]))
+    swell = grid[(grid >= 40.0) & (grid < 60.0)] + 0.06
+    ons = np.sort(np.concatenate([six + rng.uniform(-0.003, 0.003, len(six)), swell]))
+    a = types.SimpleNamespace(onsets=ons, _tracked_beat=(120.0, grid))
+    tracked = grid + rng.uniform(-0.004, 0.004, len(grid))
+    late = (tracked >= 40.0) & (tracked < 60.0)
+    tracked[late] += 0.06
+    flip = (tracked >= 90.0) & (tracked < 100.0)
+    tracked[flip] += spb / 2
+    if not CS.studio_grid(a, 120.0):
+        fails.append("studio grid: a song whose sounds keep one place in the beat not taken for a studio band's")
+    info: dict = {}
+    got = CS.studio_beats(a, 120.0, tracked, info)
+    if len(got) != len(grid) or float(np.abs(got - grid).max()) > 0.004 or "0:40" not in str(info.get("studio_grid")) \
+            or "1:20" not in str(info.get("studio_grid")) or not np.array_equal(a._tracked_beat[1], got):
+        fails.append(f"studio grid: beats a tracker moved off a studio band's grid not put back on it "
+                     f"({len(got)} of {len(grid)}, {float(np.abs(got[:len(grid)] - grid[:len(got)]).max()) * 1000:.0f} ms off): "
+                     f"{info.get('studio_grid')}")
+    # the beats' sounds: most on the beat, a third of them on a layer 60 ms after it
+    snd = types.SimpleNamespace(onsets=np.concatenate([grid[:150], grid[150:] + 0.06]))
+    beat_at = np.concatenate([grid[:150], grid[150:] + 0.06])
+    got_ph = CS.beat_sound_phase(snd, beat_at, spb)
+    if abs(got_ph - ph) > 0.003:
+        fails.append(f"studio grid: the beats' sounds' place {got_ph * 1000:.0f} ms, not where most of them are ({ph * 1000:.0f})")
+    # a band that drifts 60 ms over the song: no studio band, its beats as tracked
+    drift = grid + 0.06 * (grid - grid[0]) / (grid[-1] - grid[0])
+    ons_d = np.sort(np.concatenate([drift + q * spb / 4 for q in range(4)]))
+    a_d = types.SimpleNamespace(onsets=ons_d)
+    if CS.studio_grid(a_d, 120.0) or not np.array_equal(CS.studio_beats(a_d, 120.0, drift), drift):
+        fails.append("studio grid: a band that drifts from one tempo taken for a studio band's (its beats moved)")
+    # a tracked beat that changes tempo for a part (110 BPM from 60 to 80 s): as tracked
+    tc = np.concatenate([grid[grid < 60.0], 60.0 + np.arange(0.0, 20.0, 60.0 / 110.0)])
+    tc = np.concatenate([tc, tc[-1] + spb * np.arange(1, 120)])
+    if not np.array_equal(CS.studio_beats(a, 120.0, tc), tc):
+        fails.append("studio grid: beats that change tempo for a part put on the one grid")
+    # an intro recorded 45 ms after the rest's grid (its beats loud, its ornaments anywhere, so no clear place of
+    # its own), the beats tracked on it; from 40 to 60 s the tracker on a weaker layer 60 ms after the kicks
+    hop = 0.01
+    env = np.zeros(int(125.0 / hop))
+
+    def put(ts, v):
+        i_ = np.round(np.asarray(ts) / hop).astype(int)
+        i_ = i_[(i_ >= 0) & (i_ < len(env))]
+        env[i_] = np.maximum(env[i_], v)
+    intro = grid < 20.0
+    on_b = np.where(intro, grid + 0.045, grid)
+    sixs = np.sort(np.concatenate([on_b[~intro] + q * spb / 4 for q in (1, 2, 3)]))
+    orn = rng.uniform(2.0, 20.0, 80)
+    swell2 = grid[(grid >= 40.0) & (grid < 60.0)] + 0.06
+    put(on_b, 1.0)
+    put(sixs, 0.4)
+    put(orn, 0.3)
+    put(swell2, 0.6)
+    a_p = types.SimpleNamespace(onsets=np.sort(np.concatenate([on_b, sixs, orn, swell2])), flux=env, hop_s=hop)
+    tr = on_b + rng.uniform(-0.003, 0.003, len(grid))
+    tr[(grid >= 40.0) & (grid < 60.0)] += 0.06
+    info_p: dict = {}
+    got_p = CS.studio_beats(a_p, 120.0, tr, info_p) if CS.studio_grid(a_p, 120.0) else None
+    if got_p is None:
+        fails.append("studio grid: a studio band's song with an intro off its grid not taken for a studio band's")
+    else:
+        kept_ = np.array([np.abs(got_p - t).min() for t in tr[intro]])
+        rest_ = np.array([np.abs(grid - t).min() for t in got_p[got_p > 21.0]])
+        if kept_.max() > 1e-6 or rest_.max() > 0.004 or "as tracked in 0:0" not in str(info_p.get("studio_grid")):
+            fails.append(f"studio grid: an intro off the rest's grid not kept as tracked (its beats {kept_.max() * 1000:.0f} ms "
+                         f"off theirs), or the rest off the grid ({rest_.max() * 1000:.0f} ms): {info_p.get('studio_grid')}")
+    # a quiet intro at a tempo of its own (133 BPM, its soft hits on its beats, too faint for a part off the
+    # grid): as tracked; a tracker that wavers around the grid's beat for 16 beats (three short, one long: 4%
+    # fast by their median): on the grid
+    env3 = np.zeros(int(125.0 / hop))
+
+    def put3(ts, v):
+        i_ = np.round(np.asarray(ts) / hop).astype(int)
+        i_ = i_[(i_ >= 0) & (i_ < len(env3))]
+        env3[i_] = np.maximum(env3[i_], v)
+    song_b = grid[16:]
+    intro_b = song_b[0] - 0.45 * np.arange(16, 0, -1)
+    six3 = np.sort(np.concatenate([song_b + q * spb / 4 for q in (1, 2, 3)]))
+    put3(intro_b, 0.25)
+    put3(song_b, 1.0)
+    put3(six3, 0.4)
+    a_t = types.SimpleNamespace(onsets=np.sort(np.concatenate([intro_b, song_b, six3])), flux=env3, hop_s=hop)
+    tr3 = np.concatenate([intro_b, song_b]) + rng.uniform(-0.003, 0.003, len(intro_b) + len(song_b))
+    w0 = 16 + 100
+    tr3[w0:w0 + 16] += np.cumsum(np.tile([-0.04, -0.04, -0.04, 0.13], 4)) * spb
+    info_t: dict = {}
+    got_t = CS.studio_beats(a_t, 120.0, tr3, info_t) if CS.studio_grid(a_t, 120.0) else None
+    if got_t is None:
+        fails.append("studio grid: a studio band's song with an intro at a tempo of its own not taken for a studio band's")
+    else:
+        kept_t = max(float(np.abs(got_t - t).min()) for t in tr3[:16])
+        rest_t = max(float(np.abs(grid - t).min()) for t in got_t[got_t > song_b[0] - 0.1])
+        if kept_t > 1e-6 or rest_t > 0.004 or "as tracked in 0:0" not in str(info_t.get("studio_grid")):
+            fails.append(f"studio grid: an intro at a tempo of its own not kept as tracked ({kept_t * 1000:.0f} ms off), or "
+                         f"a wavering tracker or the rest off the grid ({rest_t * 1000:.0f} ms): {info_t.get('studio_grid')}")
+    if not fails:
+        print("studio grid: a studio band's slips (a late layer, half a beat after a break, a wavering tracker) on its "
+              "grid, its sounds' densest place, an intro off it or at a tempo of its own kept as tracked, no grid for "
+              "a drifting band or (its onset strength not known) a part at another tempo")
+    return fails
+
+
+def tempo_map_file_checks(wav: Path, tmp: Path) -> list[str]:
+    """A new song with a tempo map (fit_tempo_map, made up here: 120 BPM, then 121 from beat 60 while the drums
+    keep 120) written in v4 (AudioData.dat's regions) and in v3 (each level's bpmEvents, and BPMInfo.dat as the
+    official editor keeps them), read back by bsmap: the map's tempos, every block at the same moment in both
+    and in the v3 song by either record, the report's tempo map, nothing for check.py to complain about (every
+    block still on its drum hit) and the preview; a v2 song gets no map (its levels would carry it as BPM
+    events not every game version and tool reads)."""
+    import contextlib
+    import io
+    fails = []
+    real, asked, songs = create_song.fit_tempo_map, [], {}
+
+    def made_up(beats, bpm, a, end_s, bar=0, first=None, keep=False):
+        asked.append(bpm)
+        return [(0.0, 30.0, 0.0, 60.0), (30.0, float(end_s), 60.0, round(60.0 + (float(end_s) - 30.0) * 121.0 / 60.0, 6))]
+    try:
+        create_song.fit_tempo_map = made_up
+        for fmt in ("v4", "v3", "v2"):
+            out_ = tmp / f"tempo-map-{fmt}"
+            out_.mkdir()
+            n_asked, buf = len(asked), io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                create_song.main([str(wav), "--out", str(out_), "--seed", "1", "--format", fmt, "--difficulties", "Normal,Hard"])
+            text = buf.getvalue()
+            i = text.find('{\n "title"')
+            report = json.JSONDecoder().raw_decode(text[i:])[0] if i >= 0 else {}
+            song_ = songs[fmt] = load_song(next(out_.iterdir()))
+            maps = (report.get("grid") or {}).get("tempo_map") or []
+            if fmt == "v2":
+                if len(asked) > n_asked or maps or song_.regions or (song_.folder / "BPMInfo.dat").exists():
+                    fails.append("tempo map: a v2 song got one (its levels would carry it as BPM events not every game "
+                                 "version and tool reads)")
+                continue
+            tempos = [round((r[3] - r[2]) / (r[1] - r[0]) * 60.0, 2) for r in song_.regions]
+            if tempos != [120.0, 121.0] or len(maps) != 2 or not maps[1].endswith("121.00 BPM"):
+                fails.append(f"tempo map ({fmt}): read back as {tempos}, the report's {maps}")
+            if fmt == "v4":
+                ad = json.loads((song_.folder / "AudioData.dat").read_text(encoding="utf-8"))
+                if len(ad.get("bpmData", [])) != 2:
+                    fails.append(f"tempo map (v4): AudioData.dat holds {len(ad.get('bpmData', []))} regions, not 2")
+            else:
+                for lv in song_.levels:
+                    ev = [(round(float(e["b"]), 3), round(float(e["m"]), 2)) for e in lv.raw.get("bpmEvents", [])]
+                    late = [n for n in lv.notes if abs(song_.beat_to_sec(n.b) - n.t) > 0.001]
+                    if ev != [(0.0, 120.0), (60.0, 121.0)] or late:
+                        fails.append(f"tempo map (v3, {lv.difficulty}): bpmEvents {ev}; {len(late)} blocks at another "
+                                     f"moment by BPMInfo.dat than by them")
+            with contextlib.redirect_stdout(io.StringIO()):
+                bad = check.main([str(song_.folder), "--json"])
+            if bad != 0:
+                fails.append(f"tempo map ({fmt}): check.py reports problems (blocks off their drum hits?)")
+            fails += preview_checks(song_, fmt)
+        t4 = {lv.difficulty: sorted(round(n.t, 3) for n in lv.notes) for lv in songs["v4"].levels}
+        t3 = {lv.difficulty: sorted(round(n.t, 3) for n in lv.notes) for lv in songs["v3"].levels}
+        if sorted(t4) != sorted(t3) or any(len(t4[d]) != len(t3[d]) or any(abs(x - y) > 0.002 for x, y in zip(t4[d], t3[d]))
+                                           for d in t4):
+            fails.append("tempo map: the v4 and v3 songs' blocks are not at the same moments")
+    finally:
+        create_song.fit_tempo_map = real
+    print("tempo map files: v4 AudioData, v3 bpmEvents and BPMInfo.dat read back at the same moments, none for v2"
+          if not fails else "tempo map files: FAILED")
+    return fails
+
+
+def music_phase_checks() -> list[str]:
+    """create_song.music_phase numbers the music's beats by counting them (beat_count): a part at another tempo (a
+    120 -> 126 -> 120 song, a 96 BPM chorus in a 120 BPM song) keeps every grid beat on the music's, a half-beat slip
+    of the tracker for a few bars gains no beat; and the kick's gap to the tracked beats is taken around where
+    most are and wrapped: a kick half a beat off, a little early or late each time, keeps every window."""
+    import types
+    import create_song as CS
+    fails = []
+    hop = 0.01
+
+    def run(segs, kick_off=0.0, slip=None, jit=0.0):
+        beats, t = [], 2.0
+        for dur, tempo in segs:
+            for _ in range(int(round(dur * tempo / 60.0))):
+                beats.append(t)
+                t += 60.0 / tempo
+        beats = np.array(beats)
+        trk = beats.copy()
+        if slip:
+            trk[(trk >= slip[0]) & (trk < slip[1])] += 0.25
+        a = types.SimpleNamespace(hop_s=hop, flux_low=np.zeros(int((t + 3) / hop)))
+        rng = np.random.default_rng(7)
+        for x in beats:
+            a.flux_low[int(round((x + kick_off + rng.uniform(-jit, jit)) / hop))] = 1.0
+        rows = CS.music_phase(trk, 120.0, a, (beats[0], beats[-1]))
+        nums = [K - int(np.argmin(np.abs(beats - sec))) for K, sec in rows]
+        return len(rows), len(set(nums))
+    for name, segs, kw in (("a part 5% faster", [(30, 120), (40, 126), (30, 120)], {}),
+                           ("a 96 BPM chorus", [(30, 120), (30, 96), (30, 120)], {}),
+                           ("a step to 124 BPM", [(40, 120), (60, 124)], {}),
+                           ("the tracker half a beat late for 8 s", [(80, 120)], {"slip": (40.0, 48.0)})):
+        n, ways = run(segs, **kw)
+        if not n or ways != 1:
+            fails.append(f"music's beat: {name}: its beats numbered {ways} ways against the music's ({n} samples)")
+    n_off, _ = run([(80, 120)], kick_off=0.25, jit=0.012)
+    n_on, _ = run([(80, 120)], jit=0.012)
+    if n_off < n_on:
+        fails.append(f"music's beat: a kick half a beat off the tracked beats left {n_on - n_off} windows out")
+    print("music's beat: numbered by counting it through a part at another tempo and a tracker's slip; a kick half "
+          "a beat off kept" if not fails else "music's beat: FAILED")
+    return fails
+
+
+def tempo_change_checks() -> list[str]:
+    """A song that changes tempo (beat_model.tempo_stretches, audio.track_beats' stretches): where the model's
+    beats keep another steady tempo for 16 beats or more the beat is tracked at that tempo there (a click
+    track 120 BPM, a stretch at 96, back to 120: every click on the tracked beat), kept where it lands better
+    on the hits; a stretch in a simple ratio whose beats the song's own beat holds (2:1, 3:2: another level of
+    the same beat), a short one, a wandering one and one at no song's tempo are no tempo change; one near a
+    simple ratio that drifts across the song's beats (a medley's part at 103 BPM in a 158 BPM song) is; a beat
+    the model misses where the tempo turns is no wander, nor one in five it misses in the stretch."""
+    import types
+    import audio
+    import beat_model as BM
+    fails = []
+    hop = 0.01
+    clicks = list(np.arange(0.5, 30.0, 0.5)) + list(np.arange(30.0, 55.0, 0.625)) + list(np.arange(55.0, 80.0, 0.5))
+    a = types.SimpleNamespace(hop_s=hop, flux=np.zeros(int(81.0 / hop)))
+    for t in clicks:
+        a.flux[int(round(t / hop))] = 1.0
+    bt = np.array(clicks, float)
+    got = BM.tempo_stretches(bt, 0.5)
+    if len(got) != 1 or abs(got[0][2] - 0.625) > 0.01 or abs(got[0][0] - 30.0) > 1.5 or abs(got[0][1] - 55.0) > 1.5:
+        fails.append(f"tempo changes: the slower stretch not found: {got}")
+    plain = audio.track_beats(a, 120.0, prior=bt)
+    moved = audio.track_beats(a, 120.0, prior=bt, stretches=got)
+    def on(beats):
+        g = np.asarray(beats)
+        return float(np.mean([np.min(np.abs(g - c)) <= 0.03 for c in clicks if 31 <= c <= 54]))
+    if on(moved) < 0.95 or on(moved) <= on(plain):
+        fails.append(f"tempo changes: the beat not tracked at the slower tempo there ({on(plain):.0%} -> {on(moved):.0%})")
+    if BM.onset_fit(a, moved, 30.0, 55.0) < BM.TEMPO_BETTER * BM.onset_fit(a, plain, 30.0, 55.0) and on(plain) < 0.9:
+        fails.append("tempo changes: the beat at the slower tempo does not land better on the hits")
+    # (a beat the model misses where the tempo turns, or adds: still the stretch)
+    gap = np.delete(bt, np.searchsorted(bt, 30.0) + 1)
+    if len(BM.tempo_stretches(gap, 0.5)) != 1:
+        fails.append("tempo changes: a missed beat where the tempo turns hid the stretch")
+    # (a beat the model adds in the stretch every ten: still the stretch, at its tempo)
+    extra = np.array(sorted(list(bt) + [30.0 + 0.625 * k + 0.3 for k in range(2, 38, 10)]))
+    got_x = BM.tempo_stretches(extra, 0.5)
+    if len(got_x) != 1 or abs(got_x[0][2] - 0.625) > 0.003:
+        fails.append(f"tempo changes: a stretch with a beat the model added every ten beats not found at its tempo: {got_x}")
+    # (one beat in five the model misses in the stretch: still the stretch, at its tempo)
+    holes = np.array([t for t in bt if not (30.0 < t < 55.0 and int(round((t - 30.0) / 0.625)) % 5 == 4)])
+    got5 = BM.tempo_stretches(holes, 0.5)
+    if len(got5) != 1 or abs(got5[0][2] - 0.625) > 0.01:
+        fails.append(f"tempo changes: a stretch whose beats the model misses one in five not found: {got5}")
+
+    def changes(beats, grid):
+        """The stretches on_beat tries: tempo_stretches less those the song's own beat (grid: as tracked from its
+        onsets alone, here steady at 120 BPM) holds (another_level)."""
+        return [s for s in BM.tempo_stretches(beats, 0.5) if not BM.another_level(s, beats, 0.5, grid)]
+    steady, off = np.arange(0.5, 99.0, 0.5), np.arange(0.75, 99.0, 0.5)
+    # no tempo change: twice as slow, 3:2 (the song's beat holds their beats, also one tracked half a beat off the
+    # music's), a short stretch, a wandering one
+    for name, seg, grid in (("twice as slow", np.arange(30.0, 55.0, 1.0), steady), ("3:2", np.arange(30.0, 55.0, 0.75), steady),
+                            ("twice as slow, the beat half a beat off", np.arange(30.0, 55.0, 1.0), off),
+                            ("short", np.arange(30.0, 36.0, 0.625), steady)):
+        b2 = np.array(sorted(list(np.arange(0.5, 30.0, 0.5)) + list(seg) + list(np.arange(seg[-1] + 0.5, 80.0, 0.5))))
+        if changes(b2, grid):
+            fails.append(f"tempo changes: a stretch {name} taken for a tempo change: {changes(b2, grid)}")
+    # a tempo change near 3:2 whose beats drift across the song's half beats (0.655 of its tempo): one
+    drift = np.arange(30.0, 64.0, 0.5 / 0.655)
+    b4 = np.array(sorted(list(np.arange(0.5, 30.0, 0.5)) + list(drift) + list(np.arange(drift[-1] + 0.5, 95.0, 0.5))))
+    if len(changes(b4, steady)) != 1:
+        fails.append(f"tempo changes: a part at 0.655 of the song's tempo, its beats off the song's half beats, not "
+                     f"taken for a tempo change: {BM.tempo_stretches(b4, 0.5)}")
+    # the model's beat by the share of its spacings on the song's beat where their median, a whole 0.02 s frame
+    # off, misses it (a medley at 158 BPM with slower parts: 63% of them on its beat, the median 0.40 s for 0.38);
+    # not where the model hears the song's beat only half the time
+    rng2 = np.random.default_rng(5)
+    for share, want in ((63, 1.0), (52, None)):
+        sp = [0.38] * (share - 23) + [0.40] * 23 + [0.46] * ((100 - share) // 2) + [0.58] * (100 - share - (100 - share) // 2)
+        rng2.shuffle(sp)
+        fit, ratio = BM.model_fit(np.cumsum([1.0] + sp), 158.0)
+        if fit != want:
+            fails.append(f"tempo changes: a model with {share}% of its spacings on a 158 BPM beat (their median 0.40 s) "
+                         f"{'not used' if want else 'used'}: fit {fit}, ratio {ratio:.3f}")
+    # a stretch at no tempo a song's beat is tracked at (beats 0.12 s apart in a noisy intro): none
+    blip = np.arange(30.0, 33.0, 0.122)
+    b5 = np.array(sorted(list(np.arange(0.5, 30.0, 0.5)) + list(blip) + list(np.arange(blip[-1] + 0.5, 80.0, 0.5))))
+    if BM.tempo_stretches(b5, 0.5):
+        fails.append(f"tempo changes: beats 0.12 s apart taken for a tempo change: {BM.tempo_stretches(b5, 0.5)}")
+    rng = np.random.default_rng(3)
+    wander = 30.0 + np.cumsum(0.62 * (1 + rng.uniform(-0.2, 0.2, 40)))
+    b3 = np.array(sorted(list(np.arange(0.5, 30.0, 0.5)) + list(wander) + list(np.arange(wander[-1] + 0.5, 90.0, 0.5))))
+    if BM.tempo_stretches(b3, 0.5):
+        fails.append(f"tempo changes: a wandering stretch taken for a tempo change: {BM.tempo_stretches(b3, 0.5)}")
+    # a model counting two eighths of a 6/8 song's dotted beat (its beat 2/3 of the song's, bars of three of its
+    # beats): the song's beats are its bars' first beats and the middles a beat and a half after them
+    m_bt = 1.0 + np.arange(30) * (0.6 * 2 / 3)
+    m_db = m_bt[::3]
+    th = [round(float(x), 3) for x in BM.three_halves(m_bt, m_db)]
+    want = [round(1.0 + 0.6 * k, 3) for k in range(len(th))]
+    if th != want or len(th) != 20:
+        fails.append(f"tempo changes: a 6/8 song's beats from a model counting its eighths in twos wrong: {th[:6]}")
+    print("tempo changes: a stretch at another steady tempo tracked at it; another level of the beat, a short or a "
+          "wandering stretch no tempo change; a dotted beat counted in two eighths" if not fails else "tempo changes: FAILED")
+    return fails
+
+
+def beat_model_checks(tmp: Path) -> list[str]:
+    """The beat model's beats (beat_model, optional; faked here): where the song's strongest onsets
+    are its off-beats the plain tracker sits half a beat off, and with the model's beats as its prior
+    on the beat (the report says so), also when the model counts twice as fast, and where it follows
+    another layer or counts sixteenths for a while (the beat carried across); a beat already on the
+    model's beats stays where its onsets are; check.py's grid is the same beat (the model's cached
+    beats); a model hearing another beat (3:2) or none leaves the beat as tracked; the model's downbeats set the
+    bars' beat 1 (after a moves file's bar line, before the bass drum's guess; not on a mapper's grid);
+    its results kept in the cache by recording, another model's ignored."""
+    import audio
+    import beat_model as BM
+    import create_song
+    import soundfile as sf
+    import vocals as V
+    from placement import model_bar, music_bar
+    fails = []
+    y, true = offbeat_track()
+    wav = tmp / "Self Test - Off Beat.wav"
+    sf.write(str(wav), y, SR)
+    a = audio.analyze(wav)
+    true = np.asarray(true)
+
+    def on_half(g):
+        g = np.asarray(g, float)
+        j = np.searchsorted(g, true[4:-4])
+        ok = (j >= 1) & (j < len(g))
+        fr = (true[4:-4][ok] - g[j[ok] - 1]) / (g[j[ok]] - g[j[ok] - 1])
+        return float(np.mean(np.minimum(fr, 1 - fr) < 0.12)), float(np.mean(np.abs(fr - 0.5) < 0.12))
+    plain = audio.track_beats(a, BPM)
+    if on_half(plain)[1] < 0.8:
+        fails.append(f"beat model: the off-beat loop not heard off the beat by the plain tracker {on_half(plain)} (test broken)")
+    model = (true + 0.02, true[::4] + 0.02)                 # (the model's beats a little after the onsets, as it hears them)
+    real_beats, real_avail = BM.beats, BM.available
+    try:
+        BM.beats = lambda src: model
+        info = {}
+        got = create_song.on_model_beat(a, wav, BPM, plain, info)
+        if on_half(got)[0] < 0.9 or "half a beat off" not in str((info.get("beat_model") or {}).get("note")) \
+                or getattr(a, "model_downbeats", None) is None:
+            fails.append(f"beat model: the off-beat loop not moved onto the model's beat {on_half(got)}: {info.get('beat_model')}")
+        # a beat already on the model's beats keeps its own place, on the onsets
+        on = audio.track_beats(a, BPM, prior=true)
+        again = create_song.on_model_beat(a, wav, BPM, on, {})
+        moved = np.abs(np.asarray(again)[:, None] - np.asarray(on)[None, :]).min(axis=1)
+        if float(np.median(moved)) > 0.008:
+            fails.append(f"beat model: a beat already on the model's beats moved {float(np.median(moved)) * 1000:.0f} ms")
+        # a model counting twice as fast (its beats on the beats and half beats alike): its every other beat from
+        # its bars' first, the grid's beats, pull the beat onto the music's
+        half = 60.0 / BPM / 2
+        fast = np.sort(np.concatenate([true, true + half])) + 0.02
+        BM.beats = lambda src: (fast, true[::4] + 0.02)
+        info = {}
+        got = create_song.on_model_beat(a, wav, BPM, plain, info)
+        if on_half(got)[0] < 0.9 or "twice as fast" not in str((info.get("beat_model") or {}).get("counts")):
+            fails.append(f"beat model: a model counting twice as fast left the beat to chance {on_half(got)}: "
+                         f"{info.get('beat_model')}")
+        # ... that follows another layer of the music for 7 s (its beats and downbeats a sixteenth early there) and
+        # counts uneven sixteenths for 5 s (its downbeats a sixteenth late there): the first left out, the beat
+        # carried across both from the stretches around them, on the music's beat there too
+        sx = half / 2
+        lay = fast.copy()
+        lay[(lay >= 14.0) & (lay < 21.0)] -= sx
+        six = np.arange(round((26.0 - true[0]) / sx), round((31.0 - true[0]) / sx))
+        lay = np.sort(np.concatenate([lay[(lay < 26.0) | (lay >= 31.0)], true[0] + 0.02 + sx * six[six % 5 != 4]]))
+        dn = true[::4] + 0.02
+        dn = np.where((dn >= 14.0) & (dn < 21.0), dn - sx, np.where((dn >= 26.0) & (dn < 31.0), dn + sx, dn))
+        BM.beats = lambda src: (lay, dn)
+        info = {}
+        got = np.asarray(create_song.on_model_beat(a, wav, BPM, plain, info), float)
+        part = true[((true >= 14.0) & (true < 21.0)) | ((true >= 26.0) & (true < 31.0))]
+        off = float(np.median(np.abs(got[None, :] - part[:, None]).min(axis=1)))
+        left = str((info.get("beat_model") or {}).get("left_out"))
+        if on_half(got)[0] < 0.9 or off > 0.03 or "0:1" not in left:
+            fails.append(f"beat model: a model following another layer or counting sixteenths for a while moved the beat "
+                         f"off the music's there ({off * 1000:.0f} ms, {on_half(got)}): {info.get('beat_model')}")
+        # the checks judge a level's timing on the same beat: the recording's tracked beat on the model's beats
+        # when the model heard it already (its cached beats), as tracked when it did not
+        import timing as TM
+        real_cached = BM.cached
+        try:
+            BM.cached = lambda src: model
+            music = TM.Music(a)
+            music.src = wav
+            judged = TM.Grid(music).beats
+            BM.cached = lambda src: None
+            unheard = TM.tracked_beat(a, wav)[1]
+        finally:
+            BM.cached = real_cached
+        if on_half(judged)[0] < 0.9 or on_half(unheard)[1] < 0.8:
+            fails.append(f"beat model: check.py's grid not on the beat the build used {on_half(judged)}, or moved "
+                         f"without the model's beats {on_half(unheard)}")
+        # a model whose beat wavers between the song's and twice it (no level of it holds): its downbeats, on the
+        # music's beats, still pull the beat onto them
+        per = 60.0 / BPM
+        sp = [0.4, 0.6, 0.45, 0.55, 1.0, 1.0] * (len(true) // 4)    # (its median 0.55-0.6 of a beat: no level)
+        waver = np.asarray(true[0] + 0.02 + per * np.concatenate([[0.0], np.cumsum(sp)]))
+        waver = waver[waver < true[-1] + 0.1]
+        BM.beats = lambda src: (waver, true[::4] + 0.02)
+        info = {}
+        got = create_song.on_model_beat(a, wav, BPM, plain, info)
+        if on_half(got)[0] < 0.9 or "moved onto them" not in str((info.get("beat_model") or {}).get("note")):
+            fails.append(f"beat model: a model whose beat wavers left the beat half a beat off its downbeats "
+                         f"{on_half(got)}: {info.get('beat_model')}")
+        # a model counting two eighths of a 6/8 song's dotted beat (3:2, bars of three of its beats): its bars'
+        # first beats and the beats a beat and a half after them pull the beat onto the music's
+        m_bt = true[0] + 0.02 + np.arange(int((true[-1] - true[0]) / (per / 1.5))) * (per / 1.5)
+        BM.beats = lambda src: (m_bt, m_bt[::3])
+        info = {}
+        got = create_song.on_model_beat(a, wav, BPM, plain, info)
+        if on_half(got)[0] < 0.9 or "6/8" not in str((info.get("beat_model") or {}).get("counts")):
+            fails.append(f"beat model: a model counting a dotted beat in two eighths left the beat off it {on_half(got)}: "
+                         f"{info.get('beat_model')}")
+        # a model hearing another beat (3:2 in bars of four), or no model: the beat as tracked
+        BM.beats = lambda src: (np.arange(1.0, 38.0, 60.0 / BPM / 1.5), np.arange(1.0, 38.0, 4 * 60.0 / BPM / 1.5))
+        info = {}
+        if not np.array_equal(create_song.on_model_beat(a, wav, BPM, plain, info), plain) \
+                or "another beat" not in str(info.get("beat_model")) or getattr(a, "model_downbeats", None) is not None:
+            fails.append(f"beat model: a model hearing another beat used (its beat or its bars): {info.get('beat_model')}")
+        BM.beats = lambda src: None
+        BM.available = lambda: False
+        info = {}
+        if not np.array_equal(create_song.on_model_beat(a, wav, BPM, plain, info), plain) \
+                or "not installed" not in str(info.get("beat_model")):
+            fails.append(f"beat model: without the model the beat changed: {info.get('beat_model')}")
+    finally:
+        BM.beats, BM.available = real_beats, real_avail
+    # the model's downbeats: the bars' beat 1, after a moves file's bar line, not on a mapper's grid
+    g = np.arange(0.0, 40.0, 0.5)
+    if model_bar(g, g[2::4] + 0.02) != 2 or model_bar(g, g[2::4][:5]) is not None \
+            or model_bar(g, np.concatenate([g[2::8], g[0::8]])) is not None:
+        fails.append("beat model: the bars' beat 1 from its downbeats wrong")
+    if music_bar(a, g, [], downbeats=g[3::4])[0] != 3 or "downbeats" not in music_bar(a, g, [], downbeats=g[3::4])[2] \
+            or music_bar(a, g, [float(g[5])], downbeats=g[3::4])[0] != 1 \
+            or "downbeats" in music_bar(a, g, [], mapper_grid=True, downbeats=g[3::4])[2]:
+        fails.append("beat model: the bars' beat 1 not taken from the bar line first, then the downbeats")
+    # kept in the cache by recording; another model's ignored
+    real_dir, real_avail = V.cache_dir, BM.available
+    try:
+        V.cache_dir = lambda: tmp / "beat-cache"
+        BM.available = lambda: False
+        (tmp / "beat-cache").mkdir(exist_ok=True)
+        key = V._key_of(wav)
+        np.savez(tmp / "beat-cache" / f"{key}.beats.npz", beats=true, downbeats=true[::4], model=BM.MODEL)
+        got = BM.beats(wav)
+        if got is None or not np.allclose(got[0], true) or BM.cached(wav) is None:
+            fails.append("beat model: its kept beats not read back")
+        np.savez(tmp / "beat-cache" / f"{key}.beats.npz", beats=true, downbeats=true[::4], model="another model")
+        if BM.beats(wav) is not None:
+            fails.append("beat model: another model's kept beats used")
+        # the checks' look-up (cached) never runs the model, even where it could: another model's beats are none
+        # (until 1.9.0 it ran this model then, and a check judged on beats the build never used)
+        BM.available = lambda: True
+        ran = []
+        real_beats = BM.beats
+        BM.beats = lambda src: ran.append(src) or (true, true[::4])
+        try:
+            if BM.cached(wav) is not None or ran:
+                fails.append("beat model: the checks' look-up ran the model on a song kept with another model's beats")
+        finally:
+            BM.beats = real_beats
+    finally:
+        V.cache_dir, BM.available = real_dir, real_avail
+    print("beat model: an off-beat loop moved onto the model's beat (also by the downbeats of a model whose beat "
+          "wavers, and by a 6/8 model's dotted beat), a beat on it left on its onsets, another beat or no model left "
+          "as tracked, the bars' beat 1 from its downbeats, kept by recording" if not fails
+          else "beat model: FAILED")
+    return fails
+
+
+def bar_line_checks(wav: Path) -> list[str]:
+    """The music's bar lines a moves file gives (figures.bar_lines, placement.music_bar): read and
+    checked (a time it cannot read, changes without a bar line); moved with the audio's lead-in like
+    the sections; a bar line on another beat than the music's own guess sets the bars (the report says
+    so) and the time sections' figures start on it; where the bars change, the longest part's bars,
+    the others named in a note; a bar line between the grid's beats noted."""
+    import contextlib
+    import io
+    import audio
+    import create_song
+    import figures as FG
+    import numpy as np
+    from placement import bar_phase, music_bar
+    fails = []
+    if FG.bar_lines({"bar_line": "0:12.5", "bar_changes": ["1:00", 30]}) != [12.5, 30.0, 60.0] or FG.bar_lines(None):
+        fails.append("bar lines: not read in order")
+    errs = FG.check_moves({**DANCE_WORDS_MOVES, "bar_line": "0:x"})
+    if not any("bar_line" in e for e in errs):
+        fails.append(f"bar lines: a time it cannot read not reported: {errs}")
+    errs = FG.check_moves({**DANCE_WORDS_MOVES, "bar_changes": ["0:30"]})
+    if not any("need a bar_line" in e for e in errs):
+        fails.append(f"bar lines: changes without a bar line not reported: {errs}")
+    if any("bar" in e for e in FG.check_moves({**DANCE_WORDS_MOVES, "bar_line": "0:12.50", "bar_changes": ["0:40"]})):
+        fails.append("bar lines: a good bar line reported")
+    sh = create_song.shift_moves({"figures": {}, "bar_line": "0:12.50", "bar_changes": ["0:40.00"]}, 1.5)
+    if (sh or {}).get("bar_line") != "0:14.00" or (sh or {}).get("bar_changes") != ["0:41.50"]:
+        fails.append(f"bar lines: not moved with the audio's lead-in: {sh}")
+    a = audio.analyze(wav)
+    beats = audio.track_beats(a, BPM)
+    own = bar_phase(a, beats)
+    k = next(i for i in range(20, 40) if i % 4 == (own + 1) % 4)  # (a beat 1 the music's own guess does not take)
+    got, notes, src = music_bar(a, beats, [float(beats[k])])
+    if got != k % 4 or notes or "bar line" not in src:
+        fails.append(f"bar lines: the bar line's beat not taken ({got}, beat {k % 4}, from {src}): {notes}")
+    # the bars change: the part that lasts longest keeps its bars, the other is named
+    k2 = next(i for i in range(60, 80) if i % 4 == (k + 2) % 4)
+    got, notes, _ = music_bar(a, beats, [float(beats[k]), float(beats[k2])])
+    if got != k2 % 4 or not any("bars change" in n_ for n_ in notes):
+        fails.append(f"bar lines: where the bars change, not the longest part's ({got}, {k2 % 4}): {notes}")
+    got, notes, _ = music_bar(a, beats, [float(beats[k] + beats[k + 1]) / 2])
+    if not any("between the beats" in n_ for n_ in notes):
+        fails.append(f"bar lines: a bar line between the beats not noted: {notes}")
+    # (at the first beat a beat is still one beat long: a bar line a fifth of a beat from it is no note)
+    got, notes, _ = music_bar(a, beats, [float(beats[0]) + 0.2 * float(beats[1] - beats[0])])
+    if any("between the beats" in n_ for n_ in notes):
+        fails.append(f"bar lines: a bar line near the first beat taken for one between the beats: {notes}")
+    # a bar line between two beats goes to the one the beat model's downbeats fall on, not the nearest; one
+    # on a beat the model clearly puts elsewhere stays, noted
+    bts = np.asarray(beats, dtype=float)
+    db = bts[(np.arange(len(bts)) % 4) == (k + 1) % 4]
+    mid = float(bts[k]) + 0.45 * float(bts[k + 1] - bts[k])    # (nearer beat k, the model's beat 1 is k + 1)
+    got, notes, _ = music_bar(a, beats, [mid], downbeats=db)
+    if got != (k + 1) % 4 or not any("downbeats fall" in n_ for n_ in notes):
+        fails.append(f"bar lines: a bar line between the beats not put on the model's beat 1 ({got}, {(k + 1) % 4}): {notes}")
+    got, notes, _ = music_bar(a, beats, [mid], downbeats=None)
+    if got != k % 4:
+        fails.append(f"bar lines: a bar line between the beats with no model not on the nearest beat ({got}, {k % 4})")
+    got, notes, _ = music_bar(a, beats, [float(bts[k])], downbeats=db)
+    if got != k % 4 or not any("hears beat 1 1 beat after" in n_ for n_ in notes):
+        fails.append(f"bar lines: a bar line the model puts a beat later not kept and noted ({got}, {k % 4}): {notes}")
+    # a whole build: the report's bars and the time sections' figures from the bar line
+    t1 = float(beats[k])
+    moves = {**DANCE_WORDS_MOVES, "bar_line": f"0:{t1:05.2f}",
+             "sections": [{"from": "0:00", "to": "1:10", "figures": ["open"], "about": "the rest"}]}
+    info = {}
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        lv = create_song.build_levels(wav, ["Expert"], bpm=BPM, seed=1, title="Self Test", artist="Self Test",
+                                      a=audio.analyze(wav), choreo=moves, info=info)[4]["Expert"]
+    if info.get("bar_starts_on_beat") != k % 4 or "moves file" not in str(info.get("bars_from")):
+        fails.append(f"bar lines: the build's bars not from the moves file's bar line: "
+                     f"{info.get('bar_starts_on_beat')} {info.get('bars_from')}")
+    # (the part dances "open" and, mixed in, "dip": both put their first pose low, "open" in the outer
+    # lanes and "dip" in the middle ones, either way up; their second count is higher or a hand alone)
+    spb = 60.0 / BPM
+    bar_ts = [t1 + 4 * spb * j for j in range(-1, 5)]
+    pairs = [[n for n in lv.notes if abs(n.t - t) <= 0.03 and n.c in (0, 1)] for t in bar_ts]
+    pairs = [[min((n for n in p_ if n.c == c), key=lambda n: n.y) for c in (0, 1)]    # (a hand's stack: its lowest)
+             for p_ in pairs if len({n.c for n in p_}) == 2]
+    firsts = [p_ for p_ in pairs if all(n.y == 0 for n in p_) and {n.x for n in p_} in ({0, 3}, {1, 2})]
+    if len(pairs) < 4 or len(firsts) < len(pairs):
+        fails.append(f"bar lines: the time sections' figures not danced from the bar line: "
+                     f"{[[(n.c, n.x, n.y, n.d) for n in p_] for p_ in pairs]}")
+    print("bar lines: read, checked and moved with the audio; the moves file's bar line sets the bars and the "
+          "figures' counts; where the bars change the longest part's" if not fails else "bar lines: FAILED")
+    return fails
+
+
+def dance_word_checks(wav: Path) -> list[str]:
+    """Moves danced on their words and the body's moves (figures.py, music_walls.body_walls): a pose's
+    body mark read, written back and mirrored; where the lyrics sing a section's words (the aligner's
+    sure words, else the line's times; never across two lines); a file's mistakes and notes (a time
+    and words both, no sections, a mark its own blocks leave no wall for); bars planned from the beat
+    the words are sung on, every place the same way, their figures nowhere else; walls to lean and
+    crouch with the dance (none in a block's way, on Easy and Normal only where no block comes,
+    crouches from Hard, an accent wall making way); words never sung or no lyrics: their figures danced
+    nowhere, and a bar repeating a worded bar's music not copying its dance; and a whole build: the move on
+    its words the same way at every place, the walls of its leans on the other side."""
+    import contextlib
+    import io
+    import random
+    import audio
+    import figures as FG
+    import music_walls as MW
+    from bsmap import Note, Wall, wall_covers
+    from choreo import bar_times
+    fails = []
+    # a pose's body mark
+    if FG.parse_body("....|....|.dD.|v") != "down" or FG.parse_pose("....|....|.dD.|v") != FG.parse_pose("....|....|.dD.") \
+            or FG.parse_body("....|....|.dD.") is not None or FG.parse_pose("....|....|....|<") != {} \
+            or FG.parse_body("....|....|....|<") != "left":
+        fails.append("dance words: a pose's body mark not read apart from its blocks")
+    try:
+        FG.parse_pose("....|....|.dD.|x")
+        fails.append("dance words: a body mark other than <, > or v was read")
+    except ValueError:
+        pass
+    f = FG.figure_from_spec("sw", DANCE_WORDS_MOVES["figures"]["side_sway"])
+    if f.body != {0.0: "left", 4.0: "right"} or f.variant(True, False).body != {0.0: "right", 4.0: "left"} \
+            or f.variant(False, True).body != f.body or FG.pose_str(f.poses[0][1], f.body[0.0]) != "....|z...|.Z..|<":
+        fails.append(f"dance words: a figure's body moves not kept, mirrored or written back: {f.body}")
+    # where the lyrics sing the words: the aligner's time where it is sure, else the line's own (its words
+    # spread over it, as far as the end of the aligner's last word of it: 23.0 s); any case and punctuation;
+    # never across two lines
+    lyr = [(10.0, "Dolo vani, sema!", 13.0), (20.0, "ke ru dolo vani", 24.0), (30.0, "dolo", 31.0), (31.0, "vani", 32.0)]
+    words = [{"t": 10.21, "end": 10.5, "word": "Dolo", "line": 0, "k": 0, "score": 0.9},
+             {"t": 22.7, "end": 23.0, "word": "dolo", "line": 1, "k": 2, "score": 0.1}]
+    got = FG.word_anchors("dolo vani", lyr, words)
+    if got != [(10.21, True), (21.5, False)]:
+        fails.append(f"dance words: the words' places in the lyrics wrong: {got}")
+    if FG.word_anchors("tuma", lyr, words) or FG.word_anchors("dolo vani", [], None):
+        fails.append("dance words: words the lyrics never sing were found")
+    # the report marks a place whose first word is sung about half a beat from a beat ('^': a pickup, whose
+    # dance starts on the beat before or after as the word's exact time decides), '~' one placed by the line
+    import create_song as CS_
+    rep = CS_.words_report({"sections": [{"words": "dolo vani", "figures": ["a"]}]},
+                           [{"sid": 0, "anchor": 10.03, "sure": True}, {"sid": 0, "anchor": 22.24, "sure": True},
+                            {"sid": 0, "anchor": 30.5, "sure": False}], beats=[0.5 * i for i in range(80)])
+    if rep != ['"dolo vani" (a): danced at 0:10.03, ^0:22.24, ~0:30.50']:
+        fails.append(f"dance words: the report's marks for pickups and line times wrong: {rep}")
+    # a file's mistakes and notes
+    both = FG.check_moves({"figures": {"a": {"poses": ["....|....|d..."]}},
+                           "sections": [{"words": "dolo", "from": "0:10", "to": "0:20", "figures": ["a"]},
+                                        {"words": " ", "figures": ["a"]}]})
+    if not any("not both" in e for e in both) or not any("needs the words" in e for e in both) \
+            or any(FG.is_note(e) for e in both if "not both" in e or "needs the words" in e):
+        fails.append(f"dance words: a section placed both ways, or with no words, not refused: {both}")
+    bare = FG.check_moves({"figures": {"a": {"poses": ["....|....|d...", "....|.u..|...."]}}})
+    walled = FG.check_moves({"figures": {"a": {"poses": ["....|....|d..U|<", "....|.u..|...."]}},
+                             "sections": [{"from": "0:00", "to": "0:20", "figures": ["a"]}]})
+    if not any("names no sections" in e for e in bare) or not all(FG.is_note(e) for e in bare) \
+            or not any("gets no wall" in e for e in walled) or not all(FG.is_note(e) for e in walled):
+        fails.append(f"dance words: a file with no sections, or a mark with no room for its wall, not noted: {bare} / {walled}")
+    if [e for e in FG.check_moves(DANCE_WORDS_MOVES) if not FG.is_note(e)]:
+        fails.append(f"dance words: the self-test's moves have mistakes: {FG.check_moves(DANCE_WORDS_MOVES)}")
+    # the bars planned: from the beat nearest the first word, every place the same way, the figures danced
+    # on words nowhere else
+    beats = [i * 0.5 for i in range(160)]
+    figs, secs = FG.song_figures(DANCE_WORDS_MOVES, [(12.3, "Dolo vani, ke ru", 14.0), (28.3, "dolo vani ke", 30.0),
+                                                     (44.3, "sema tolu", 46.0)], None)
+    bt = {k: v[0] for k, v in bar_times(beats, 0).items()}
+    plan = FG.plan_bars(bt, {}, figs, secs, random.Random(1), beats, 0)
+    wk = [k for k in sorted(plan) if plan[k].get("anchor") is not None]
+    starts = sorted({round(bt[k] + (0.5 * -plan[k]["phase"] if plan[k]["phase"] < 0 else 0.0), 2)
+                     for k in wk if plan[k]["phase"] <= 0})
+    if starts != [12.5, 28.5] or {plan[k]["variant_of"] for k in wk} != {plan[wk[0]]["inst"]} \
+            or len({plan[k]["inst"] for k in wk}) != 2:
+        fails.append(f"dance words: the move not planned from its words' beats, the same way each time: {starts}")
+    if any(k not in wk and (plan[k]["fig"] == "side_sway" or figs[plan[k]["fig"]].worded) for k in plan):
+        fails.append("dance words: a move danced on its words also danced elsewhere")
+    if not FG.same_dance(plan, wk[0], wk[0]) or FG.same_dance(plan, wk[0], min(k for k in plan if k not in wk)) \
+            or not FG.same_dance(plan, 0, 1):
+        fails.append("dance words: bars danced on words copied from other bars, or other bars kept apart")
+    # words never sung, or a song with no lyrics: the words' figures are danced nowhere, with a time section
+    # around or none; a bar whose music plays a bar danced on its words again does not copy that dance
+    for lyr_ in ([(12.3, "sema tolu", 14.0)], None):
+        f2, s2 = FG.song_figures(DANCE_WORDS_MOVES, lyr_, None)
+        p2 = FG.plan_bars(bt, {}, f2, s2, random.Random(1), beats, 0)
+        if not p2 or any(p2[k]["fig"] == "side_sway" or f2[p2[k]["fig"]].worded for k in p2):
+            fails.append(f"dance words: a move on words never sung danced elsewhere ({lyr_ and 'unsung words' or 'no lyrics'})")
+    f3, s3 = FG.song_figures({**DANCE_WORDS_MOVES, "sections": DANCE_WORDS_MOVES["sections"][:1]}, [(12.3, "sema tolu", 14.0)], None)
+    p3 = FG.plan_bars(bt, {}, f3, s3, random.Random(1), beats, 0)
+    if not p3 or any(p3[k]["fig"] == "side_sway" for k in p3):
+        fails.append("dance words: with no time section, a move on words never sung danced in the free bars")
+    p4 = FG.plan_bars(bt, {30: (wk[0],)}, figs, secs, random.Random(1), beats, 0)
+    if p4[30].get("copy_of") == wk[0] or p4[30]["fig"] == "side_sway" or figs[p4[30]["fig"]].worded:
+        fails.append(f"dance words: a bar playing a worded bar's music again copied its dance where the words are not sung: {p4[30]}")
+    bm = FG.body_moves(plan, figs, beats, 0)
+    flipped = FG.body_moves(plan, figs, beats, 0, lambda fb: True)
+    if [(t, k) for t, k, _ in bm if k != "down"][:2] != [(12.5, "left"), (14.5, "right")] \
+            or [k for _, k, _ in flipped if k != "down"][:2] != ["right", "left"]:
+        fails.append(f"dance words: the dance's body moves not where it is danced, or not mirrored: {bm[:4]}")
+    # walls with the dance, on made-up blocks: one hand a beat on the left lanes, a gap at 30-34 s
+
+    class Loud:
+        def percentile(self, t):
+            return 0.7
+    notes = []
+    for i in range(8, 180):
+        t = i * 0.5
+        if 30.0 <= t < 34.0:
+            continue
+        n = Note(t * 2, i % 2, 0, i % 2, 1 if i % 4 < 2 else 0)
+        n.t = t
+        notes.append(n)
+    moves = [(12.5, "left", "a:0"), (16.0, "right", "a:4"), (31.0, "left", "b:0"), (32.0, "right", "b:2"), (60.0, "down", "c:0")]
+    accent = Wall(31.2 * 2, 3, 0, 0.5, 1, 5, 31.2, 31.45)
+    lag = MW.lag_beats(120.0, MW.LEAN_LAG) * 0.5
+    seen = {}
+    for diff in ("Easy", "Normal", "Hard", "Expert", "ExpertPlus"):
+        ws, gone, note = MW.body_walls(moves, notes, [], [], [], [accent], Loud(), 120.0, beats, diff, 1.0)
+        seen[diff] = [(round(w.t - lag, 2) if w.w == 2 else "crouch", w.x) for w in ws]
+        inside = [(n.t, n.x) for w in ws for n in notes if w.t - 0.3 <= n.t <= w.t_end + 1.0 and wall_covers(w, n.x, n.y)]
+        if inside:
+            fails.append(f"dance words: {diff} put a wall of the dance where blocks are: {inside[:3]}")
+        if diff in ("Easy", "Normal") and (any(w.w == 4 for w in ws) or any(abs(n.t - w.t) <= MW.GAP_CLEAR_S for w in ws for n in notes)):
+            fails.append(f"dance words: {diff} crouches, or leans with blocks: {seen[diff]}")
+        if note["moves"] != 5 or not note["left_out"].get("a block on the wall's side"):
+            fails.append(f"dance words: {diff} did not count the moves left with no wall, and why: {note}")
+        if any(w.w == 2 and w.x == 2 and abs(w.t - 31.0 - lag) < 0.01 for w in ws) and gone != [accent]:
+            fails.append(f"dance words: {diff}'s wall of the dance did not take an accent wall's place")
+    if (12.5, 2) not in seen["Hard"] or (31.0, 2) not in seen["Normal"] or (32.0, 0) not in seen["Normal"] \
+            or ("crouch", 0) not in seen["Expert"] or any(x == (16.0, 0) for d_ in seen for x in seen[d_]):
+        fails.append(f"dance words: the dance's walls not where the blocks leave room for them: {seen}")
+    # a lean whose wall's lanes get a block in their bottom row soon after (a sway's other side): a
+    # head-height wall over them, the bottom row behind it in sight; a top-row block there instead
+    # would be hidden behind it: no wall
+
+    def lean_case(extra):
+        ns = [n for n in notes if not 49.0 <= n.t <= 52.0]
+        for t_, x_, y_, c_, d_ in extra:
+            n_ = Note(t_ * 2, x_, y_, c_, d_)
+            n_.t = t_
+            ns.append(n_)
+        ns.sort(key=lambda n_: n_.t)
+        return MW.body_walls([(50.0, "left", "s:0")], ns, [], [], [], [], Loud(), 120.0, beats, "Expert", 1.0)
+    low, high = (lean_case([(50.0, 0, 0, 0, 1), (50.0, 1, 0, 1, 1), (50.75, x_, y_, 1, 0)]) for x_, y_ in ((2, 0), (3, 2)))
+    if [(w.x, w.y, w.w, w.h) for w in low[0]] != [(2, 2, 2, 3)] or high[0] \
+            or high[2]["left_out"] != {"a block on the wall's side": 1}:
+        fails.append(f"dance words: no head-height wall where a sway's other side comes low, or one hiding a top-row block: "
+                     f"{low[0]} {high[0]} {high[2]}")
+    # a whole build: the move on its words the same way at each place, the walls of its leans on the
+    # other side from its blocks, none in their way
+    info: dict = {}
+    lyr = create_song.Lyrics([(12.3, "Dolo vani, ke ru", 14.0), (28.3, "dolo vani ke", 30.0), (44.3, "Dolo vani!", 46.0),
+                              (60.0, "sema tolu", 62.0)])
+    # (an accent wall the dance's walls take the place of leaves the level: body_walls drops it, made to drop
+    # one more here, the first wall made before them, so it is there to check)
+    real_body_walls, gone_walls = MW.body_walls, {}
+
+    def forced_drop(moves, notes, bombs, arcs, chains, walls, *rest, **kw):
+        out, dropped, note = real_body_walls(moves, notes, bombs, arcs, chains, walls, *rest, **kw)
+        extra = next((w for w in walls if not any(w is d_ for d_ in dropped)), None)
+        if extra is not None and rest[3] not in gone_walls:   # (rest[3]: the difficulty)
+            gone_walls[rest[3]] = extra
+            dropped = list(dropped) + [extra]
+        return out, dropped, note
+    MW.body_walls = forced_drop
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            a_dw = audio.analyze(wav)
+            lv_ = create_song.build_levels(wav, ["Normal", "Hard", "Expert"], bpm=BPM, seed=1, title="Self Test",
+                                           artist="Self Test", a=a_dw, choreo=DANCE_WORDS_MOVES, info=info,
+                                           lyrics=lyr)[4]
+    finally:
+        MW.body_walls = real_body_walls
+    if len(gone_walls) != 3:
+        fails.append(f"dance words: the build's walls before the dance's not checked in every level: {sorted(gone_walls)}")
+    for d, w0 in gone_walls.items():
+        if any(w is w0 or (abs(w.b - w0.b) < 1e-6 and (w.x, w.y, w.w, w.h) == (w0.x, w0.y, w0.w, w0.h))
+               for w in lv_[d].walls):
+            fails.append(f"dance words: {d} kept a wall the dance's walls took the place of (at {w0.t:.2f} s)")
+    places = info.get("moves_on_words") or []
+    if len(places) != 1 or places[0].count(":") != 3 + 1 or "not found" in places[0]:
+        fails.append(f"dance words: the report does not say where the move was danced on its words: {places}")
+    ex = lv_["Expert"]
+    words_at = [round(t0 * 2) / 2 for t0 in (12.3, 28.3, 44.3)]
+    cuts = [sorted((n.c, n.d) for n in ex.notes if abs(n.t - tb) <= 0.03) for tb in words_at]
+    if len({tuple(c_) for c_ in cuts}) != 1 or len(cuts[0]) != 2:
+        fails.append(f"dance words: Expert did not dance the move on its words the same way at each place: {cuts}")
+    # (a block stands only on a sound heard there: the mix's hits, and the separated parts' where they are. With
+    # no separator, the kick where the loop's held tone stops is not heard in the mix, its flux under the
+    # detector's floor: that count cannot be danced, and is not judged)
+    heard = np.concatenate([np.asarray(a_dw.onsets)] + [np.asarray(p.onsets) for p in (getattr(a_dw, "parts", None) or {}).values()
+                                                       if getattr(p, "onsets", None) is not None])
+    counts = [round(tb + 0.5 * k, 2) for tb in words_at for k in range(8)]
+    unheard = [t for t in counts if not len(heard) or float(np.min(np.abs(heard - t))) > 0.06]
+    if len(unheard) > 3:
+        fails.append(f"dance words: {len(unheard)} of the dance's {len(counts)} counts have no sound heard: {unheard}")
+    one_hand = [t for t in counts if t not in unheard
+                and sorted(n.c for n in ex.notes if abs(n.t - t) <= 0.06) != [0, 1]]   # (the loop's beats tracked within 0.06 s)
+    if one_hand:
+        fails.append(f"dance words: Expert played counts of the dance on its words (two-hand poses) without both hands: {one_hand}")
+    for d, lv in sorted(lv_.items()):
+        note = getattr(lv, "body_note", None) or {}
+        inside = [(round(n.t, 2), n.x) for w in lv.walls for n in lv.notes
+                  if w.t - 0.02 <= n.t <= w.t_end and wall_covers(w, n.x, n.y)]
+        if inside:
+            fails.append(f"dance words: {d} has blocks inside its walls: {inside[:3]}")
+        if d != "Normal" and not note.get("walls"):
+            fails.append(f"dance words: {d} made no wall of the dance's leans or crouches: {note}")
+        if d == "Normal" and any(w.w == 4 and w.y == 2 for w in lv.walls):
+            fails.append("dance words: Normal has a wall to crouch under")
+        for w in lv.walls:                                  # (a lean on the words: away from that beat's blocks)
+            tb = next((x for x in words_at if 0.0 < w.t - x < 0.3), None)
+            if w.w == 2 and w.h == 5 and w.x in (0, 2) and tb is not None \
+                    and any(abs(n.t - tb) <= 0.03 and (n.x >= 2) == (w.x == 2) for n in lv.notes):
+                fails.append(f"dance words: {d}'s lean on the words at {tb} s leans into its own blocks")
+    # a dance on its words whose hook word falls on a count it cuts up as written: played upside down, so
+    # the hook comes down with both hands on the dance's own pose, no pair set up inside the dance for it
+    # (with no voice the hook word is the hit on the beat before the words' beat: the dance's second count)
+    rise = {**DANCE_WORDS_MOVES, "figures": {**DANCE_WORDS_MOVES["figures"],
+                                             "rise": {"about": "both arms down, up, down, up", "poses": [
+                                                 "....|....|zZ..", "....|qQ..|....", "....|....|zZ..", "....|qQ..|...."]}},
+            "sections": [{"words": "dolo vani", "figures": ["rise"], "bars": 1, "offset": -2, "about": "made-up words"},
+                         DANCE_WORDS_MOVES["sections"][1]]}
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        ex2 = create_song.build_levels(wav, ["Expert"], bpm=BPM, seed=1, title="Self Test", artist="Self Test",
+                                       a=audio.analyze(wav), choreo=rise, info={}, lyrics=lyr)[4]["Expert"]
+    for tb in (w - 0.5 for w in words_at):
+        at = [n for n in ex2.notes if abs(n.t - tb) <= 0.03]
+        between = [round(n.t, 2) for n in ex2.notes if tb - 0.47 < n.t < tb - 0.03]
+        if len(at) != 2 or any(n.d not in (1, 6, 7) for n in at) or between:
+            fails.append(f"dance words: a hook on a count cut up as written not brought down by the dance itself at {tb} s:"
+                         f" {[(n.c, n.x, n.y, n.d) for n in at]}, set up between the counts at {between}")
+    print(f"dance words: body marks, the words' places, the plan from their beats, walls with the dance ({seen['Expert']});"
+          " a hook on a count cut up danced upside down" if not fails else "dance words: FAILED")
     return fails
 
 
@@ -4018,8 +6774,16 @@ def light_checks() -> list[str]:
                                   ("lightRotationEventBoxes", "lightRotationEvents"))
                     ok = ok and all(0 <= e["f"] < len(d["indexFilters"]) and 0 <= e["e"] < len(d[boxes])
                                     and all(0 <= x["i"] < len(d[evs]) for x in e["l"]) for e in grp["e"])
+                    if ok and any(d[boxes][e["e"]]["s"] and not d[boxes][e["e"]]["b"] for e in grp["e"]):
+                        why.append("a spread that leaves its cue's first event alone")
                 if not ok:
                     why.append("the v4 file refers past its tables")
+            elif fmt == "v3":
+                parts = LS.v3_parts(show, LS.plain_beats(BPM))
+                if any((bx.get("r") if "r" in bx and "a" not in bx else bx.get("s")) and not bx.get("b")
+                       for key in ("lightColorEventBoxGroups", "lightRotationEventBoxGroups")
+                       for grp in parts[key] for bx in grp["e"]):
+                    why.append("a spread that leaves its cue's first event alone")
             if why:
                 bad.setdefault(f"{env} {fmt}", sorted(set(why))[:3])
     if bad:
@@ -4039,6 +6803,398 @@ def light_checks() -> list[str]:
         fails.append("look: a mood's environment is not one of the game's, or an older one has light groups")
     print(f"lights: {len(LS.environments())} environments in v2, v3 and v4 ({len(grouped)} lit by light groups), only "
           "with the lights each has, all out at the end; v2 in an older environment" if not fails else "lights: FAILED")
+    return fails
+
+
+def ladder_room_checks() -> list[str]:
+    """ladder.plan, on made-up ratings: a level made again between an AI level and a human level with too
+    little room between them (ROOM_STEP a step) takes the AI level with it, the one further from its label
+    when both sides are AI levels; an AI level with room enough stays. And a level built between the
+    song's levels (create_song, made-up ratings): a busier build that rates further from its room is not
+    taken for a density margin when its density is already in order (it is when it is not); blocks that
+    cannot reach the room are moved there by their speed, never past the song's levels beside it."""
+    import ladder
+    import create_song as CS
+    from types import SimpleNamespace as NS
+
+    def run(spec: dict, keep: frozenset = frozenset()) -> dict:
+        old = ladder.ratings, ladder.one_saber_plan
+        ladder.ratings = lambda song, mode="Standard": ({d: (r, NS(generated=g)) for d, (r, g) in spec.items()}
+                                                        if mode == "Standard" else {})
+        ladder.one_saber_plan = lambda song: {}
+        try:
+            return ladder.plan(None, keep=keep)
+        finally:
+            ladder.ratings, ladder.one_saber_plan = old
+    fails = []
+    # (a human Expert that plays like a Hard: the Hard made again under it has 0.86 of room over the Normal)
+    p = run({"Easy": (1.04, True), "Normal": (2.2, True), "Hard": (3.03, True), "Expert": (3.06, False),
+             "ExpertPlus": (4.27, True)})
+    if p["remake"] != ["Normal", "Hard"] or "Normal" in p["stays"]:
+        fails.append(f"ladder: a Hard made again with too little room over the Normal, the Normal not made with it ({p})")
+    p = run({"Easy": (1.0, True), "Normal": (1.9, True), "Hard": (3.6, True), "Expert": (3.7, False),
+             "ExpertPlus": (4.6, True)})
+    if p["remake"] != ["Hard"]:
+        fails.append(f"ladder: an AI level with room enough made again ({p['remake']})")
+    p = run({"Easy": (2.0, True), "Normal": (2.5, True), "Hard": (2.8, False), "Expert": (3.7, True),
+             "ExpertPlus": (4.6, True)})
+    if p["remake"] != ["Easy", "Normal"]:
+        fails.append(f"ladder: the Easy under a Normal made again with too little room not made with it ({p['remake']})")
+    # a tight run whose neighbours cannot be made again (two human levels) does not stop the search: the tight run
+    # above it, beside an AI level, still takes that level with it (until 1.9.0 the search stopped at the first)
+    p = run({"Easy": (1.85, False), "Hard": (2.72, False), "ExpertPlus": (3.61, True)}, keep=frozenset({"Easy"}))
+    if p["remake"] != ["Normal", "Expert", "ExpertPlus"]:
+        fails.append(f"ladder: a tight run above one that cannot be helped not looked at ({p['remake']}, {p['notes']})")
+    room = (3.52, 3.86)
+    if abs(CS.room_miss(3.0, room) - 0.52) > 1e-9 or CS.room_miss(3.6, room) != 0.0 or abs(CS.room_miss(4.0, room) - 0.14) > 1e-9:
+        fails.append("ladder room: how far a rating is outside its room read wrong")
+    # (a busier build rated lower: refused while the density is in order, taken when it is sparser than the level below)
+    if CS.density_step_ok(3.43, 3.26, room, 0.02, 3.08, 2.94, 4.28) \
+            or not CS.density_step_ok(3.43, 3.26, room, 0.02, 2.90, 2.94, 4.28) \
+            or not CS.density_step_ok(3.43, 3.60, room, 0.02, 3.08, 2.94, 4.28):
+        fails.append("ladder room: a density step traded a rating for a margin (or refused a needed one)")
+    rates = {1: 3.41, 2: 3.54, 3: 3.52, 4: 3.50, 5: 3.48, -1: 3.30, -2: 3.31}
+    tried = []
+
+    def try_speed(k):
+        tried.append(k)
+        return f"lv{k}", rates[k]
+    got = CS.by_speed(3.43, room, 0.02, (3.13, 4.25), try_speed)
+    up = CS.by_speed(3.43, room, 0.02, (3.13, 3.50), try_speed)          # (the level above at 3.50: the nearest under it)
+    inside = CS.by_speed(3.60, room, 0.02, (3.13, 4.25), try_speed)
+    rates.update({-1: 3.80, -2: 3.70})
+    down = CS.by_speed(4.00, room, 0.02, (3.13, 4.25), try_speed)
+    if got != ("lv2", 2, 3.54) or tried[:2] != [1, 2] or up != ("lv5", 5, 3.48) or inside is not None or down != ("lv-1", -1, 3.80):
+        fails.append(f"ladder room: a level not moved into its room by its speed as it should be: {got} {up} {inside} {down}")
+    print("ladder room: levels made again get room between the levels that stay; a level between the song's levels "
+          "keeps its room by rating, and reaches it by its speed" if not fails else "ladder room: FAILED")
+    return fails
+
+
+def preview_light_checks() -> list[str]:
+    """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
+    lights and switches by the game's names; the classic types in a classic one), the roles light
+    groups take by their names, the index filters (chunks and sections sized as the game sizes them, the
+    limit), and the light groups' show as the game plays it: a wave lights the elements one after
+    another (the box's events taking their length off its spread), a later event box cancels what an
+    earlier one still had to come, a spread leaves the first event alone unless set to reach it and
+    gives the last element all of it, a fade is read rising, along its easing, and a light fading out
+    keeps its colour; colour boost read. And the game's own rules (made-up shows): .NET's random
+    generator behind random filters (their order and their limit's pick, with the seed), step and offset
+    with no step, the limit's gaps (unless the limit is set to count in a spread too), only the first box
+    in a group over an element, a later group cutting each element's events where it reaches that
+    element (a colour on its beat, a turn after it), turns with loops and ways (and flipped), the easings
+    the game knows (others come at once; a fade never overshoots, a turn does), strobes (blinking or
+    pulsing, an extend starting them again), the first event coming at once, a long fast strobe read
+    coarser rather than cut short, v4 colour events at once, faded and extended."""
+    import types
+    import numpy as np
+    import preview as PV
+    fails = []
+    slots, roles = PV.light_layout("BritneyEnvironment")
+    if slots.get(6) != 106 or slots.get(5) != 5 or 12 in slots or roles.get(106) != 0 or roles.get(108) != 4:
+        fails.append(f"preview lights: Britney's basic lights not read by their names: {slots} {roles}")
+    slots, roles = PV.light_layout("DefaultEnvironment")
+    if any(slots.get(t) != t for t in (0, 1, 2, 3, 4, 5, 8, 9, 12, 13)) or any(roles.get(t) != t for t in range(5)):
+        fails.append(f"preview lights: a classic environment lost its classic layout: {slots} {roles}")
+    if PV.light_layout("NoSuchEnvironment")[0].get(2) != 2:
+        fails.append("preview lights: an unknown environment does not get the classic layout")
+    want = {"Lasers: Left": 2, "Main Lasers: Top Right": 3, "Runway: Runway": 4, "Chevron: Main": 4,
+            "Background: Clouds": 0, "Rings: Big Ring": 1, "Hoops: Hoop L1": 2, "Lasers Top: SideSet 01 R": 3,
+            "Structures: Background Towers Left": 0, "Top Lasers: TopLasersSet01 Local": 1}
+    got = {k: PV.light_role(k) for k in want}
+    if got != want:
+        fails.append(f"preview lights: light groups take the wrong roles: { {k: v for k, v in got.items() if want[k] != v} }")
+    units = lambda n, **f: [u[0] for u in PV._units(n, f)]  # noqa: E731
+    if units(10, f=1, p=2, t=1) != [5, 6, 7, 8, 9] or units(10, f=2, p=1, t=3) != [1, 4, 7] \
+            or units(4, f=1, p=1, t=0, r=1) != [3, 2, 1, 0] or units(10, f=1, p=1, t=0, l=0.5) != [0, 1, 2, 3, 4] \
+            or [u for u in PV._units(6, {"f": 1, "p": 1, "c": 3})] != [[0, 1], [2, 3], [4, 5]]:
+        fails.append("preview lights: index filters (sections, step and offset, reverse, limit, chunks) read wrong")
+    song = types.SimpleNamespace(beat_to_sec=lambda b, ch=None: b * 0.5, folder=Path("."), info={}, info_version="2.0.0")
+
+    def show(color=(), rotation=(), boost=()):
+        raw = {"version": "3.0.0", "lightColorEventBoxGroups": list(color), "lightRotationEventBoxGroups": list(rotation),
+               "colorBoostBeatmapEvents": list(boost), "basicBeatmapEvents": []}
+        return types.SimpleNamespace(raw=raw, bpm_changes=[], characteristic="Standard", difficulty="Expert")
+
+    def at(series, t):
+        p = [x for x in series if x[0] <= t + 1e-9]
+        return p[-1] if p else None
+
+    every = {"f": 1, "p": 1, "t": 0}
+    # group 18 of Britney: the left speaker lights (96 elements), the left lasers' role
+    on = lambda b, w=0.0: {"b": b, "g": 18, "e": [{"f": every, "w": w, "d": 1, "r": 0, "t": 1, "e": [{"b": 0, "i": 0, "c": 0, "s": 1.0}]}]}  # noqa: E731
+    off = lambda b: {"b": b, "g": 18, "e": [{"f": every, "w": 0, "d": 1, "r": 0, "t": 1, "e": [{"b": 0, "i": 0, "c": 0, "s": 0.0}]}]}  # noqa: E731
+    # an environment known to have no light groups (Origins) plays none of a level's event box groups, and the
+    # page does not take the level for group-lit there (until 1.9.0 every group played as one on role 1 there)
+    grp, _ = PV.group_lights(song, show([on(4)]), "OriginsEnvironment")
+    if grp or PV.group_lit(song, show([on(4)]), "OriginsEnvironment") or not PV.group_lit(song, show([on(4)]), "BritneyEnvironment"):
+        fails.append(f"preview lights: event box groups played in an environment with no light groups: {sorted(grp)}")
+    grp, _ = PV.group_lights(song, show([on(4)]), "BritneyEnvironment")
+    p = at(grp.get("2", []), 2.05)
+    if not p or abs(p[1] - 1.0) > 0.05 or p[2] < 0.95 or (at(grp["2"], 1.9) or [0, 0])[1] > 0.05:
+        fails.append(f"preview lights: a group switched on at beat 4 does not light its role then: {grp.get('2', [])[:4]}")
+    grp, _ = PV.group_lights(song, show([on(4, w=4.0), off(6)]), "BritneyEnvironment")
+    mid, late = at(grp["2"], 2.6), at(grp["2"], 3.5)   # (a wave over 4 beats, cancelled halfway by the switch off)
+    if not mid or not 0.5 < mid[1] < 0.9 or not late or late[1] > 0.05:
+        fails.append(f"preview lights: a wave or its cancelling by a later event box is not followed: {grp['2'][:8]}")
+    # a turn spread over the elements: only with "affects first" set does the first event fan out
+    turn = lambda b, first: {"b": 0, "g": 0, "e": [{"f": every, "w": 0, "d": 1, "s": 40.0, "t": 1, "b": first, "a": 1, "r": 0,  # noqa: E731
+                                                     "l": [{"b": 0, "p": 0, "e": -1, "r": 10.0, "o": 0}]}]}
+    _, t0 = PV.group_lights(song, show(rotation=[turn(0, 0)]), "BritneyEnvironment")
+    _, t1 = PV.group_lights(song, show(rotation=[turn(0, 1)]), "BritneyEnvironment")
+    a0, a1 = at(next(iter(t0.values()), []), 0.1), at(next(iter(t1.values()), []), 0.1)
+    if not a0 or not a1 or abs(a0[1] - 10.0) > 0.5 or not 25 < a1[1] < 31:
+        fails.append(f"preview lights: a turn's spread and its first event are not read as the game does: {a0} {a1}")
+    lv = show([on(0)], boost=[{"b": 2, "o": True}, {"b": 6, "o": False}])
+    basic, boost = PV._basic_and_boost(song, lv)
+    if boost != [[1.0, 1], [3.0, 0]]:
+        fails.append(f"preview lights: colour boost not read: {boost}")
+    # chunks and sections as the game sizes them (rounded up), the limit's count apart
+    if [u for u in PV._units(8, {"f": 1, "p": 1, "c": 3})] != [[0, 1, 2], [3, 4, 5], [6, 7]] \
+            or units(8, f=1, p=3, t=0) != [0, 1, 2] or units(8, f=1, p=3, t=2) != [6, 7] \
+            or [len(x) for x in PV._filtered(10, {"f": 1, "p": 1, "l": 0.5})] != [10, 5]:
+        fails.append("preview lights: chunks, sections or the limit not sized as the game sizes them")
+
+    def page(series, t):                                # (as the page reads a role: preview_page.html, groupAt)
+        p = [x for x in series if x[0] <= t + 1e-6]
+        if not p:
+            return None
+        i = len(p) - 1
+        a, nx = series[i], series[i + 1] if i + 1 < len(series) else None
+        if nx and nx[-1] == 1 and nx[0] > a[0]:
+            u = min(1.0, (t - a[0]) / (nx[0] - a[0]))
+            return [a[k] + (nx[k] - a[k]) * u for k in range(1, len(a) - 1)]
+        return a[1:-1]
+    box = lambda b, evs, w=0.0, d=1, r=0.0, t=1, first=0, i=0: {  # noqa: E731
+        "b": b, "g": 18, "e": [{"f": every, "w": w, "d": d, "r": r, "t": t, "b": first, "i": i, "e": evs}]}
+    # a fade (a "to" event) is read as the game plays it: rising all the way, not dark and then lit at once
+    grp, _ = PV.group_lights(song, show([box(0, [{"b": 0, "i": 0, "c": 1, "s": 0.0}, {"b": 8, "i": 1, "c": 1, "s": 1.0}])]),
+                             "BritneyEnvironment")
+    half = page(grp.get("2", []), 2.0)
+    if not half or abs(half[0] - 0.5) > 0.05:
+        fails.append(f"preview lights: a fade over 8 beats not read as rising: halfway {half}")
+    # a light fading out keeps its colour (a dark point is no white)
+    grp, _ = PV.group_lights(song, show([box(0, [{"b": 0, "i": 0, "c": 1, "s": 1.0}, {"b": 4, "i": 1, "c": 1, "s": 0.0}])]),
+                             "BritneyEnvironment")
+    half = page(grp.get("2", []), 1.0)
+    if not half or abs(half[0] - 0.5) > 0.05 or half[2] < 0.95:
+        fails.append(f"preview lights: a light fading out loses its colour on the way: halfway {half}")
+    # a wave as the game spreads it: the box's events take their length off the spread (the last element
+    # starts 0.25 beats after the first for a spread of 1.25 over events lasting a beat); a value spread
+    # in waves gives the last element all of it
+    cues = [(0.0, 18, "color", [(every, 1.25, 1, 0.0, 1, 0, [(0.0, "on", 0, 1.0, 0), (1.0, "to", 0, 0.0, 0)], 0, 0)])]
+    col, _ = PV._element_events(song, show(), cues, {18: {"elements": 8}})
+    starts = [v[0][0] for _, v in sorted(col[18].items())]
+    if abs(starts[0]) > 1e-6 or abs(starts[-1] - 0.25 * 0.5) > 1e-6:
+        fails.append(f"preview lights: a wave's elements not started as the game spreads them: {starts}")
+    cues = [(0.0, 18, "rotation", [(every, 0.0, 1, 10.0, 1, 1, [(0.0, "on", 0, 0.0, 0)], 0, 0)])]
+    _, rot = PV._element_events(song, show(), cues, {18: {"elements": 8}})
+    fan = [v[0][3] for _, v in sorted(rot[18].items())]
+    if abs(fan[0]) > 1e-6 or abs(fan[-1] - 10.0) > 1e-6:
+        fails.append(f"preview lights: a value spread in waves does not reach its whole value on the last element: {fan}")
+    # an eased move: the page follows its curve (ease in: a quarter of the way at half the time)
+    cues = [(0.0, 18, "color", [(every, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 0, 0.0, 0), (8.0, "to", 0, 1.0, 1)], 0, 0)])]
+    import unittest.mock as um
+    with um.patch.object(PV, "_group_cues", lambda s_, l_: cues):
+        grp, _ = PV.group_lights(song, show(), "BritneyEnvironment")
+    half = page(grp.get("2", []), 2.0)
+    if not half or abs(half[0] - 0.25) > 0.05:
+        fails.append(f"preview lights: an eased fade not read along its curve: halfway {half}")
+    # the random filters: .NET's System.Random (these numbers are .NET's own for the seeds 42 and -5)
+    r = PV._NetRandom(42)
+    r2 = PV._NetRandom(-5)
+    if [r.next(1000) for _ in range(6)] + [r.next(7) for _ in range(4)] != [668, 140, 125, 522, 168, 262, 5, 3, 1, 5] \
+            or [r2.next(1000) for _ in range(3)] != [338, 284, 262]:
+        fails.append("preview lights: the random filters' generator is not .NET's System.Random")
+    rf = lambda **f: {"f": 1, "p": 1, "t": 0, "s": 42, **f}  # noqa: E731
+    if PV._filtered(4, rf(n=2)) != ([[2], [0], [3], [1]], [0, 1, 2, 3]) \
+            or PV._filtered(4, rf(n=3, l=0.5)) != ([[0], [1], [2], [3]], [1, 2]) \
+            or PV._units(4, rf(n=2, l=0.5)) != [[0], [3]] or PV._units(4, rf(n=1, l=0.5)) != [[0], [1]]:
+        fails.append("preview lights: a random filter's order or its limit's pick is not the game's: "
+                     f"{PV._filtered(4, rf(n=2))} {PV._filtered(4, rf(n=3, l=0.5))} {PV._units(4, rf(n=2, l=0.5))}")
+    if PV._units(8, {"f": 2, "p": 3, "t": 0}) != [[3]] or PV._units(4, {"f": 2, "p": 4, "t": 1}) != []:
+        fails.append("preview lights: step and offset with no step, or an offset past the end, not read as the game")
+    # the limit leaves gaps in a spread unless it is set to count in it ("d" 1: the beat spread)
+    gap = lambda also: [(0.0, 18, "color", [(rf(n=3, l=0.5, d=also), 1.0, 2, 0.0, 1, 0, [(0.0, "on", 0, 1.0, None)], 0, 0)])]  # noqa: E731
+    beats = lambda c: {e: v[0][-1] for e, v in sorted(c[18].items())}  # noqa: E731
+    g0 = beats(PV._element_events(song, show(), gap(0), {18: {"elements": 4}})[0])
+    g1 = beats(PV._element_events(song, show(), gap(1), {18: {"elements": 4}})[0])
+    if g0 != {1: 1.0, 2: 2.0} or g1 != {1: 0.0, 2: 1.0}:
+        fails.append(f"preview lights: a limit's gaps in a step spread not as the game's: {g0} {g1}")
+    # only the first box of a group reaches an element (a second box over it is left out)
+    two = [(0.0, 18, "color", [(every, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 0, 0.3, None)], 0, 0),
+                               (every, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 0, 1.0, None)], 0, 0)])]
+    col, _ = PV._element_events(song, show(), two, {18: {"elements": 4}})
+    if any(len(v) != 1 or abs(v[0][3] - 0.3) > 1e-9 for v in col[18].values()):
+        fails.append(f"preview lights: a second box over the same elements is not left out: {col[18]}")
+    # a later group cuts each element's events where it reaches that element (a step: element k at beat 2 + k)
+    a_ = (0.0, 18, "color", [(every, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 0, 1.0, None), (3.0, "on", 0, 0.5, None)], 0, 0)])
+    b_ = (2.0, 18, "color", [(every, 1.0, 2, 0.0, 1, 0, [(0.0, "on", 0, 0.0, None)], 0, 0)])
+    col, _ = PV._element_events(song, show(), [a_, b_], {18: {"elements": 4}})
+    cut = {e: [round(x[-1], 3) for x in v] for e, v in sorted(col[18].items())}
+    ra = (0.0, 18, "rotation", [(every, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 0, 0.0, None), (2.0, "to", 0, 90.0, 0)], 0, 0)])
+    rb = (2.0, 18, "rotation", [(every, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 0, 45.0, None)], 0, 0)])
+    _, rot = PV._element_events(song, show(), [ra, rb], {18: {"elements": 2}})
+    if cut != {0: [0.0, 2.0], 1: [0.0, 3.0], 2: [0.0, 3.0, 4.0], 3: [0.0, 3.0, 5.0]} \
+            or [round(x[-1], 3) for x in rot[18][(0, 0)]] != [0.0, 2.0, 2.0]:
+        fails.append(f"preview lights: a later group does not cut each element's events as the game: {cut} {rot[18]}")
+    # turns: loops and ways (the short way, clockwise, counter-clockwise), halfway through a linear turn
+    tv = lambda loops, way, to: [(0.0, "on", 0, 0.0, None, 0, 0, 0.0), (1.0, "to", 0, to, 0, loops, way, 2.0)]  # noqa: E731
+    mid = lambda evs: round(float(PV._turn_states(evs, np.array([0.5]))[0]), 3)  # noqa: E731
+    got = [mid(tv(1, 1, 90.0)), mid(tv(0, 2, 90.0)), mid(tv(1, 0, 270.0)), mid(tv(1, 0, 0.0)), mid(tv(0, 0, 180.0))]
+    if got != [225.0, -135.0, -225.0, 180.0, 90.0]:
+        fails.append(f"preview lights: turns' loops and ways not as the game turns them: {got}")
+    # a flipped box turns its degrees and spread the other way, a spread of over a whole turn adds loops
+    fl_lv = types.SimpleNamespace(raw={"version": "3.0.0", "lightRotationEventBoxGroups": [{"b": 0, "g": 0, "e": [{
+        "f": every, "w": 0, "d": 1, "s": 400.0, "t": 1, "b": 1, "a": 1, "r": 1,
+        "l": [{"b": 0, "p": 0, "e": 0, "l": 2, "r": 30.0, "o": 1}]}]}]}, bpm_changes=[], characteristic="Standard",
+        difficulty="Expert")
+    _, rot = PV._element_events(song, fl_lv, PV._group_cues(song, fl_lv), {0: {"elements": 2}})
+    ends = [(round(v[0][3], 3), v[0][5], v[0][6]) for _, v in sorted(rot[0].items())]
+    if ends != [(-30.0, 2, 1), (-70.0, 3, 1)]:
+        fails.append(f"preview lights: a flipped box or a spread of more than a whole turn not read as the game: {ends}")
+    # the easings the game knows (others: at once); a fade stops at its end, a turn swings past it
+    out_back = float(PV._ease(np.array([0.5]), 23)[0])
+    fade = [(0.0, "on", 0, 0.0, None, 0, 0.0, 0, 2.0, 0.0), (1.0, "to", 0, 1.0, 23, 0, 0.0, 0, 2.0, 2.0)]
+    swing = float(PV._turn_states([(0.0, "on", 0, 0.0, None, 0, 0, 0.0), (1.0, "to", 0, 90.0, 23, 0, 0, 2.0)],
+                                  np.array([0.5]))[0])
+    if PV._ease_of(5) is not None or PV._ease_of(-1) is not None or PV._ease_of(26) != 26 or PV._ease_of(None) != 0 \
+            or abs(out_back - 1.0876975) > 1e-4 or abs(float(PV._colour_states(fade, np.array([0.5]))[0][0]) - 1.0) > 1e-9 \
+            or not 97 < swing < 99 or len(PV._sample_times([fade[:1] + [fade[1][:4] + (26,) + fade[1][5:]]])) < 30:
+        fails.append(f"preview lights: easings not as the game's: out-back {out_back}, a turn {swing}")
+    # strobes: 2 a beat at 120 BPM (4 a second) blink, or pulse; an extend starts them again; the first event at once
+    st = lambda f, sf, more=(): [(0.0, "on", 0, 1.0, None, f, 0.0, sf, 2.0, 0.0), *more]  # noqa: E731
+    br = lambda evs, ts: [round(float(x), 3) for x in PV._colour_states(evs, np.array(ts))[0]]  # noqa: E731
+    ext = st(2, 0, [(1.1, "hold", 0, 0.0, None, 0, 0.0, 0, 2.0, 2.2)])
+    if br(st(2, 0), [0.1, 0.2, 0.3]) != [1.0, 0.0, 1.0] or br(st(2, 1), [0.0625, 0.125]) != [0.5, 1.0] \
+            or br(ext, [1.2, 1.3]) != [1.0, 0.0] or br(st(2, 0), [1.2, 1.3]) != [0.0, 1.0] \
+            or br([(1.0, "to", 0, 1.0, 0, 0, 0.0, 0, 2.0, 2.0)], [0.5, 1.0]) != [0.0, 1.0]:
+        fails.append("preview lights: strobes (blinking, pulsing, started again by an extend) or a first event "
+                     f"not as the game's: {br(st(2, 0), [0.1, 0.2, 0.3])} {br(st(2, 1), [0.0625, 0.125])} {br(ext, [1.2, 1.3])}")
+    # a long fast strobe is read more coarsely, never cut short
+    fast = [(0.0, 18, "color", [(every, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 0, 1.0, None, 8, 0.0, 1)], 0, 0)])]
+    with um.patch.object(PV, "_group_cues", lambda s_, l_: fast), um.patch.object(PV, "MAX_GROUP_POINTS", 60):
+        grp, _ = PV.group_lights(song, show(), "BritneyEnvironment")
+    ser = grp.get("2", [])
+    if not ser or len(ser) > 60 or ser[-1][0] < 25:
+        fails.append(f"preview lights: a long strobe cut short or over the point limit: {len(ser)} points, "
+                     f"last at {ser[-1][0] if ser else None}")
+    # v4: a colour event with no easing, or one the game does not know, comes at once; an extend holds
+    ls = {"indexFilters": [{"f": 1, "p": 1, "t": 0}], "lightColorEventBoxes": [{"w": 0, "d": 1, "s": 0, "t": 1, "b": 0, "e": 0}],
+          "eventBoxGroups": [{"t": 1, "b": 0, "g": 18, "e": [{"f": 0, "e": 0, "l": [{"b": k, "i": k} for k in range(4)]}]}],
+          "lightColorEvents": [{"p": 0, "c": 0, "e": -1, "b": 1.0}, {"p": 0, "c": 0, "e": 5, "b": 0.5},
+                               {"p": 0, "c": 0, "e": 0, "b": 0.2}, {"p": 1, "c": 0, "e": -1, "b": 0.0}]}
+    v4 = types.SimpleNamespace(raw={"version": "4.0.0"}, bpm_changes=[], characteristic="Standard", difficulty="Expert")
+    with um.patch.object(PV, "_lightshow", lambda s_, l_: ls):
+        cue = PV._group_cues(song, v4)
+    modes = [e[1] for e in cue[0][3][0][6]] if cue else []
+    if modes != ["on", "on", "to", "hold"]:
+        fails.append(f"preview lights: v4 colour events' easing not read as the game's: {modes}")
+    # sections past the group's end run back toward it, as the game counts them (its step: +1 when the
+    # section's end is at or after its start, else -1)
+    if PV._filtered(4, {"f": 1, "p": 3, "t": 2}) != ([[], [3]], [0, 1]) \
+            or PV._filtered(4, {"f": 1, "p": 3, "t": 2, "r": 1}) != ([[], [0]], [0, 1]) \
+            or PV._filtered(5, {"f": 1, "p": 4, "t": 3}) != ([[], [], [4]], [0, 1, 2]):
+        fails.append("preview lights: a section past the group's end not read as the game: "
+                     f"{PV._filtered(4, {'f': 1, 'p': 3, 't': 2})} {PV._filtered(5, {'f': 1, 'p': 4, 't': 3})}")
+    # a filter type the game does not know (or none) drops the box; a limit of 0 or less keeps all, one
+    # above 1 keeps all and sizes the spreads it counts in for more places
+    if PV._filtered(4, {"p": 1, "t": 0}) != ([], []) or PV._filtered(4, {"f": 3, "p": 1}) != ([], []) \
+            or PV._filtered(4, {"f": 1, "p": 1, "l": -0.5})[1] != [0, 1, 2, 3] \
+            or PV._filtered(4, {"f": 1, "p": 1, "l": 1.5})[1] != [0, 1, 2, 3] \
+            or PV._visible_count(4, {"l": 1.5}) != 6 or PV._visible_count(4, {"l": 0.0}) != 4:
+        fails.append("preview lights: a filter type, or a limit of 0 or less or above 1, not read as the game")
+    wide = lambda lim: [(0.0, 18, "color", [({"f": 1, "p": 1, "t": 0, "l": lim, "d": 1}, 5.0, 1, 0.0, 1, 0,  # noqa: E731
+                                              [(0.0, "on", 0, 1.0, None)], 0, 0)])]
+    sw = lambda lim: [round(v[0][-1], 3) for _, v in  # noqa: E731
+                      sorted(PV._element_events(song, show(), wide(lim), {18: {"elements": 4}})[0][18].items())]
+    if sw(1.5) != [0.0, 1.0, 2.0, 3.0] or sw(1.0) != [0.0, 1.667, 3.333, 5.0]:
+        fails.append(f"preview lights: a limit above 1 does not size the beat spread it counts in: {sw(1.5)} {sw(1.0)}")
+    # a box with no events still takes its elements: it ends their earlier group's events and leaves
+    # a later box over them in the same group out
+    ev = lambda b, s_: (b, "on", 0, s_, None)  # noqa: E731
+    lit = (0.0, 18, "color", [(every, 0.0, 1, 0.0, 1, 0, [ev(0.0, 1.0), ev(4.0, 0.2)], 0, 0)])
+    empty = (2.0, 18, "color", [(every, 0.0, 1, 0.0, 1, 0, [], 0, 0)])
+    first_empty = (6.0, 18, "color", [(every, 0.0, 1, 0.0, 1, 0, [], 0, 0),
+                                      (every, 0.0, 1, 0.0, 1, 0, [ev(0.0, 0.7)], 0, 0)])
+    col, _ = PV._element_events(song, show(), [lit, empty, first_empty], {18: {"elements": 2}})
+    if any([x[-1] for x in v] != [0.0] for v in col[18].values()):
+        fails.append(f"preview lights: a box with no events does not take its elements as the game: {col[18]}")
+    # a group the environment does not have plays nothing (the game drops it)
+    col, _ = PV._element_events(song, show(), [(0.0, 77, "color", lit[3])], {18: {"elements": 2}})
+    if col.get(77):
+        fails.append("preview lights: a light group the environment lacks still lights")
+    # an extend as an element's first event keeps its own values (a colour extend its colour and
+    # brightness, a turn extend its angle)
+    tab = PV._colour_table([(0.0, "hold", 1, 0.8, None, 0, 0.0, 0, 2.0, 0.0)])
+    turn0 = float(PV._turn_states([(0.0, "hold", 0, 45.0, None, 0, 0, 0.0)], np.array([0.5]))[0])
+    if abs(tab[1][0] - 0.8) > 1e-9 or list(tab[2][0]) != [0.0, 1.0, 0.0] or abs(turn0 - 45.0) > 1e-6:
+        fails.append(f"preview lights: an extend as the first event does not keep its own values: "
+                     f"{tab[1][0]} {list(tab[2][0])} {turn0}")
+    # the game's conversions: a spread type other than a wave (1) is a step, a missing one too; a wave
+    # over the beat of the box's last listed event; colours other than 0-2 the primary; a v3 way outside
+    # 0-2 the short way; yes/no fields only at 1
+    raw3 = {"version": "3.0.0", "basicBeatmapEvents": [],
+            "lightColorEventBoxGroups": [{"b": 0, "g": 18, "e": [{"f": every, "w": 2.0, "r": 0, "b": 2,
+                                                                 "e": [{"b": 0, "i": 0, "c": 5, "s": 1.0, "f": 0, "sf": 3}]}]}],
+            "lightRotationEventBoxGroups": [{"b": 0, "g": 0, "e": [{"f": every, "w": 0, "s": 10.0, "a": 1, "r": 2, "b": 2,
+                                                                    "l": [{"b": 0, "p": 0, "e": -1, "r": 30.0, "o": 7}]}]}]}
+    lv3 = types.SimpleNamespace(raw=raw3, bpm_changes=[], characteristic="Standard", difficulty="Expert")
+    cues = PV._group_cues(song, lv3)
+    cb = next(c for c in cues if c[2] == "color")[3][0]
+    rb = next(c for c in cues if c[2] == "rotation")[3][0]
+    if cb[2] != 0 or cb[4] != 0 or cb[5] != 0 or cb[6][0][2] != 0 or cb[6][0][7] != 0 \
+            or rb[3] != 10.0 or rb[5] != 0 or rb[6][0][3] != 30.0 or rb[6][0][6] != 0:
+        fails.append(f"preview lights: a box's or an event's fields not converted as the game: {cb} {rb}")
+    stepw = [(0.0, 18, "color", [(every, 2.0, 0, 0.0, 0, 0, [ev(0.0, 1.0)], 0, 0)])]
+    wave_last = [(0.0, 18, "color", [(every, 2.0, 1, 0.0, 1, 0, [ev(0.0, 1.0), ev(1.5, 0.5), ev(1.0, 0.2)], 0, 0)])]
+    st0 = [v[0][-1] for _, v in sorted(PV._element_events(song, show(), stepw, {18: {"elements": 2}})[0][18].items())]
+    wl = [v[0][-1] for _, v in sorted(PV._element_events(song, show(), wave_last, {18: {"elements": 2}})[0][18].items())]
+    if st0 != [0.0, 2.0] or wl != [0.0, 1.0]:
+        fails.append(f"preview lights: a step's spread, or a wave over its last listed event, not as the game: {st0} {wl}")
+    # a role's brightness counts the elements the show never reaches as dark: one lit of sixteen is dim
+    one = [(0.0, 18, "color", [({"f": 2, "p": 0, "t": 1000}, 0.0, 1, 0.0, 1, 0, [ev(0.0, 1.0)], 0, 0)])]
+    with um.patch.object(PV, "_group_cues", lambda s_, l_: one):
+        grp, _ = PV.group_lights(song, show(), "BritneyEnvironment")
+    p1 = at(grp.get("2", []), 1.0)
+    want1 = 0.5 / PV.GROUP_REPS + 0.5
+    if not p1 or abs(p1[1] - want1) > 0.02:
+        fails.append(f"preview lights: one lit element of a group reads as the whole group lit: {p1} (want {want1:.3f})")
+    # two colours fading at different speeds in one role (made up: three quarters of the lights in the
+    # primary colour fading out over a beat, the rest white and staying): the brightness and each
+    # colour's light run straight, their mix bends; the page's straight lines between its points follow it
+    out_ = lambda q: ({"f": 1, "p": 4, "t": q}, 0.0, 1, 0.0, 1, 0, [ev(0.0, 1.0), (1.0, "to", 0, 0.0, 0)], 0, 0)  # noqa: E731
+    fades = [(0.0, 18, "color", [out_(0), out_(1), out_(2),
+                                 ({"f": 1, "p": 4, "t": 3}, 0.0, 1, 0.0, 1, 0, [(0.0, "on", 2, 1.0, None)], 0, 0)])]
+    with um.patch.object(PV, "_group_cues", lambda s_, l_: fades):
+        grp, _ = PV.group_lights(song, show(), "BritneyEnvironment")
+    col, _ = PV._element_events(song, show(), fades, {18: {"elements": 96}})
+    worst = 0.0
+    for tt in np.arange(0.02, 0.5, 0.01):
+        tot, top, cw = 0.0, 0.0, np.zeros(3)
+        for v in col[18].values():
+            b_, c_ = PV._colour_states(v, np.array([tt]))
+            b_ = max(float(b_[0]), 0.0)
+            tot, top, cw = tot + b_, max(top, b_), cw + c_[0] * b_
+        bt = 0.5 * tot / PV.GROUP_REPS + 0.5 * top
+        truth = cw / max(cw.sum(), 1e-9) * bt
+        pg = page(grp["2"], tt)
+        shown_ = np.array([pg[1], pg[2], 1 - pg[1] - pg[2]]) * pg[0]
+        worst = max(worst, float(np.abs(shown_ - truth).max()))
+    if worst > 0.08:
+        fails.append(f"preview lights: two colours fading at different speeds read off their mix by {worst:.2f}")
+    # a role's turn: its elements read within half a turn of each other (170 and 190 degrees: about 180, not 0)
+    fan = [(0.0, 18, "rotation", [(every, 0.0, 1, 20.0, 1, 1, [(0.0, "on", 0, 170.0, None)], 0, 0)])]
+    with um.patch.object(PV, "_group_cues", lambda s_, l_: fan):
+        _, trn = PV.group_lights(song, show(), "BritneyEnvironment")
+    pt = at(next(iter(trn.values()), []), 1.0)
+    if not pt or abs(abs(pt[1]) - 180.0) > 2.0:
+        fails.append(f"preview lights: a role's turn averages its elements across the half turn: {pt}")
+    print("preview lights: environments' own layouts, group roles, filters, waves, cancelling, spreads, fades, "
+          "easing, boost, random filters, limits, first boxes, cuts, turns, strobes, v4 events, sections past the end, "
+          "empty boxes, first extends, the game's field conversions, role averages and colour mixes read"
+          if not fails else "preview lights: FAILED")
     return fails
 
 
@@ -4172,9 +7328,73 @@ def lightshow_wiki_checks() -> list[str]:
             why.append("a basic light the care keeps dark")
         if why:
             fails.append(f"lights: {env}: {sorted(set(why))[:3]}")
+    # turning lights sway back, never round, as the game turns them (preview.py reads the files the game's
+    # way: it turns the short way unless a turn's way is written): a ring (made up) swings half a turn and
+    # more in a loud part, and each element lands on each of its angles with no whole turn added
+    import types
+    import preview as PV
+    to_beat = LS.plain_beats(BPM)
+    song = types.SimpleNamespace(beat_to_sec=lambda b, ch=None: b * 60.0 / BPM, folder=Path("."), info={},
+                                 info_version="2.0.0")
+    spb = 60.0 / BPM
+    plan = types.SimpleNamespace(spb=spb, sections=[(2.0, 2.0 + 32 * spb, 3, None)], drops=[], start=2.0,
+                                 end=2.0 + 34 * spb, out=2.0 + 33 * spb,
+                                 bars=[types.SimpleNamespace(t0=2.0 + 4 * i * spb, t1=2.0 + 4 * (i + 1) * spb) for i in range(8)])
+    ring = {"id": 5, "name": "Rings: Test Ring", "tracks": ["rotZ"], "elements": 4}
+    sh = LS.Show(env="TestEnvironment")
+    LS._group_turns(sh, plan, {"turn": [ring]})
+    groups = {5: ring}
+    for fmt in ("v3", "v4"):
+        if fmt == "v3":
+            lv = types.SimpleNamespace(raw={"version": "3.0.0", **LS.v3_parts(sh, to_beat)}, bpm_changes=[],
+                                       characteristic="Standard", difficulty="Expert")
+            cues = PV._group_cues(song, lv)
+        else:
+            lv = types.SimpleNamespace(raw={"version": "4.0.0"}, bpm_changes=[], characteristic="Standard",
+                                       difficulty="Expert")
+            import unittest.mock as um
+            with um.patch.object(PV, "_lightshow", lambda s_, l_: LS.v4_lightshow(sh, to_beat)):
+                cues = PV._group_cues(song, lv)
+        _, rot = PV._element_events(song, lv, cues, groups)
+        widest, off = 0.0, []
+        for g, els in rot.items():
+            for key, v in els.items():
+                _te, start, _span, _ease = PV._turn_table(v)
+                widest = max([widest] + [abs(b[3] - a_[3]) for a_, b in zip(v, v[1:]) if PV._moves_into(b)])
+                off += [(g, round(e[0], 2), e[3], round(float(x), 1)) for e, x in zip(v, start) if abs(x - e[3]) > 1e-6]
+        if widest < 180 or off:
+            fails.append(f"lights: {fmt}: turning lights go round instead of back (widest swing {widest:.0f}): {off[:3]}")
+    # into a drop (made up): a loud part's sway on the bar that ends at the drop, or a calm part's swing
+    # home, never comes into the wind-up; the wind-up runs from its first swing to the drop's own hold,
+    # and no element goes round on the way
+    bar = lambda i: types.SimpleNamespace(t0=2.0 + 4 * i * spb, t1=2.0 + 4 * (i + 1) * spb)  # noqa: E731
+    at_b = lambda k: 2.0 + k * spb  # noqa: E731
+    plans = {"a loud part into the drop": ([(at_b(0), at_b(16), 3, None), (at_b(16), at_b(32), 3, None)], at_b(16)),
+             "a calm part before the drop": ([(at_b(0), at_b(12), 3, None), (at_b(12), at_b(24), 0, None),
+                                              (at_b(24), at_b(40), 3, None)], at_b(24))}
+    for name, (secs, drop) in plans.items():
+        plan = types.SimpleNamespace(spb=spb, sections=secs, drops=[(drop, 1.0)], start=2.0, end=secs[-1][1] + 2 * spb,
+                                     out=secs[-1][1] + spb, bars=[bar(i) for i in range(int((secs[-1][1] - 2.0) / (4 * spb)))])
+        sh = LS.Show(env="TestEnvironment")
+        LS._group_turns(sh, plan, {"turn": [ring]})
+        dark0 = drop - LS.BLACKOUT * spb
+        winds = sorted(round(dark0 - k * spb, 4) for k in (4.0, 3.0, 2.0, 1.5, 1.0, 0.5))
+        inside = [(round(c.t, 4), c.events[0][1]) for c in sh.cues if winds[0] - 1e-3 <= c.t <= drop + 1e-3]
+        if inside != [(w, 3) for w in winds] + [(round(drop, 4), -1)]:
+            fails.append(f"lights: {name}: the wind-up is not its swings alone up to the drop's hold: {inside}")
+        lv = types.SimpleNamespace(raw={"version": "3.0.0", **LS.v3_parts(sh, to_beat)}, bpm_changes=[],
+                                   characteristic="Standard", difficulty="Expert")
+        _, rot = PV._element_events(song, lv, PV._group_cues(song, lv), groups)
+        off = []
+        for g, els in rot.items():
+            for key, v in els.items():
+                _te, start, _span, _ease = PV._turn_table(v)
+                off += [(round(e[0], 2), e[3], round(float(x), 1)) for e, x in zip(v, start) if abs(x - e[3]) > 1e-6]
+        if off:
+            fails.append(f"lights: {name}: a turning light goes round into the drop: {off[:3]}")
     print("lights by the wiki: the music, not the cuts; kick and snare; calm and loud; the drop's wind-up, dark beat (dim "
           "with bombs) and strikes; laser speeds by the notes; no restrike within 1/4 beat; groups' start values, "
-          "waves, care" if not fails else "lights by the wiki: FAILED")
+          "waves, care; turning lights sway back, never round, into a drop too" if not fails else "lights by the wiki: FAILED")
     return fails
 
 
@@ -4314,6 +7534,18 @@ def _ls_colours() -> list[str]:
     reds = LK.tidy_colors({"left": "#d01818", "right": "#e02a14"})[0]
     if rgb(reds["left"]) != (0xd0, 0x18, 0x18) or LK.colour_gap(rgb(reds["left"]), rgb(reds["right"])) < lim["pair_gap"] - 0.5:
         fails.append(f"colours: two red hands not parted as far as the game's closest pair ({reds['left']}, {reds['right']})")
+    # walls show: none darker than the game's own darkest walls (a near-black wall is lifted, its hue
+    # kept), and none that look like a block (a shade darker, or lighter where darker would not show)
+    for w in ("#0a0a0a", "#2a0f3a", "#140604"):
+        got = rgb(LK.tidy_colors({"left": "#d01818", "right": "#2060ff", "walls": w})[0]["walls"])
+        h0, h1 = LK._hls(rgb(w))[0], LK._hls(got)[0]
+        if LK._hls(got)[1] < lim["walls_darkest"] - 0.005 or (LK._hls(rgb(w))[2] > 0.2 and LK._hue_gap(h0, h1) > 3):
+            fails.append(f"colours: dark walls {w} not made as bright as the game's darkest walls, hue kept ({LK.to_hex(got)})")
+    for hands, w in ((("#d01818", "#2060ff"), "#d41a1a"), (("#6e1010", "#2060ff"), "#701212")):
+        got = rgb(LK.tidy_colors({"left": hands[0], "right": hands[1], "walls": w})[0]["walls"])
+        lh = LK._hls(rgb(hands[0]))[1]
+        if abs(LK._hls(got)[1] - lh) < 0.08 or LK._hls(got)[1] < lim["walls_darkest"] - 0.005:
+            fails.append(f"colours: walls the colour of a hand ({w} by {hands[0]}) not parted from it where they show ({LK.to_hex(got)})")
     return fails
 
 
@@ -4363,7 +7595,26 @@ def _ls_entry_sides() -> list[str]:
     clear_entry_sides(ns, 0.2)
     if (ns[1].x, ns[1].y) != (1, 2):
         return [f"entry sides: a red block above a blue down cut moved to {(ns[1].x, ns[1].y)}, not to red's side (1, 2)"]
-    return []
+    # a two-hand down cut in the bottom row with a pose right above it a moment later: its cuts
+    # never both turn inward (the hands would swing into each other)
+    from bsmap import swing_clash
+    ns = [_cube(20.0, 0, 0, 0, 1), _cube(20.0, 3, 0, 1, 1), _cube(20.14, 0, 1, 0, 4), _cube(20.14, 3, 1, 1, 5)]
+    clear_entry_sides(ns, 0.15)
+    r, b = ns[0], ns[1]
+    if swing_clash(r.x, r.y, r.d, b.x, b.y, b.d) or swing_clash(ns[2].x, ns[2].y, ns[2].d, ns[3].x, ns[3].y, ns[3].d):
+        return [f"entry sides: a two-hand hit turned to swing into each other: {[(n.x, n.y, n.d) for n in ns]}"]
+    # a down cut in the bottom left corner, the other hand's beside it, an up cut right above it a
+    # moment later: the lane beside it is in the other hand's way, so the up cut goes a row up (and
+    # where the top row is not used stays, never moved to and fro between the two swings' ways)
+    from bsmap import blocked_entry
+    fails = []
+    for top, want in ((True, (0, 2)), (False, (0, 1))):
+        ns = [_cube(30.0, 0, 0, 0, 1), _cube(30.0, 1, 0, 1, 1), _cube(30.12, 0, 1, 0, 0)]
+        k = clear_entry_sides(ns, 0.13, top)
+        if (ns[2].x, ns[2].y) != want or (top and (k != 1 or blocked_entry(ns, 0.13))) or (not top and k):
+            fails.append(f"entry sides: an up cut above a down cut beside the other hand's (top row {'used' if top else 'not used'}) "
+                         f"moved to {(ns[2].x, ns[2].y)} ({k} fixes), not to {want}")
+    return fails
 
 
 def _ls_tempo() -> list[str]:
@@ -4397,6 +7648,44 @@ def _ls_tempo() -> list[str]:
     return fails
 
 
+def _ls_chant() -> list[str]:
+    """Easy: a hook word chanted again right after both hands' down double (under 2 s, nothing cut between)
+    swings back up (placement.chanted_again); not after a longer rest, one hand's down cut, two moments
+    apart, an up double, nor on another difficulty."""
+    import placement as P
+    t0 = {0: 10.0, 1: 10.0}
+    cases = (("Easy", 10.96, t0, {0: 1, 1: 1}, True), ("Easy", 10.96, t0, {0: 6, 1: 7}, True),
+             ("Normal", 10.96, t0, {0: 1, 1: 1}, False), ("Easy", 12.5, t0, {0: 1, 1: 1}, False),
+             ("Easy", 10.96, {0: 10.0, 1: 10.4}, {0: 1, 1: 1}, False), ("Easy", 10.96, t0, {0: 1, 1: 0}, False),
+             ("Easy", 10.96, t0, {0: 0, 1: 0}, False), ("Easy", 10.96, {0: -9.0, 1: -9.0}, {0: None, 1: None}, False))
+    bad = [(d, t, lt, ld) for d, t, lt, ld, want in cases if P.chanted_again(d, t, lt, ld) != want]
+    return [f"chant: a hook word chanted again judged wrong (Easy, right after a down double, swings up): {bad}"] if bad else []
+
+
+def _ls_end_silence() -> list[str]:
+    """A new song whose levels' last object would come 2 s or less before its end gets silence up to 3 s after
+    it (create_song.end_silence, last_object_end, pad_end): a wall to move for counts to its end, a wall
+    beside the lanes and nothing else do not; a song ending later after it gets none."""
+    import tempfile
+    from bsmap import Bomb, Level, Note, Wall
+    fails = []
+    lv = Level("Expert", "Standard", "x.dat", "3.3.0", 16.0, 0.0,
+               [Note(0, 1, 0, 0, 1, t=90.0)], [Bomb(0, 0, 0, t=91.0)],
+               [Wall(0, 1, 0, 1.0, 1, 5, t=91.5, t_end=92.0), Wall(0, 3, 0, 4.0, 1, 5, t=93.0, t_end=95.0)])
+    last = create_song.last_object_end({"Expert": lv}, {})
+    got = [create_song.end_silence(d, last) for d in (93.4, 94.0, 94.1)] + [create_song.end_silence(10.0, 0.0)]
+    if last != 92.0 or got != [1.6, 1.0, 0.0, 0.0]:
+        fails.append(f"end silence: the last object (a wall to move for, not one beside the lanes) or the silence after "
+                     f"it wrong: last {last}, added {got} (want 92.0, [1.6, 1.0, 0.0, 0.0])")
+    with tempfile.TemporaryDirectory() as td:
+        w = Path(td) / "x.wav"
+        sf.write(str(w), np.full((SR, 2), 0.1, dtype=np.float32), SR, subtype="FLOAT")
+        y, sr_ = sf.read(str(create_song.pad_end(w, Path(td), 0.5)), dtype="float32", always_2d=True)
+        if len(y) != SR + SR // 2 or float(np.abs(y[SR:]).max()) != 0.0 or float(y[:SR].min()) < 0.099:
+            fails.append(f"end silence: a song padded by 0.5 s came out {len(y) / sr_:.3f} s long or changed before its end")
+    return fails
+
+
 def lesson_rule_checks() -> list[str]:
     """Rules a library's rebuild showed were missing, on made-up blocks and sounds: an arc's own direction
     turned with its block (bsmap.turned_like: turned over, rotated, from a dot) and the torn pose's cuts
@@ -4406,15 +7695,18 @@ def lesson_rule_checks() -> list[str]:
     keeping its tint, a black made brighter, two reds parted); bombs moved off a saber's path never laid on
     another (elements.clear_bomb_paths); a stack turned only along its line, its dot kept
     (placement.smooth_turns); a mapper's crossed block offered its own lane's rows (fix_cubes._spots); a block
-    in a swing's way moved to its own hand's side (bsmap.clear_entry_sides); the kick's beat under a riff 3:2
+    in a swing's way moved to its own hand's side, never to and fro between two swings' ways
+    (bsmap.clear_entry_sides); an Easy hook word chanted again swinging back up (placement.chanted_again); a
+    song ending more than 2 s after its levels' last object (create_song.end_silence); the
+    kick's beat under a riff 3:2
     from it (audio.kick_tempo), a 158 BPM song no 79 BPM ballad (audio.music_profile) and the report's note
     for a tempo found over 180 (create_song.tempo_note)."""
     fails = []
     for part in (_ls_arc_turns, _ls_view, _ls_torn_window, _ls_colours, _ls_bomb_stacks, _ls_stack_turns,
-                 _ls_crossed_spots, _ls_entry_sides, _ls_tempo):
+                 _ls_crossed_spots, _ls_entry_sides, _ls_chant, _ls_end_silence, _ls_tempo):
         fails += part()
     print("more rules: arcs turned with their blocks, One Saber views, torn windows, colours, bomb stacks, stacks turned, "
-          "crossed spots, entry sides, tempo and type" if not fails else "more rules: FAILED")
+          "crossed spots, entry sides, Easy chants, the song's end, tempo and type" if not fails else "more rules: FAILED")
     return fails
 
 
@@ -4566,15 +7858,27 @@ def _lt_v4_entry() -> list[str]:
 
 
 def _lt_merge_fill() -> list[str]:
+    """A hole filled from a generated level: the fill's first swing, a stack cut down right after the level's own
+    down cut, and its last one, cut down right before the level's own next down cut, are left out; the swings
+    between keep their ways (turning the first over would turn every one after it over too)."""
     from types import SimpleNamespace
     import merge as MG
+    fails = []
+    raw = {"version": "3.3.0", "colorNotes": [{"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1}, {"b": 12.0, "x": 1, "y": 0, "c": 0, "d": 1}],
+           "bombNotes": [], "obstacles": []}
+    gen = SimpleNamespace(notes=[_cube(3.0, 1, 1, 0, 1), _cube(3.0, 1, 0, 0, 1), _cube(3.5, 1, 0, 0, 0), _cube(4.0, 1, 1, 0, 1),
+                                 _cube(4.5, 1, 0, 0, 0), _cube(5.0, 1, 1, 0, 1)])
+    added = MG.fill_notes(raw, "3.3.0", gen, [(2.5, 6.0)], 120.0, 0.1)
+    got = [(o["b"], o["d"]) for o in raw["colorNotes"] if o["b"] not in (4.0, 12.0)]
+    if added != 3 or got != [(7.0, 0), (8.0, 1), (9.0, 0)]:
+        fails.append(f"merge: the fill's swings at its joins not left out, or the ones between turned ({added} added: {got})")
     raw = {"version": "3.3.0", "colorNotes": [{"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1}], "bombNotes": [], "obstacles": []}
-    gen = SimpleNamespace(notes=[_cube(3.0, 1, 1, 0, 1), _cube(3.0, 1, 0, 0, 1)])
+    gen = SimpleNamespace(notes=[_cube(4.5, 1, 1, 0, 1), _cube(5.0, 1, 0, 0, 0)])
     added = MG.fill_notes(raw, "3.3.0", gen, [(2.5, 10.0)], 120.0, 0.1)
-    new = [o for o in raw["colorNotes"] if o["b"] == 6.0]
-    if added != 2 or len(new) != 2 or {o["d"] for o in new} != {0}:
-        return [f"merge: a stack filled in after a down cut not turned over whole ({[(o['y'], o['d']) for o in new]})"]
-    return []
+    got = [(o["b"], o["d"]) for o in raw["colorNotes"] if o["b"] != 4.0]
+    if added != 2 or got != [(9.0, 1), (10.0, 0)]:
+        fails.append(f"merge: a fill swing cut the same way 2.5 s after the level's own left out ({added} added: {got})")
+    return fails
 
 
 def _lt_ladder_lift(tmp: Path) -> list[str]:
@@ -4846,6 +8150,11 @@ def _l180_plain_read(tmp: Path) -> list[str]:
     import align
     if [align.romanize(w) for w in ("تە", "ڕۆنێت", "دۆژە")] != ["te", "ronet", "dozhe"]:   # (made-up words)
         fails.append(f"Kurdish letters romanized as {[align.romanize(w) for w in ('تە', 'ڕۆنێت', 'دۆژە')]}")
+    # a word keeps its vowel marks and joiners (until 1.9.0 each cut it in two), and k counts only the words the
+    # aligner reads: in a line starting with a number, the first word it reads is k == 0 (made-up words)
+    got = [(k, w) for k, w, _ in align.line_words("2 دُمی سا\u200cنو ka'vo")]
+    if got != [(0, "دُمی"), (1, "سا\u200cنو"), (2, "ka'vo")]:
+        fails.append(f"a lyric line's words as the aligner reads them: {got}")
     return fails
 
 
@@ -5300,6 +8609,38 @@ def main() -> int:
                 fails.append(f"{lv.difficulty}: the song's last hit ({final:.2f} s) is not played (the last block is at {last_t:.2f} s)")
             if final is not None and abs(last_t - final) < 0.05 and (len(by_t[last_t]) != 2 or any(n.d != 1 for n in by_t[last_t])):
                 fails.append(f"{lv.difficulty}: the final hit is not a two-hand down cut ({[(n.c, n.d) for n in by_t[last_t]]})")
+        # a line the voice sings on after the final hit (a tag, "..., oh, those days" after the band's last hit):
+        # the level ends on its last syllable and the other sounds after the hit still ring (no block); the hit's
+        # own word, a quiet sung outro, a syllable after a long pause and a song without lyrics have no tag
+        import types as types_t
+        hop_t = 0.01
+        rms_t = np.full(3000, 0.05)                         # (a made-up voice: loud to 20 s, then quiet ...)
+        rms_t[:2000] = 1.0
+        for x0_t, lv_t in ((21.0, 0.8), (21.5, 0.9), (22.2, 0.5), (24.5, 0.9)):   # (... but for the tag's syllables)
+            rms_t[int(x0_t / hop_t):int((x0_t + 0.3) / hop_t)] = lv_t
+
+        def voice_of(r_):
+            def loud_(t0_, t1_):
+                i0_ = int(round(t0_ / hop_t))
+                return float(r_[i0_:max(int(round(t1_ / hop_t)), i0_ + 1)].mean())
+            return types_t.SimpleNamespace(a=types_t.SimpleNamespace(rms=r_, hop_s=hop_t, loudness=loud_))
+        a_t = types_t.SimpleNamespace(voice=voice_of(rms_t), voice_attacks=np.array([20.6, 20.8, 21.0, 21.5, 22.2, 24.5]))
+        if P.sung_tag(a_t, 20.5) != [21.0, 21.5, 22.2]:
+            fails.append(f"ending: the syllables sung on after the final hit are not its tag ({P.sung_tag(a_t, 20.5)})")
+        moms_t = [{"t": t_} for t_ in (19.0, 20.5, 20.8, 21.02, 21.3, 21.52, 22.21, 22.6)]
+        a_t.spare_moments = [{"t": 21.1}, {"t": 21.49}]
+        stop_t = P._tag_end(moms_t, a_t, 20.5)
+        if abs(stop_t - (22.2 + P.TAG_ON_S)) > 1e-9 or [m_["t"] for m_ in moms_t] != [19.0, 20.5, 21.02, 21.52, 22.21] \
+                or [m_["t"] for m_ in a_t.spare_moments] != [21.49]:
+            fails.append(f"ending: a tag's level does not end on its last syllable, or keeps the ringing after the hit "
+                         f"({stop_t:.2f}, {[m_['t'] for m_ in moms_t]}, {[m_['t'] for m_ in a_t.spare_moments]})")
+        outro_t = np.where(np.arange(3000) < 2000, 1.0, 0.2)       # (sung on at a fifth of the voice's loudness)
+        for why_t, va_t, t_t, r_t in (("the hit's own word", [20.6, 20.7], 20.5, rms_t), ("a quiet outro", [21.0, 21.5], 20.5, outro_t),
+                                      ("a syllable after a long pause", [24.5], 22.3, rms_t), ("no lyrics", [], 20.5, rms_t)):
+            a_t.voice, a_t.voice_attacks = voice_of(r_t), np.array(va_t)
+            moms_t = [{"t": t_} for t_ in (20.5, 20.8, 21.02)]
+            if P.sung_tag(a_t, t_t) or P._tag_end(moms_t, a_t, t_t) != t_t or len(moms_t) != 3:
+                fails.append(f"ending: {why_t} after the final hit taken for a sung tag")
         # the voice: a syllable sung again and again on one pitch is a run (a chain); a line of
         # different notes is not
         import types
@@ -5442,6 +8783,21 @@ def main() -> int:
         EA.turn_arc_heads(ns4, arc4)
         if arc4 or len(ns4) != 7:
             fails.append(f"arcs: a same-way arc neither end of which can turn was kept ({arc4}, {len(ns4)} blocks)")
+        # ... its first block turned would swing its curve onto the other hand's blocks beside it: its last
+        # block turns instead (the arc kept, clear; until 1.9.0 the first turned and the arc went as crowded)
+
+        def nb(t, x, y, c, d):
+            n = NA(t * 2, x, y, c, d)
+            n.t = t
+            return n
+        ns6 = [nb(10.0, 1, 0, 0, 2), nb(10.33, 3, 1, 1, 3), nb(10.5, 2, 0, 1, 6), nb(10.67, 2, 2, 1, 8),
+               nb(11.33, 2, 0, 1, 6), nb(12.0, 1, 0, 0, 0)]
+        arc6 = [{"b": 20.0, "c": 0, "x": 1, "y": 0, "d": 2, "mu": 1, "tb": 24.0, "tx": 1, "ty": 0, "tc": 0, "tmu": 1, "m": 0}]
+        EA.turn_arc_heads(ns6, arc6)
+        if len(arc6) != 1 or EA.same_way_arcs(ns6, arc6) or EA.crowded_arcs(ns6, arc6) or ns6[0].d != 2 or ns6[-1].d != 1 \
+                or arc6[0]["tc"] != 1:
+            fails.append(f"arcs: a same-way arc whose first block turned would swing onto the other hand's blocks not turned "
+                         f"at its last block ({arc6}, {[(n.t, n.d) for n in ns6 if n.c == 0]})")
         # the hook word in the middle of a line: searched where it is sung, not at the line's start
         hw = PLH.hook_word_times([(10.0, "You took me up, you took me up tomorrow, tomorrow", 14.0)], {"tomorrow"})
         if len(hw) != 2 or not 12.0 <= hw[0] < hw[1] < 14.0:
@@ -5610,13 +8966,18 @@ def main() -> int:
             wins_.setdefault(int(m["pos"] // 8), []).append(m)
         if len(P.repeat_twins(wins_, a)) < len(wins_) // 2:
             fails.append("repeats: a looping track's windows were not found to repeat")
-        # --pace: one step busier gives a busier level (Easy: this short track has room there), and
-        # never a calmer one where it has none (Normal: every sound it may use is taken), only
-        # faster notes: a higher note speed or, at the difficulty's top one (NJS_CAP, which a level
-        # brought up to the usual density can reach already), a shorter reaction time
+        # --pace: one step busier gives a busier level (Hard: this short track has room there), and
+        # never a calmer one where it has none (Normal: every sound it may use is taken), only faster
+        # notes: a higher note speed or, at the difficulty's top one (NJS_CAP, which a level brought up
+        # to the usual density can reach already), a shorter reaction time. Easy is never calmer: with
+        # its blocks on the grid's lines its hits sit a beat apart on this loop, the next sounds a
+        # sixteenth too close for its gaps at that pace (until 1.9.0 it took a few more where its
+        # tracked beats, a frame short of the beat apart, slipped under its anchors' spacing; without
+        # the voice separator it has room), and its notes come no faster (NJS 10 is its top, and the
+        # shortest jump distance keeps its reaction time at 1200 ms)
         import contextlib, io
         from bsmap import reaction_time_ms
-        for d_, room in (("Easy", True), ("Normal", False)):
+        for d_, room in (("Hard", True), ("Normal", False), ("Easy", None)):
             with contextlib.redirect_stdout(io.StringIO()):
                 built_ = [create_song.build_levels(wav, [d_], seed=1, pace=p_) for p_ in (0, 1)]
             lv0, lv1 = (b_[4][d_] for b_ in built_)
@@ -5626,7 +8987,9 @@ def main() -> int:
             faster = lv1.njs > lv0.njs or (lv1.njs == lv0.njs == create_song.NJS_CAP[d_] and rt1 < rt0 - 1.0)
             if room and n1 <= n0:
                 fails.append(f"--pace 1 did not make {d_} busier ({n0} -> {n1} notes)")
-            if not room and (n1 < n0 or (n1 == n0 and h1 < h0) or not faster):
+            if room is None and (n1 < n0 or (n1 == n0 and h1 < h0)):
+                fails.append(f"--pace 1 made {d_} calmer ({n0} -> {n1} notes, {h0} -> {h1} hits)")
+            if room is False and (n1 < n0 or (n1 == n0 and h1 < h0) or not faster):
                 fails.append(f"--pace 1 made {d_} calmer or no faster ({n0} -> {n1} notes, {h0} -> {h1} hits, "
                              f"NJS {lv0.njs} -> {lv1.njs}, reaction {rt0:.0f} -> {rt1:.0f} ms)")
         fails += tempo_map_checks(song, Path(tmp))
@@ -5638,6 +9001,7 @@ def main() -> int:
         fails += blade_time_checks(wav)
         fails += wall_cut_checks(song, Path(tmp))
         fails += page_code_checks()
+        fails += local_import_checks()
         fails += version_checks(Path(tmp))
         fails += voice_arc_checks(song)
         fails += voice_arc_more_checks(song)
@@ -5648,6 +9012,9 @@ def main() -> int:
         fails += lyrics_checks(Path(tmp))
         fails += lyrics_compare_checks(Path(tmp))
         fails += lyrics_shift_peaks_checks(Path(tmp))
+        fails += lyrics_onset_checks(Path(tmp))
+        fails += lyrics_on_voice_checks(Path(tmp))
+        fails += voice_stop_checks(Path(tmp))
         fails += audio_edge_checks(Path(tmp))
         fails += fix_timing_more_checks(song, Path(tmp))
         fails += lead_in_checks(song, Path(tmp))
@@ -5660,9 +9027,12 @@ def main() -> int:
         fails += sung_line_checks(Path(tmp))
         fails += moves_one_saber_checks(wav, song, Path(tmp))
         fails += figure_in_step_checks(wav)
+        fails += rested_figure_checks(wav)
         fails += replay_pose_checks()
+        fails += danced_again_checks()
         fails += flow_dot_reset_checks()
         fails += hook_attack_checks()
+        fails += hook_beat_checks()
         fails += one_saber_dance_checks()
         fails += one_saber_blocked_rule_checks()
         fails += level_rule_checks(wav)
@@ -5682,10 +9052,25 @@ def main() -> int:
         fails += upgrade_undo_checks(song, Path(tmp))
         fails += lead_checks()
         fails += crossed_figure_checks(wav)
+        fails += dance_word_checks(wav)
+        fails += dance_count_checks()
+        fails += bar_line_checks(wav)
+        fails += beat_model_checks(Path(tmp))
+        fails += tempo_change_checks()
+        fails += music_phase_checks()
+        fails += grid_alignment_checks(Path(tmp))
+        fails += studio_grid_checks()
+        fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
         fails += light_checks()
         fails += lightshow_wiki_checks()
+        fails += preview_light_checks()
+        fails += pair_arc_checks()
+        fails += voice_arc_keep_checks()
+        fails += template_line_checks()
+        fails += audit_arc_kind_checks()
+        fails += ladder_room_checks()
         fails += quiet_tail_checks(song, Path(tmp))
         fails += lesson_rule_checks()
         fails += lesson_tool_checks(Path(tmp))

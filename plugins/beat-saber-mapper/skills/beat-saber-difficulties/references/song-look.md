@@ -82,15 +82,18 @@ music: `how-levels-are-built.md`, "Lights".
 - **Lights** (`lightsLeft`, `lightsRight`): the scene's two light colours; often the hands'
   colours or a step brighter. `boostLeft` / `boostRight` are the second pair the lightshow
   switches to (boost); left out, they are the lights' colours with the hue turned 25°, as bright.
-- **Walls** (`walls`): something that reads as "danger" without looking like a block: a darker
-  shade of a warm colour usually works.
+- **Walls** (`walls`): something that reads as "danger" without looking like a block: a deep
+  shade of a warm colour usually works. Never near black: the game draws a wall by its colour's glow
+  (its edges burn in it, its faces are tinted by it), so a black wall is all but invisible.
 
 The tool holds every scheme to the game's own schemes, so that each scheme the game ships passes as
 it is: a hand lighter than the game's lightest block colour is darkened to it in proportion (a white
 becomes a silver, a tint keeps its tint), one darker than its darkest is made brighter, and two hands
 less unlike than the game's own closest pair (by how unlike they look, CIE76) have the right hand
 changed the least that parts them (its hue turned, its lightness moved, a grey given colour); walls
-that look like a block are darkened. The report's `color_notes` says what it changed. A look with
+darker than the game's darkest walls (Origins' deep teal, lightness 0.23) are made that bright, their
+hue kept, and walls that look like a block are made a shade darker (lighter where darker would not
+show). The report's `color_notes` says what it changed. A look with
 pure white or black hands, or two hands of one colour, changes: pick colours that read on their own.
 
 ## 4. The file

@@ -29,6 +29,7 @@ v3 (or v2 if asked).
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import random
 import re
@@ -46,11 +47,12 @@ import soundfile as sf
 
 import audio as A  # noqa: E402
 import look as LK  # noqa: E402
+import words as LW  # noqa: E402
 from bsmap import (DIFF_RANK, DIFF_SHOWN, DIFFS, GENERATED_LABEL, Level, Note, Song, offset_for_reaction,  # noqa: E402
                    reaction_in_range)
 from generate import choose_swings, load_stats, njs_of_next_harder, plan_notes, q, targets_for, tidy_notes  # noqa: E402
 from metrics import level_metrics  # noqa: E402
-from placement import bar_phase, beat_division, build_level, load_library  # noqa: E402
+from placement import bar_phase, beat_division, build_level, load_library, mmss, music_bar  # noqa: E402
 
 
 MOVES_FILE = "moves.json"      # a song's own moves live with the song: <song folder>/.bsmapper/moves.json
@@ -93,6 +95,37 @@ def save_song_music_type(folder: Path, music_type: str | None) -> None:
         return
     (Path(folder) / ".bsmapper").mkdir(exist_ok=True)
     (Path(folder) / ".bsmapper" / MUSIC_TYPE_FILE).write_text(music_type + "\n", encoding="utf-8")
+
+
+PICKUP_FLIP = 0.1   # a first word sung this near the middle between two beats (a share of the beat) is marked '^'
+
+
+def words_report(choreo: dict | None, sections: list, beats=None) -> list[str] | None:
+    """The report's moves_on_words: for each section of the moves file danced on its words, where the
+    lyrics sing them (m:ss, '~' where the word aligner did not place the first word and the line's
+    time tags did; '^' where it is sung about half a beat from a beat, PICKUP_FLIP: a pickup, whose
+    dance starts on the nearer beat as the word's exact time decides, a beat early or late at one place
+    and not the next), or that they are never sung (the moves are then danced nowhere: song-moves.md,
+    Sections). beats: the level's beat times."""
+    bts = [float(b) for b in beats] if beats is not None else []
+
+    def mark(t: float) -> str:
+        i = bisect.bisect_left(bts, t)
+        if not 0 < i < len(bts) or bts[i] <= bts[i - 1]:
+            return ""
+        return "^" if abs((t - bts[i - 1]) / (bts[i] - bts[i - 1]) - 0.5) <= PICKUP_FLIP else ""
+    out = []
+    for sid, sec in enumerate((choreo or {}).get("sections") or []):
+        if not isinstance(sec, dict) or not sec.get("words"):
+            continue
+        at = [s_ for s_ in sections if s_.get("sid") == sid]
+        where = ", ".join(("" if s_["sure"] else "~") + mark(float(s_["anchor"]))
+                          + f"{int(s_['anchor'] // 60)}:{s_['anchor'] % 60:05.2f}" for s_ in at)
+        left = ", ".join(str(v) for v in sec.get("except") or []) if isinstance(sec.get("except"), list) else ""
+        out.append(f'"{sec["words"]}" ({"+".join(sec.get("figures") or [])}): '
+                   + (f"danced at {where}" if at else "not found in the lyrics: not danced")
+                   + (f" (left out near {left})" if left else ""))
+    return out or None
 
 
 def song_moves(folder: Path | None, path: str | None = None) -> dict | None:
@@ -147,7 +180,31 @@ def move_flow_notes(defs: dict) -> list[str]:
 
 
 LYRICS_FILE = "lyrics.lrc"
-LRC_LINE = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)")
+LYRIC_MOVES_FILE = "lyrics_on_voice.json"   # where the build found the lyrics' lines are sung (align.on_voice)
+# a timed line: its time tags (one or more: "[00:12.00][00:45.50]" is that line sung at both) and its words;
+# a tag is [mm:ss], [mm:ss.xx] or [mm:ss:xx]; an enhanced lrc's word times ("<00:12.40>") inside the line are
+# no words (until 1.9.0 only a line's first tag was read, the others left in its words, and [mm:ss:xx] not at all)
+LRC_LINE = re.compile(r"((?:\[\d+:\d+(?:[.:]\d+)?\]\s*)+)(.*)")
+LRC_TAG = re.compile(r"\[(\d+):(\d+)(?:[.:](\d+))?\]")
+LRC_WORD_TAG = re.compile(r"<(\d+):(\d+)(?:[.:](\d+))?>")
+
+
+def lrc_seconds(m) -> float:
+    """A time tag's time (LRC_TAG's or LRC_WORD_TAG's match) in seconds."""
+    frac = m.group(3)
+    return int(m.group(1)) * 60 + int(m.group(2)) + (int(frac) / 10 ** len(frac) if frac else 0.0)
+
+
+def lrc_rows(rows: list[str]) -> list[tuple[float, str]]:
+    """The timed lines of an lrc file's rows: (time s, words), one for each of a line's time tags, its word
+    times taken out (the words as plain_letters reads them)."""
+    out = []
+    for raw in rows:
+        m = LRC_LINE.match(raw.strip())
+        if m:
+            text = plain_letters(LRC_WORD_TAG.sub("", m.group(2))).strip()
+            out += [(lrc_seconds(tm), text) for tm in LRC_TAG.finditer(m.group(1))]
+    return out
 # letters written as their presentation forms (the shape a letter takes at the start, middle or end
 # of a word, or a ligature, kept as a character of its own by some lyric files) and full-width
 # Latin: the word aligner and the hook search know the letters themselves, so they are read as those
@@ -184,7 +241,7 @@ def plain_lyrics(rows: list[str]) -> list[str]:
     out = []
     for raw in rows:
         text = plain_letters(raw).strip()
-        if not text or SECTION_LABEL.match(text) or re.fullmatch(r"\[[^\[\]]*\]", text):
+        if not text or SECTION_LABEL.match(text) or BRACKET_NOTE.fullmatch(text):
             continue
         m = REPEAT_MARK.search(text)
         n = 1
@@ -205,23 +262,21 @@ def is_plain(path: str | Path | None) -> bool:
     return not any(LRC_LINE.match(r.strip()) for r in rows) and bool(plain_lyrics(rows))
 
 
-def song_lyrics(folder: Path | None, path: str | None = None) -> Lyrics | None:
+def song_lyrics(folder: Path | None, path: str | None = None, on_voice: bool = False) -> Lyrics | None:
     """The song's timed lyrics: the .lrc file given with --lyrics, else the one saved with the
     song. [(start s, line, end s), ...] of the lines that have words; a line ends where the next
     time tag starts (an empty one marks a pause), at most 10 s on. None when there are none. A
     file given with --lyrics with no time tags at all is plain lyrics: Lyrics with no lines and its
-    sung lines in `plain` (plain_lyrics), timed later from the separated voice."""
+    sung lines in `plain` (plain_lyrics), timed later from the separated voice. on_voice: the saved
+    lyrics with their lines where the build found them sung (lyric_moves_of; the tools that judge a
+    level by the lyrics read them so)."""
     p = Path(path) if path else (Path(folder) / ".bsmapper" / LYRICS_FILE if folder else None)
     if p is None or not p.exists():
         if path:
             sys.exit(f"No lyrics file at {path}")
         return None
-    tags = []
     rows = p.read_text(encoding="utf-8-sig").splitlines()
-    for raw in rows:
-        m = LRC_LINE.match(raw.strip())
-        if m:
-            tags.append((int(m.group(1)) * 60 + float(m.group(2)), plain_letters(m.group(3)).strip()))
+    tags = lrc_rows(rows)
     if not tags and path:
         plain = plain_lyrics(rows)
         return Lyrics([], [], plain) if plain else None
@@ -230,7 +285,66 @@ def song_lyrics(folder: Path | None, path: str | None = None) -> Lyrics | None:
     tags = clean_lyrics(tags)
     lines = [(t, text, min(tags[i + 1][0] if i + 1 < len(tags) else t + 10.0, t + 10.0))
              for i, (t, text) in enumerate(tags) if text]
+    if lines and on_voice and folder and not path:
+        lines = lyric_moves_of(Path(folder), lines)
     return Lyrics(lines, labels) if lines else None
+
+
+def lyric_moves_of(folder: Path, lines: list) -> list:
+    """The song's saved lyric lines moved where its last build found them sung (.bsmapper's
+    LYRIC_MOVES_FILE, written by save_lyric_moves): a line moves when the file names it (its time
+    tag and its words), so a file left from other lyrics moves nothing."""
+    p = Path(folder) / ".bsmapper" / LYRIC_MOVES_FILE
+    try:
+        got = json.loads(p.read_text(encoding="utf-8")).get("lines") or [] if p.exists() else []
+    except Exception:
+        got = []
+    if not got:
+        return lines
+    by = {(round(float(x["t"]), 2), x["text"]): float(x["to"]) for x in got if "t" in x and "to" in x and "text" in x}
+    ends = {(round(float(x["t"]), 2), x["text"]): float(x["end"]) for x in got if "t" in x and "end" in x and "text" in x}
+    starts = [by.get((round(float(t0), 2), text), float(t0)) for t0, text, _ in lines]
+    for i in range(1, len(starts)):                        # (never before the line before it)
+        starts[i] = max(starts[i], starts[i - 1] + 0.05)
+    out = []
+    for i, (t0, text, t1) in enumerate(lines):
+        nxt = lines[i + 1][0] if i + 1 < len(lines) else None
+        if (round(float(t0), 2), text) in ends:             # (ended where the voice stops: align.voice_stops)
+            end = ends[(round(float(t0), 2), text)]
+            if nxt is not None:
+                end = min(end, starts[i + 1])
+        elif nxt is not None and float(t1) >= float(nxt) - 1e-6:
+            end = starts[i + 1]
+        else:
+            end = float(t1) + starts[i] - float(t0)
+            if nxt is not None:
+                end = min(end, starts[i + 1])
+        out.append((starts[i], text, max(end, starts[i] + 0.1)))
+    return out
+
+
+def save_lyric_moves(folder: Path, a) -> None:
+    """Where the build found the lyrics' lines sung (a.lyric_moves: [(the line's time as given, its
+    words, where it is sung)], from align.on_voice), kept with the song for the tools that judge its
+    levels by the lyrics (song_lyrics(on_voice=True)), each line by its time tag in the song's saved
+    lyrics (lyrics the build moved by its audio's lead-in, fix_saved_lyrics_timing: every line, moved
+    by that too). When the words were not aligned, only that move; with neither, no file (one left by
+    an earlier build is taken away: the levels were not built on its lines)."""
+    moves = getattr(a, "lyric_moves", None)
+    back = float(getattr(a, "lyrics_moved_by", 0.0) or 0.0)
+    if moves is None and back and getattr(a, "lyrics", None):
+        moves = [(t0, text, t0) for t0, text, _ in a.lyrics]
+    p = Path(folder) / ".bsmapper" / LYRIC_MOVES_FILE
+    if moves is None:
+        if p.exists():
+            p.unlink()
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"about": "where the build found the lyrics' lines sung (by the word aligner); "
+                                      "lyrics.lrc stays as given",
+                             "lines": [{"t": round(float(t) - back, 2), "text": text, "to": round(float(to), 3),
+                                        **({"end": round(float(rest[0]), 3)} if rest else {})}
+                                       for t, text, to, *rest in moves]}, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
 # a label word followed only by a number, "x2", "part 2" or a ": who sings" note, never a sung line
@@ -242,17 +356,19 @@ SECTION_LABEL = re.compile(r"(?i)^\W*(?:chorus|chrous|verse|pre-?chorus|bridge|i
 # 90th percentile of human maps)
 NJS_CAP = {"Easy": 10.0, "Normal": 12.0, "Hard": 14.0, "Expert": 17.0, "ExpertPlus": 20.0}
 TRANSLATED_SHARE = 0.25  # this share of the lines ending in a bracketed phrase of 3+ words: those are translations
+BRACKET_NOTE = re.compile(r"\[[^\[\]]*\]")    # a line that is only this is a note about the song, not sung
 
 
 def clean_lyrics(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
-    """What is sung, not notes about it: a section label ("Chorus x2") becomes a pause (the singing a
+    """What is sung, not notes about it: a section label ("Chorus x2") and a note wholly in square
+    brackets ("[Music]", as captions write it in any language) become a pause (the singing a
     label stands for is found from the voice: unwritten_singing), and when
     most lines end in a bracketed phrase of three words or more, those are translations (a sung
     echo, "(oh, yeah)", is short and comes now and then) and go. The time tags stay.
     A line that is nothing but a bracketed phrase is a backing vocal sung on its own (a chorus
     answering the lead), and one word sung over and over ("(go, go, go, go)") is an echo:
     neither is a translation, they stay and do not count towards the share."""
-    out = [(t, "" if SECTION_LABEL.match(text) else text) for t, text in tags]
+    out = [(t, "" if SECTION_LABEL.match(text) or BRACKET_NOTE.fullmatch(text.strip()) else text) for t, text in tags]
     sung = [text for _, text in out if text]
     tail = re.compile(r"\s*\(([^()]*)\)\s*$")
 
@@ -260,7 +376,7 @@ def clean_lyrics(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
         m = tail.search(text)
         if not m or not text[:m.start()].strip():
             return False
-        return len({w.lower() for w in re.findall(r"[^\W_]+", m.group(1))}) >= 3
+        return len({w.lower() for w in re.findall(LW.WORD_PLAIN_PAT, m.group(1))}) >= 3
 
     long_tail = [x for x in sung if translated(x)]
     lead = [x for x in sung if (m := tail.search(x)) is None or x[:m.start()].strip()]   # (not wholly in brackets)
@@ -291,22 +407,19 @@ def save_song_lyrics(folder: Path, path: str, shift_s: float = 0.0, a=None) -> N
     dst.write_text(move_lrc(Path(path).read_text(encoding="utf-8-sig"), lambda t: t + shift_s), encoding="utf-8")
 
 
-LRC_TIME = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
-
-
 def move_lrc(text: str, f) -> str:
-    """LRC text with every time tag moved to f(its time in seconds) (at 0 at the earliest); a tag f
-    gives None for goes, and a line whose tags all went goes with it."""
-    def tag(m):
-        t = f(int(m.group(1)) * 60 + float(m.group(2)))
+    """LRC text with every time tag moved to f(its time in seconds) (at 0 at the earliest), written [mm:ss.xx],
+    its word times (<mm:ss.xx>) too; a tag f gives None for goes, and a line whose tags all went goes with it."""
+    def at(m, o: str, c: str):
+        t = f(lrc_seconds(m))
         if t is None:
             return ""
         t = round(max(0.0, t), 2)
-        return f"[{int(t // 60):02d}:{t - 60 * int(t // 60):05.2f}]"
+        return f"{o}{int(t // 60):02d}:{t - 60 * int(t // 60):05.2f}{c}"
     out = []
     for ln in text.splitlines():
-        moved = LRC_TIME.sub(tag, ln)
-        if not LRC_TIME.search(ln) or LRC_TIME.search(moved):
+        moved = LRC_WORD_TAG.sub(lambda m: at(m, "<", ">"), LRC_TAG.sub(lambda m: at(m, "[", "]"), ln))
+        if not LRC_TAG.search(ln) or LRC_TAG.search(moved):
             out.append(moved)
     return "\n".join(out) + "\n"
 
@@ -343,11 +456,58 @@ HEARD_DB = 30.0          # the music is heard while its level over a second lies
                          # it holds three quarters of the time): a fade-out, a long ring or a quiet noise after the
                          # last note is cut there, not kept to where it dies away
 TAIL_AFTER_LAST_S = 2.0  # a song with levels: its end is never cut closer than this after its last object
+END_AFTER_LAST_S = 3.0   # a new song whose levels' last object would come within TAIL_AFTER_LAST_S of its end gets
+                         # silence after the music up to this (the ranking criteria ask more than 2 s, the mapping
+                         # wiki plans 3-4 s, official levels end ~3.2 s after their last object)
 EDGE_DB = -55.0          # a recording whose first or last sample is louder than this (dBFS) starts or stops mid-sound:
 FADE_IN_S = 0.002        # ... it fades in this fast (no click after the silent lead-in; the attack stays as it is)
 FADE_OUT_S = (1.5, 0.5)  # ... and out over its last 1.5 s when it is cut off loud (CUT_LOUD_DB), else 0.5 s
 CUT_LOUD_DB = -40.0
 SHORT_TAIL_S = 0.3       # with less silence than this after the music, silence is added up to TAIL_KEEP_S
+GRID_LEAD_MIN_S = 0.004  # a new song's beats this close to its levels' grid are on it (grid_lead moves nothing) ...
+GRID_CUT_MAX_S = 0.25    # ... and its lead-in loses at most this much to put them on it (the ranking criteria ask 1.5 s
+                         # before the first object, the wiki about 2 s: LEAD_IN_S), else it gains
+SNAP_S = 0.012           # a tracked beat this close to the grid's beat is put on it (grid_beats)
+GRID_BEAT_SOUND_S = 0.03 # the sound a beat's block goes on: the onset this close to the tracked beat (grid_lead
+                         # puts the grid's lines where those sounds are, a frame or so off the tracker's beats)
+GRID_BEAT_PEAK_S = 0.008 # (beat_sound_phase: the densest place of those sounds in the beat, each counted this wide,
+GRID_BEAT_CORE_S = 0.02  # and the mean place of those within this of it: a stretch where the tracker followed another
+                         # layer, a bass swelling 60 ms after each kick, pulled a mean of all of them off the kicks)
+GRID_ONSET_R = 0.5       # a song's sounds keep to one place in a sixteenth (or a third) of its beat this clearly
+GRID_ONSET_WINDOW_S = 15.0   # (1 = every onset there; onset_grid, in each stretch this long): a studio band's, and
+                         # fit_tempo_map makes no map where they keep one place (the tracker's wander no drift);
+STUDIO_TEMPO_TOL = 0.03  # 16 tracked beats whose spacing (their median) is off the song's beat by more than this
+                         # share: at a tempo of their own (studio_beats). In a song whose sounds keep one grid only
+                         # an intro or an ending can be (played freely, slowing down): kept as tracked where they
+                         # gain or lose STUDIO_DRIFT_BEATS on the grid and land on the music's hits better than its
+                         # beats; elsewhere a tracker that rushed or dragged and came back, put on the grid (until
+                         # 1.9.0 12 of the library's 132 studio songs kept every tracked beat for one such stretch)
+STUDIO_DRIFT_BEATS = 0.5 # (a free intro 0.5-1.8 beats over the part, an ending 1.7; a tracker wavering at the start
+                         # 0.0-0.3), and
+STUDIO_KEEP = 1.4        # 16 tracked beats whose beats and half beats land on the music's hits this much better
+                         # than the grid's there (beat_model.onset_fit): a part off the rest's grid, kept as
+                         # tracked (intros recorded 45 ms off it, 1.5-2 times); where the tracker took a drop's
+                         # bass swelling after each kick or an outro's hits on the half beats for its beat,
+                         # 0.5-0.8 times: those are on the grid (on its beats alone, 1.6-2 times for the outro)
+STUDIO_KEEP_FIT = 0.3    # and on clear hits (their mean onset strength there; an ending's few loose notes, 0.18)
+STUDIO_PART_S = 0.02     # with the 16 beside them that sit as far off the grid (to this) and land on the hits at
+                         # least as well as its: one part (an intro's quieter 16 beats, 1.1-1.3 times)
+# A new song whose band drifts from one tempo (no click) gets a tempo map (fit_tempo_map): the music's beat is
+# measured over windows of TEMPO_WINDOW beats (TEMPO_HOP apart), each at its own steady tempo, trusted where
+# the tracked beats keep to it (TEMPO_JITTER_S) and, where a kick drum is heard (TEMPO_KICK_R), the kick
+# keeps to them (TEMPO_KICK_S) ...
+TEMPO_WINDOW, TEMPO_HOP = 32, 16
+TEMPO_JITTER_S = 0.010
+TEMPO_KICK_R = 0.05
+TEMPO_KICK_S = 0.030
+TEMPO_DRIFT_S = 0.030    # ... where it moves this far against the one tempo's grid, regions of steady tempo keep
+TEMPO_TOL_S = 0.008      # ... it this close, each at least TEMPO_MIN_BEATS long (four bars) and changing on a
+TEMPO_MIN_BEATS = 16     # bar line, at most TEMPO_STEP faster or slower than the song's tempo; kept when it
+TEMPO_STEP = 0.3         # puts TEMPO_GAIN more of the song's sounds (its onsets: where its blocks go) within
+TEMPO_GAIN = 0.05        # SNAP_S of the grid's lines than the one tempo (a tracker wandering around a studio
+                         # band's steady beat makes a map that follows the tracker, the sounds off its lines)
+# (TEMPO_TOL_S: a block goes on a line within ON_LINE_S, and 8 ms leaves room for the analysis's own frame: at 12 ms
+# four drifting songs had 57-80% of their sounds on the map's lines, at 8 ms 61-87%, for a region or two more)
 
 
 def silence_edges(y: np.ndarray, sr: int) -> tuple[float, float] | None:
@@ -385,7 +545,7 @@ def heard_end(y: np.ndarray, sr: int) -> float | None:
 
 
 def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = None,
-                  beat_s: float | None = None) -> tuple[Path, dict]:
+                  beat_s: float | None = None, extra: float = 0.0) -> tuple[Path, dict]:
     """The song's audio as the game should play it: the silence at its start cut down or padded so the
     music begins LEAD_IN_S in, and its end TAIL_KEEP_S after its music is last heard (heard_end): the
     silence after it cut, a quiet tail (a fade-out past hearing, a long ring) cut and faded out over
@@ -397,7 +557,9 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
     For a song that already has levels (swap_audio.py --lead-in): keep = (its first object, where its
     last one ends) in seconds, which no cut reaches (the first object stays LEAD_IN_S in or more,
     the last ends TAIL_AFTER_LAST_S before the end or more); beat_s = one beat: the start is padded
-    or cut by whole beats, so the levels keep their beat grid."""
+    or cut by whole beats, so the levels keep their beat grid. extra: seconds of silence put before
+    all that, or cut from the silence before the music when below 0 (grid_lead: a new song's beats onto
+    its levels' whole beats; its info's grid_lead_s)."""
     y, sr = sf.read(str(src), dtype="float32", always_2d=True)
     edges = silence_edges(y, sr)
     if edges is None:
@@ -433,8 +595,16 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
         if v:
             info[k] = v
     if pad < 0.05 and cut <= 0 and tail_cut <= 0 and not (fade_in or fade_out or tail_add):
-        info["shift_s"] = 0.0
-        return src, info
+        if not extra:
+            info["shift_s"] = 0.0
+            return src, info
+        pad = 0.0                                           # (as without it: grid_lead measured the beats there)
+    if extra:
+        pad += extra
+        if pad < 0:                                         # (less of the silence before the music: cut)
+            cut, pad = cut - pad, 0.0
+            i0 = int(round(cut * sr))
+        info.update(pad_s=round(pad, 4), cut_start_s=round(cut, 4), shift_s=round(pad - cut, 6), grid_lead_s=round(extra, 4))
     body = y[i0:i1].copy()
     k = min(len(body), int(0.05 * sr))
     if tail_cut > 0 and k:
@@ -456,6 +626,535 @@ def prepare_audio(src: Path, workdir: Path, keep: tuple[float, float] | None = N
         for i in range(0, len(out), 65536):                  # (in blocks: libsndfile and a whole song at once)
             f.write(out[i:i + 65536])
     return dst, info
+
+
+def onset_grid(a, bpm: float) -> tuple[int, float, float, list]:
+    """Where a song's sounds (a.onsets) sit in its beat, no beat tracker asked: (div, R, place, windows), the
+    division of the beat they keep to more clearly (4: sixteenths, 3: thirds), how clearly over the song
+    (R: 1 = every onset on one place, 0 = none), that place (seconds into a step of 60 / bpm / div,
+    -step/2 to step/2), and each GRID_ONSET_WINDOW_S stretch's [(its middle, its place, its R)]. A studio
+    band's sounds keep one place (a sequencer's grid); a band without a click moves it as it drifts."""
+    ons = getattr(a, "onsets", None)
+    ons = np.asarray(ons if ons is not None else [], dtype=float)
+    if len(ons) < 32 or bpm <= 0:
+        return 4, 0.0, 0.0, []
+    spb = 60.0 / bpm
+    best = None
+    for div in (4, 3):
+        z = np.exp(2j * np.pi * ons / (spb / div)).mean()
+        if best is None or abs(z) > best[1]:
+            best = (div, float(abs(z)), float(np.angle(z)) / (2 * np.pi) * (spb / div))
+    div, r, place = best
+    per = spb / div
+    wins = []
+    for t0 in np.arange(0.0, float(ons.max()), GRID_ONSET_WINDOW_S):
+        o = ons[(ons >= t0) & (ons < t0 + GRID_ONSET_WINDOW_S)]
+        if len(o) >= 10:
+            z = np.exp(2j * np.pi * o / per).mean()
+            wins.append((float(t0 + GRID_ONSET_WINDOW_S / 2), float(np.angle(z)) / (2 * np.pi) * per, float(abs(z))))
+    return div, r, place, wins
+
+
+def beat_sound_phase(a, beats, spb: float) -> float:
+    """Where a song's beat sounds in its one tempo's beat (seconds after the grid's whole beats, 0 to spb):
+    the onsets within GRID_BEAT_SOUND_S of the tracked beats, the sounds the blocks on the beats go on (the
+    tracker can sit a frame off them), the beats themselves where fewer than 8 have one; the circular mean
+    of those within GRID_BEAT_CORE_S of their densest place (GRID_BEAT_PEAK_S), all of them where fewer than
+    8 are there."""
+    import math
+    beats = np.asarray(beats, dtype=float)
+    if not len(beats) or spb <= 0:
+        return 0.0
+    ons = getattr(a, "onsets", None)
+    ons = np.sort(np.asarray(ons if ons is not None else [], dtype=float))
+    at = beats
+    if len(ons) >= 2:
+        i = np.clip(np.searchsorted(ons, beats), 1, len(ons) - 1)
+        near = np.where(np.abs(ons[i - 1] - beats) <= np.abs(ons[i] - beats), ons[i - 1], ons[i])
+        on = np.abs(near - beats) <= GRID_BEAT_SOUND_S
+        if on.sum() >= 8:
+            at = near[on]
+    grid = np.linspace(0.0, spb, 400, endpoint=False)
+    dens = np.exp(-0.5 * (((at[None, :] - grid[:, None]) + spb / 2) % spb - spb / 2) ** 2 / GRID_BEAT_PEAK_S ** 2)
+    peak = float(grid[int(np.argmax(dens.sum(axis=1)))])
+    core = at[np.abs(((at - peak) + spb / 2) % spb - spb / 2) <= GRID_BEAT_CORE_S]
+    use = core if len(core) >= 8 else at
+    ang = 2.0 * np.pi * (use % spb) / spb
+    return (math.atan2(float(np.sin(ang).sum()), float(np.cos(ang).sum())) / (2.0 * np.pi) * spb) % spb
+
+
+def studio_grid(a, bpm: float) -> bool:
+    """Whether a song's sounds keep one place in its beat (onset_grid): half of its GRID_ONSET_WINDOW_S
+    stretches or more (4 at least) clear (GRID_ONSET_R) and their places within TEMPO_DRIFT_S of each other:
+    a studio band on a sequencer's grid, whose beat is that grid from start to end (no tempo map; its beats
+    on it: studio_beats)."""
+    div, _, _, wins = onset_grid(a, bpm)
+    strong = [p for _, p, r_ in wins if r_ >= GRID_ONSET_R]
+    if bpm <= 0 or len(strong) < max(4, len(wins) // 2):
+        return False
+    per, u = 60.0 / bpm / div, [strong[0]]
+    for p_ in strong[1:]:
+        u.append(u[-1] + (p_ - u[-1] + per / 2) % per - per / 2)
+    return max(u) - min(u) <= TEMPO_DRIFT_S
+
+
+def off_grid_parts(a, beats, grid, spb: float, own=()) -> list[tuple[int, int]]:
+    """Of a studio song's tracked beats, the runs (first and last index) in a part off the rest of its one
+    grid, which studio_beats keeps as tracked: 16 beats at a time, those whose beats and half beats land on
+    the music's clear hits (beat_model.onset_fit, STUDIO_KEEP_FIT) STUDIO_KEEP times better than the grid's
+    there (hits on the grid's half beats are on it: an outro whose tracker took them for its beat), the 16
+    beside them that sit as far off the grid as those (STUDIO_PART_S) and land on the hits at least as well,
+    and the beats at the part's edges that sit as far off it too; and an intro or an ending at a tempo of its
+    own: the runs of 16 beats from each index in `own` (STUDIO_TEMPO_TOL) among the song's first or last 16
+    beats that gain or lose STUDIO_DRIFT_BEATS on the grid and whose beats and half beats land on the hits
+    better than the grid's."""
+    from beat_model import onset_fit
+    beats = np.asarray(beats, dtype=float)
+    n = len(beats)
+    if n < 8 or len(grid) < 2:
+        return []
+    j = np.clip(np.searchsorted(grid, beats), 1, len(grid) - 1)
+    near = np.where(np.abs(grid[j - 1] - beats) <= np.abs(grid[j] - beats), grid[j - 1], grid[j])
+    off = (beats - near + spb / 2) % spb - spb / 2         # (each beat's place against the grid's nearest)
+
+    def wrap(x):
+        return (x + spb / 2) % spb - spb / 2
+
+    def mean_off(o):                                        # (their place in the beat, round the circle)
+        return float(np.angle(np.mean(np.exp(2j * np.pi * np.asarray(o) / spb)))) / (2 * np.pi) * spb
+    blocks = []
+    for i in range(0, n, 16):
+        tb = beats[i:i + 16]
+        lo, hi = float(tb[0]) - spb / 2, float(tb[-1]) + spb / 2
+        gb = grid[(grid >= lo) & (grid < hi)]
+        th = np.concatenate([tb, (tb[:-1] + tb[1:]) / 2])
+        ft, fg = onset_fit(a, th, lo, hi), (onset_fit(a, np.concatenate([gb, gb + spb / 2]), lo, hi) if len(gb) else 0.0)
+        o = mean_off(off[i:i + 16])
+        kept = len(tb) >= 8 and len(gb) > 0 and ft >= STUDIO_KEEP_FIT and ft >= STUDIO_KEEP * fg
+        blocks.append({"i": i, "n": len(tb), "ft": ft, "fg": fg, "off": o, "keep": kept, "part": o if kept else None})
+    grown = True
+    while grown:                                            # (the part's 16 beats beside it, as far off the grid
+        grown = False                                       # as the 16 that found it: never a chain drifting back)
+        for k, b in enumerate(blocks):
+            if b["keep"] or b["ft"] < b["fg"]:
+                continue
+            for k2 in (k - 1, k + 1):
+                if 0 <= k2 < len(blocks) and blocks[k2]["keep"] and abs(wrap(b["off"] - blocks[k2]["part"])) <= STUDIO_PART_S:
+                    b["keep"], b["part"], grown = True, blocks[k2]["part"], True
+                    break
+    keep = np.zeros(n, dtype=bool)
+    edge = np.zeros(n)
+    for b in blocks:
+        if b["keep"]:
+            keep[b["i"]:b["i"] + b["n"]] = True
+            edge[b["i"]:b["i"] + b["n"]] = b["part"]
+    runs, i = [], 0
+    while i < n:
+        if not keep[i]:
+            i += 1
+            continue
+        e = i
+        while e + 1 < n and keep[e + 1]:
+            e += 1
+        s0 = i                                              # (its edges: the beats beside it as far off)
+        while s0 > 0 and not keep[s0 - 1] and abs(wrap(off[s0 - 1] - edge[i])) <= STUDIO_PART_S:
+            s0 -= 1
+        e1 = e
+        while e1 + 1 < n and not keep[e1 + 1] and abs(wrap(off[e1 + 1] - edge[e])) <= STUDIO_PART_S:
+            e1 += 1
+        if runs and s0 <= runs[-1][1] + 1:
+            runs[-1] = (runs[-1][0], e1)
+        else:
+            runs.append((s0, e1))
+        i = e + 1
+    tempo = []
+    for i in sorted(own):                                   # (a part at a tempo of its own: the grid's beats
+        i0, i1 = i, min(i + 16, n - 1)                      # drift across it, unless the tracker wavered)
+        if tempo and i0 <= tempo[-1][1]:
+            tempo[-1] = (tempo[-1][0], max(tempo[-1][1], i1))
+        else:
+            tempo.append((i0, i1))
+    for i0, i1 in tempo:
+        tb = beats[i0:i1 + 1]
+        if i0 >= 16 and i1 < n - 17 or abs(float(tb[-1] - tb[0]) / spb - (len(tb) - 1)) < STUDIO_DRIFT_BEATS:
+            continue                                        # (the music on the grid round it, or come back to it)
+        lo, hi = float(tb[0]) - spb / 2, float(tb[-1]) + spb / 2
+        gb = grid[(grid >= lo) & (grid < hi)]
+        ft = onset_fit(a, np.concatenate([tb, (tb[:-1] + tb[1:]) / 2]), lo, hi)
+        if ft > (onset_fit(a, np.concatenate([gb, gb + spb / 2]), lo, hi) if len(gb) else 0.0):
+            runs.append((i0, i1))
+    out = []
+    for r in sorted(runs):
+        if out and r[0] <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(out[-1][1], r[1]))
+        else:
+            out.append(r)
+    return out
+
+
+def studio_beats(a, bpm: float, beats, info: dict | None = None) -> np.ndarray:
+    """A studio song's beats (studio_grid) as its one grid's: every whole beat of the song's tempo at the place
+    its beats sound (beat_sound_phase), from the first tracked beat to the last. The tracker follows the
+    loudest layer near the beat, and in a stretch where another one is louder it leaves the grid: a drop
+    whose bass swells 60 ms after each kick had its beats there 65 ms late, every block on the beat with
+    them; an outro's last hits, on the grid's half beats, taken for its beat; a tracker that rushed a beat
+    ahead over 16 and came back. As tracked where the song is no studio band's, and in a part off the rest's
+    grid or an intro or ending at a tempo of its own (off_grid_parts: an intro recorded 45 ms off it, an
+    ending slowing down); without the music's onset strength (a.flux) to tell those from a tracker's
+    wavering, all of them where the tracked beat changes tempo anywhere. info gets
+    "studio_grid" when beats moved more than SNAP_S onto it or a part kept its own. a._tracked_beat (the
+    beat the checks judge the blocks on: timing.for_build) is the grid's too."""
+    beats = np.asarray(beats, dtype=float)
+    if len(beats) < 17 or bpm <= 0 or not studio_grid(a, bpm):
+        return beats
+    spb = 60.0 / bpm
+    sp = np.diff(beats)
+    own = [i for i in range(0, len(sp) - 15, 4) if abs(float(np.median(sp[i:i + 16])) / spb - 1) > STUDIO_TEMPO_TOL]
+    heard = getattr(a, "flux", None) is not None
+    if own and not heard:
+        return beats
+    ph = beat_sound_phase(a, beats, spb)
+    k0, k1 = int(round((beats[0] - ph) / spb)), int(round((beats[-1] - ph) / spb))
+    grid = ph + spb * np.arange(k0, k1 + 1, dtype=float)
+    parts = off_grid_parts(a, beats, grid, spb, own) if heard else []
+    for i0, i1 in parts:                                    # (a part off the rest's grid: its beats as tracked)
+        lo, hi = beats[i0] - 0.6 * spb, beats[i1] + 0.6 * spb
+        grid = np.sort(np.concatenate([grid[(grid <= lo) | (grid >= hi)], beats[i0:i1 + 1]]))
+    off = np.abs(beats[:, None] - grid[None, :]).min(axis=1)
+    moved = off > SNAP_S
+    if info is not None and (moved.any() or parts):
+        at = sorted({int(t // 20) * 20 for t in beats[moved]})
+        info["studio_grid"] = (f"the music keeps one grid (a studio band's): {int(moved.sum())} of {len(beats)} tracked "
+                               f"beats were more than {SNAP_S * 1000:.0f} ms off it (up to {off.max() * 1000:.0f} ms; in "
+                               f"the 20 s from {', '.join(mmss(x) for x in at) or '-'}): put on it" +
+                               ("; as tracked in " + ", ".join(f"{mmss(beats[i0])}-{mmss(beats[i1])}" for i0, i1 in parts) +
+                                " (off the rest's grid or at a tempo of its own: the tracked beats land on the music's "
+                                "hits there)" if parts else ""))
+    if getattr(a, "_tracked_beat", None) is not None:
+        a._tracked_beat = (bpm, grid)
+    return grid
+
+
+def grid_lead(a: A.Audio, src: Path, bpm: float | None = None, lines=(), tempo_map: bool = False,
+              plan: dict | None = None) -> float:
+    """Seconds of silence to put before a new song's audio (below 0: to cut from the silence before its
+    music) so that its beats fall on its levels' whole beats (beat k of the grid at k * 60 / bpm s): the
+    beat as build_levels finds it (tracked at bpm when given, pulled onto the beat model's beat), its
+    place in the grid's beat averaged over the song, and the nearer way onto the grid's beat, the lead-in
+    shortened by GRID_CUT_MAX_S at most. The beat's place is where its sounds are (beat_sound_phase: a
+    frame, 11.6 ms, is as much as a block may be off the grid's line). An editor's grid then sits on the
+    music, its lines on the beats, and grid_beats puts the beats the blocks are built on there (the wiki's
+    audio set-up: the first beat on a known place, the grid on the music). Until 1.9.0 the music's beats
+    fell at an odd share of the grid's (0.4 of a beat, say) in nearly every new song, every block off the
+    editor's lines. 0 when they are on them. With `tempo_map` (a format that keeps one) and a band that
+    drifts from one tempo (fit_tempo_map, the music's bar lines from `lines` as build_levels finds them),
+    the grid's beats are the map's: the lead puts a whole beat of the music's first tempo, carried back
+    to the song's start, at 0 s, and the map starts with that tempo (no lead-in at a tempo of its own,
+    two beats squeezed into 0.68 s, say). `plan` gets "tempo_map": whether the song gets a map, decided
+    here on the audio before the lead; build_levels then makes it (fit_tempo_map's keep), as the lead
+    moves the music against 0 s and the fit's own answer could change with it."""
+    if plan is not None:
+        plan["tempo_map"] = False
+    if bpm:
+        beats = A.track_beats(a, bpm)
+    else:
+        bpm, beats = A.find_beats(a)
+    bpm = round(float(bpm), 3)
+    if bpm <= 0:
+        return 0.0
+    beats = np.asarray(on_model_beat(a, src, bpm, beats, None), dtype=float)
+    if len(beats) < 8:
+        return 0.0
+    spb = 60.0 / bpm
+    lead = (spb - beat_sound_phase(a, beats, spb)) % spb
+    if tempo_map:
+        first: dict = {}
+        bar0, _, _ = music_bar(a, beats, lines, downbeats=getattr(a, "model_downbeats", None))
+        if fit_tempo_map(beats, bpm, a, a.duration, bar0, first):
+            if plan is not None:
+                plan["tempo_map"] = True
+            if first.get("line"):
+                s1, c1 = first["line"]                      # (the music's first tempo: its beat k at c1 + s1 * k s)
+                spb, lead = s1, (-c1) % s1
+    if lead > spb / 2 and lead - spb >= -GRID_CUT_MAX_S:
+        lead -= spb
+    return 0.0 if abs(lead) < GRID_LEAD_MIN_S else round(lead, 6)
+
+
+class TempoMap:
+    """A new song's tempo regions (sec0, sec1, beat0, beat1), counted as bsmap.Song counts a song's."""
+
+    def __init__(self, regions):
+        self.regions = sorted(regions)
+
+    def sec_to_beat(self, sec: float) -> float:
+        r = next((r for r in self.regions if sec < r[1]), self.regions[-1])
+        return r[2] + (sec - r[0]) * (r[3] - r[2]) / (r[1] - r[0])
+
+    def beat_to_sec(self, beat: float) -> float:
+        r = next((r for r in self.regions if beat < r[3]), self.regions[-1])
+        return r[0] + (beat - r[2]) * (r[1] - r[0]) / (r[3] - r[2])
+
+
+def beat_count(beats, spb: float) -> np.ndarray:
+    """The music's beat number of each tracked beat (0 at the first): each gap counted in the music's own beats
+    there (the median of the gaps near it, 8 each way, that are one beat at a tempo within TEMPO_STEP of the song's;
+    the song's beat where none are), what a gap leaves over carried on (the tracker taking a beat half a beat late,
+    then early again, gains and loses none). Until 1.9.0 the beats were numbered by the music's place against the
+    song's one tempo, unwrapped from window to window: a part 3% or more faster or slower (a 120 -> 124 step, a 96
+    BPM chorus) gained or lost a beat every 16, and its map's grid lines went off the music."""
+    d = np.diff(np.asarray(beats, dtype=float))
+    one = (d > spb / (1 + TEMPO_STEP)) & (d < spb * (1 + TEMPO_STEP))
+    out, cum = [0], 0.0
+    for k in range(len(d)):
+        near = d[max(0, k - 8):k + 9][one[max(0, k - 8):k + 9]]
+        cum += float(d[k]) / (float(np.median(near)) if len(near) else spb)
+        out.append(int(np.floor(cum + 0.5)))
+    return np.asarray(out, dtype=float)
+
+
+def music_phase(beats, bpm: float, a: A.Audio, span: tuple[float, float]) -> list[tuple[int, float]]:
+    """Where the music's beat is against a song's one tempo, window by window (TEMPO_WINDOW tracked beats,
+    TEMPO_HOP apart, from span[0] to span[1]): [(K, sec)], the grid's beat K (at K * 60 / bpm s on the
+    plain grid) and the moment the music plays it. Each window's beats are taken at its own steady tempo
+    (a straight line through them), and only windows whose beats keep to it and, where the kick drum is
+    heard, whose kick keeps to them: a beat tracker can slip half a beat in a break with no drums, or
+    follow an offbeat synth for a few bars, and a tempo map must not follow it there. The beats are
+    numbered by counting the music's own beats (beat_count), from the grid's beat the first window kept
+    lies on. A window next to one left out (and the first and the last) also gives its outer beat there,
+    where its own tempo puts it: up to the music's first beat, past its last one, and where a tempo changes
+    inside a window (left out: its beats keep to no one tempo) the music keeps to those, not to a tempo
+    guessed across."""
+    spb = 60.0 / bpm
+    b = np.asarray(beats, dtype=float)
+    b = b[(b >= span[0] - 4 * spb) & (b <= span[1] + 4 * spb)]
+    if len(b) < TEMPO_WINDOW:
+        return []
+    fl = np.asarray(a.flux_low, dtype=float)
+    ft = np.arange(len(fl)) * a.hop_s
+    count = beat_count(b, spb)
+    rows = []
+    for i in range(0, len(b) - TEMPO_WINDOW + 1, TEMPO_HOP):
+        w = b[i:i + TEMPO_WINDOW]
+        j = count[i:i + TEMPO_WINDOW] - count[i]
+        if len(np.unique(j)) < 2:
+            continue
+        s_, c_ = np.polyfit(j, w, 1)                        # (the window's own beat: c_ + s_ * j)
+        if not spb / (1 + TEMPO_STEP) < s_ < spb * (1 + TEMPO_STEP):
+            continue
+        jitter = float(np.median(np.abs(w - (c_ + s_ * j))))
+        sel = (ft >= w[0] - s_ / 2) & (ft < w[-1] + s_ / 2)
+        zk = (fl[sel] * np.exp(2j * np.pi * (ft[sel] - c_) / s_)).sum() / (fl[sel].sum() + 1e-9)
+        jc = float(j[len(j) // 2])
+        rows.append((c_ + s_ * jc, jitter, float(np.angle(zk)) / (2 * np.pi), float(abs(zk)), s_, jc, float(j[-1]),
+                     float(count[i + len(j) // 2])))
+    # (the kick's attack and the tracked beat sit a steady few ms apart: that gap, where both are clear, as a share
+    # of the beat: around where most are, and wrapped, so a kick half a beat off the tracked beats is one gap;
+    # until 1.9.0 their plain median fell between -0.5 and +0.5 and every window with a clear kick was left out)
+    both = np.asarray([r[2] for r in rows if r[1] <= TEMPO_JITTER_S and r[3] >= TEMPO_KICK_R], dtype=float)
+
+    def turn(x):
+        return (x + 0.5) % 1.0 - 0.5
+    if len(both):
+        mid = float(np.angle(np.exp(2j * np.pi * both).mean())) / (2 * np.pi)
+        gap = mid + float(np.median(turn(both - mid)))
+    else:
+        gap = 0.0
+    k0, kept = None, []
+    for w_, (tc, jit, pk, rk, s_, jc, je, nc) in enumerate(rows):
+        if jit > TEMPO_JITTER_S or (rk >= TEMPO_KICK_R and abs(turn(pk - gap)) * s_ > TEMPO_KICK_S):
+            continue
+        if k0 is None:                                      # (the grid's beat the first window kept lies on)
+            k0 = int(round((tc - ((tc + spb / 2) % spb - spb / 2)) / spb)) - int(nc)
+        k = k0 + int(nc)
+        kept.append((w_, k, tc, s_, jc, je))
+    got: dict = {}
+    for n_, (w_, k, t, s_, jc, je) in enumerate(kept):
+        got.setdefault(k, []).append(t)
+        if n_ == 0 or kept[n_ - 1][0] != w_ - 1:            # (the window before it left out: its first beat)
+            got.setdefault(k - int(round(jc)), []).append(t - s_ * jc)
+        if n_ == len(kept) - 1 or kept[n_ + 1][0] != w_ + 1:   # (the window after it left out: its last beat)
+            got.setdefault(k + int(round(je - jc)), []).append(t + s_ * (je - jc))
+    return [(k, float(np.mean(ts))) for k, ts in sorted(got.items())]
+
+
+def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
+                  first: dict | None = None, keep: bool = False) -> list[tuple[float, float, float, float]]:
+    """A tempo map for a new song whose band drifts from its one tempo (recorded without a click): regions
+    (sec0, sec1, beat0, beat1), the first from the song's start (beat 0 at 0 s: one tempo from there when it
+    keeps the music's first TEMPO_MIN_BEATS, else a lead-in up to the bar line at or before the music's first
+    beat, and from there the tempo the music starts at, the line through its first windows), each a steady tempo that
+    keeps the music's beat (music_phase) within TEMPO_TOL_S of its grid, at least TEMPO_MIN_BEATS long and
+    changing on a bar line (beat 1 of a bar: the tracked beats whose index is `bar` + 4n), each ending on
+    the music: as few as do that (the wiki: BPM changes at downbeats, few and far apart, jumps not ramps;
+    a stretch that one tempo cannot follow keeps the nearest and its blocks off the lines). [] when the
+    music keeps within TEMPO_DRIFT_S of the one tempo's grid (grid_lead put it there), when the song's own
+    sounds keep one place in the beat that close (onset_grid: a studio band; the tracker wanders), and when the map
+    would not put TEMPO_GAIN more of the song's sounds (a.onsets, where its blocks go; the tracked beats when
+    it has too few) on the grid's lines than the one tempo does, its grid where grid_lead would put it
+    (beat_sound_phase: so the answer is the same before the lead and after it). keep (grid_lead decided
+    on a map): none of these, the map is made. The
+    map times nothing: every object is written at the map's beat of its moment and read back at that
+    moment; it puts the grid's lines on the music, and grid_beats the beats the levels are built on.
+    Where the music's first tempo, carried back, puts a whole beat at the song's start, the map counts
+    its beats from there (the first tempo from 0 s, no lead-in); `first` gets the line of the music's
+    first tempo ("line": seconds a beat, and the moment of beat 0), for grid_lead to put it there.
+    Until 1.9.0 such a song's grid drifted off the music, half a beat at times."""
+    spb = 60.0 / bpm
+    bt = np.sort(np.asarray(beats, dtype=float))
+    if len(bt) < 2 * TEMPO_WINDOW or end_s <= 0:
+        return []
+    samples = music_phase(bt, bpm, a, (float(bt[0]), float(bt[-1])))
+    if len(samples) < 2:
+        return []
+    K = np.array([k for k, _ in samples], dtype=float)
+    T = np.array([t for _, t in samples], dtype=float)
+    P = T - K * spb
+    if not keep and float(P.max() - P.min()) <= TEMPO_DRIFT_S:
+        return []
+    if not keep and studio_grid(a, bpm):                   # (the song's own sounds keep one place in the beat: a
+        return []                                          # studio band, the tracker's wander around them no drift)
+    # (beat 1 of a bar on the grid: the tracked beats the build counts as beat 1, on the music's beat there)
+    downs = [int(round((bt[i] - float(np.interp(bt[i], T, P))) / spb)) % 4 for i in range(int(bar) % 4, len(bt), 4)]
+    m = int(np.bincount(downs, minlength=4).argmax()) if downs else 0
+
+    def at(kk: float) -> float:
+        """The music's moment of the grid's beat kk (straight on at the one tempo past the samples)."""
+        if kk <= K[0]:
+            return float(T[0] - (K[0] - kk) * spb)
+        if kk >= K[-1]:
+            return float(T[-1] + (kk - K[-1]) * spb)
+        return float(np.interp(kk, K, T))
+    lo_b, hi_b = spb / (1 + TEMPO_STEP), spb * (1 + TEMPO_STEP)
+    regions: list = []
+    k0, t0, i, n = 0, 0.0, 0, len(K)
+
+    def reach_of() -> int:
+        """How far one tempo from beat 0 at 0 s keeps the music (the bar line it reaches; 0 when it keeps
+        only the first sample, which any tempo does)."""
+        lo, hi, r, kept = lo_b, hi_b, 0, 0
+        for j in range(n):
+            if K[j] <= 0:
+                continue
+            lo, hi = max(lo, (T[j] - TEMPO_TOL_S) / K[j]), min(hi, (T[j] + TEMPO_TOL_S) / K[j])
+            if lo > hi:
+                break
+            r, kept = int(K[j]) - ((int(K[j]) - m) % 4), kept + 1
+        return r if kept >= 2 else 0
+    reach = reach_of()
+    line = None
+    if reach < TEMPO_MIN_BEATS or first is not None:
+        # (the music's first tempo, the line through as many of its first windows as one tempo keeps; one
+        # tempo from 0 s not far enough: where that line puts a whole beat at 0 s, the beats counted from
+        # there, else a lead-in to the bar line at or before the music's first beat, and that tempo from there)
+        for j in range(1, n):
+            s_, c_ = np.polyfit(K[:j + 1], T[:j + 1], 1)
+            if not lo_b <= s_ <= hi_b or float(np.max(np.abs(T[:j + 1] - (c_ + s_ * K[:j + 1])))) > TEMPO_TOL_S:
+                break
+            line = (float(s_), float(c_))
+        if line is not None and reach < TEMPO_MIN_BEATS:
+            n0 = int(round(-line[1] / line[0]))             # (the first tempo's count at 0 s, one tempo's grid's
+            if n0 and abs(line[1] + n0 * line[0]) <= TEMPO_TOL_S:   # beats away: counted from there)
+                K, m = K - n0, (m - n0) % 4
+                P = T - K * spb
+                line = (line[0], line[1] + n0 * line[0])
+                reach = reach_of()
+        if first is not None and line is not None:
+            first["line"] = line
+    if reach < TEMPO_MIN_BEATS:
+        kb = int(round((bt[0] - float(np.interp(bt[0], T, P))) / spb))
+        ka = kb - ((kb - m) % 4)
+        while ka < 1:
+            ka += 4
+        ta = line[1] + line[0] * ka if line is not None else 0.0
+        if line is not None and ka < K[0] and 0.0 < ta and spb / 2 <= ta / ka <= 2 * spb:
+            regions.append((0.0, float(ta), 0.0, float(ka)))
+            k0, t0 = ka, float(ta)
+            i = int(np.searchsorted(K, k0, side="right"))
+    while True:
+        lo, hi, j, ok = lo_b, hi_b, i, None
+        while j < n:                                        # (the seconds a beat may last to keep each sample)
+            dk = K[j] - k0
+            if dk > 0:
+                nlo, nhi = max(lo, (T[j] - TEMPO_TOL_S - t0) / dk), min(hi, (T[j] + TEMPO_TOL_S - t0) / dk)
+                if nlo > nhi:
+                    break
+                lo, hi, ok = nlo, nhi, (j, nlo, nhi)
+            j += 1
+        if j >= n:                                          # (the rest at one tempo: to the song's end)
+            want = (T[-1] - t0) / (K[-1] - k0) if K[-1] > k0 else spb
+            beta = min(hi, max(lo, want))
+            regions.append((t0, float(end_s), float(k0), k0 + (float(end_s) - t0) / beta))
+            break
+        ke = None
+        if ok is not None:                                  # (on the last bar line the fitting samples reach)
+            kl = int(K[ok[0]])
+            ke = kl - ((kl - m) % 4)
+            if ke - k0 < TEMPO_MIN_BEATS:
+                ke = None
+        if ke is not None:
+            beta = min(ok[2], max(ok[1], (at(ke) - t0) / (ke - k0)))
+        else:
+            # (none fits that long: four bars on, or from the song's start a lead-in to the bar line at or
+            # before the first sample, ending on the music)
+            if regions or K[i] - k0 > 2 * TEMPO_MIN_BEATS:
+                ke = k0 + TEMPO_MIN_BEATS + ((m - k0 - TEMPO_MIN_BEATS) % 4)
+            else:
+                ke = int(K[i]) - ((int(K[i]) - m) % 4)
+                if ke < 4:
+                    ke += 4
+            beta = (at(ke) - t0) / (ke - k0)
+            if regions:
+                beta = min(hi_b, max(lo_b, beta))
+        te = t0 + beta * (ke - k0)
+        if te >= end_s - 1.0:
+            regions.append((t0, float(end_s), float(k0), k0 + (float(end_s) - t0) / beta))
+            break
+        regions.append((t0, te, float(k0), float(ke)))
+        k0, t0 = ke, te
+        i = int(np.searchsorted(K, k0, side="right"))
+        if i >= n:
+            regions.append((t0, float(end_s), float(k0), k0 + (float(end_s) - t0) / beta))
+            break
+    regions = [tuple(round(float(v), 6) for v in r) for r in regions]
+    tm = TempoMap(regions)
+    ons = getattr(a, "onsets", None)
+    ons = np.asarray(ons if ons is not None else [], dtype=float)
+    pts, parts = (ons, (4, 3)) if len(ons) >= 2 * TEMPO_WINDOW else (bt, (1,))
+    ph = beat_sound_phase(a, bt, spb)                       # (the one tempo's grid where grid_lead puts it)
+    if not keep and on_grid_share(pts, tm.sec_to_beat, spb, parts) \
+            < on_grid_share(pts, lambda t: (t - ph) / spb, spb, parts) + TEMPO_GAIN:
+        return []
+    return regions
+
+
+def on_grid_share(times, to_beat, spb: float, parts=(4, 3)) -> float:
+    """The share of moments within SNAP_S of a grid's lines (to_beat: seconds to its beats): its quarter
+    and third beats by default, (1,) its whole beats."""
+    if not len(times):
+        return 1.0
+    on = 0
+    for t in times:
+        b = to_beat(float(t))
+        on += min(abs(b - round(b * k) / k) for k in parts) * spb <= SNAP_S
+    return on / len(times)
+
+
+def grid_beats(beats, bpm: float, tm: "TempoMap | None" = None) -> np.ndarray:
+    """A new song's tracked beats within SNAP_S of its grid's whole beats (the plain grid, which grid_lead
+    put on the music, or the song's tempo map) put on them, before its levels are built on them: every
+    block on a beat or a share of one is then on the grid's lines, as an editor shows them and a mapper
+    snaps them, and every rule of the build is kept on the moments it is written at. A beat further off
+    (a tracker that slipped in a break) stays, in time with the music. Until 1.9.0 the beats were the
+    tracker's, a frame or two off the grid, and the grid off the music: nearly every block off the lines."""
+    spb = 60.0 / bpm
+    to_b = tm.sec_to_beat if tm is not None else (lambda t_: t_ / spb)
+    to_s = tm.beat_to_sec if tm is not None else (lambda b_: b_ * spb)
+    out = []
+    for t in np.asarray(beats, dtype=float):
+        g = to_s(round(to_b(float(t))))
+        out.append(g if abs(g - t) <= SNAP_S else float(t))
+    return np.asarray(out, dtype=float)
 
 
 def shift_lyrics(lines: list | None, s: float) -> list | None:
@@ -490,7 +1189,9 @@ def lyrics_fit(lines: list, onsets, off: float = 0.0) -> float:
 
 def fix_saved_lyrics_timing(a: A.Audio, src: Path, move: float, info: dict | None) -> None:
     """The song's saved lyrics moved by `move` (its audio's lead-in or trim) when the separated voice
-    says they were left in the recording's timing: moved, they fit the singing clearly better."""
+    says they were left in the recording's timing: moved, they fit the singing clearly better
+    (a.lyrics_moved_by: the move, which save_lyric_moves keeps for the tools)."""
+    a.lyrics_moved_by = 0.0
     if not a.lyrics or not move:
         return
     try:
@@ -504,11 +1205,44 @@ def fix_saved_lyrics_timing(a: A.Audio, src: Path, move: float, info: dict | Non
     now, moved = lyrics_fit(a.lyrics, on), lyrics_fit(a.lyrics, on, move)
     if moved >= LYRIC_FIT_MIN and moved - now >= LYRIC_FIT_GAIN:
         a.lyrics = shift_lyrics(a.lyrics, move)
+        a.lyrics_moved_by = float(move)
         note = (f"the song's saved lyrics were in the recording's timing ({now:.0%} of the lines start on the singing): "
                 f"used {move:+.2f} s later, where {moved:.0%} do; the saved file is left as it is")
         if info is not None:
             info["lyrics_moved"] = note
         print("lyrics timing: " + note, file=sys.stderr)
+
+
+def save_voice_record(folder: Path, levels, audio: Path) -> None:
+    """What each new level's build left without an arc on purpose (placement.build_level's voice_record:
+    held notes past its budget of voice arcs, singing a dance danced on its words keeps the hands off, arcs
+    it cut short on a count of such a dance, held notes, sung endings and hook words sung into a powerful double,
+    the singing voice_arcs.complete found no arc for (with why: follow_voice's "no_arc"), the hooks it found), for
+    audit.py: .bsmapper/voice_record.json, by "<characteristic>/<difficulty>",
+    with the level's file (a mapper's level put in its place later is judged without it) and the size of
+    the audio it was built on (after swap_audio.py the song is judged without it). levels: (characteristic,
+    difficulty, file name, Level); the song's other levels keep theirs."""
+    import audit
+    recs = {f"{ch}/{d}": {"file": fn, **lv.voice_record} for ch, d, fn, lv in levels if getattr(lv, "voice_record", None)}
+    if not recs:
+        return
+    p = Path(folder) / ".bsmapper" / audit.RECORD_FILE
+    size = Path(audio).stat().st_size
+    try:
+        old = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    if old.get("audio_size") != size:
+        old = {}                                            # (built on other audio: nothing of it holds)
+    keep = old.get("levels") or {}
+    keep.update(recs)
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(json.dumps({"about": "what each level's build left without an arc on purpose (audit.py lists it "
+                                      "by design): held notes past its budget of voice arcs, singing a dance danced on "
+                                      "its words keeps the hands off, arcs cut short on a count of such a dance, held "
+                                      "notes, sung endings and hook words sung into a powerful double, the singing no "
+                                      "arc could follow (with why), and the hooks it found (times in seconds)",
+                             "audio_size": size, "levels": keep}, indent=1), encoding="utf-8")
 
 
 def save_song_moves(folder: Path, path: str, shift_s: float = 0.0) -> None:
@@ -520,25 +1254,118 @@ def save_song_moves(folder: Path, path: str, shift_s: float = 0.0) -> None:
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
     c = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not shift_s or not c.get("sections"):
+    if not shift_s or not (c.get("sections") or c.get("bar_line") is not None or c.get("bar_changes")):
         if Path(path).resolve() != dst.resolve():
             shutil.copy2(path, dst)
         return
     dst.write_text(json.dumps(shift_moves(c, shift_s), indent=1, ensure_ascii=False), encoding="utf-8")
 
 
+def on_model_beat(a: A.Audio, src, bpm: float, beats, info: dict | None = None):
+    """The song's beat (tracked at bpm) pulled onto the beats a trained beat tracker hears in it
+    (beat_model.on_beat, when installed): where the song's strongest onsets are its off-beats (hi-hats,
+    an off-beat bass) the tracker's beat sits half a beat off the music's, and every strong place and
+    dance count with it. Used when the model's beat is the grid's, or twice or half as fast. The
+    report's beat_model says how many of the model's beats sit on the beat, before and after; the
+    blocks' timing is judged on it (a._tracked_beat: timing.for_build; check.py's grid, from the
+    model's beats kept in the cache, timing.tracked_beat)."""
+    import beat_model as BM
+    a.model_downbeats = None
+    a.model_fit = None
+    new, how = BM.on_beat(a, Path(src), bpm, beats) if src is not None else (beats, {"status": "failed"})
+    st = how["status"]
+    if st != "used":
+        if info is not None:
+            info["beat_model"] = {"not installed": "not installed (pip install beat-this): the beat from the song's "
+                                                   "strongest onsets",
+                                  "another beat": f"not used: it hears another beat ({how.get('ratio', 0):.2f} of the "
+                                                  "song's)"}.get(st, "not used (it failed on this recording)")
+        return beats
+    a.model_downbeats = how["downbeats"]                    # (the bars' beat 1: placement.music_bar)
+    a.model_fit = how.get("fit")                            # (it counts half the beat: build_levels' slow_note)
+    if info is not None:
+        info["beat_model"] = {"model": BM.MODEL, "on_its_beats_before": round(how["on0"], 2),
+                              "on_its_beats": round(how["on1"], 2)}
+        if how.get("by") == "downbeats":
+            info["beat_model"]["by"] = (f"its downbeats (its beat wavers between levels of the song's, {how['ratio']:.2f} "
+                                        "of it): the shares are of its downbeats")
+        if how.get("fit") == 1.5:
+            info["beat_model"]["counts"] = ("two eighths of the song's dotted beat (a 6/8 feel): its bars' first beats and "
+                                            "the beats a beat and a half after them")
+        elif how["ratio"] > 1.5 and how.get("by") != "downbeats":
+            info["beat_model"]["counts"] = "twice as fast as the song's beat: its every other beat from its bars' first"
+        if how.get("fit") == 1.5 and how["on1"] >= how["on0"] + BM.DOWNBEATS_BETTER:
+            note = (f"the beat tracked from the song's strongest onsets sat off the music's dotted beat (only {how['on0']:.0%} "
+                    f"of the model's beats on it, the rest on its thirds): moved onto it ({how['on1']:.0%} on it)")
+            info["beat_model"]["note"] = note
+            print("beat: " + note, file=sys.stderr)
+        elif how["half0"] > BM.MOVED and how["on1"] > how["half1"] and how.get("by") == "downbeats":
+            note = (f"the beat tracked from the song's strongest onsets sat off the music's ({how['half0']:.0%} of the beat "
+                    f"model's downbeats between its beats): moved onto them ({how['on1']:.0%} on the beat)")
+            info["beat_model"]["note"] = note
+            print("beat: " + note, file=sys.stderr)
+        elif how["half0"] > BM.MOVED and how["on1"] > how["half1"]:
+            note = (f"the beat tracked from the song's strongest onsets sat half a beat off the music's ({how['half0']:.0%} of "
+                    f"the beat model's beats on its half beats): moved onto the model's beat ({how['on1']:.0%} on it)")
+            info["beat_model"]["note"] = note
+            print("beat: " + note, file=sys.stderr)
+        if how.get("left_out"):
+            lo = [f"{mmss(t0)}-{mmss(t1)}" for t0, t1 in how["left_out"]]
+            info["beat_model"]["left_out"] = (f"{', '.join(lo)}: its beat there sat off the beat on both sides of it (it "
+                                              "followed another layer of the music): the beat carried across")
+        if how.get("tempo_changes"):
+            # (the level keeps one BPM in its file: its blocks sit on the music's beat there all the same)
+            ch = [f"{mmss(t0)}-{mmss(t1)} at {60.0 / b:.1f} BPM" for t0, t1, b in how["tempo_changes"]]
+            info["beat_model"]["tempo_changes"] = ch
+            print(f"beat: the song changes tempo ({'; '.join(ch)}; {bpm:g} BPM elsewhere): the beat is tracked at that "
+                  "tempo there", file=sys.stderr)
+    if getattr(a, "_tracked_beat", None) is not None:
+        a._tracked_beat = (bpm, new)
+    return new
+
+
+def moves_bar_lines(choreo: dict | None) -> list[float]:
+    """The music's bar lines the song's moves file gives (figures.bar_lines), none when it has none
+    or they cannot be read (check_moves says why)."""
+    import figures as FG
+    try:
+        return FG.bar_lines(choreo)
+    except (TypeError, ValueError):
+        return []
+
+
 def shift_moves(c: dict | None, s: float) -> dict | None:
-    """A moves file's sections moved s seconds later (prepare_audio's shift): their times are the
-    recording's, as its video plays it, like the lyrics' time tags."""
-    if not c or not s or not c.get("sections"):
+    """A moves file's sections and bar lines moved s seconds later (prepare_audio's shift): their
+    times are the recording's, as its video plays it, like the lyrics' time tags."""
+    if not c or not s or not (c.get("sections") or c.get("bar_line") is not None or c.get("bar_changes")):
         return c
     import figures as FG
 
     def at(v):
         t = max(0.0, FG.parse_time(v) + s)
         return f"{int(t // 60)}:{t % 60:05.2f}"
-    return {**c, "sections": [{**sec, "from": at(sec["from"]), "to": at(sec["to"])} if "from" in sec and "to" in sec else sec
-                              for sec in c["sections"]]}
+    out = dict(c)
+    def moved(sec):
+        if not isinstance(sec, dict):
+            return sec
+        if "from" in sec and "to" in sec:
+            return {**sec, "from": at(sec["from"]), "to": at(sec["to"])}
+        if isinstance(sec.get("except"), list):             # (a words section's places left out)
+            try:
+                return {**sec, "except": [at(v) for v in sec["except"]]}
+            except (TypeError, ValueError):
+                return sec                                  # (check_moves says what is wrong with them)
+        return sec
+    if c.get("sections"):
+        out["sections"] = [moved(sec) for sec in c["sections"]]
+    try:
+        if c.get("bar_line") is not None:
+            out["bar_line"] = at(c["bar_line"])
+        if isinstance(c.get("bar_changes"), list):
+            out["bar_changes"] = [at(v) for v in c["bar_changes"]]
+    except (TypeError, ValueError):
+        pass                                                # (check_moves says what is wrong with them)
+    return out
 
 
 def moves_shift(folder: Path, path: str | None) -> float:
@@ -572,6 +1399,60 @@ FORMATS = ("v2", "v3", "v4")
 LADDER_STEP = 0.2        # a new level should rate at least this far from its neighbours (1 = one whole difficulty)
 LADDER_STEP_ONE_SIDE = 0.6   # a new level next to a kept one on one side only: this far per difficulty
 LADDER_DENSITY_GAP = 0.95    # ... and plays at most this share of a kept harder level's swings a second (at least 1/this of an easier one's)
+
+
+SPEED_REACH = 5         # pushes of note speed a level built between the song's levels may take to reach its room
+
+
+def room_miss(r: float, want: tuple) -> float:
+    """How far a rating is outside the room (lowest, highest) a level built between the song's own
+    levels is given; 0 inside it."""
+    return max(want[0] - r, r - want[1], 0.0)
+
+
+def density_step_ok(r: float, r2: float, want: tuple, tol: float, s0: float, below, above) -> bool:
+    """Whether a build tried for its density (rated r2) may replace the one in hand (rated r, s0 swings a
+    second): not when that one's density is already between the song's easier and harder levels' (below,
+    above: their swings a second, or None) and the new one rates further from the room (a busier build can
+    rate lower): the ladder is judged by rating, and only the density's margin was at stake."""
+    in_order = (below is None or s0 > below) and (above is None or s0 < above)
+    return not (in_order and room_miss(r2, want) > max(room_miss(r, want), tol))
+
+
+def by_speed(r: float, want: tuple, tol: float, bounds: tuple, try_speed, reach: int = SPEED_REACH):
+    """A level whose blocks cannot reach its room by rating (the song has no more clear sounds for a
+    busier one, or no calmer build plays fewer) moved there by its speed. try_speed(k) builds the same
+    blocks with the note speed and reaction time of k pushes busier (k > 0) or calmer, never faster than
+    the song's level above (level_targets), and returns (level, rating). Steps 1..reach the way the room
+    is, keeps the one nearest it that still rates strictly between the song's levels beside it (bounds:
+    their ratings, either None), and stops inside it. Returns (level, steps, rating), or None when none
+    comes nearer."""
+    miss = room_miss(r, want)
+    if miss <= tol:
+        return None
+    way = 1 if r < want[0] else -1
+    best = None
+    for k in range(1, reach + 1):
+        lv, r2 = try_speed(way * k)
+        if (bounds[0] is not None and r2 <= bounds[0]) or (bounds[1] is not None and r2 >= bounds[1]):
+            continue
+        m2 = room_miss(r2, want)
+        if m2 < (best[0] if best else miss) - 1e-9:
+            best = (m2, lv, way * k, r2)
+        if m2 <= tol:
+            break
+    return best[1:] if best else None
+
+
+def body_walls_entry(lv: Level) -> dict:
+    """The report's body_walls for a level (the walls that make the player lean and crouch with the
+    song's dance), when its moves file gives the body moves."""
+    note = getattr(lv, "body_note", None)
+    if not note:
+        return {}
+    left = ", ".join(f"{k} {v}" for k, v in sorted(note["left_out"].items(), key=lambda kv: -kv[1]))
+    return {"body_walls": f"{note['walls']} of the dance's {note['moves']} leans and crouches"
+                          + (f" (no wall: {left})" if left else "")}
 
 
 def multi_hits_entry(lv: Level) -> dict:
@@ -622,38 +1503,56 @@ def drop_v2_extras(levels: dict, bpm: float | None = None) -> None:
         lv.arcs = lv.chains = 0
 
 
-def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0.0", env: str | None = None) -> dict:
+def level_data(lv: Level, fmt: str, beats, a, bpm: float, v4_version: str = "4.0.0", env: str | None = None,
+               tm: TempoMap | None = None) -> dict:
     """The level file's content in the asked format, lit for the environment `env` (None: the
-    default one). v4 keeps its lights in the song's lightshow file."""
+    default one). v4 keeps its lights in the song's lightshow file. tm: a new song's tempo map
+    (fit_tempo_map), the level's objects counted by it already: the lights too, and a v3 file
+    carries its tempos as BPM events."""
     import elements as E
     import lightshow as LS
+    to_beat = tm.sec_to_beat if tm is not None else LS.plain_beats(bpm)
     if fmt == "v2":
         return E.beatmap_v2(lv.notes, lv.walls, lv.bombs,
-                            LS.v2_events(light_show(lv.notes, beats, a, bpm, env, "v2", lv.bombs), LS.plain_beats(bpm)))
+                            LS.v2_events(light_show(lv.notes, beats, a, bpm, env, "v2", lv.bombs), to_beat))
     if fmt == "v4":
         return E.beatmap_v4(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []), v4_version,
                             getattr(lv, "njs_events", None))
-    return level_json(lv, beats, a, bpm, env)
+    data = level_json(lv, beats, a, bpm, env, to_beat)
+    if tm is not None:
+        data["bpmEvents"] = [{"b": round(r[2], 4), "m": round((r[3] - r[2]) / (r[1] - r[0]) * 60.0, 6)} for r in tm.regions]
+    return data
 
 
 def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, levels: dict, subtitle: str = "",
                   cover: str = "cover.png", one_saber: dict | None = None, info_version: str = "4.0.1",
-                  level_version: str = "4.1.0", lufs: float = 0.0, env: str | None = None) -> None:
+                  level_version: str = "4.1.0", lufs: float = 0.0, env: str | None = None,
+                  tm: TempoMap | None = None) -> None:
     """Info.dat v4, AudioData.dat (tempo), one lightshow file and the v4 level files of a new song
     (Info.dat 4.0.1 and level files 4.1.0 for Beat Saber 1.40 and later, 4.0.0 for 1.34.5 to 1.39).
     The lightshow is lit for the environment `env` from the hardest level. song.egg and the cover
-    must already be in the folder."""
+    must already be in the folder. tm: the song's tempo map (fit_tempo_map), the levels' objects
+    counted by it already: AudioData.dat holds its regions, the lights are counted by it too."""
     import elements as E
     import lightshow as LS
     info_a = sf.info(str(folder / "song.egg"))
     seconds = info_a.frames / info_a.samplerate
+    sr_ = info_a.samplerate
+    if tm is not None:
+        regs = tm.regions
+        bpm_data = [{"si": int(round(s0 * sr_)), "ei": int(round(s1 * sr_)) if i_ < len(regs) - 1 else info_a.frames,
+                     "sb": round(b0, 6), "eb": round(b1 if i_ < len(regs) - 1 else tm.sec_to_beat(seconds), 6)}
+                    for i_, (s0, s1, b0, b1) in enumerate(regs)]
+    else:
+        bpm_data = [{"si": 0, "ei": info_a.frames, "sb": 0, "eb": round(seconds * bpm / 60.0, 6)}]
     audio_data = {"version": "4.0.0", "songChecksum": "", "songSampleCount": info_a.frames, "songFrequency": info_a.samplerate,
-                  "bpmData": [{"si": 0, "ei": info_a.frames, "sb": 0, "eb": round(seconds * bpm / 60.0, 6)}], "lufsData": []}
+                  "bpmData": bpm_data, "lufsData": []}
     (folder / "AudioData.dat").write_text(json.dumps(audio_data), encoding="utf-8")
     hardest = levels[max(levels, key=lambda d: DIFF_RANK[d])]
     every_bomb = [b for lv in list(levels.values()) + list((one_saber or {}).values()) for b in lv.bombs]
     (folder / "Lightshow.dat").write_text(                  # (one lightshow for every level: dim where any has bombs)
-        json.dumps(LS.v4_lightshow(light_show(hardest.notes, beats, a, bpm, env, "v4", every_bomb), LS.plain_beats(bpm)),
+        json.dumps(LS.v4_lightshow(light_show(hardest.notes, beats, a, bpm, env, "v4", every_bomb),
+                                   tm.sec_to_beat if tm is not None else LS.plain_beats(bpm)),
                    separators=(",", ":")), encoding="utf-8")
     entries = []
     for d, lv in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]) + sorted((one_saber or {}).items(),
@@ -674,12 +1573,13 @@ def write_song_v4(folder: Path, title: str, artist: str, bpm: float, a, beats, l
     (folder / "Info.dat").write_text(json.dumps(info, indent=2), encoding="utf-8")
 
 
-def level_json(lv: Level, beats, a, bpm: float, env: str | None = None) -> dict:
-    """v3 beatmap (arcs and chains need v3; every game version since 1.20 reads it), lit for `env`."""
+def level_json(lv: Level, beats, a, bpm: float, env: str | None = None, to_beat=None) -> dict:
+    """v3 beatmap (arcs and chains need v3; every game version since 1.20 reads it), lit for `env`
+    (to_beat: seconds to the level's beats, the plain grid by default)."""
     import elements as E
     import lightshow as LS
     return E.beatmap_v3(lv.notes, lv.walls, lv.bombs, lv.raw.get("sliders", []), lv.raw.get("burstSliders", []),
-                        LS.v3_parts(light_show(lv.notes, beats, a, bpm, env, "v3", lv.bombs), LS.plain_beats(bpm)))
+                        LS.v3_parts(light_show(lv.notes, beats, a, bpm, env, "v3", lv.bombs), to_beat or LS.plain_beats(bpm)))
 
 
 # ---------------------------------------------------------------------------
@@ -776,6 +1676,32 @@ def write_audio(src: Path, dst: Path, level: bool = True) -> dict:
         src_info = sf.info(str(src))
         done["file"] = f"converted from {src_info.format}/{src_info.subtype}"
     return done
+
+
+def last_object_end(*groups: dict) -> float:
+    """Where the last thing to hit or dodge in these levels ({difficulty: Level}) is (s): a block, a bomb, or
+    the end of a wall to move for, as check.py counts them."""
+    import music_walls as MW
+    ends = [0.0]
+    for group in groups:
+        for lv in group.values():
+            ends += [n.t for n in lv.notes] + [b.t for b in lv.bombs] + [w.t_end for w in lv.walls if MW._moving(w)]
+    return max(ends)
+
+
+def end_silence(duration: float, last: float) -> float:
+    """Seconds of silence to add after a song of `duration` s whose levels' last object is at `last` s: none
+    while it ends more than TAIL_AFTER_LAST_S after it, else up to END_AFTER_LAST_S after it."""
+    return round(END_AFTER_LAST_S - (duration - last), 3) if last > 0 and duration - last <= TAIL_AFTER_LAST_S else 0.0
+
+
+def pad_end(src: Path, workdir: Path, seconds: float) -> Path:
+    """src (a WAV) with `seconds` of silence after it, as a float WAV in workdir."""
+    y, sr = sf.read(str(src), dtype="float32", always_2d=True)
+    dst = Path(workdir) / (Path(src).stem[:40] + ".end.wav")
+    with sf.SoundFile(str(dst), "w", samplerate=sr, channels=y.shape[1], format="WAV", subtype="FLOAT") as f:
+        f.write(np.concatenate([y, np.zeros((int(round(seconds * sr)), y.shape[1]), dtype=np.float32)]))
+    return dst
 
 
 def tags(src: Path) -> tuple[str, str]:
@@ -947,20 +1873,64 @@ def time_plain_lyrics(a: A.Audio, plain: list[str], info: dict | None = None) ->
 
 def attach_words(a: A.Audio, info: dict | None = None) -> None:
     """When each lyric word is sung (align.py, with the separated voice and torchaudio): the hook
-    and the echo words are then placed on their own words, not estimated from the line's time."""
+    and the echo words are then placed on their own words, not estimated from the line's time. The
+    lines then start where the voice sings them (align.on_voice: a.lyric_moves, kept by save_lyric_moves)."""
     a.words = None
+    a.lyric_moves = None
     if not getattr(a, "lyrics", None) or getattr(a, "voice", None) is None:
         return
+    got = None
     try:
         import align
         import vocals
-        a.words = align.word_times(vocals.stem_path(Path(a.voice_src)), a.lyrics) if getattr(a, "voice_src", None) else None
+        got = align.voice_words(vocals.stem_path(Path(a.voice_src)), a.lyrics) if getattr(a, "voice_src", None) else None
     except Exception as e:
         print(f"word alignment skipped: {e}", file=sys.stderr)
-        a.words = None
+        got = None
+    a.words = got[0] if got else None
     if info is not None:
         info["words"] = (f"aligned: {sum(1 for w in a.words if w['score'] >= 0.45)} of {len(a.words)} words sure"
                          if a.words else "not aligned (the lyrics' line times are used)")
+    if a.words:
+        # (the lines where the voice sings them: lyrics timed early or late all through, or in a part)
+        given = list(a.lyrics)
+        lines, moves, how = got[1], got[2], got[3]
+        moved = [(t0, text, new[0]) for (t0, text, _), new, m in zip(given, lines, moves) if m]
+        ended = set(how.get("stopped") or [])               # (lines ended where the voice stops: align.voice_stops)
+        # (lyrics the build moved by the audio's lead-in: every line kept, so the tools read them moved too;
+        # a line ended where the voice stops carries its end)
+        a.lyric_moves = [(t0, text, new[0]) + ((new[2],) if i in ended else ())
+                         for i, ((t0, text, _), new) in enumerate(zip(given, lines))
+                         if getattr(a, "lyrics_moved_by", 0.0) or moves[i] or i in ended]
+        stops = len(ended)
+        if moved or stops:
+            a.lyrics = Lyrics(lines, getattr(a.lyrics, "labels", []))
+        if stops and info is not None:
+            info["lyrics_stops"] = (f"{stops} line{'s' if stops != 1 else ''} ran on to the next line's time over a pause "
+                                    "in the singing (no empty time tag where the voice stops): ended where the voice stops")
+        if moved:
+            n = len(moved)
+            ways = ", ".join(f"{how[k]} {w}" for k, w in (("own", "by their own first word"),
+                                                         ("near", "as the lines near them"),
+                                                         ("song", "as the song's lines"),
+                                                         ("words", "within their own sure words"),
+                                                         ("pause", "where the voice comes in after a pause"),
+                                                         ("silence", "from a silence before them to where the voice "
+                                                                     "comes in")) if how.get(k))
+            note = (f"{n} of {len(given)} lines moved where the voice sings them ({ways}; median {how['median']:+.2f} s: "
+                    f"the lyrics' times were {'early' if how['median'] > 0 else 'late'})")
+            if info is not None:
+                info["lyrics_on_voice"] = note
+            if abs(how["median"]) >= 0.3:
+                print("lyrics timing: " + note, file=sys.stderr)
+        mm = lambda t: f"{int(t // 60)}:{t % 60:04.1f}"                                        # noqa: E731
+        for i, t0, t in align.sung_after_pause(given, a.words):              # (the words by the lines as given)
+            note = (f"the line \"{str(given[i][1])[:40]}\" ({mm(t0)}) is sung after the pause the lyrics end it with "
+                    f"({mm(float(given[i][2]))}), from {mm(t)}: the lyrics may have the line and the pause swapped "
+                    "(look at the lyrics there)")
+            if info is not None:
+                info.setdefault("lyrics_timing", []).append(note)
+            print("lyrics timing: " + note, file=sys.stderr)
 
 
 DENSITY_CATCH_UP = 3      # at most this many steps busier (each about 10% more hits) ...
@@ -1024,7 +1994,7 @@ def even_finished_ladder(levels: dict, finished, measure, pushes: dict, info: di
                 f"{lo} calmer, up to {LADDER_FIX_STEPS} steps, they stay about the same level")
 
 
-WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")              # a word in any script (Latin, Persian, Cyrillic...)
+WORD = re.compile(LW.WORD_PAT)              # a word in any script (Latin, Persian, Cyrillic...)
 
 
 HOOK_STOPWORDS = {"the", "and", "you", "your", "for", "with", "that", "this", "are", "was", "but", "not",
@@ -1153,6 +2123,50 @@ def unwritten_singing(a: A.Audio) -> list[tuple[float, float]]:
 
 
 TAIL_SINGING_S = 8.0      # the voice singing this long after the last lyric line: the lyrics stop early
+
+
+LYRICS_END_S = 1.0      # a line starting this close to the song's end, or after it, is not sung in it
+
+
+def after_the_end(lyrics, duration: float | None, info: dict | None = None):
+    """The timed lyrics without the lines that start in the song's last LYRICS_END_S or after its end (lyrics
+    of a longer version: the repeats sung on after this recording fades out), each line ending by the song's
+    end; said in the report's lyrics_timing. Lyrics with no lines (plain) are as they are."""
+    if not lyrics or not duration or not len(lyrics):
+        return lyrics
+    cut = float(duration) - LYRICS_END_S
+    kept = [(t0, text, min(float(t1), float(duration))) for t0, text, t1 in lyrics if float(t0) < cut]
+    late = len(lyrics) - len(kept)
+    if not kept:
+        return lyrics
+    if not late:                                            # (the last line's end by the song's end, also when no
+        if all(float(t1) <= float(duration) for _, _, t1 in lyrics):     # line is cut: until 1.9.0 only then)
+            return lyrics
+        return Lyrics(kept, getattr(lyrics, "labels", []), getattr(lyrics, "plain", None))
+    mm = lambda t: f"{int(t // 60)}:{t % 60:04.1f}"  # noqa: E731
+    note = (f"{late} line{'s' if late != 1 else ''} of the lyrics start{'s' if late == 1 else ''} after the song "
+            f"ends ({mm(float(duration))}): lyrics of a longer version, left out")
+    if info is not None:
+        info.setdefault("lyrics_timing", []).append(note)
+    print("lyrics timing: " + note, file=sys.stderr)
+    return Lyrics(kept, getattr(lyrics, "labels", []), getattr(lyrics, "plain", None))
+
+
+def song_lines(a, lyrics, src: Path, move: float, info: dict | None) -> None:
+    """a.lyrics: the timed lyrics as the build sings them: the song's saved ones moved by its audio's prep when
+    the voice says they were left in the recording's timing (fix_saved_lyrics_timing), then without the lines
+    after the song's end (after_the_end), on the times they are sung at (until 1.9.0 the end was cut first: moved
+    later, a line cut at the end could start after it, moved earlier, a line sung before the end was gone), and the
+    notes on badly timed lyrics (lyrics_timing_notes)."""
+    a.lyrics = lyrics or []
+    fix_saved_lyrics_timing(a, src, move, info)
+    a.lyrics = after_the_end(a.lyrics, getattr(a, "duration", None), info)
+    if info is not None and a.lyrics:
+        notes = lyrics_timing_notes(a.lyrics, a.duration)
+        if notes:
+            info["lyrics_timing"] = info.get("lyrics_timing", []) + notes
+            for n in notes:
+                print("lyrics timing: " + n + " (compare other search results: align.py --lyrics)", file=sys.stderr)
 
 
 def lyrics_timing_notes(lines: list | None, duration: float | None = None) -> list[str]:
@@ -1294,9 +2308,16 @@ def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], cha
     ctx = getattr(a, "_audit_ctx", None)
     if ctx is None or ctx.voice is not a.voice or ctx.grid is not grid:
         ctx = a._audit_ctx = audit.Context(a, a.voice, a.lyrics, music, grid, 60.0 / bpm)
-    kept = VA.complete(lv, arcs, chains, ctx, music, grid, lambda t: t * bpm / 60.0, lambda b: b * 60.0 / bpm)
+    missed: list = []
+    kept = VA.complete(lv, arcs, chains, ctx, music, grid, lambda t: t * bpm / 60.0, lambda b: b * 60.0 / bpm, missed)
     if hasattr(lv, "stats_note"):
         lv.stats_note["voice_arcs_added"] = len(kept)
+    # (what it found no arc for, and why, in the level's build record: the audit lists it by design with the reason.
+    # Until 1.9.0 it was listed as an item to fix, though every hand, first block and landing had been tried)
+    rec = getattr(lv, "voice_record", None)
+    if rec is not None and missed:
+        rec.setdefault("no_arc", []).extend([round(m["t0"], 3), round(m["t1"], 3), m["kind"],
+                                             "; ".join(m.get("why") or [])[:300]] for m in missed)
     return len(kept)
 
 
@@ -1361,6 +2382,20 @@ def move_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int, arcs, chains
                          getattr(lv, "beatless_spans", None) or [])
 
 
+def body_walls(lv: Level, a: A.Audio, beats, bpm: float, arcs, chains, character: dict) -> list:
+    """The walls that make the player lean and crouch with the song's dance (music_walls.body_walls:
+    the body marks of the moves file's figures, as the level dances them); what they did goes in
+    lv.body_note (the report's body_walls)."""
+    import music_walls as MW
+    out, dropped, note = MW.body_walls(getattr(lv, "body_moves", None) or [], lv.notes, lv.bombs, arcs, chains,
+                                       lv.walls, a, bpm, beats, lv.difficulty, character.get("walls", 0.8),
+                                       getattr(lv, "beatless_spans", None) or [])
+    lv.body_note = note if note["moves"] else None
+    if dropped:                                             # (the accent walls in the dance's way)
+        lv.walls = [w for w in lv.walls if not any(w is d_ for d_ in dropped)]
+    return out
+
+
 def music_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int) -> list:
     """The walls that follow the music (music_walls.py): in the stretches with no beat (the level
     has no blocks there), and the beat beside the track in the song's loudest part and before its
@@ -1396,6 +2431,7 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # an arc left with a block in its way (a chain or a later pass moved one): it goes, its blocks
     # stay, as fix_arcs.py does to older songs (a generated level promises no preview marks)
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
+    crowded |= E.run_orphans(lv.notes, arcs, crowded)     # (a burst's link left alone goes with them)
     arcs = [s for s in arcs if id(s) not in crowded]
     # stacks, windows and towers (blocks of one hand one swing cuts at once) on the hardest
     # single-hand hits, where they break none of the level's rules (multihits.py); before bombs and
@@ -1414,7 +2450,10 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # riser: nothing to cut and no beat to put walls on) gets idle_walls.py's walls on its bars
     import idle_walls
     lv.walls = sorted(lv.walls + idle_walls.level_walls(lv, bpm, a), key=lambda w: w.b)
-    # then walls to lean and crouch with where the blocks allow it (music_walls.move_walls)
+    # the dance's own leans and crouches (the moves file's body marks: music_walls.body_walls), then
+    # walls to lean and crouch with where the blocks allow it (music_walls.move_walls)
+    extra = body_walls(lv, a, beats, bpm, arcs, chains, character)     # (first: it takes out the accent walls
+    lv.walls = sorted(lv.walls + extra, key=lambda w: w.b)              # in the dance's way from lv.walls)
     lv.walls = sorted(lv.walls + move_walls(lv, a, beats, bpm, seed, arcs, chains, character), key=lambda w: w.b)
     if lv.walls:
         settle_bombs(lv, a, beats, bpm, arcs)
@@ -1462,8 +2501,9 @@ def build_one_saber_levels(a: A.Audio, beats, bpm: float, wanted: list[str], sta
     import one_saber as OS
     from ladder import MIN_STEP
     stats = stats or load_stats()
-    bar = bar_phase(a, beats, mapper_grid=mapper_grid)
-    figs, sections = FG.song_figures(choreo)
+    bar, _, _ = music_bar(a, beats, moves_bar_lines(choreo), mapper_grid=mapper_grid,
+                          downbeats=getattr(a, "model_downbeats", None))
+    figs, sections = FG.song_figures(choreo, getattr(a, "lyrics", None), getattr(a, "words", None))
     figset = {"figs": figs, "sections": sections} if figs else None
     gsong = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", bpm, "song.egg", 0.0)
 
@@ -1541,7 +2581,7 @@ def one_saber_report(gsong, levels: dict, a: A.Audio, info: dict) -> dict:
                   "swings_per_s": round(m.get("sps", 0), 2), "njs": lv.njs,
                   "reaction_ms": round(m.get("reaction_ms", 0)), "cuts": st.get("kinds"), "arcs": lv.arcs,
                   "chains": lv.chains, "walls": len(lv.walls), "on_sounds": round(m.get("onset_hit_frac", 0), 2),
-                  **multi_hits_entry(lv)}
+                  **multi_hits_entry(lv), **body_walls_entry(lv)}
     return out
 
 
@@ -1562,6 +2602,7 @@ def add_one_saber_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict
         arcs += [s for s in E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character)
                  if (round(s["b"], 3), s["c"]) not in chain_heads and (round(s["tb"], 3), s["c"]) not in chain_heads]
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
+    crowded |= E.run_orphans(lv.notes, arcs, crowded)     # (a burst's link left alone goes with them)
     arcs = [s for s in arcs if id(s) not in crowded]
     lv.bombs = []
     lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs,
@@ -1569,6 +2610,8 @@ def add_one_saber_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict
     lv.walls = sorted(lv.walls + music_walls(lv, a, beats, bpm, seed), key=lambda w: w.b)
     import idle_walls                                       # as add_elements: a long stretch left empty
     lv.walls = sorted(lv.walls + idle_walls.level_walls(lv, bpm, a), key=lambda w: w.b)
+    extra = body_walls(lv, a, beats, bpm, arcs, chains, character)     # (first: it takes accent walls out of lv.walls)
+    lv.walls = sorted(lv.walls + extra, key=lambda w: w.b)
     lv.walls = sorted(lv.walls + move_walls(lv, a, beats, bpm, seed, arcs, chains, character), key=lambda w: w.b)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
     lv.arcs, lv.chains = len(arcs), len(chains)
@@ -1587,13 +2630,25 @@ def tempo_note(bpm: float) -> str | None:
             f"({bpm / 2:g} BPM: its dance and its video's counts go at that), build it with --bpm {bpm / 2:g}")
 
 
+def slow_note(bpm: float) -> str:
+    """The report's note for a tempo found whose half the beat model counts, under the ballad line
+    (audio.BALLAD_BPM): a ballad's beat and its eighths sound alike to the tracker, and at the tempo found
+    every level comes twice as busy as the song moves (a 72 BPM ballad counted at 144 had 4.6 blocks a
+    second on Expert+)."""
+    half = round(bpm / 2, 3)
+    return (f"the beat model counts the beat at {half:g} BPM, half the {bpm:g} found: if the song is felt there (a "
+            f"ballad, its sung lines a bar of {half:g} each; at {bpm:g} its levels come twice as busy as it moves), "
+            f"build it with --bpm {half:g}; a song felt at {bpm:g} over a half-time beat stays as it is")
+
+
 def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: int = 1, title: str = "", artist: str = "",
                  stats: dict | None = None, a: A.Audio | None = None, independent: bool = True,
                  with_elements: bool = True, style: str = "dance", choreo: dict | None = None,
                  beats_override=None, info: dict | None = None, neighbours: dict | None = None,
                  lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0,
                  njs_above: dict | None = None, saved_lyrics_move: float = 0.0, neighbour_sps: dict | None = None,
-                 music_type: str | None = None, instrumental: bool = False, finish_ladder: bool = False):
+                 music_type: str | None = None, instrumental: bool = False, finish_ladder: bool = False,
+                 on_grid=False, tempo_map: bool = False):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -1612,19 +2667,18 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     faster than that.
     finish_ladder (a new song's levels, not levels built to fill others): once finished, two
     neighbouring levels about the same as rated are parted (even_finished_ladder).
+    on_grid: True (a new song): the tracked beats onto the levels' grid (grid_beats), on a tempo map with
+    tempo_map (grid_lead's plan: the band drifts; fit_tempo_map, keep: info["_tempo_map"], its regions, for
+    the files; never in v2, whose levels would carry the map as BPM events not every game version and tool
+    reads, so its grid stays the one tempo); a song (bsmap.Song, --into): onto that song's grid (its tempo
+    map, or its one tempo).
     saved_lyrics_move: the lyrics are the song's saved ones and its audio was moved this much by
     its prep: they are moved by it too when the voice says they were left in the recording's timing."""
     stats = stats or load_stats()
     a = a or A.analyze(src)
+    a.src = str(src)                                        # (the beat its blocks are judged on: timing.tracked_beat)
     # timed lyrics: where each sung line starts, and which lines carry the hook (the title's words)
-    a.lyrics = lyrics or []
-    if info is not None and a.lyrics:
-        notes = lyrics_timing_notes(a.lyrics, a.duration)
-        if notes:
-            info["lyrics_timing"] = notes
-            for n in notes:
-                print("lyrics timing: " + n + " (compare other search results: align.py --lyrics)", file=sys.stderr)
-    fix_saved_lyrics_timing(a, src, saved_lyrics_move, info)
+    song_lines(a, lyrics, src, saved_lyrics_move, info)
     attach_voice(a, src, info)
     if getattr(lyrics, "plain", None):
         a.lyrics = time_plain_lyrics(a, lyrics.plain, info)
@@ -1642,8 +2696,28 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         bpm, beats = A.find_beats(a)
         a._tracked_beat = (bpm, beats)                     # (timing.for_build judges the blocks on it)
     bpm = round(float(bpm), 3)
+    if beats_override is None:
+        beats = on_model_beat(a, src, bpm, beats, info)
+    if on_grid is True and beats_override is None:
+        # (a new song: its beats onto its levels' grid, which grid_lead put on the music, and where the
+        # band drifts from one tempo a tempo map that keeps it there, changing on the music's bar lines;
+        # a studio band's on its one grid)
+        if not tempo_map:
+            beats = studio_beats(a, bpm, beats, info)
+        bar0, _, _ = music_bar(a, beats, moves_bar_lines(choreo), downbeats=getattr(a, "model_downbeats", None))
+        regions = fit_tempo_map(beats, bpm, a, a.duration, bar0, keep=True) if tempo_map else []
+        beats = grid_beats(beats, bpm, TempoMap(regions) if regions else None)
+        if info is not None:
+            info["_tempo_map"] = regions
+    elif on_grid and beats_override is None:
+        if not getattr(on_grid, "regions", None):
+            beats = studio_beats(a, bpm, beats, info)
+        beats = grid_beats(beats, bpm, on_grid)             # (a song's own grid: its levels' lines, --into)
     if found and tempo_note(bpm) and info is not None:
         info["tempo_note"] = tempo_note(bpm)
+    elif found and info is not None and getattr(a, "model_fit", None) == 0.5 and bpm / 2 < A.BALLAD_BPM:
+        info["tempo_note"] = slow_note(bpm)
+        print("tempo: " + info["tempo_note"], file=sys.stderr)
     profile = A.music_profile(a, beats, bpm)
     if music_type:                       # the type the user set (--music-type) over the measured guess
         profile = {**profile, "measured_family": profile.get("family"), "family": music_type}
@@ -1658,13 +2732,22 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         # the song's own moves as figures, played as written (a song with none: the general moves
         # of its kind of music, mixed with patterns from human maps)
         import figures as FG
-        figs, sections = FG.song_figures(choreo)
+        # (a part danced on its words: from where the lyrics sing them, by the word aligner's times)
+        figs, sections = FG.song_figures(choreo, getattr(a, "lyrics", None), getattr(a, "words", None))
         if figs:
             figset = {"figs": figs, "sections": sections}
-    bar = bar_phase(a, beats, mapper_grid=beats_override is not None)
+            if info is not None:
+                info["moves_on_words"] = words_report(choreo, sections, beats)
+    bar, bar_notes, bars_from = music_bar(a, beats, moves_bar_lines(choreo), mapper_grid=beats_override is not None,
+                                          downbeats=getattr(a, "model_downbeats", None))
     if info is not None:
         if music_type:
             info["music_type_measured"] = profile.get("measured_family")
+        info["bars_from"] = bars_from
+        if bar_notes:
+            info["bar_notes"] = bar_notes
+            for n_ in bar_notes:
+                print("bars: " + n_, file=sys.stderr)
         info.update({"music_type": family, "music_profile": profile, "elements": a.character,
                      "moves": (((choreo or {}).get("file") if choreo and (choreo.get("move_defs") or choreo.get("figures"))
                                 else f"general {family} moves") if style == "dance" else "idioms from human maps only"),
@@ -1771,14 +2854,31 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                         if (step < 0 and lo is not None and r2 <= lo) or (step > 0 and hi is not None and r2 >= hi):
                             why[step] = "it would fall out of order with the song's levels by rating"
                             break
+                        if not density_step_ok(r, r2, (want_lo, want_hi), tol, s0, below and below[0], above and above[0]):
+                            why[step] = "it would rate further from its room between the song's levels"
+                            break
                         if step > 0 and cap is not None and s2 > cap:
                             why[step] = "it would be busier than the song's harder level"
                             break                           # (keep the last: past the other bound)
                         lv, push, r = lv2, push + step, r2
+                # blocks that cannot reach the room: moved there by their speed
+                def try_speed(k, d=d, push=push):
+                    lv2, _ = build(d, push, speed=push + k)
+                    song.timeline(lv2)
+                    return lv2, difficulty.score(level_metrics(song, lv2)) or 0.0
+                r_blocks = r
+                moved = by_speed(r, (want_lo, want_hi), tol, (lo, hi), try_speed)
+                if moved:
+                    lv, speed_steps, r = moved
                 rated[rank] = r
                 s_end = level_metrics(song, lv).get("sps", 0.0)
                 fitted[d] = {"rated": round(r, 2), "tuned": push,
                              "in_order": (lo is None or r > lo) and (hi is None or r < hi)}
+                if moved:
+                    fitted[d]["speed"] = (f"its blocks rated {r_blocks:.2f}, {'under' if speed_steps > 0 else 'over'} its room "
+                                          f"between the song's levels ({want_lo:.2f}-{want_hi:.2f}): "
+                                          f"{'faster' if speed_steps > 0 else 'slower'} by {abs(speed_steps)} step"
+                                          f"{'s' if abs(speed_steps) > 1 else ''} (note speed {lv.njs:g})")
                 # a new level still sparser than (or hardly busier than) the song's easier level, busier
                 # than (or nearly as busy as) its harder one, or sparser than the new level below it (the
                 # song has no more sounds for it, or the rating holds it): the report says so
@@ -1998,6 +3098,7 @@ def keep_mapper_grid(grid, bpm: float, a: A.Audio) -> bool:
     it and the steady tracked beat cannot."""
     import timing as TM
     music = TM.Music(a)
+    music.src = getattr(a, "src", None)                     # (the beat as check.py tracks it: timing.tracked_beat)
     tracked = TM.Grid(music, bpm)
     a._tracked_beat = (tracked.bpm, tracked.beats)      # (timing.for_build judges on it: found once)
     if not tracked.trusted:
@@ -2102,7 +3203,13 @@ def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = 
     ones), each tuned to rate between the levels that stay. Writes nothing. Returns (analysis, bpm,
     beats, generator song, {difficulty: Level}, build info, how far given lyrics moved)."""
     a = a or A.analyze(folder / song.song_file)
+    a.src = str(folder / song.song_file)                    # (the beat its blocks are judged on: timing.tracked_beat)
     grid = human_grid(song, a)
+    # (with no mapper's grid to build on, the tracked beats onto the song's own grid where the music is
+    # there, as a new song's are: its tempo map, or its one tempo; not where its levels keep tempo changes
+    # of their own, which no one grid gives, nor with an audio offset)
+    own_grid = song if grid is None and abs(song.song_offset) < 1e-6 and \
+        (song.regions or not any(lv.bpm_changes for lv in song.levels)) else False
     lyr_shift = lyrics_shift(folder, getattr(args, "lyrics", None))
     info: dict = {}
     # the levels that stay, rated on one scale: the new ones are tuned to fit between them
@@ -2123,7 +3230,8 @@ def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = 
                                                 instrumental=song_instrumental(folder, getattr(args, "instrumental", False)),
                                                 neighbours=None if args.derived else stay,
                                                 neighbour_sps=None if args.derived else stay_sps,
-                                                njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted})
+                                                njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted},
+                                                on_grid=own_grid)
     return a, bpm, beats, gsong, levels, info, lyr_shift
 
 
@@ -2319,7 +3427,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
                                "notes": len(lv.notes), "swings_per_s": round(m.get("sps", 0), 2), "njs": lv.njs,
                                "reaction_ms": round(m.get("reaction_ms", 0)), "arcs": lv.arcs, "chains": lv.chains,
                                "bombs": len(lv.bombs), "walls": len(lv.walls), "on_sounds": round(m.get("onset_hit_frac", 0), 2),
-                               **multi_hits_entry(lv)}
+                               **multi_hits_entry(lv), **body_walls_entry(lv)}
     if args.dry_run:
         print(json.dumps(report, indent=1))
         return 0
@@ -2359,10 +3467,13 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     else:
         report["look"] = "the song's own (no look file for it)"
     song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
+    save_voice_record(folder, [("Standard", d, f"{d}Standard.audio.generated.dat", lv) for d, lv in levels.items()],
+                      folder / song.song_file)
     if args.moves:
         save_song_moves(folder, args.moves, moves_shift(folder, args.moves))
     if getattr(args, "lyrics", None):
         save_song_lyrics(folder, args.lyrics, lyr_shift, a)
+    save_lyric_moves(folder, a)
     if args.look:
         LK.save_look(folder, args.look, lk)
     save_song_music_type(folder, getattr(args, "music_type", None) or info.get("music_type"))
@@ -2396,6 +3507,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it.")
     readable_audio(folder / song.song_file)
     a = A.analyze(folder / song.song_file)
+    a.src = str(folder / song.song_file)                    # (the beat its blocks are judged on: timing.tracked_beat)
     grid = human_grid(song, a)
     lyr_shift = lyrics_shift(folder, getattr(args, "lyrics", None))
     info: dict = {}
@@ -2470,6 +3582,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         save_song_moves(folder, args.moves, moves_shift(folder, args.moves))
     if getattr(args, "lyrics", None):
         save_song_lyrics(folder, args.lyrics, lyr_shift, a)
+    save_lyric_moves(folder, a)
     if args.look:
         LK.save_look(folder, args.look, lk)
     save_song_music_type(folder, getattr(args, "music_type", None) or info.get("music_type"))
@@ -2601,16 +3714,36 @@ def main(argv=None):
     # has (a block put there would sit on no sound). The voice is separated from `play` as before.
     egg = work / "song.egg"
     encoded = write_audio(play, egg, level=False)
+    a0 = A.analyze(egg)
+    # (its beats onto the levels' whole beats: a little more lead-in, and the audio made and heard again;
+    # a band that drifts, its tempo map's first tempo onto them, in a format that keeps a map)
+    plan: dict = {}
+    lead = grid_lead(a0, egg, args.bpm, moves_bar_lines(shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0))),
+                     tempo_map=chosen["format"] != "v2", plan=plan)
+    if lead:
+        play, prep = prepare_audio(src, work, extra=lead)
+        play, loud = level_audio(play, work)
+        encoded = write_audio(play, egg, level=False)
+        a0 = A.analyze(egg)
     encoded["loudness"] = loud
-    a, bpm, beats, song, levels = build_levels(play, wanted, a=A.analyze(egg), bpm=args.bpm, seed=args.seed, title=title, artist=artist,
+    a, bpm, beats, song, levels = build_levels(play, wanted, a=a0, bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
                                                style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)), info=binfo,
                                                lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
                                                pace=args.pace, hook_offset=args.hook_offset, music_type=args.music_type,
-                                               instrumental=args.instrumental, finish_ladder=True)
+                                               instrumental=args.instrumental, finish_ladder=True, on_grid=True,
+                                               tempo_map=plan["tempo_map"])
+    regions = binfo.pop("_tempo_map", None) or []
     binfo["audio_prep"] = prep
     one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)),
                                  pace=args.pace, with_elements=not args.no_elements, info=binfo) if args.one_saber else {}
+    # the song ends more than 2 s after its last thing to hit or dodge (the ranking criteria): where a level's
+    # last object comes closer to its end (a song that stops on its last hit), silence after the music, and
+    # song.egg encoded again (nothing before it moves; the voice separated from `play` is still the song's)
+    extra = end_silence(a.duration, last_object_end(levels, one))
+    if extra > 0:
+        encoded = {**write_audio(pad_end(play, work, extra), egg, level=False), "loudness": loud}
+        prep["end_silence_added_s"] = extra
 
     fmt = chosen["format"]
     if fmt == "v2":
@@ -2624,9 +3757,26 @@ def main(argv=None):
     bombs_for_format(levels, fmt, a, beats, bpm, env, show_notes)
     bombs_for_format(one, fmt, a, beats, bpm, env, show_notes)
     vnjs = [njs_for_format(group, fmt, chosen["level_version"], a, bpm) for group in (levels, one)]
+    # (a song whose band drifts from its one tempo: its tempo map, the last tempo on to the song's end, and
+    # every object counted by it, none moved: the levels were built on its beats, grid_beats)
+    if regions:
+        s0_, s1_, b0_, b1_ = regions[-1]
+        end_ = a.duration + extra
+        regions[-1] = (s0_, round(end_, 6), b0_, round(b0_ + (end_ - s0_) * (b1_ - b0_) / (s1_ - s0_), 6))
+    tm = TempoMap(regions) if regions else None
+    if tm is not None:
+        for group in (levels, one):
+            for lv in group.values():
+                remap_beats(lv, tm, bpm)
+    top_ = levels[max(levels, key=lambda d: DIFF_RANK[d])] if levels else None
+    on_grid = on_grid_share([n.t for n in top_.notes] if top_ else [],
+                            tm.sec_to_beat if tm is not None else (lambda t_: t_ * bpm / 60.0), 60.0 / bpm)
     report = {"title": title, "artist": artist, "format": fmt, "format_why": chosen["why"], "bpm": bpm,
+              "grid": {"lead_in_change_s": prep.get("grid_lead_s", 0.0), "blocks_on_grid": round(on_grid, 3),
+                       **({"tempo_map": [f"{mmss(r[0])} {(r[3] - r[2]) / (r[1] - r[0]) * 60.0:.2f} BPM" for r in regions]}
+                          if regions else {})},
               **({"njs_events": NJS_NOTE} if any(vnjs) else {}),
-              "duration_s": round(a.duration, 1),
+              "duration_s": round(a.duration + extra, 1),
               "style": args.style, "music_type": binfo.get("music_type"), "moves": binfo.get("moves"),
               "look": {k: v for k, v in lk.items() if k != "file"}, "mood": vibe,
               "lights": lights_report(levels, beats, a, bpm, env, fmt, one),
@@ -2642,7 +3792,7 @@ def main(argv=None):
                                "njs": lv.njs, "reaction_ms": round(m.get("reaction_ms", 0)),
                                "arcs": lv.arcs, "chains": lv.chains, "bombs": len(lv.bombs),
                                "walls": len(lv.walls), "on_sounds": round(m.get("onset_hit_frac", 0), 2),
-                               **multi_hits_entry(lv)}
+                               **multi_hits_entry(lv), **body_walls_entry(lv)}
     if one:
         report["one_saber"] = one_saber_report(song, one, a, binfo)
     from check import intro_note
@@ -2674,12 +3824,12 @@ def main(argv=None):
     if fmt == "v4":
         write_song_v4(folder, title, artist, bpm, a, beats, levels, subtitle, cover, one_saber=one,
                       info_version=chosen["info_version"], level_version=chosen["level_version"],
-                      lufs=loud.get("lufs", loud.get("lufs_before", 0.0)), env=env)
+                      lufs=loud.get("lufs", loud.get("lufs_before", 0.0)), env=env, tm=tm)
     entries, entries_one = [], []
     for group, out_ in ((levels, entries), (one, entries_one)):
         for d, lv in group.items() if fmt != "v4" else ():
-            (folder / lv.filename).write_text(json.dumps(level_data(lv, fmt, beats, a, bpm, env=env), separators=(",", ":")),
-                                              encoding="utf-8")
+            (folder / lv.filename).write_text(json.dumps(level_data(lv, fmt, beats, a, bpm, env=env, tm=tm),
+                                                         separators=(",", ":")), encoding="utf-8")
             out_.append({"_difficulty": d, "_difficultyRank": DIFF_RANK[d], "_beatmapFilename": lv.filename,
                          "_noteJumpMovementSpeed": lv.njs, "_noteJumpStartBeatOffset": lv.offset,
                          "_customData": {"_difficultyLabel": GENERATED_LABEL.format(DIFF_SHOWN[d])}})
@@ -2692,11 +3842,22 @@ def main(argv=None):
             + ([{"_beatmapCharacteristicName": "OneSaber", "_difficultyBeatmaps": entries_one}] if entries_one else [])}
     if fmt != "v4":
         (folder / "Info.dat").write_text(json.dumps(info, indent=2), encoding="utf-8")
+        if tm is not None:                                  # (the tempo map as the official editor keeps a v3 song's;
+                                                            # its levels' own bpmEvents time them in the game)
+            ia = sf.info(str(folder / "song.egg"))
+            (folder / "BPMInfo.dat").write_text(json.dumps({
+                "_version": "2.0.0", "_songSampleCount": ia.frames, "_songFrequency": ia.samplerate,
+                "_regions": [{"_startSampleIndex": int(round(s0 * ia.samplerate)),
+                              "_endSampleIndex": int(round(s1 * ia.samplerate)) if i_ < len(tm.regions) - 1 else ia.frames,
+                              "_startBeat": round(b0, 6),
+                              "_endBeat": round(b1 if i_ < len(tm.regions) - 1 else tm.sec_to_beat(ia.frames / ia.samplerate), 6)}
+                             for i_, (s0, s1, b0, b1) in enumerate(tm.regions)]}, indent=1), encoding="utf-8")
     ip = folder / "Info.dat"                               # the song's environment and colours
     info_now = json.loads(ip.read_text(encoding="utf-8"))
     LK.apply_look(info_now, lk)
     ip.write_text(json.dumps(info_now, indent=2), encoding="utf-8")
     (folder / ".bsmapper-created").write_text("made by beat-saber-mapper create_song.py\n", encoding="utf-8")
+    save_voice_record(folder, [(lv.characteristic, d, lv.filename, lv) for d, lv in levels.items()], folder / "song.egg")
     if prep:                                                # (audit.py: the recording is not on the song's timeline)
         (folder / ".bsmapper").mkdir(exist_ok=True)
         (folder / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": src.name, **prep}, indent=1),
@@ -2705,6 +3866,7 @@ def main(argv=None):
         save_song_moves(folder, args.moves, prep.get("shift_s", 0.0))
     if args.lyrics:
         save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0), a)
+    save_lyric_moves(folder, a)
     if args.look:
         LK.save_look(folder, args.look, lk)
     save_song_music_type(folder, args.music_type or binfo.get("music_type"))
