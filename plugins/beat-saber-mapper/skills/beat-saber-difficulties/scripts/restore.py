@@ -13,8 +13,10 @@ undo themselves: a merge (merge.json and the player data backup, for unmerge.py)
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import shutil
 import sys
 from datetime import datetime, timedelta
@@ -46,6 +48,65 @@ def changed_since(folder: Path, left: dict | None, names, record: Path) -> list[
         return [n for n, fp in left.items() if fingerprint(folder / n) != fp]
     t = Path(record).stat().st_mtime + 2.0
     return [n for n in dict.fromkeys(names) if (folder / n).is_file() and (folder / n).stat().st_mtime > t]
+
+
+# ---------------------------------------------------------------------------
+# a run that changes a song's files in place and stops half way (an error, an exit): what it changed goes back
+
+@contextlib.contextmanager
+def all_or_nothing(folder: Path, names):
+    """Around the writes of a run that changes a song in place: the files `names` (in the song folder; one the
+    run makes is among them too) and the song's records (the files in .bsmapper) as they are now. When the run
+    stops in the block (an error, an exit), each goes back as it was, its time too (an older record reads a
+    file's time), what the run added to .bsmapper goes (.bsmapper too when the run made it), and the stop goes
+    on. (until 1.9.1 a run that stopped half way left what it had changed so far: swap_audio.py --retempo and
+    --refill, generate.py, a lead-in's openings)"""
+    folder = Path(folder)
+    bdir = folder / BACKUP_DIR
+    had = bdir.is_dir()
+    files = {n: _kept(folder / n) for n in dict.fromkeys(names)}
+    recs = {p.name: _kept(p) for p in bdir.iterdir() if p.is_file()} if had else {}
+    there = {p.name for p in bdir.iterdir()} if had else set()
+    try:
+        yield
+    except BaseException:
+        for n, k in files.items():
+            _put(folder / n, k)
+        if bdir.is_dir():
+            for p in list(bdir.iterdir()):
+                if p.name not in there:
+                    _put(p, None)
+            for n, k in recs.items():
+                _put(bdir / n, k)
+            if not had and not any(bdir.iterdir()):
+                bdir.rmdir()
+        raise
+
+
+def _kept(p: Path):
+    """A file's bytes and times for _put; None when nothing is there, "other" for a folder (left as it is)."""
+    if not p.exists():
+        return None
+    if not p.is_file():
+        return "other"
+    st = p.stat()
+    return p.read_bytes(), (st.st_atime_ns, st.st_mtime_ns)
+
+
+def _put(p: Path, k) -> None:
+    """The file as _kept found it (none there: whatever is there now goes)."""
+    if k == "other":
+        return
+    if k is None:
+        if p.is_dir():
+            shutil.rmtree(p)
+        elif p.exists():
+            p.unlink()
+        return
+    data, times = k
+    if not (p.is_file() and p.read_bytes() == data):
+        p.write_bytes(data)
+    os.utime(p, ns=times)
 
 
 # ---------------------------------------------------------------------------
