@@ -229,7 +229,7 @@ def serve_checks(song) -> list[str]:
                 fails.append(f"serve: a request for another host name got {e.code}, not 403")
         if "default-src 'none'" not in (get("").headers.get("Content-Security-Policy") or ""):
             fails.append("serve: the page is served without its content security policy")
-        print(f"serve: page, stamp and audio ok at {url}")
+        print(f"serve: page, stamp and audio ok at {url}" if not fails else "serve: FAILED")
     except Exception as e:
         fails.append(f"serve: {e}")
     finally:
@@ -636,7 +636,7 @@ def shout_checks() -> list[str]:
     hits = [next(m for m in moms if abs(m["t"] - t) < 1e-9) for _, t in cases]
     got = P.shouts_on_voice(moms, a, hits, lyr)
     want = [vs for vs, _ in cases[:3]] + [cases[3][1]]
-    if any(abs(g["t"] - w) > 0.03 for g, w in zip(got, want)):
+    if not _at_times([g["t"] for g in got], want, 0.03):
         fails.append(f"shouts: hit at {[round(g['t'], 3) for g in got]} s, not where the voice starts them ({[round(w, 3) for w in want]})")
     a.hook_offset = beat / 2
     back = P.shouts_on_voice(moms, a, hits[:1], lyr)
@@ -3072,6 +3072,498 @@ def merge_score_checks(tmp: Path) -> list[str]:
         fails.append(f"unmerge: scores back to {sorted(keys(player['levelsStatsData']))} ({moved} moved, {stayed} stayed), "
                      f"favourites {player['favoritesLevelIds']}")
     print("merge and unmerge: scores moved and back" if not fails else "merge and unmerge: FAILED")
+    return fails
+
+
+def _isolated_import(script: Path) -> str | None:
+    """Does a script import under python -I (isolated: no user packages folder, which userpkgs.py adds back)?
+    A failure message with the last line of its error when it does not, whatever the error (until 1.9.1 only a
+    missing module counted: a name it imports that was renamed, or an error raised on import, passed)."""
+    import subprocess
+    run_ = subprocess.run([sys.executable, "-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='probe')",
+                           str(script)], capture_output=True, text=True, errors="replace")    # its imports, not its main
+    if run_.returncode != 0:
+        return f"{script.name} does not run under python -I: " + (run_.stderr.strip().splitlines() or [f"exit {run_.returncode}"])[-1]
+    return None
+
+
+def _at_times(got: list[float], want: list[float], tol: float) -> bool:
+    """Are there as many hits as wanted, each within tol of its time? (Until 1.9.1 a check that zipped them
+    passed when fewer came back.)"""
+    return len(got) == len(want) and all(abs(g - w) <= tol for g, w in zip(got, want))
+
+
+def _onset_short(d: str, m: dict, floor: float = 0.85) -> str | None:
+    """A level's swings on a sound, from its check's measures: a failure when fewer than `floor` of them are,
+    or when there is no such measure (until 1.9.1 a missing one passed)."""
+    got = m.get("onset_hit_frac")
+    if got is None:
+        return f"{d}: no measure of its swings on a sound (was the audio read?)"
+    return f"{d}: only {got:.0%} of swings on a sound" if got < floor else None
+
+
+def _verdict(run) -> int:
+    """The self-test's exit code from run() (main). A tool's sys.exit inside it (a tool's main() called in the
+    self-test's own process) ends the run as a failure, not with the tool's exit code: until 1.9.1 a tool
+    that exited with 0 would have ended the run green before its remaining checks."""
+    try:
+        return run()
+    except SystemExit as e:
+        print(f"FAIL: a tool's exit ({e.code!r}) ended the self-test before its remaining checks")
+        print("self-test FAILED")
+        return 1
+
+
+def _r1_tool(name: str):
+    """A development tool of tools/ (audit.py, evaluate.py) imported under a name of its own (the scripts'
+    audit.py is "audit")."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(f"tools_r1_{name}", Path(__file__).resolve().parent / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _r1_rows(first: float, last: float, step: float) -> list[tuple]:
+    """Blocks every `step` beats, hands in turn (red in lane 1, blue in lane 2, bottom row), each hand cutting
+    down and up in turn."""
+    rows, k, b = [], 0, first
+    while b <= last + 1e-9:
+        c = k % 2
+        rows.append((round(b, 4), 1 + c, 0, c, 1 if (k // 2) % 2 == 0 else 0))
+        k, b = k + 1, b + step
+    return rows
+
+
+def _r1_fp_run(fc, market: Path, lib: Path) -> tuple[int, str]:
+    """footprint_check.main on a made-up repository `market` (its MARKET for the run) and library `lib`: the
+    exit code and what it printed."""
+    import contextlib
+    import io
+    saved, out = fc.MARKET, io.StringIO()
+    fc.MARKET = market
+    try:
+        with contextlib.redirect_stdout(out):
+            rc = fc.main([str(lib)])
+    finally:
+        fc.MARKET = saved
+    return rc, out.getvalue()
+
+
+def tools_r1_footprint_checks(tmp: Path) -> list[str]:
+    """tools/footprint_check.py in 1.9.1. A lyrics file's lines are read as create_song reads them (a line
+    with two time tags, a [mm:ss:xx] tag, an enhanced line's word times, a line with no time tag but not a
+    note in brackets); a mapper named only in a level's label is a name ("generated" no one's); a name is
+    found in any case and in an identifier, a one-word or everyday title only as written; a lyric fragment
+    counts in single quotes and backticks (an apostrophe is no quote mark), as a YAML value and with a lyrics
+    line's time tag in its quote (until 1.9.1 such a quote was taken for code); a word only such quotes or
+    YAML values use is not the repository's own; a name written with escapes in a Python or JSON string is
+    found; a quote of two words of a lyric line, or of one word of it written as sung ("ab-cd", "abcccd"), is
+    found, not when its words are everyday, sung fillers or the repository's own. Run on made-up
+    repositories: a text file in UTF-16 or Windows-1252 is read, one that cannot be read fails the run, a
+    name in a file or folder name is found, and what .gitignore keeps local is not searched. Made-up words
+    only."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import footprint_check as fc
+    fails = []
+    base = tmp / "tools-r1-footprint"
+    lib = base / "lib"
+
+    def song(name: str, info: dict, lrc: str | None = None):
+        s = lib / name
+        s.mkdir(parents=True)
+        (s / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        if lrc is not None:
+            (s / ".bsmapper").mkdir()
+            (s / ".bsmapper" / "lyrics.lrc").write_text(lrc, encoding="utf-8")
+    song("one", {"_songName": "Tovrel Quinzash", "_songAuthorName": "Vexil Quarn", "_levelAuthorName": "Dremmik",
+                 "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+                     {"_difficulty": "Expert", "_customData": {"_difficultyLabel": "Expert (Zubrik Tovan)"}}]}]},
+         "[ar:Vexil Quarn]\n[00:12.00][00:45.50] dorvan kelis amura teshvo\n[00:20:50] quenor valis tremo kanu\n"
+         "[00:30.00]<00:30.00>zelvi <00:30.40>moranth <00:30.80>ostu <00:31.20>prenna\n"
+         "[00:40.00] zevan kuvo dalem\n[00:44.00] whoa the ilvaro stays\n[00:48.00] oh yeah zevan\n"
+         "[Chorus]\nkavren dulo mista perel\n")
+    song("two", {"version": "4.0.1", "song": {"title": "Plavik Morrow", "author": "Self Test"},
+                 "audio": {"songFilename": "song.egg", "bpm": 120},
+                 "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
+                                         "beatmapAuthors": {"mappers": ["Kestrin"], "lighters": []},
+                                         "customData": {"difficultyLabel": "Hard (Morvel Ashkrel + generated)"}}]})
+    try:
+        terms, _ = fc.library_terms(lib)
+        named = {t for t, _, _ in terms}
+        lines = {t for t, what, _ in terms if what == "lyrics"}
+        for line in ("dorvan kelis amura teshvo", "quenor valis tremo kanu", "zelvi moranth ostu prenna",
+                     "kavren dulo mista perel"):
+            if line not in lines:
+                fails.append(f"footprint check: the lyrics line {line!r} (two tags, [mm:ss:xx], word times or none) "
+                             "was not read")
+        if any("chorus" in t.lower() for t in lines):
+            fails.append("footprint check: a lyrics file's note in brackets was read as a line")
+        if "valis tremo kanu" not in {t for t, what, _ in terms if what == "quoted lyrics"}:
+            fails.append("footprint check: a [mm:ss:xx] line gave no lyric fragments")
+        if not {"Zubrik Tovan", "Morvel Ashkrel"} <= named or any(t.lower() == "generated" for t in named):
+            fails.append("footprint check: a mapper named only in a level's label was not taken as a name, or "
+                         "\"generated\" was")
+        artist = [("Vexil Quarn", "artist", True)]
+        for text, want, what in (("made by vexil quarn here\n", 1, "a name in lower case"),
+                                 ("BY VEXIL QUARN\n", 1, "a name in capitals"),
+                                 ("def test_vexil_quarn():\n    pass\n", 1, "a name in an identifier"),
+                                 ("x = 1  # VexilQuarn\n", 1, "a name run together"),
+                                 ("a vexil quarnish thing\n", 0, "a name's words inside other words")):
+            got = len(fc.find_in(text, Path("n.py"), artist, set()))
+            if got != want:
+                fails.append(f"footprint check: {what}: {got} found, {want} expected")
+        for text, title, want, what in (("a quinzash here\n", ("Quinzash", "title", True), 0, "a one-word title in lower case"),
+                                        ("the Quinzash here\n", ("Quinzash", "title", True), 1, "a one-word title as written"),
+                                        ("all the time\n", ("The Time", "title", True), 0, "an everyday title in lower case"),
+                                        ("tovrel quinzash\n", ("Tovrel Quinzash", "title", True), 1,
+                                         "a title of two words with a rare one in lower case")):
+            got = len(fc.find_in(text, Path("t.md"), [title], set()))
+            if got != want:
+                fails.append(f"footprint check: {what}: {got} found, {want} expected")
+        frags = {"morrow vexil quinth"}
+        for name, text, want, what in (("a.md", "it goes 'morrow vexil quinth' twice\n", 1, "single quotes in a page"),
+                                       ("b.js", "const s = 'morrow vexil quinth';\n", 1, "single quotes in JavaScript"),
+                                       ("c.js", "const s = `morrow vexil quinth`;\n", 1, "a template literal"),
+                                       ("d.yml", "prompt: morrow vexil quinth again\n", 1, "a YAML value"),
+                                       ("e.md", "the singer's morrow vexil quinth isn't quoted\n", 0, "apostrophes"),
+                                       ("f.md", 'sung as "[00:12.00] morrow vexil quinth" there\n', 1,
+                                        "a quote with a lyric line's time tag (no code)")):
+            got = len(fc.find_in(text, Path(name), [], frags))
+            if got != want:
+                fails.append(f"footprint check: a lyric fragment in {what}: {got} found, {want} expected")
+        cafe = [("Café Vorn", "title", True)]
+        for name, text in (("e.py", 'T = "Caf\\u00e9 Vorn"\n'), ("e.json", '{"t": "Caf\\u00e9 Vorn"}\n')):
+            if len(fc.find_in(text, Path(name), cafe, set())) != 1:
+                fails.append(f"footprint check: a title written with escapes in a {name[2:]} string was not found")
+        own_ = fc.own_words([(Path("a.md"), "we say 'ilvaro' here\n"), (Path("b.md"), "it is `ilvaro` there\n"),
+                             (Path("c.yml"), "prompt: ilvaro\n"), (Path("d.yml"), "- ilvaro\n")])
+        if "ilvaro" in own_:
+            fails.append("footprint check: a word only quotes in single quotes or backticks, or YAML values, use was "
+                         "taken as the repository's own")
+        pairs = {t for t, what, _ in terms if what == "two-word lyric piece"}
+        said = {t for t, what, _ in terms if what == "lyric word"}
+        own = frozenset({"stays"})
+        for text, own_, want, what in (('X = "zevan kuvo-o-o"\n', frozenset(), 1, "two words of a line, one held"),
+                                       ('X = "the ilvaro"\n', frozenset(), 1, "two words of a line, one rare"),
+                                       ('X = "zevan dalem"\n', frozenset(), 0, "two words not one after the other"),
+                                       ('X = "oh yeah"\n', frozenset(), 0, "two everyday words of a line"),
+                                       ('X = "ilvaro stays"\n', own, 1, "a rare word and one of the repository's own"),
+                                       ("# sung 'il-va-ro' there\n", frozenset(), 1, "a word split into syllables"),
+                                       ('# sung "ilvaaaro" there\n', frozenset(), 1, "a held word"),
+                                       ('# sung "ilvaro" there\n', frozenset(), 0, "a word not written as sung"),
+                                       ('# sung "who-o-oa" there\n', frozenset(), 0, "a sung filler"),
+                                       ("# sung 'il-va-ro' there\n", frozenset({"ilvaro"}), 0, "the repository's own word")):
+            got = len(fc.find_in(text, Path("q.py"), [], set(), own_, pairs, said))
+            if got != want:
+                fails.append(f"footprint check: a quote of {what}: {got} found, {want} expected")
+    except Exception as e:  # noqa: BLE001  (an older footprint_check: each part a failure, not a crash)
+        fails.append(f"footprint check: {type(e).__name__}: {e}")
+    # made-up repositories
+    plain = base / "plain"
+    plain.mkdir()
+    (plain / "u16.txt").write_text("sung by Vexil Quarn\n", encoding="utf-16")
+    (plain / "u16le.txt").write_bytes("sung by Vexil Quarn\n".encode("utf-16-le"))
+    (plain / "ansi.txt").write_bytes("café by Vexil Quarn\n".encode("cp1252"))
+    (plain / "two.py").write_text('X = "zevan kuvo-o-o"\nY = "il-va-ro"\n', encoding="utf-8")
+    rc, out = _r1_fp_run(fc, plain, lib)
+    for name in ("u16.txt", "u16le.txt", "ansi.txt"):
+        if rc != 1 or f"{name}:1: artist" not in out:
+            fails.append(f"footprint check: the name in {name} (not UTF-8) was not found (exit {rc})")
+    if out.count("two.py") != 2:
+        fails.append(f"footprint check: a quote of two lyric words, or of one sung, was not found in a repository ({out!r})")
+    bad = base / "bad"
+    bad.mkdir()
+    (bad / "bad.txt").write_bytes(b"\x81\x8d\x9d zq\n")
+    rc, out = _r1_fp_run(fc, bad, lib)
+    if rc != 1 or "bad.txt" not in out:
+        fails.append(f"footprint check: a text file it cannot read passed (exit {rc})")
+    named_ = base / "named"
+    (named_ / "evals" / "vexil-quarn-case").mkdir(parents=True)
+    (named_ / "evals" / "vexil-quarn-case" / "a.txt").write_text("nothing here\n", encoding="utf-8")
+    rc, out = _r1_fp_run(fc, named_, lib)
+    if rc != 1 or "folder name" not in out:
+        fails.append(f"footprint check: a folder named after an artist passed (exit {rc})")
+    import shutil
+    import subprocess
+    if shutil.which("git"):
+        repo = base / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], capture_output=True)
+        (repo / ".gitignore").write_text("levels.csv\n", encoding="utf-8")
+        (repo / "levels.csv").write_text("Vexil Quarn,Expert,1.2\n", encoding="utf-8")
+        (repo / "notes.md").write_text("nothing here\n", encoding="utf-8")
+        rc, out = _r1_fp_run(fc, repo, lib)
+        if rc != 0:
+            fails.append(f"footprint check: a file .gitignore keeps local was searched (exit {rc}: {out.strip()[-120:]!r})")
+    else:
+        print("footprint check (1.9.1): no git here, the .gitignore case not run")
+    print("footprint check (1.9.1): lyrics files of every form, label mappers, names in any case, in identifiers, "
+          "in file names and with escapes, quotes of every kind, two-word and sung quotes, files in any encoding, "
+          "what git pushes" if not fails else "footprint check (1.9.1): FAILED")
+    return fails
+
+
+def tools_r1_evaluate_checks(tmp: Path) -> list[str]:
+    """tools/evaluate.py in 1.9.1: with --no-audio (no measure of swings on a sound) its summary shows "-"
+    instead of stopping with an error; a v4 song (Info.dat and level files) is evaluated, not skipped; and the
+    easier level it builds is the one generate.py builds (note speed, blocks, walls and reaction time), also
+    under a human Expert slower than the easier level's own note speed. Made-up songs, no audio."""
+    import contextlib
+    import io
+    import elements as E
+    from bsmap import Note
+    fails = []
+    base = tmp / "tools-r1-evaluate"
+    lib = base / "lib"
+    easy, expert = _r1_rows(8, 200, 2.0), _r1_rows(8, 200, 0.5)
+
+    def slow_expert(folder: Path):           # (a human Expert at NJS 9: the Easy built under it flies no faster)
+        info = json.loads((folder / "Info.dat").read_text(encoding="utf-8"))
+        for b in info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]:
+            if b["_difficulty"] == "Expert":
+                b["_noteJumpMovementSpeed"] = 9.0
+        (folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    _mini_song(lib / "Zorvel - Quana", {"Easy": ("EasyStandard.dat", _v3(easy)), "Expert": ("ExpertStandard.dat", _v3(expert))})
+    slow_expert(lib / "Zorvel - Quana")
+    v4 = lib / "Zorvel - Quana Four"
+    v4.mkdir()
+    ents = []
+    for d, rows, njs in (("Easy", easy, 10.0), ("Expert", expert, 16.0)):
+        (v4 / f"{d}Standard.dat").write_text(json.dumps(E.beatmap_v4([Note(*r) for r in rows], [], [], [], [], "4.0.0")),
+                                              encoding="utf-8")
+        ents.append({"characteristic": "Standard", "difficulty": d, "beatmapDataFilename": f"{d}Standard.dat",
+                     "noteJumpMovementSpeed": njs, "noteJumpStartBeatOffset": 0.0})
+    (v4 / "Info.dat").write_text(json.dumps({"version": "4.0.1", "song": {"title": "Quana Four", "author": "Zorvel"},
+                                             "audio": {"songFilename": "song.egg", "bpm": 120.0},
+                                             "difficultyBeatmaps": ents}), encoding="utf-8")
+    EV = _r1_tool("evaluate")
+    out, err = io.StringIO(), io.StringIO()
+    rc = None
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = EV.main([str(lib), "--no-audio", "--csv", str(base / "out.csv")])
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"evaluate --no-audio: {type(e).__name__}: {e}")
+    onset = [ln for ln in out.getvalue().splitlines() if ln.strip().startswith("onset_hit")]
+    if rc not in (0, None) or not onset or any("-" not in ln for ln in onset):
+        fails.append(f"evaluate --no-audio: the summary does not show the missing onset measure as \"-\" ({onset})")
+    if "Quana Four" not in err.getvalue():
+        fails.append("evaluate: a v4 song was skipped")
+    # the easier level as generate.py builds it
+    try:
+        import generate
+        song = load_song(lib / "Zorvel - Quana")
+        src = song.level("Expert")
+        gen = EV.build_level(song, src, "Easy", generate.load_stats(), None, ["Easy"])
+        copy = base / "copy" / "Zorvel - Quana"
+        _mini_song(copy, {"Expert": ("ExpertStandard.dat", _v3(expert))})
+        slow_expert(copy)
+        got = io.StringIO()
+        with contextlib.redirect_stdout(got):
+            generate.main([str(copy), "--targets", "Easy", "--no-audio", "--dry-run"])
+        lines_ = got.getvalue().splitlines()
+        rep = json.loads("\n".join(lines_[max(i for i, ln in enumerate(lines_) if ln == "{"):]))["levels"]["Easy"]
+        if (rep["notes"], rep["njs"], rep["offset"], rep["walls"]) != (len(gen.notes), gen.njs, gen.offset, len(gen.walls)):
+            fails.append(f"evaluate: its Easy is not generate.py's: {len(gen.notes)} blocks, NJS {gen.njs}, offset "
+                         f"{gen.offset}, {len(gen.walls)} walls against {rep['notes']}, {rep['njs']}, {rep['offset']}, {rep['walls']}")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"evaluate: building as generate.py does: {type(e).__name__}: {e}")
+    print("evaluate: summary without audio, v4 songs, levels built as generate.py builds them" if not fails
+          else "evaluate: FAILED")
+    return fails
+
+
+def tools_r1_audit_checks(tmp: Path) -> list[str]:
+    """tools/audit.py in 1.9.1: --simulate builds a song's levels with what create_song.py builds them with
+    (as build_into reads them: the song's saved lyrics, type of music, instrumental mark, the audio prep's
+    move, its own grid; finished as a new song's) and names the songs it built without lyrics; a song whose
+    saved moves file create_song refuses (it exits) is skipped, the run goes on (until 1.9.1 that exit ended
+    the whole run); and --ref-cache is measured again when the reference songs or the --ref folders change.
+    Made-up songs; the build itself and the audio analysis are stood in for."""
+    import contextlib
+    import inspect
+    import io
+    import types
+    import audio as A
+    fails = []
+    base = tmp / "tools-r1-audit"
+    AU = _r1_tool("audit")
+    gen = base / "gen"
+    sung_ = gen / "Zorvel - Quana"
+    _mini_song(sung_, {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 0.5)))})
+    _mini_song(gen / "Zorvel - Tesh", {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 0.5)))})
+    for f in (sung_, gen / "Zorvel - Tesh"):
+        (f / "song.egg").write_bytes(b"\0" * 16)        # (simulate builds the songs with audio)
+    keep = sung_ / ".bsmapper"
+    keep.mkdir()
+    (keep / create_song.LYRICS_FILE).write_text("[00:04.00] zorvel quana teshi\n[00:08.00] mirel dovan\n[00:12.00]\n",
+                                                encoding="utf-8")
+    (keep / create_song.MUSIC_TYPE_FILE).write_text("rock\n", encoding="utf-8")
+    (keep / create_song.INSTRUMENTAL_FILE).write_text("made up\n", encoding="utf-8")
+    (keep / "audio_prep.json").write_text(json.dumps({"shift_s": 0.25}), encoding="utf-8")
+    calls = []
+
+    class Stop(Exception):
+        pass
+
+    def stop(src, wanted, **kw):
+        calls.append((Path(src), list(wanted), kw))
+        raise Stop
+
+    fake_a = types.SimpleNamespace(duration=60.0)
+    real = (create_song.build_levels, create_song.human_grid, A.analyze)
+    defaults = {k: p.default for k, p in inspect.signature(real[0]).parameters.items()}
+    create_song.build_levels, create_song.human_grid, A.analyze = stop, (lambda s_, a_: None), (lambda p_: fake_a)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            AU.simulate(gen, 1, 7)
+        try:
+            create_song.build_into(sung_, load_song(sung_), create_song.make_parser().parse_args(["--into", str(sung_), "--seed", "7"]),
+                                   list(DIFFS), a=fake_a)
+        except Stop:
+            pass
+        # (simulate tries the next song when a build fails: its first call is the song's, build_into's the last)
+        if len(calls) < 2 or calls[0][0] != sung_ / "song.egg" or calls[-1][0] != sung_ / "song.egg":
+            fails.append(f"audit --simulate: the builds stood in for are not the song's ({[c[0] for c in calls]})")
+        else:
+            (s_src, s_want, s_kw), (i_src, i_want, i_kw) = calls[0], calls[-1]
+            same = lambda v: ("song", Path(v.folder)) if hasattr(v, "levels") else v  # noqa: E731  (a Song: by its folder)
+            # (by design otherwise: all five levels are made, finished as a new song's, with no levels kept)
+            by_design = {"neighbours", "neighbour_sps", "njs_above", "finish_ladder", "info"}
+            differ = sorted(k for k in set(s_kw) | set(i_kw) if k not in by_design
+                            and same(s_kw.get(k, defaults.get(k))) != same(i_kw.get(k, defaults.get(k))))
+            if (s_src, s_want) != (i_src, i_want) or differ or s_kw.get("finish_ladder") is not True:
+                fails.append(f"audit --simulate: its build differs from create_song's in {differ or 'its source or levels'}")
+        # the songs built without lyrics are named
+        calls.clear()
+        create_song.build_levels = lambda src, wanted, **kw: (None, 120.0, [], None, {})
+        ref = base / "ref"
+        ref.mkdir()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            AU.main(["--ref", str(ref), "--gen", str(gen), "--simulate", "5"])
+        if "1 of the 2 songs built have no lyrics" not in out.getvalue():
+            fails.append("audit --simulate: the songs built without lyrics are not named")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"audit --simulate: {type(e).__name__}: {e}")
+    finally:
+        create_song.build_levels, create_song.human_grid, A.analyze = real
+    # a song whose saved moves file create_song refuses: that song is skipped, the next one built
+    gen3 = base / "gen3"
+    for name in ("Zorvel - Abvek", "Zorvel - Brem"):
+        _mini_song(gen3 / name, {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 0.5)))})
+        (gen3 / name / "song.egg").write_bytes(b"\0" * 16)
+    (gen3 / "Zorvel - Abvek" / ".bsmapper").mkdir()
+    (gen3 / "Zorvel - Abvek" / ".bsmapper" / create_song.MOVES_FILE).write_text("{}", encoding="utf-8")
+    built_ = []
+
+    def record(src, wanted, **kw):
+        built_.append(Path(src).parent.name)
+        return None, 120.0, [], None, {}
+    create_song.build_levels, create_song.human_grid, A.analyze = record, (lambda s_, a_: None), (lambda p_: fake_a)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            AU.simulate(gen3, 5, 7)
+        if built_ != ["Zorvel - Brem"]:
+            fails.append(f"audit --simulate: a song with a moves file create_song refuses, and the next, built as {built_}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"audit --simulate: a song's moves file create_song refuses ended the run ({type(e).__name__}: {e})")
+    finally:
+        create_song.build_levels, create_song.human_grid, A.analyze = real
+    # --ref-cache
+    try:
+        ref, other, gen2, cache = base / "ref1", base / "ref2", base / "gen2", base / "ref-cache.json"
+        _mini_song(ref / "Human One", {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 0.5)))})
+        _mini_song(gen2 / "Made One", {"Expert": ("ExpertStandard.generated.dat", _v3(_r1_rows(8, 120, 0.5)))})
+        for k in range(3):
+            _mini_song(other / f"Human {k}", {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 1.0)))})
+
+        def humans(refs) -> str:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                AU.main([a_ for r in refs for a_ in ("--ref", str(r))] + ["--gen", str(gen2), "--ref-cache", str(cache)])
+            return next((ln.split(":")[1].split(",")[0].strip() for ln in out.getvalue().splitlines() if ln.startswith("== Expert")), "")
+        first = humans([ref])
+        _mini_song(ref / "Human Two", {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 1.0)))})
+        second = humans([ref])
+        third = humans([other])
+        if (first, second, third) != ("1 human levels", "2 human levels", "3 human levels"):
+            fails.append(f"audit --ref-cache: kept measurements of other reference songs ({first}, {second}, {third})")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"audit --ref-cache: {type(e).__name__}: {e}")
+    print("audit: --simulate builds as create_song, names songs without lyrics, skips a song it cannot build; "
+          "--ref-cache measured again when its songs change" if not fails else "audit: FAILED")
+    return fails
+
+
+def tools_r1_selftest_checks(tmp: Path) -> list[str]:
+    """The self-test's own checks fail when their data is missing: the python -I probe on a script that does
+    not import for another reason than a missing module (a renamed name, an error raised on import); a hit
+    check given fewer hits than wanted; a level with no measure of its swings on a sound; a tool's exit inside
+    the run; and serve_checks says "ok" only when its checks passed (against a server that answers every
+    request alike). Made-up names only."""
+    import contextlib
+    import http.server
+    import io
+    import types
+    fails = []
+    d = tmp / "tools-r1-selftest"
+    d.mkdir()
+    for name, body in (("renamed.py", "from json import zq_no_such_name\n"), ("raises.py", "raise RuntimeError('zq')\n")):
+        (d / name).write_text(body + "if __name__ == '__main__':\n    pass\n", encoding="utf-8")
+        if not _isolated_import(d / name):
+            fails.append(f"self-test: the python -I probe passed {name}, which does not import")
+    (d / "fine.py").write_text("import json\nif __name__ == '__main__':\n    pass\n", encoding="utf-8")
+    if _isolated_import(d / "fine.py"):
+        fails.append("self-test: the python -I probe failed a script that imports")
+    if _at_times([1.0], [1.0, 2.0], 0.03) or not _at_times([1.0, 2.01], [1.0, 2.0], 0.03) \
+            or _at_times([1.0, 2.1], [1.0, 2.0], 0.03):
+        fails.append("self-test: a hit check passed fewer hits than wanted, or judged the times wrong")
+    if not _onset_short("Hard", {}) or _onset_short("Hard", {"onset_hit_frac": 0.9}) \
+            or not _onset_short("Hard", {"onset_hit_frac": 0.5}):
+        fails.append("self-test: a level with no measure of its swings on a sound passed")
+    with contextlib.redirect_stdout(io.StringIO()):
+        if _verdict(lambda: sys.exit(0)) != 1 or _verdict(lambda: 0) != 0:
+            fails.append("self-test: a tool's exit inside the run gave the run's verdict")
+
+    class Same(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "1")
+            self.end_headers()
+            self.wfile.write(b"x")
+
+        def log_message(self, *args):
+            pass
+
+    class Server(http.server.ThreadingHTTPServer):
+        def page(self):
+            return (object(),)
+
+    def make_server(folder):
+        httpd = Server(("127.0.0.1", 0), Same)
+        return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"
+    folder = d / "song"
+    folder.mkdir()
+    (folder / "lv.dat").write_text("{}", encoding="utf-8")
+    (folder / "song.egg").write_bytes(b"\0" * 400)
+    fake = types.SimpleNamespace(folder=folder, levels=[types.SimpleNamespace(filename="lv.dat")], song_file="song.egg")
+    real = sys.modules.get("preview")
+    sys.modules["preview"] = types.SimpleNamespace(make_server=make_server)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            got = serve_checks(fake)
+    finally:
+        if real is not None:
+            sys.modules["preview"] = real
+        else:
+            sys.modules.pop("preview", None)
+    if not got or " ok " in out.getvalue():
+        fails.append("self-test: serve_checks said \"ok\" after its own checks failed")
+    print("self-test's own checks: the python -I probe, hit counts, a missing measure, a tool's exit and the "
+          "serve print fail when they should" if not fails else "self-test's own checks: FAILED")
     return fails
 
 
@@ -11325,8 +11817,8 @@ def main() -> int:
             if crossed_ and (d not in P_.ARM_CROSS_SHARE or any(not arm_cross(r_, b_) for r_, b_ in crossed_)
                              or len(crossed_) > 2 * P_.ARM_CROSS_SHARE[d] * pairs_ + 1):
                 fails.append(f"{d}: arms crossed {len(crossed_)} times in {pairs_} two-hand hits")
-            if m.get("onset_hit_frac", 1) < 0.85:
-                fails.append(f"{d}: only {m['onset_hit_frac']:.0%} of swings on a sound")
+            if (short_ := _onset_short(d, m)):
+                fails.append(short_)
             if m.get("parity_breaks_per100", 0) > 12:
                 fails.append(f"{d}: {m['parity_breaks_per100']:.1f} flow breaks per 100 swings")
             import elements as E
@@ -11593,14 +12085,11 @@ def main() -> int:
         # Python started with -I (isolated) leaves out the user's packages folder, where pip often
         # puts numpy, soundfile, Demucs and PyTorch: every script still runs (userpkgs.py adds
         # it back), so nothing is reported missing or reinstalled
-        import subprocess
         for script in sorted(SCRIPTS.glob("*.py")):
             if "__main__" not in script.read_text(encoding="utf-8"):
                 continue                     # a library module: imported by a script, after its path setup
-            run_ = subprocess.run([sys.executable, "-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='probe')",
-                                   str(script)], capture_output=True, text=True)    # its imports, not its main
-            if "ModuleNotFoundError" in run_.stderr:
-                fails.append(f"{script.name} does not run under python -I: {run_.stderr.strip().splitlines()[-1]}")
+            if (bad_ := _isolated_import(script)):
+                fails.append(bad_)
         # a held note the voice wobbles on (split by small loudness dips, one pitch) is one hold;
         # a run of re-sung syllables stays a run, not a hold
         wob = [nt(30.0, 64, False), nt(30.18, 64.2), nt(30.36, 64.1)]
@@ -11961,6 +12450,10 @@ def main() -> int:
         fails += restore_checks(Path(tmp))
         fails += merge_score_checks(Path(tmp))
         fails += footprint_checks(Path(tmp))
+        fails += tools_r1_footprint_checks(Path(tmp))
+        fails += tools_r1_evaluate_checks(Path(tmp))
+        fails += tools_r1_audit_checks(Path(tmp))
+        fails += tools_r1_selftest_checks(Path(tmp))
         fails += figure_checks()
         fails += looks_r1_light_bar_checks()
         fails += looks_r1_light_field_checks()
@@ -12121,4 +12614,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_verdict(main))
