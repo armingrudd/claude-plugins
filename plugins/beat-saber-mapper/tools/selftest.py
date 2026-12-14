@@ -3103,7 +3103,8 @@ def tools_r1_footprint_checks(tmp: Path) -> list[str]:
     with two time tags, a [mm:ss:xx] tag, an enhanced line's word times); a mapper named only in a level's
     label is a name ("generated" no one's); a name is found in any case and in an identifier, a one-word or
     everyday title only as written; a lyric fragment counts in single quotes and backticks (an apostrophe is
-    no quote mark) and as a YAML value; a name written with escapes in a Python or JSON string is found; a
+    no quote mark), as a YAML value and with a lyrics line's time tag in its quote (until 1.9.1 such a quote
+    was taken for code); a name written with escapes in a Python or JSON string is found; a
     quote of two words of a lyric line, or of one word of it written as sung ("ab-cd", "abcccd"), is found,
     not when its words are everyday, sung fillers or the repository's own. Run on made-up repositories: a
     text file in UTF-16 or Windows-1252 is read, one that cannot be read fails the run, a name in a file or
@@ -3166,7 +3167,9 @@ def tools_r1_footprint_checks(tmp: Path) -> list[str]:
                                        ("b.js", "const s = 'morrow vexil quinth';\n", 1, "single quotes in JavaScript"),
                                        ("c.js", "const s = `morrow vexil quinth`;\n", 1, "a template literal"),
                                        ("d.yml", "prompt: morrow vexil quinth again\n", 1, "a YAML value"),
-                                       ("e.md", "the singer's morrow vexil quinth isn't quoted\n", 0, "apostrophes")):
+                                       ("e.md", "the singer's morrow vexil quinth isn't quoted\n", 0, "apostrophes"),
+                                       ("f.md", 'sung as "[00:12.00] morrow vexil quinth" there\n', 1,
+                                        "a quote with a lyric line's time tag (no code)")):
             got = len(fc.find_in(text, Path(name), [], frags))
             if got != want:
                 fails.append(f"footprint check: a lyric fragment in {what}: {got} found, {want} expected")
@@ -3310,9 +3313,10 @@ def tools_r1_evaluate_checks(tmp: Path) -> list[str]:
 def tools_r1_audit_checks(tmp: Path) -> list[str]:
     """tools/audit.py in 1.9.1: --simulate builds a song's levels with what create_song.py builds them with
     (as build_into reads them: the song's saved lyrics, type of music, instrumental mark, the audio prep's
-    move, its own grid; finished as a new song's) and names the songs it built without lyrics; and
-    --ref-cache is measured again when the reference songs or the --ref folders change. Made-up songs; the
-    build itself and the audio analysis are stood in for."""
+    move, its own grid; finished as a new song's) and names the songs it built without lyrics; a song whose
+    saved moves file create_song refuses (it exits) is skipped, the run goes on (until 1.9.1 that exit ended
+    the whole run); and --ref-cache is measured again when the reference songs or the --ref folders change.
+    Made-up songs; the build itself and the audio analysis are stood in for."""
     import contextlib
     import inspect
     import io
@@ -3381,6 +3385,28 @@ def tools_r1_audit_checks(tmp: Path) -> list[str]:
         fails.append(f"audit --simulate: {type(e).__name__}: {e}")
     finally:
         create_song.build_levels, create_song.human_grid, A.analyze = real
+    # a song whose saved moves file create_song refuses: that song is skipped, the next one built
+    gen3 = base / "gen3"
+    for name in ("Zorvel - Abra", "Zorvel - Brem"):
+        _mini_song(gen3 / name, {"Expert": ("ExpertStandard.dat", _v3(_r1_rows(8, 120, 0.5)))})
+        (gen3 / name / "song.egg").write_bytes(b"\0" * 16)
+    (gen3 / "Zorvel - Abra" / ".bsmapper").mkdir()
+    (gen3 / "Zorvel - Abra" / ".bsmapper" / create_song.MOVES_FILE).write_text("{}", encoding="utf-8")
+    built_ = []
+
+    def record(src, wanted, **kw):
+        built_.append(Path(src).parent.name)
+        return None, 120.0, [], None, {}
+    create_song.build_levels, create_song.human_grid, A.analyze = record, (lambda s_, a_: None), (lambda p_: fake_a)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            AU.simulate(gen3, 5, 7)
+        if built_ != ["Zorvel - Brem"]:
+            fails.append(f"audit --simulate: a song with a moves file create_song refuses, and the next, built as {built_}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"audit --simulate: a song's moves file create_song refuses ended the run ({type(e).__name__}: {e})")
+    finally:
+        create_song.build_levels, create_song.human_grid, A.analyze = real
     # --ref-cache
     try:
         ref, other, gen2, cache = base / "ref1", base / "ref2", base / "gen2", base / "ref-cache.json"
@@ -3402,8 +3428,8 @@ def tools_r1_audit_checks(tmp: Path) -> list[str]:
             fails.append(f"audit --ref-cache: kept measurements of other reference songs ({first}, {second}, {third})")
     except Exception as e:  # noqa: BLE001
         fails.append(f"audit --ref-cache: {type(e).__name__}: {e}")
-    print("audit: --simulate builds as create_song, names songs without lyrics; --ref-cache measured again when "
-          "its songs change" if not fails else "audit: FAILED")
+    print("audit: --simulate builds as create_song, names songs without lyrics, skips a song it cannot build; "
+          "--ref-cache measured again when its songs change" if not fails else "audit: FAILED")
     return fails
 
 
