@@ -2593,6 +2593,20 @@ def between_free(ok: dict, need: dict) -> list[int]:
     return [c for c in (0, 1) if ok[c] and need.get(c) is None]
 
 
+def between_other_hand(diff: str, fix: list[int], single: dict, ok: dict, held: set) -> bool:
+    """Whether a hit between a dance figure's counts goes to the other hand rather than to the hand that cut
+    last (single["last"]) swinging once more to cut the figure's next pose as written (fix == [that hand]):
+    on the levels that turn a pose over for a hit between its counts (BETWEEN_TURNS), where the other hand
+    can cut now (ok), is not held for a count right after (held), and the hand that cut last has already gone
+    again its share of the one-hand hits (single: the running count, "pairs" and "same"; SAME_HAND_SHARE).
+    The next pose then comes turned over whole: the first hand's block (it did not swing again) and the other
+    hand's, if it has one (it swung here)."""
+    ls = single.get("last")
+    if not BETWEEN_TURNS.get(diff) or ls is None or fix != [ls] or not ok.get(1 - ls) or 1 - ls in held:
+        return False
+    return single["same"] >= SAME_HAND_SHARE[diff] * (single["pairs"] + 1)
+
+
 def same_way_pair(nxt: dict) -> bool:
     """Is the figure's next pose (hand -> (x, y, cut)) a pair of blocks both cut the same way? Its
     hands would come in on different swings after one of them cut a hit between the counts. Two dots
@@ -4977,6 +4991,23 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         j = min(range(len(f.poses)), key=lambda j_: abs(f.poses[j_][0] - o2))
         return abs(f.poses[j][0] - o2) > POSE_TOL or not f.poses[j][1] or j in st["used"]
 
+    def calm_between(i_, plan_) -> bool:
+        """Whether the figure's next pose after hit i_ (a hit between its counts) may come turned over: no
+        dance danced on its words (its counts are the video's), no hit being set up for (a hook, a shout,
+        the finale, the last hit: before_very), no powerful hit or sung ending's first hit here, and the next
+        count no hook, shout, finale count or last hit."""
+        f_ = figs.get(plan_.get("fig"))
+        m_ = chosen[i_]
+        if f_ is None or f_.worded or i_ in before_very or i_ in very_ids or is_priority(m_) or m_.get("final") \
+                or m_.get("phrase") or m_.get("run"):
+            return False
+        j_ = next((j for j in range(i_ + 1, len(chosen)) if count_hands(chosen[j])), None)
+        if j_ is None:
+            return True
+        n_ = chosen[j_]
+        return j_ not in very_ids and not is_priority(n_) and not n_.get("final") and not n_.get("finale") \
+            and worded_pose(n_) is None
+
     def count_hands(m2) -> set:
         """The hands of the pose hit m2 plays as a count of its figure's play (none: a hit between the
         counts, or no figure). A play not started yet is read as written: a pose of one hand holds
@@ -5764,6 +5795,15 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 if by_design_:
                     voice_rec["dance_spans"].append([round(sp_t["t0"], 3), round(sp_t.get("sung", sp_t["t1"]), 3), "ending"])
                 there_back = [c for c in there_back if c not in held_]
+            if between_other_hand(diff, fix, single, ok, held_) and calm_between(i, plan):
+                # (only the hand that cut last would swing here, once more, to cut the figure's next pose as
+                # written, while the other hand could cut it: where the hand that cut last has gone again its
+                # share of the time already (SAME_HAND_SHARE), the other hand cuts this hit and the next pose
+                # comes turned over whole (the first hand did not swing again, the other one did), as
+                # BETWEEN_TURNS plays a hit no hand is free for. Until 1.9.3 the hand that cut last always went
+                # again here, and the hardest levels' singles went to the same hand far more often than human
+                # ones)
+                fix, free = [], [1 - fix[0]]
             if fix or free or there_back:
                 ls = single["last"]
                 cur = fig_state.get(plan["inst"])
