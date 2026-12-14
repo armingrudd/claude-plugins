@@ -717,7 +717,8 @@ already below its density range more than 2% of its swings, it turns blocks only
 poses (the report's `torn_turned`, `torn_sat_out`, `torn_check`). A
 bomb on a saber's path moves to the nearest free cell at the same moment, or goes; a bomb on an
 arc's path goes (bombs are only decoration in a generated level; the arc stays).
-A One Saber block hidden behind a nearer one moves where it shows, else the block in front of it does:
+A One Saber block hidden behind a nearer one (as check.py and the preview judge it: at the speed the
+level's NJS events set) moves where it shows, else the block in front of it does:
 another lane of its row or a spot of another row (Easy and Normal keep to the two bottom rows), the move
 that adds least to the hand's reach first (never into, behind or beside a wall). A block drawn twice loses its
 copy in every level, a mapper's too: that is a file error, not style (the report's

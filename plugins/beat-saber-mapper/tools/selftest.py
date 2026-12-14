@@ -5810,6 +5810,70 @@ def fixers_r1_hand_edit_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def fixers_r1_view_motion_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py on a made-up One Saber level of a mapper's (v4.1, 120 BPM, NJS 16, eased 12% lower from beat 4
+    on: an NJS dip): a bottom-row block 0.45 s behind a middle-row block in its lane is hidden half its time on
+    screen at the dip's speed, not at the base NJS. check.py --strict reports it; fix_cubes.py --strict moves it,
+    the blocks moving as in the dip, keeps the NJS events, and check.py then reports nothing; fix_timing.py's
+    mend after a removal (smooth) moves it too. Until 1.9.1 both judged the view at the base NJS: they found
+    nothing hidden and left the level as it was, while check.py, following the NJS events, sent the user to
+    fix_cubes.py."""
+    import contextlib
+    import io
+    import bsmap
+    import fix_cubes as FC
+    import fix_timing as FT
+    import view as VW
+    from bsmap import v3_to_v4
+    fails = []
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    rows = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in [*range(4, 16), *range(24, 34)]]
+    rows += [(20.0, 1, 1, 1, 1), (20.9, 1, 0, 1, 0)]          # (blue in lane 1: middle row, then bottom row 0.45 s later)
+    nev = {"njsEvents": [{"b": 4.0, "i": 0}], "njsEventData": [{"p": 0, "e": 3, "d": -1.92}]}
+    f = tmp / "fixers-r1" / "Self Test - View Dip"
+    _mini_song(f, {"Expert": ("ExpertOneSaber.dat", v3_to_v4(_v3(sorted(rows)), {"version": "4.1.0", **nev}))})
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    info["_difficultyBeatmapSets"][0]["_beatmapCharacteristicName"] = "OneSaber"
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+
+    def judged():
+        s = load_song(f)
+        bsmap.STRICT_ALL = True                             # (as check.py --strict: a mapper's level held to every rule)
+        try:
+            got = check.check_level(s, s.levels[0], stats, None)
+        finally:
+            bsmap.STRICT_ALL = False
+        return s, s.levels[0], got["problems"], got["warnings"]
+    song, lv, p0, w0 = judged()
+    at_base = VW.hidden_cubes(lv.notes, 16.0, *VW.jump(song.bpm, 16.0, 0.0))
+    in_dip = [round(m.t, 2) for m, _, _ in VW.level_hidden(lv, song.bpm)]
+    if at_base or in_dip != [10.45] or not any("hidden behind a nearer block" in x for x in p0):
+        fails.append(f"view in an NJS dip: the made-up block is not hidden in the dip only ({in_dip} s in the dip, "
+                     f"{len(at_base)} at the base NJS) or check.py does not report it ({p0}): the case tests nothing")
+    # fix_timing's mend after a removal, on the same level
+    try:
+        sm = FT.smooth(song, lv)
+        left = [round(m.t, 2) for m, _, _ in VW.level_hidden(sm, song.bpm)]
+        if left or not sm.raw.get("njsEvents"):
+            fails.append(f"fix_timing (smooth): the block hidden in the NJS dip not moved ({left} s), or its NJS events lost")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"fix_timing (smooth) on a v4.1 One Saber level: {e.__class__.__name__}: {e}")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            FC.main([str(f), "--strict"])
+    finally:
+        bsmap.STRICT_ALL = False
+    _, lv1, p1, w1 = judged()
+    raw1 = json.loads((f / "ExpertOneSaber.dat").read_text(encoding="utf-8"))
+    moved = [(round(a.t, 2), (a.x, a.y), (b.x, b.y)) for a, b in zip(lv.notes, lv1.notes) if (a.x, a.y) != (b.x, b.y)]
+    if p1 or [x for x in w1 if x not in w0] or {k: raw1.get(k) for k in nev} != nev:
+        fails.append(f"fix_cubes --strict: a block hidden in an NJS dip (moved {moved}); check.py then reports {p1}, warns "
+                     f"anew {[x for x in w1 if x not in w0]}; NJS events {'kept' if {k: raw1.get(k) for k in nev} == nev else 'lost'}")
+    print(f"fixers r1, a One Saber block hidden in an NJS dip: moved by fix_cubes and fix_timing's mend ({moved})"
+          if not fails else "fixers r1, a One Saber block hidden in an NJS dip: FAILED")
+    return fails
+
+
 def torn_pose_fix_checks() -> list[str]:
     """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
     cuts with it, rests 2.5 s and comes back on the other swing, so its next six blocks are cut opposite
@@ -12110,6 +12174,7 @@ def main() -> int:
         fails += fixers_r1_idle_wall_checks(Path(tmp))
         fails += fixers_r1_wiki_checks(Path(tmp))
         fails += fixers_r1_hand_edit_checks(song, Path(tmp))
+        fails += fixers_r1_view_motion_checks(Path(tmp))
         fails += one_saber_ladder_checks(song, Path(tmp))
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()

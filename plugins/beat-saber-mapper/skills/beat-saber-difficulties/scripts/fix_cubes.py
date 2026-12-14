@@ -38,7 +38,8 @@ What it changes, with the same passes a new build runs (placement.py):
      (view.py: the preview's camera looks down the lanes, so a middle-row block hides a bottom-row
      one coming soon after it in its lane) moves where it shows, else the block in front of it does:
      another lane of its row or a spot of another row, the least added travel first (view.clear_view,
-     as a new build does).
+     as a new build does). The blocks move as check.py and the preview move them: at the speed the
+     level's NJS events set (v4.1), on the song's tempo map (until 1.9.1 always at the base NJS).
  11. A two-hand hit cut opposite ways in the top row (one hand up, the other down: a pose with one
      arm turned over, check.py's warning; levels generated before 1.5.3 have it where a hand came
      into a figure on the other swing) is put right where the hands' flow allows: around it, one
@@ -895,17 +896,23 @@ def _reparsed(song, lvl, raw: dict):
     return cur
 
 
-def _view_of(lvl, bpm: float | None):
-    """(njs, half jump s, how far blocks appear) for a One Saber level's view, None for other levels."""
+def _view_of(lvl, bpm: float | None, njs_ev=None) -> dict | None:
+    """A One Saber level's view as view.hidden_cubes and view.clear_view take it (njs; hj, the half jump in
+    seconds; far, how far blocks appear; motion, how they move), None for other levels. The blocks move as
+    check.py and the preview move them (view.level_motion): at the speed the level's NJS events set, `njs_ev`
+    their times in seconds on the song's tempo map (preview.njs_events_s; v4_to_v3's copy of a v4.1 level has
+    none), else as read from a v4.1 level file (until 1.9.1 always at the base NJS: a block an NJS dip hides,
+    which check.py reports, was never moved)."""
     if not bpm or lvl.characteristic != "OneSaber":
         return None
     from bsmap import default_njs
     njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
-    return (njs,) + VW.jump(bpm, njs, lvl.offset)
+    hj, far = VW.jump(bpm, njs, lvl.offset)
+    return {"njs": njs, "hj": hj, "far": far, "motion": VW.level_motion(lvl, bpm, njs_ev)}
 
 
 def _hidden_in_view(notes, view) -> int:
-    return len(VW.hidden_cubes(notes, *view)) if view else 0
+    return len(VW.hidden_cubes(notes, **view)) if view else 0
 
 
 def _arc_bombs(sliders: list, bombs) -> set:
@@ -941,7 +948,7 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
     left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
-    view_moves = VW.clear_view(left, lvl.difficulty, *view, walls=lvl.walls) if view else 0
+    view_moves = VW.clear_view(left, lvl.difficulty, walls=lvl.walls, **view) if view else 0
     turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, [], [], lvl.walls,
                                 sit=torn == "full") if torn != "off" else (0, 0)
     if not others and not turned and not sat_out:
@@ -977,10 +984,11 @@ def _torn_count(lvl, notes=None) -> int:
     return len(torn_poses(lvl.notes if notes is None else notes)) if lvl.characteristic == "Standard" else 0
 
 
-def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict | None, dict]:
+def fix_level(lvl, bpm: float | None = None, torn: str = "full", njs_ev=None) -> tuple[dict | None, dict]:
     """Fix one v2 or v3 level; returns (new level JSON or None if nothing changed, stats). `bpm`: the
     song's tempo, for a One Saber level's view (pass 10). `torn`: pass 11 in "full", "turn" (no block
-    sat out) or "off"."""
+    sat out) or "off". `njs_ev`: the NJS events of the v4.1 level `lvl` is the v3 copy of, in seconds
+    (preview.njs_events_s), for the view: its blocks move at the speed they set."""
     if lvl.version.startswith("2"):
         return _fix_level_v2(lvl, bpm, torn)
     if not lvl.version.startswith("3"):
@@ -996,7 +1004,7 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
         return None, {"skipped": "blocks do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
             "bombs_on_arcs", "hidden_in_view", "torn_poses")
-    view = _view_of(lvl, bpm)
+    view = _view_of(lvl, bpm, njs_ev)
     before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(lvl.notes, raw.get("sliders", []))),
                                                                                  len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)),
                                                                                  len(_arc_bombs(raw.get("sliders", []), lvl.bombs)),
@@ -1007,7 +1015,7 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
     left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
-    view_moves = VW.clear_view(left, lvl.difficulty, *view, walls=lvl.walls) if view else 0
+    view_moves = VW.clear_view(left, lvl.difficulty, walls=lvl.walls, **view) if view else 0
     turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, raw.get("sliders", []),
                                 raw.get("burstSliders", []), lvl.walls, sit=torn == "full") if torn != "off" else (0, 0)
     if not others and not turned and not sat_out:
@@ -1225,7 +1233,8 @@ def _ladder_news(song, lvl, r0: float | None, r1: float | None, ratings: dict) -
     return out
 
 
-def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None = None) -> tuple[dict | None, dict]:
+def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None = None,
+                      njs_ev=None) -> tuple[dict | None, dict]:
     """fix_level, keeping pass 11's changes only where check.py then reports nothing it did not before
     (a density below the difficulty's usual range, from the blocks sat out, say; or, with the level's new
     rating, two neighbours in the song's ladder about the same level) and a density already below that
@@ -1234,11 +1243,11 @@ def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None 
     reported). `ratings`: (mode, difficulty) -> the rating of each of the song's levels as it is now
     (pass the same dict for all of a song's levels: this level's goes in it, or the level as changed, to be
     rated when a later level's ladder check needs it). `lvl` is left as it is (each try works on a fresh
-    copy)."""
+    copy). `njs_ev`: as fix_level takes it."""
     if not _torn_count(lvl):
         # (on a fresh copy too: until 1.9.1 the passes moved and turned the song's own blocks here, and a later
         # level's ladder check rated this one as the passes had left them, the blocks they took out still in it)
-        data, stats = fix_level(_reparsed(song, lvl, lvl.raw), bpm)
+        data, stats = fix_level(_reparsed(song, lvl, lvl.raw), bpm, njs_ev=njs_ev)
         if ratings is not None:
             ratings[(lvl.characteristic, lvl.difficulty)] = lvl if data is None else _reparsed(song, lvl, data)
         return data, stats
@@ -1246,7 +1255,7 @@ def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None 
     before, dens0, r0 = _check_messages(song, lvl)
     data, stats, why, r_new = None, {}, [], None
     for torn in ("full", "turn", "off"):
-        data, stats = fix_level(_reparsed(song, lvl, lvl.raw), bpm, torn)
+        data, stats = fix_level(_reparsed(song, lvl, lvl.raw), bpm, torn, njs_ev)
         if torn == "off" or data is None or not (stats.get("torn_turned") or stats.get("torn_sat_out")):
             break
         after, dens1, r1 = _check_messages(song, _reparsed(song, lvl, data))
@@ -1300,11 +1309,14 @@ def main(argv=None):
             if want and lvl.difficulty not in want:
                 continue
             v4_file = lvl.raw if lvl.version.startswith("4") else None
-            lights = None
+            lights = njs_ev = None
             if v4_file is not None:                         # (a v4 file: worked on as v3 data, written back as v4)
                 if lvl.bombs:                               # (its lights are in the song's lightshow file, not in the v3 copy)
                     import preview as PV
                     lights = PV.light_events(song, lvl)
+                if lvl.characteristic == "OneSaber":        # (its NJS events, for the view: nor are they)
+                    import preview as PV
+                    njs_ev = PV.njs_events_s(song, lvl)
                 lvl = _reparsed(song, lvl, v4_to_v3(v4_file))
             copied, twice = drop_copies(lvl.raw)            # (a block drawn twice: a file error, in any level)
             if not lvl.strict:                              # (a mapper's level: only with --strict)
@@ -1320,7 +1332,7 @@ def main(argv=None):
                 continue
             if copied is not None:
                 lvl = _reparsed(song, lvl, copied)
-            data, stats = fix_level_checked(song, lvl, song.bpm, ratings)
+            data, stats = fix_level_checked(song, lvl, song.bpm, ratings, njs_ev)
             if copied is not None:
                 stats["copies_removed"] = twice
                 if data is None:

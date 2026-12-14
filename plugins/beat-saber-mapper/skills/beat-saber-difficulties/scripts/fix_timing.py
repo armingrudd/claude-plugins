@@ -273,11 +273,15 @@ def smooth(song, lvl) -> Level:
     import fix_walls
     import elements as E
     v4_file = lvl.raw if _version_of(lvl.raw).startswith("4") else None
+    njs_ev = None
     if v4_file is not None:
+        if lvl.characteristic == "OneSaber":            # (its NJS events, for the view: the v3 copy has none)
+            import preview as PV
+            njs_ev = PV.njs_events_s(song, lvl)
         lvl = level_from(song, lvl, v4_to_v3(v4_file))
     # (poses cut opposite ways: fix_cubes.py's own pass 11; the song's tempo for a One Saber level's view,
-    # as fix_cubes.py gives it)
-    raw, _ = fix_cubes.fix_level(lvl, song.bpm, torn="off")
+    # its blocks moving at the speed its NJS events set, as fix_cubes.py gives it: until 1.9.1 at the base NJS)
+    raw, _ = fix_cubes.fix_level(lvl, song.bpm, torn="off", njs_ev=njs_ev)
     lv = level_from(song, lvl, raw) if raw is not None else lvl
     if _version_of(lv.raw).startswith("3") and lv.raw.get("sliders"):
         crowded = {id(s) for s in E.crowded_arcs(lv.notes, lv.raw["sliders"])}
