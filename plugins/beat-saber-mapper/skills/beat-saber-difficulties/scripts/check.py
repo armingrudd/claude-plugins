@@ -260,7 +260,8 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if blocked:
         strict.append(f"{blocked} blocks with another block on the side their swing enters from")
     # flow: a hand cutting (nearly) the same way again with no time to bring the saber back (a turn of
-    # 90 degrees or more flows; a dot can be cut either way), as the preview marks it (metrics.flow_breaks).
+    # 90 degrees or more flows; a dot is the swing the flow needs, the other way from the hand's cut before it,
+    # either way 2 s after it), as the preview marks it (metrics.flow_breaks).
     # Until 1.9.1 only the rates below judged the flow, though generated levels promise this rule
     fb = flow_breaks(lvl.notes)
     if fb:

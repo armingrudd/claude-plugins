@@ -1508,6 +1508,21 @@ def checkers_r1_flow_checks() -> list[str]:
         got = int(flow[0].split()[0]) if flow else 0
         if got != want or got != len(marked):
             fails.append(f"flow: check.py found {got} flow breaks, the preview marks {len(marked)}, {want} made")
+    # a dot is the swing the flow needs, the other way from the cut before it, as metrics.parity_breaks counts it:
+    # "down, dot, up" 0.5 s apart breaks the flow; a dot 2.1 s after the down comes in fresh, either way; a Mapping
+    # Extensions angle is not judged across, and stops nothing
+    import metrics
+    for name, cuts, want in (("down, dot, up", ((1.0, 1), (1.5, 8), (2.0, 0)), 1),
+                             ("the dot 2.1 s after the down", ((1.0, 1), (3.1, 8), (3.6, 0)), 0),
+                             ("an angle between", ((1.0, 1), (1.5, 1045), (2.0, 1)), 0)):
+        notes = [_cube(t, 1, 0, 0, d) for t, d in cuts]
+        try:
+            got = len(metrics.flow_breaks(notes))
+        except Exception as e:  # noqa: BLE001
+            got = f"{type(e).__name__}: {e}"
+        par = metrics.parity_breaks(metrics.swings(notes))
+        if got != want or par != want:
+            fails.append(f"flow: {name}: {got} flow breaks, {par} parity breaks, {want} made")
     print("flow: check.py's flow rule is the preview's" if not fails else "flow: FAILED")
     return fails
 

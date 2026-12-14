@@ -109,25 +109,35 @@ def parity_breaks(sws: list[list[Note]], max_gap: float = 2.0) -> int:
     return breaks
 
 
+DOT_FRESH_S = 2.0        # a dot this long after the hand's swing before is a fresh swing, cut either way (flow_breaks)
+OPPOSITE = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5}   # the cut the other way (up / down, up-left / down-right...)
+
+
 def flow_breaks(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[tuple[list[Note], list[Note]]]:
     """(swing before, swing) for each flow break: a hand cutting (nearly) the same way again, less than 90
     degrees from the way its swing before left (swing_exit_dir), sooner than reset_s after that swing's last
-    block: no time to bring the saber back. A dot can be cut either way: the next cut after one is free. The
-    rule check.py holds generated levels to, as the preview marks it and fix_cubes.py turns it. In time order."""
+    block: no time to bring the saber back. A dot is the swing the flow needs, the other way from the hand's
+    cut before it; one the hand comes in on DOT_FRESH_S after its swing before goes either way (as
+    parity_breaks counts it). A cut of none of the game's nine directions (a Mapping Extensions angle) is not
+    judged across. The rule check.py holds generated levels to, as the preview marks it and fix_cubes.py turns
+    it. In time order."""
     out = []
     sws = swings(sorted(notes, key=lambda n: n.t))
     for c in (0, 1):
-        prev = None
+        prev = None                     # (swing before, the way it leaves, its first block's time)
         for sw in (s for s in sws if s[0].c == c):
             d = swing_dir(sw)
-            if d == 8:
-                prev = None
+            if d == 8:                  # (a dot: cut the other way from the swing before, unless it comes in fresh)
+                prev = None if prev is None or sw[0].t - prev[2] >= DOT_FRESH_S else (sw, OPPOSITE[prev[1]], sw[0].t)
                 continue
-            if prev is not None and sw[0].t - prev[-1].t < reset_s:
-                (x0, y0), (x1, y1) = DIR_VEC[swing_exit_dir(prev)], DIR_VEC[d]
+            if d not in DIR_VEC or swing_exit_dir(sw) not in DIR_VEC:
+                prev = None             # (a Mapping Extensions angle: not judged; DIR_VEC[d] would stop check.py)
+                continue
+            if prev is not None and sw[0].t - prev[0][-1].t < reset_s:
+                (x0, y0), (x1, y1) = DIR_VEC[prev[1]], DIR_VEC[d]
                 if x0 * x1 + y0 * y1 > 0.01:        # less than 90 degrees apart
-                    out.append((prev, sw))
-            prev = sw
+                    out.append((prev[0], sw))
+            prev = (sw, swing_exit_dir(sw), sw[0].t)
     return sorted(out, key=lambda p: (p[1][0].t, p[1][0].c))
 
 
