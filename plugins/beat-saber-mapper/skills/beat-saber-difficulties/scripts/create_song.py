@@ -3658,10 +3658,11 @@ def lightshow_for_entry(song, folder: Path, fn: str, new_files: list[str], need_
 
 
 def refuse_time_offset(song) -> None:
-    """--into stops on a song with a time offset (a v2 Info.dat's _songTimeOffset): the game plays its levels
-    that much off its audio, as this plugin's tools read them (metrics, swap_audio.py, merge.py), and levels
-    built from the audio would be off its own levels by as much. Until 1.9.1 they were written so, and neither
-    the report's on_sounds nor check.py (which leave the offset out) showed it."""
+    """create_song.py --into stops on a song with a time offset (a v2 Info.dat's _songTimeOffset): the game plays
+    its levels that much off its audio, as this plugin's tools read them (metrics, swap_audio.py, merge.py), and
+    levels built from the audio would be off its own levels by as much. Until 1.9.1 they were written so, and
+    neither the report's on_sounds nor check.py (which leave the offset out) showed it. (Checked before add_into,
+    not in it: ladder.py calls add_into after it has moved levels aside.)"""
     off = float(getattr(song, "song_offset", 0.0) or 0.0)
     if abs(off) > 1e-6:
         sys.exit(f"{Path(song.folder).name}: the song has a time offset (_songTimeOffset {off:+.3f} s): levels built from "
@@ -3688,7 +3689,6 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         kept = keep_given_marks(folder, args)
         print("Nothing to do: every difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
-    refuse_time_offset(song)
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it. "
@@ -3813,7 +3813,6 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         kept = keep_given_marks(folder, args)
         print("Nothing to do: every One Saber difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
-    refuse_time_offset(song)
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it.")
@@ -3996,6 +3995,8 @@ def main(argv=None):
         if (Path(args.into) / ".bsmapper" / "audio-swap-pending").exists():   # (swap_audio.py --remake builds in it itself)
             sys.exit(f"{Path(args.into).name}: an audio swap or lead-in is waiting (swap_audio.py): check it, then "
                      "--finish it (or --undo it) before building levels on it.")
+        from bsmap import load_song
+        refuse_time_offset(load_song(Path(args.into)))
         if args.one_saber:
             return add_one_saber_into(Path(args.into), args, wanted)
         return add_into(Path(args.into), args, wanted)
