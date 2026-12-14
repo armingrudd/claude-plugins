@@ -328,7 +328,7 @@ def fill_lightshow(ls: dict, gen: dict, gaps, bpm: float) -> int:
     (its event box groups are left as they are). Returns how many."""
     inside = lambda b: any(g0 <= b * 60.0 / bpm <= g1 for g0, g1 in gaps)  # noqa: E731
     basic, boost = _Rows(ls.get("basicEventsData")), _Rows(ls.get("colorBoostEventsData"))
-    new = [{"b": e.get("b", 0), "i": basic.add(t=e.get("et", 0), i=e.get("i", 0), f=e.get("f", 1))}
+    new = [{"b": e.get("b", 0), "i": basic.add(t=e.get("et", 0), i=e.get("i", 0), f=e.get("f", 0))}  # (no f: 0; until 1.9.1 1)
            for e in gen.get("basicBeatmapEvents", []) if inside(e.get("b", 0))]
     new_boost = [{"b": e.get("b", 0), "i": boost.add(b=1 if e.get("o") else 0)}
                  for e in gen.get("colorBoostBeatmapEvents", []) if inside(e.get("b", 0))]

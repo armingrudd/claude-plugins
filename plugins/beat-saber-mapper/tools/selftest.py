@@ -11735,6 +11735,48 @@ def security_r1_outside_names_checks() -> list[str]:
     return fails
 
 
+def security_r1_njs_zero_checks(tmp: Path) -> list[str]:
+    """1.9.1: an NJS of 0 (left out) is the level's default NJS in the multi-note hit checks' blocked-entry
+    window (multihits), as in the rest of the plugin; until 1.9.1 it was read as 10, an Expert+ level's window
+    the slow one (made-up level)."""
+    import multihits as MH
+    from bsmap import default_njs, mode_entry_window
+    fails = []
+    notes = [(float(b), 1 + b % 2, 0, b % 2, 1) for b in range(2, 6)]
+    song = load_song(_mini_song(tmp / "Zq Njs", {"ExpertPlus": ("ExpertPlus.dat", _v3(notes))}).folder)
+    lv = song.levels[0]
+    lv.njs = 0.0
+    got, want = MH._Level(lv, song.bpm, [], []).entry, mode_entry_window("Standard", default_njs("ExpertPlus"))
+    if abs(got - want) > 1e-9:
+        fails.append(f"njs 0: the multi-note checks' entry window is {got:.3f} s on Expert+, meant {want:.3f} s")
+    return fails
+
+
+def security_r1_missing_value_checks(tmp: Path) -> list[str]:
+    """1.9.1: a v3 or v4 light event with no brightness (f) has brightness 0, as official files leave out a 0
+    (create_song's lightshow reading, swap_audio's lights in the gaps; v2's _floatValue keeps its default of 1),
+    and an arc with no mu/tmu read from a v3 file is written to v4 with 0, as bsmap reads it (made-up events)."""
+    import create_song as CS
+    import elements as E
+    import swap_audio as SA
+    fails = []
+    ls = {"version": "4.0.0", "basicEvents": [{"b": 1.0, "i": 0}], "basicEventsData": [{"t": 1, "i": 1}]}
+    (tmp / "Zq.lightshow.dat").write_text(json.dumps(ls), encoding="utf-8")
+    song = load_song(_mini_song(tmp / "Zq Lights", {"Hard": ("Hard.dat", _v3([(2.0, 1, 0, 0, 1)]))}).folder)
+    got = CS.lightshow_events(song, tmp, "Zq.lightshow.dat", song.bpm)
+    if [e["_floatValue"] for e in got] != [0]:
+        fails.append(f"missing f: a v4 lightshow event with no f read as {[e['_floatValue'] for e in got]}, meant [0]")
+    out: dict = {}
+    SA.fill_lightshow(out, {"basicBeatmapEvents": [{"b": 2.0, "et": 1, "i": 1}]}, [(0.0, 10.0)], 120.0)
+    if [r.get("f") for r in out.get("basicEventsData", [])] != [0]:
+        fails.append(f"missing f: a v3 light event with no f filled in as {out.get('basicEventsData')}, meant f 0")
+    arc = {"b": 1.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 2.0, "tx": 1, "ty": 1, "tc": 0, "m": 0}
+    rows = E.beatmap_v4([], [], [], [arc], [])["arcsData"]
+    if [(r.get("m"), r.get("tm")) for r in rows] != [(0, 0)]:
+        fails.append(f"missing mu: a v3 arc with no mu/tmu written to v4 as {rows}, meant m 0, tm 0")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -14854,6 +14896,8 @@ def main() -> int:
         fails += preview_r1_njs_zero_checks()
         fails += preview_r1_odd_cut_checks()
         fails += security_r1_outside_names_checks()
+        fails += security_r1_njs_zero_checks()
+        fails += security_r1_missing_value_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

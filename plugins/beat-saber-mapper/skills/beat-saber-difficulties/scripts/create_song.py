@@ -3590,7 +3590,7 @@ def lightshow_events(song, folder: Path, name: str, bpm: float) -> list[dict]:
         i = e.get("i", 0)
         x = data[i] if isinstance(i, int) and 0 <= i < len(data) else {}
         out.append({"_time": round(song.beat_to_sec(float(e.get("b", 0))) * bpm / 60.0, 4), "_type": x.get("t", 0),
-                    "_value": x.get("i", 0), "_floatValue": x.get("f", 1)})
+                    "_value": x.get("i", 0), "_floatValue": x.get("f", 0)})  # (v4 leaves out f 0: until 1.9.1 read as 1)
     return out
 
 

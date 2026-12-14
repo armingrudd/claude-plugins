@@ -31,7 +31,7 @@ from __future__ import annotations
 import bisect
 import math
 
-from bsmap import (DIR_VEC, STACK_S, Note, blocked_entry, mode_entry_window, opposite_cuts, wall_covers, wall_hides,
+from bsmap import (DIR_VEC, STACK_S, Note, blocked_entry, default_njs, mode_entry_window, opposite_cuts, wall_covers, wall_hides,
                    wall_keeps_out)
 
 STACKS_PER_MIN = {"Normal": 0.5, "Hard": 1.5, "Expert": 5.0, "ExpertPlus": 9.0}   # at most (fewer hard hits: fewer)
@@ -228,7 +228,8 @@ class _Level:
         self.notes = sorted(lv.notes, key=lambda n: n.t)
         self.times = [n.t for n in self.notes]
         self.beat = 60.0 / bpm
-        self.entry = mode_entry_window("Standard", lv.njs)
+        # (an NJS of 0, left out, as the level's default: until 1.9.1 read as 10, the slow window)
+        self.entry = mode_entry_window("Standard", lv.njs if lv.njs > 0.01 else default_njs(d))
         self.vision = PL.VISION_S[d]
         self.cross = PL.CROSS_S[d]
         self.total = len(self.notes)
