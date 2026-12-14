@@ -13,6 +13,10 @@ own version, with the plays and records set on it since the merge:
 A score with nowhere to go stays under the merged song's id: one of a level the merged song got
 after the merge, or one whose place already holds a score. Nothing is lost: the merged folder is
 moved aside to the archive, not deleted, and its scores come back if it is put back.
+A merged song made in one of the originals' folders (merge.py until 1.9.0, when its name was that
+version's) is moved aside first. A merge made with --out moved no originals: there is nothing to
+put back. A merge that stopped half way (its merge.json says "complete": false) is put back as far
+as it went.
 """
 from __future__ import annotations
 
@@ -70,12 +74,21 @@ def main():
     if not man_path.exists():
         sys.exit("This folder was not made by merge.py.")
     man = json.loads(man_path.read_text(encoding="utf-8"))
+    if not man.get("originals"):
+        # (until 1.9.1 an IndexError, after nothing was changed)
+        sys.exit("This merge moved no original folders (made with --out, or stopped before it moved any): there is "
+                 "nothing to put back. Delete the merged folder if you do not want it.")
+    here = str(folder.resolve()).casefold()
+    todo = []
     for o in man["originals"]:
         src, dst = Path(o["archived_to"]), Path(o["from"])
-        if dst.exists():
+        if man.get("complete") is False and dst.exists() and not src.exists():
+            continue                                        # (a merge that stopped before it moved this one)
+        if dst.exists() and str(dst.resolve()).casefold() != here:
             sys.exit(f"{dst} already exists; not overwriting.")
         if not src.exists():
             sys.exit(f"Archived folder {src} is missing.")
+        todo.append(o)
     pd = man.get("playerdata", {})
     moved = stayed = 0
     if pd.get("path"):
@@ -100,14 +113,15 @@ def main():
             if p == pd_path:
                 moved, stayed = m, s
             p.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
-    for o in man["originals"]:
-        shutil.move(o["archived_to"], o["from"])
-    # park the merged folder in the archive (outside CustomLevels, so the game won't list it)
+    # park the merged folder in the archive (outside CustomLevels, so the game won't list it), first: it can sit in
+    # an original's folder (until 1.9.1 unmerge.py then refused for good)
     keep = Path(man["originals"][0]["archived_to"]).parent / (folder.name + " (unmerged)")
     if keep.exists():
         keep = keep.with_name(f"{keep.name} {datetime.now():%Y%m%d-%H%M%S}")
     shutil.move(str(folder), str(keep))
-    print(f"Restored {len(man['originals'])} original folders. The merged folder was moved aside to '{keep}' "
+    for o in todo:
+        shutil.move(o["archived_to"], o["from"])
+    print(f"Restored {len(todo)} original folders. The merged folder was moved aside to '{keep}' "
           "(delete it when you're happy).")
     if pd.get("path"):
         print(f"Scores: {moved} moved back" + (f", {stayed} stay under the merged song's id" if stayed else "")
