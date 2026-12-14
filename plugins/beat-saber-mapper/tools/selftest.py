@@ -5836,6 +5836,80 @@ def songbuild_r1_tempo_count_checks() -> list[str]:
     return fails
 
 
+def songbuild_r1_singing_order_checks() -> list[str]:
+    """build_levels reads the voice's syllable attacks and the lead line off the lyric lines as it sings them
+    (a made-up voice and aligner, the build stopped where it tracks the beats): plain lyrics once the voice has
+    timed them, a line given 1.5 s late once moved to where the voice sings it. Until 1.9.1 plain lyrics gave no
+    attacks at all and a moved line kept those of where it had been."""
+    import types
+    import align
+    import vocals
+    CS = create_song
+    hop = 0.01
+    fails = []
+
+    class Stop(Exception):
+        pass
+
+    def voice_of(onsets):
+        t_ = np.arange(3000) * hop                       # (it sings from its first attack to its last)
+        va = types.SimpleNamespace(hop_s=hop, onsets=np.asarray(onsets, dtype=float),
+                                   rms=np.where((t_ >= onsets[0]) & (t_ <= onsets[-1] + 0.25), 0.5, 0.0))
+        return types.SimpleNamespace(a=va, notes=[{"t": float(t), "strength": 1.0, "joined": False} for t in onsets],
+                                     holds=[], runs=[], split_holds=lambda onsets_: None)
+
+    def run(lyrics, voice, placed, moved_to):
+        """a's lyric lines, attacks and the lines attach_lead saw, after build_levels' singing steps."""
+        a = types.SimpleNamespace(hop_s=hop, flux=np.zeros(3000), onsets=np.arange(0.0, 30.0, 0.5), duration=30.0,
+                                  frame=lambda t: int(max(0, min(2999, round(t / hop)))))
+        seen = {}
+        real = (vocals.available, vocals.voice, vocals.cached_stem, vocals.stem_model, vocals.parts, vocals.stem_path,
+                align.time_plain, align.voice_words, align.sung_after_pause, CS.A.track_beats, CS.attach_lead)
+
+        def words(path, lines):
+            got = moved_to or list(lines)
+            return ([{"t": t0 + 0.1, "end": t0 + 0.4, "score": 0.9, "line": i, "word": "x"}
+                     for i, (t0, _, _) in enumerate(got)], got, [bool(moved_to)] * len(got),
+                    {"own": len(got) if moved_to else 0, "median": -1.5 if moved_to else 0.0, "stopped": []})
+
+        def stop(*args_, **kw_):
+            raise Stop()
+
+        def lead(a_, info_=None):
+            seen["lead_lines"] = [round(x[0], 2) for x in a_.lyrics]
+            a_.lead = None
+        try:
+            vocals.available, vocals.voice = (lambda: True), (lambda p: voice)
+            vocals.cached_stem, vocals.stem_model = (lambda p: None), (lambda p: "made-up")
+            vocals.parts, vocals.stem_path = (lambda p, pitch=False: None), (lambda p, folder=None: Path("voice.flac"))
+            align.time_plain = lambda path, plain: {"lines": list(placed), "left_out": []}
+            align.voice_words, align.sung_after_pause = words, (lambda given, w: [])
+            CS.A.track_beats, CS.attach_lead = stop, lead
+            try:
+                CS.build_levels(Path("made-up song.ogg"), [], bpm=120.0, a=a, lyrics=lyrics, title="Made Up", info={})
+            except Stop:
+                pass
+        finally:
+            (vocals.available, vocals.voice, vocals.cached_stem, vocals.stem_model, vocals.parts, vocals.stem_path,
+             align.time_plain, align.voice_words, align.sung_after_pause, CS.A.track_beats, CS.attach_lead) = real
+        return a, seen
+
+    lines = [(10.0, "Mira tolu vani", 14.8), (15.0, "Vela hoka suna", 19.8)]
+    a, _ = run(CS.Lyrics([], plain=[t for _, t, _ in lines]), voice_of(np.arange(10.0, 20.0, 0.5)), lines, None)
+    att = len(getattr(a, "voice_attacks", []))
+    if [x[0] for x in a.lyrics] != [10.0, 15.0] or att != 20 or int(np.sum(getattr(a, "syll", 0))) != 20:
+        fails.append(f"singing: plain lyrics timed from the voice give {att} of its 20 syllable attacks")
+    late = [(11.5, "Mira tolu vani", 15.5)]
+    a, seen = run(CS.Lyrics(late), voice_of(np.arange(10.0, 14.0, 0.25)), [], [(10.0, "Mira tolu vani", 14.0)])
+    va = sorted(float(x) for x in getattr(a, "voice_attacks", []))
+    if len(va) != 16 or (va and va[0] != 10.0) or seen.get("lead_lines") != [10.0]:
+        fails.append(f"singing: a line moved 1.5 s earlier onto the voice keeps {len(va)} of its 16 attacks "
+                     f"(first {va[0] if va else None}), the lead line read off the lines at {seen.get('lead_lines')}")
+    print("singing: the voice's attacks and the lead line read off the lines as sung (plain lyrics timed, lines "
+          "moved onto the voice)" if not fails else "singing: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9177,6 +9251,7 @@ def main() -> int:
         fails += studio_grid_checks()
         fails += songbuild_r1_tempo_count_checks()
         fails += songbuild_r1_shift_moves_checks(Path(tmp))
+        fails += songbuild_r1_singing_order_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

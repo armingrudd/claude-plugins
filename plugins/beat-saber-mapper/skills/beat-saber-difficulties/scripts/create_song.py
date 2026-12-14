@@ -2057,6 +2057,26 @@ def attach_words(a: A.Audio, info: dict | None = None) -> None:
             print("lyrics timing: " + note, file=sys.stderr)
 
 
+def attach_singing(a: A.Audio, src: Path, lyrics, saved_lyrics_move: float = 0.0, instrumental: bool = False,
+                   title: str = "", hook_offset: float = 0.0, info: dict | None = None) -> None:
+    """build_levels' first steps, the singing: the lyric lines as the build sings them (song_lines), the
+    separated voice and parts (attach_voice), plain lyrics timed from the voice (time_plain_lyrics), the hook's
+    words, the lines moved to where the voice sings them (attach_words), and then what is read off the final
+    lines: the voice's syllable attacks and the lines' gaps (voice_lines), a lead instrument's line where nobody
+    sings (attach_lead). Until 1.9.1 the attacks and the lead line were read before plain lyrics were timed and
+    before attach_words moved the lines (plain lyrics had no attacks; a moved line kept those of where it had been)."""
+    song_lines(a, lyrics, src, saved_lyrics_move, info)
+    attach_voice(a, src, info)
+    if getattr(lyrics, "plain", None):
+        a.lyrics = time_plain_lyrics(a, lyrics.plain, info)
+    a.instrumental = bool(instrumental)                     # (no singing: the separated voice is an instrument)
+    a.hook_words = hook_words(title, a.lyrics)
+    a.hook_offset = hook_offset
+    attach_words(a, info)
+    voice_lines(a, info)
+    attach_lead(a, info)
+
+
 DENSITY_CATCH_UP = 3      # at most this many steps busier (each about 10% more hits) ...
 DENSITY_AIM = 0.95        # ... towards this share of the human maps' median density of the difficulty
 PACE_REACH = 2            # --pace: up to this many steps more where its own land on the same hits
@@ -2350,7 +2370,8 @@ def attach_lead(a: A.Audio, info: dict | None = None) -> None:
 def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
     """The song's voice on its own (vocals.py, when the Demucs separator is installed): where
     each sung note starts becomes the generator's "sung note" signal (instead of a guess from the
-    mixed song), and its held notes and runs of re-sung syllables become arcs and chains."""
+    mixed song), and its held notes and runs of re-sung syllables become arcs and chains. Its
+    syllables' attacks inside the lyric lines are read once the lines are final (voice_lines)."""
     if hasattr(a, "voice"):
         return
     a.voice = None
@@ -2392,6 +2413,17 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
         v = 0.45 + 0.3 * min(n["strength"], 1.2) if not n["joined"] else min(0.6, 0.45 * n["strength"])
         sing[max(0, f - 2):f + 3] = np.maximum(sing[max(0, f - 2):f + 3], v)
     a.sing_mix, a.sing = getattr(a, "sing", None), sing
+
+
+def voice_lines(a: A.Audio, info: dict | None = None) -> None:
+    """What the separated voice sings inside the lyric lines as the build sings them: its syllables'
+    attacks (a.syll, a.voice_attacks) and where it sings with no line over it (the report's lyrics_gaps).
+    Read once the lines are final: plain lyrics timed from the voice (time_plain_lyrics) and lines moved
+    to where the voice sings them (attach_words). Until 1.9.1 attach_voice read them off the lines as given:
+    plain lyrics, not timed yet, had no attacks at all (no sung tag to end on, no hook entrance, no landing
+    block for an arc), and a line moved onto the voice kept the attacks of where the lyrics had put it."""
+    if getattr(a, "voice", None) is None:
+        return
     # where the voice starts a syllable at all, raspy or shouted ones too (a block between the
     # beats may go on one; nothing else reads this)
     syll = np.zeros_like(a.flux)
@@ -2802,15 +2834,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     a = a or A.analyze(src)
     a.src = str(src)                                        # (the beat its blocks are judged on: timing.tracked_beat)
     # timed lyrics: where each sung line starts, and which lines carry the hook (the title's words)
-    song_lines(a, lyrics, src, saved_lyrics_move, info)
-    attach_voice(a, src, info)
-    if getattr(lyrics, "plain", None):
-        a.lyrics = time_plain_lyrics(a, lyrics.plain, info)
-    a.instrumental = bool(instrumental)                     # (no singing: the separated voice is an instrument)
-    attach_lead(a, info)
-    a.hook_words = hook_words(title, a.lyrics)
-    a.hook_offset = hook_offset
-    attach_words(a, info)
+    attach_singing(a, src, lyrics, saved_lyrics_move, instrumental, title, hook_offset, info)
     found = beats_override is None and not bpm
     if beats_override is not None:
         beats = np.asarray(beats_override, dtype=float)
