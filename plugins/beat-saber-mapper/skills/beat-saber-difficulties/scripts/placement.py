@@ -1005,9 +1005,9 @@ def _syllables(word: str) -> int:
 
 def hook_word_times(lyr: list, hooks: set, by_place: bool = False):
     """Roughly when each hook word is sung: a line's time tag is when it starts, and a hook word
-    later in the line ("you took me up tomorrow") comes as far into the line as its syllables
+    later in the line ("sena vo meli kalindor") comes as far into the line as its syllables
     are (the line taken as lasting until the next one, at most 6 s). by_place: {k: times} for
-    the first, second, ... hook word of a line (sung to different notes: "to-MOR-row, to-mor-ROW")."""
+    the first, second, ... hook word of a line (sung to different notes: "ka-LIN-door, ka-lin-DOOR")."""
     out, places = [], {}
     for i, (t0, text, t1) in enumerate(lyr):
         toks = re.findall(LW.WORD_PAT, text.lower())
@@ -1342,7 +1342,7 @@ LINE_HOOK_PAST_S = 0.3          # ... and no further past where the line's sylla
 
 def hooks_from_lines(moms: list[dict], a: A.Audio, hits: list[dict], lyr: list, hooks: set) -> list[dict]:
     """A line that sings the hook but got no hook hit from its sound, the aligner or its repeats
-    (a line of just the title, "Mr. Moonbeam", sung over other backing: the aligner skips a line
+    (a line of just the title, "Vel Moruni", sung over other backing: the aligner skips a line
     that short, and the sound matches no other chorus). Its hook word is sung about where the
     line's syllables put it (as hook_word_times; LINE_HOOK_WIN_S around its start, never
     LINE_HOOK_PAST_S past its end, where the line's other words are sung): the strong hit there
@@ -1408,7 +1408,7 @@ def line_entry(moms: list[dict], a: A.Audio, t0: float, m: dict, off: float = 0.
     """Where a line opening with the hook word really starts: the voice's first attack near the
     line's time tag that comes after a breath (0.15 s quiet), the hit on it, moved by off
     (--hook-offset, as every hook; until 1.9.1 not moved). A strong beat near the tag can fall on
-    the last syllable before the breath ("...la, la | Go home"): an arc from it reads as early.
+    the last syllable before the breath ("...la, la | Zu mel"): an arc from it reads as early.
     Returns m when the voice shows no such entry, or no hit is on it."""
     v = getattr(a, "voice", None)
     va = getattr(a, "voice_attacks", None)
@@ -1515,7 +1515,7 @@ TEMPLATE_TOL_S = 0.08    # sure word times this close (after their hook) are one
 TEMPLATE_MIN = 3         # an echo word's place needs this many sure times (a hook word sung again: 2)
 PAIR_S = 0.7             # a word sung again this soon is a pair: two doubles linked by arcs
 PAIRED_LINE_S = 2.0      # a chorus line with placed pairs: no voice-run arced burst this soon after a pair
-TEMPLATE_HOOK_S = 1.0    # the hook word sung again within this long after the first ("dance dance")
+TEMPLATE_HOOK_S = 1.0    # the hook word sung again within this long after the first ("zim zim")
 
 
 def line_template(words: list[dict], hook_times: list[float], hooks: set, echo_words: set) -> list[tuple]:
@@ -1606,7 +1606,7 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
     # each place a line sings the hook word is found by its own sound (a line singing it twice
     # sings it to different notes); a place sung only once in the song goes with the first
     places = hook_word_times(lyr, hooks, by_place=True)
-    # where the aligner already knows the line sings the hook again at once ("dance dance": the line
+    # where the aligner already knows the line sings the hook again at once ("zim zim": the line
     # template has it), that is the second hook word: a pair placed after the first, not a place
     # of its own
     if len(places) > 1 and words:
@@ -1645,8 +1645,8 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
     for m in hits:
         m["sing"] = m["sing_lead"] = 1.0
         m["lyric"] = "hook"
-    # echo words: a word or a pair of words the line sings twice in a row ("run run", "move
-    # move"), besides the hook: found by their sound like the hook, a lighter double each time
+    # echo words: a word or a pair of words the line sings twice in a row ("vok vok", "tesh
+    # tesh"), besides the hook: found by their sound like the hook, a lighter double each time
     groups: dict[str, list[float]] = {}
     sure_groups: dict[str, list[float]] = {}
     by_line: dict[int, dict[int, float]] = {}
@@ -1706,7 +1706,7 @@ def mark_lyric_lines(moms: list[dict], a: A.Audio) -> None:
             # each carried by an arc from the first to the second), strong but not the strongest
             placed.sort(key=lambda wm: wm[1]["t"])
             for (w0, m0), (w1, m1) in zip(placed, placed[1:]):
-                # (the same word sung twice; "man" then "down" of a two-word title is no pair)
+                # (the same word sung twice; "kel" then "varo" of a two-word title is no pair)
                 same = w0 is not None and w1 is not None and (w0 == w1 or (len(hooks) == 1 and _is_hook(w0, hooks) and _is_hook(w1, hooks)))
                 if same and 0.2 < m1["t"] - m0["t"] <= PAIR_S \
                         and not m0.get("pair") and not m1.get("pair"):
@@ -2306,7 +2306,7 @@ def mark_final_hit(moms: list[dict], a: A.Audio, faded: float | None = None) -> 
 
 def sung_tag(a: A.Audio, t: float) -> list[float]:
     """The syllables of a line the voice sings on after the song's last hit at t (the band's final hit,
-    then a word or a line sung or spoken alone or over a held chord: "..., oh, those days"): the voice's
+    then a word or a line sung or spoken alone or over a held chord: "..., oh, zelan mori"): the voice's
     attacks inside the timed lyrics' lines (a.voice_attacks; without lyrics a separated "voice" can be an
     instrument: none) where it sings at least TAG_VOICE of its loud level, the first TAG_AFTER_S after t
     or later, each within TAG_GAP_S of the one before, FINAL_LOOK_S at most. Human maps end on such a
@@ -2344,7 +2344,7 @@ def _tag_end(moms: list[dict], a: A.Audio, t: float) -> float:
 
 
 # The voice (when it was separated): a note it holds gets an arc (one saber follows the voice
-# while the other keeps the beat); a run of re-sung syllables ("to-o-o-o") an arced burst: ONE
+# while the other keeps the beat); a run of re-sung syllables ("ku-u-u-u") an arced burst: ONE
 # saber cuts a block on each syllable, as quickly as they are sung (a burst), the blocks linked by
 # arcs (continuing the arc of a note held just before), while the other saber rests on them.
 # Harder levels take shorter holds and runs, and faster syllables (VOICE_RUN_GAP_S).
@@ -2362,7 +2362,7 @@ ARC_TAIL_SLACK_S = 0.65   # an arc on a held note lands at most this long after 
 ARC_ON_COUNT_MIN_S = 0.5  # an arc cut short at a two-hand count of a dance on its words: kept when this long, else none
 VOICE_WORD_LEAD_S = 0.6   # a hook word sung on into a held last syllable: its arc starts on the hook's hit this early
 PHRASE_LOUD = 0.25         # a line's sung ending: the voice this loud (share of its loud level) ...
-HOOK_ARC_MIN_S = 0.5       # a hook hit the voice sings on from this long gets an arc (the short first "tomorrow": none)
+HOOK_ARC_MIN_S = 0.5       # a hook hit the voice sings on from this long gets an arc (the short first "kalindor": none)
 HOOK_ARC_MAX_S = 1.2       # ... at most this long
 HOOK_ARC_GAP_S = 0.1       # ... over gaps between syllables this short
 HOOK_ARC_SUNG = 0.6        # ... sung (not waited for) this share of it at least: no arc waits over silence for a short word
@@ -2423,7 +2423,7 @@ def voice_spans(a: A.Audio, diff: str, every: bool = False) -> list[dict]:
         return any(-LYRIC_SLACK_S / 2 <= h["t"] - t0 <= LYRIC_SLACK_S for t0 in shouts)
     # ... and so does a note held in a line that sings the hook (ranked first; as long as any held
     # note: the hook word held out has its own arc, hook_word_spans, and a shorter note held
-    # elsewhere in the line ("you took me up") reads as a stray arc, held in one chorus and not the next)
+    # elsewhere in the line ("sena vo meli") reads as a stray arc, held in one chorus and not the next)
     lyr = getattr(a, "lyrics", None) or []
     hooks = getattr(a, "hook_words", set())
     hook_lines = [(t0, t1 or t0 + 4.0) for t0, text, t1 in lyr if hooks and _is_hook(text, hooks)]
@@ -2443,7 +2443,7 @@ def voice_spans(a: A.Audio, diff: str, every: bool = False) -> list[dict]:
     if lyr:
         wins_ = [(t0 - 0.5, (lyr[i + 1][0] if i + 1 < len(lyr) else t0 + 6.0)) for i, (t0, text, _) in enumerate(lyr) if text.strip()]
         arcs = [x for x in arcs if any(w0 <= x["t0"] <= w1 for w0, w1 in wins_)]
-    # (nor on the word held just before it, "way" in "all of my way, oh-ooh": one arc a line ending)
+    # (nor on the word held just before it, "varun" in "teli sa varun, oh-ooh": one arc a line ending)
     arcs = [x for x in arcs if not any(0 <= s0 - x["t1"] <= PHRASE_BEFORE_S for s0, _ in stretches)]
     if every:
         return arcs
@@ -2480,7 +2480,7 @@ def is_priority(m: dict) -> bool:
 
 def _sung_through(a: A.Audio, t0: float, t1: float) -> bool:
     """The voice sings on from t0 to t1 without a breath (the hook word's first syllable held
-    into its last: "to-mor-rooow")."""
+    into its last: "ka-lin-dooor")."""
     v = getattr(a, "voice", None)
     if v is None or t1 <= t0:
         return False
@@ -2701,12 +2701,12 @@ def word_attack(a: A.Audio, t: float, env: np.ndarray | None = None) -> float | 
 
 
 def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
-    """Every hook hit the voice sings on from ("Go!" shouted out, "to-mor-rooow" held): an arc
+    """Every hook hit the voice sings on from ("Go!" shouted out, "ka-lin-dooor" held): an arc
     from the hit to where the singing stops or the next clear syllable starts (HOOK_ARC_MAX_S at
     most). The same on each repeat of the hook. The word starts (word_attack, its "attack") at
     most VOICE_WORD_LEAD_S after the hit: a hit with the voice silent longer after it (the word
     sung later) has no arc over that silence. And the arc is sung, not waited for: the word from
-    its attack and the syllables before it sung softer ("to-mor-" before "rooow"; _sung_time) make
+    its attack and the syllables before it sung softer ("ka-lin-" before "dooor"; _sung_time) make
     HOOK_ARC_MIN_S of it at least, and HOOK_ARC_SUNG of it. A hit that waits over silence for a
     word sung briefly (a backing vocal's first syllable) has no arc."""
     v = getattr(a, "voice", None)
@@ -2720,8 +2720,8 @@ def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
         if att is None or att - t > VOICE_WORD_LEAD_S:
             continue
         f, f1 = v.a.frame(att), min(v.a.frame(t + HOOK_ARC_MAX_S), len(env) - 1)
-        # (sung on through a short gap between syllables: a title of two words sung as one, "go
-        # hooome", is one phrase from the hook's hit)
+        # (sung on through a short gap between syllables: a title of two words sung as one, "zu
+        # meeel", is one phrase from the hook's hit)
         gap_f = max(2, int(HOOK_ARC_GAP_S / v.a.hop_s))
         while f < f1 and any(env[min(f + j, f1)] >= PHRASE_LOUD for j in range(gap_f + 1)):
             f += 1
@@ -2736,9 +2736,9 @@ def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
 
 def line_end_phrases(a: A.Audio) -> list[list[dict]]:
     """Where each lyric line's singing ends: its final stretch of continuous singing, as a run of
-    its syllables (the voice's attacks in it). A line ending in an exclamation ("my way, oh-ooh"):
-    PHRASE_MIN_S of it; any other line: its last word held out ("hold on tiiight"), HELD_END_MIN_S
-    of it with few clear syllable breaks (a rapped ending, "on and on and on", has many)."""
+    its syllables (the voice's attacks in it). A line ending in an exclamation ("sa varun, oh-ooh"):
+    PHRASE_MIN_S of it; any other line: its last word held out ("sena ko viiir"), HELD_END_MIN_S
+    of it with few clear syllable breaks (a rapped ending, "vas ta vas ta vas", has many)."""
     v = getattr(a, "voice", None)
     lyr = getattr(a, "lyrics", None) or []
     if v is None or not lyr:
@@ -2810,9 +2810,9 @@ def _beat_s(a: A.Audio) -> float:
 
 
 def line_end_arcs(a: A.Audio, earliest: bool = False, beat_s: float | None = None) -> list:
-    """The arc each sung line ending gets: (start, end). A line ending in an exclamation ("my way,
+    """The arc each sung line ending gets: (start, end). A line ending in an exclamation ("sa varun,
     oh-ooh"): from the exclamation's first syllable (the word before it is a plain hit) to where
-    the singing stops; a held last word ("hold on tiiight"): from the word. beat_s: the level's beat
+    the singing stops; a held last word ("sena ko viiir"): from the word. beat_s: the level's beat
     (60/BPM), the measure of "about a beat" here; without it, the song's beat estimated from its
     sound (until 1.9.1 always that, off from the level's beat by 3:2 or 2:1 in some songs)."""
     out = []
@@ -2837,7 +2837,7 @@ def line_end_arcs(a: A.Audio, earliest: bool = False, beat_s: float | None = Non
                             break
             # (the attack, unless the step comes clearly sooner: no attack was heard for the "oh")
             t0 = step[0] if step and (not att or step[0] < att[0] - 0.3) else (att[0] if att else r[1]["t"])
-            # The note sung again a beat after the first ("way, oh-OOH"): the arc goes from there,
+            # The note sung again a beat after the first ("varun, oh-OOH"): the arc goes from there,
             # the first is a plain hit. A note held on with no new attack within about a beat (a
             # slow "oh-ooooh" after a breath) is the exclamation itself: the arc starts with it.
             if t0 - w > OH_REATTACK_BEATS * (beat_s or _beat_s(a)):
@@ -2933,7 +2933,7 @@ def ending_landings(moms: list[dict], m0: dict, t1: float, hand_gap: float) -> l
 
 def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, bar: int = 0,
                     endings: dict | None = None, beat_s: float | None = None) -> int:
-    """A run of re-sung syllables ("to-o-o-o", "na-na-na"): the moments its syllables are sung on
+    """A run of re-sung syllables ("ku-u-u-u", "na-na-na"): the moments its syllables are sung on
     (as many as one hand can play: hand_gap apart) are an arc run's blocks, which the rhythm takes
     first. Marks them m["burst"] and m["run"] (the run's number). Returns how many runs. Each sung
     line ending's arc is planned here too (not on Easy): endings, when given, gets this level's
@@ -2953,7 +2953,7 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
         endings.update(tails=tails_, stops=stops_, reach=reach_)
     if v is None or not need:
         return 0
-    # first the runs sung right after a held note (the "to-o-o-o" of a chorus: every chorus gets
+    # first the runs sung right after a held note (the "ku-u-u-u" of a chorus: every chorus gets
     # it), then those inside the sung lines, then the longest
     lines = [(t0 - 1.0, t1 + 0.5) for t0, _, t1 in (getattr(a, "lyrics", None) or [])]
 
@@ -2963,19 +2963,19 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
         return (-after_hold, -sung, -len(r), r[0]["t"])
     ranked = sorted((r for r in v.runs if len(r) >= need), key=rank)
     # a chorus line whose words are placed from the aligned lyrics (pairs of doubles) keeps its
-    # other quick syllables light ("run run"): no arced burst there
+    # other quick syllables light ("vok vok"): no arced burst there
     paired = [m["t"] for m in moms if m.get("pair")]
     if paired:
         ranked = [r for r in ranked if not any(0 < r[0]["t"] - x < PAIRED_LINE_S for x in paired)]
     # a run is one syllable sung again ("o-o-o", "oh-ooh"), not a line rapped or sung on one note
-    # ("one step up, two steps back..."): where the aligner hears two different words in it,
+    # ("sela vo ri, mena ka tu..."): where the aligner hears two different words in it,
     # it is a line of words, no arced burst
     ws = [w for w in (getattr(a, "words", None) or []) if w["score"] >= RUN_WORD_SURE]
     if ws:
         def wordy(r):
             said = {re.sub(r"[^\w]", "", w["word"].lower()) for w in ws if r[0]["t"] - 0.06 <= w["t"] <= r[-1]["t"] + 0.06}
             said -= INTERJECTIONS | {""}
-            # two different words, or one word of several syllables ("in-hi-bi-ted"): words sung
+            # two different words, or one word of several syllables ("qua-ri-ven-tel"): words sung
             # on one note, not one syllable sung again
             return len(said) >= 2 or any(_syllables(w) >= 2 for w in said)
         ranked = [r for r in ranked if not wordy(r)]
@@ -2998,10 +2998,10 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
             if not toks:
                 return False
             # where the line can hold a syllable out: an exclamation, a word sung twice, or its
-            # last word sung on ("baraye to-o-o-o"), each as far into the line as its syllables
+            # last word sung on ("zevan ku-u-u-u"), each as far into the line as its syllables
             syl = [_syllables(w) for w in toks]
             dur = min(max(end - t0, 0.5), 6.0)
-            # (a last word sung on only right after the voice held it: "to-o-o-o")
+            # (a last word sung on only right after the voice held it: "ku-u-u-u")
             held_before = v is not None and any(0 <= t - h["end"] <= 0.4 for h in v.holds)
             spots = [t0 + dur * sum(syl[:k]) / sum(syl) for k, w in enumerate(toks)
                      if w in INTERJECTIONS or (k and w == toks[k - 1]) or (k == len(toks) - 1 and held_before)]
@@ -3013,7 +3013,7 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
     va_ = getattr(getattr(v, "a", None), "onsets", None)
     ranked = [r for r in ranked if not any(h["t"] + 0.08 <= r[0]["t"] <= h["end"] - 0.05 for h in holds_)]
     cap = int(round(VOICE_BURSTS_PER_MIN[diff] * max(0.5, a.duration / 60.0)))
-    # a line ending in an exclamation ("...my way, oh-ooh") is sung straight through at its end:
+    # a line ending in an exclamation ("...sa varun, oh-ooh") is sung straight through at its end:
     # that stretch is one hand's arced burst over its syllables, every time (it takes the place
     # of the runs and held notes inside it)
     ranked = [r for r in ranked if not any(r[0]["t"] <= s1 and r[-1]["t"] >= s0 - 0.1 for s0, s1 in a.phrase_stretches)]   # (nor one running into it)
@@ -3773,7 +3773,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     sung_ends: dict = {}                                    # (this level's sung line endings: mark_voice_runs)
     mark_voice_runs(moms, a, diff, tg["min_hand_gap"], bar, sung_ends, 60.0 / bpm)
     mark_voice_holds(moms, a, diff, tg.get("push", 0.0))
-    # a hook word sung on from its hit ("Go!", "to-mor-rooow"): the hit where it stops is
+    # a hook word sung on from its hit ("Go!", "ka-lin-dooor"): the hit where it stops is
     # always taken, so its arc has a block to land on (hook_ends: the word's hit -> there, this level's own)
     hook_ends: dict = {}
     for sp in (hook_word_spans(a, [m["t"] for m in moms if m.get("lyric") == "hook"]) if diff != "Easy" else []):
@@ -4086,7 +4086,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             # (a held note sung on into a word whose arc was taken first, a hook word's or a line's sung
             # ending's: its arc lands where that one starts, the singing going on along it, when as much of
             # the note is left before it as the level follows; until 1.9.0 it had none, never two at once:
-            # a "do-raa" held 0.1 s into its hook word, a "mi-i-sa" held 0.4 s into the line's "te va lu")
+            # a "ze-kuu" held 0.1 s into its hook word, a "vo-o-ri" held 0.4 s into the line's "te va lu")
             cut = min(into)
             if any(t0 <= sp["t0"] for t0 in into) or cut - sp["t0"] < VOICE_ARC_MIN_S[diff]:
                 continue                                    # never two at once
@@ -4097,7 +4097,7 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             near = [m for m in chosen if -0.32 <= m["t"] - sp["t0"] <= 0.12]
         prio = [m for m in chosen if is_priority(m) and -VOICE_WORD_LEAD_S <= m["t"] - sp["t0"] <= 0.35]
         if prio:
-            # a hook held out ("Pai-ain!"): both sabers cut it, then one follows the held note on
+            # a hook held out ("Zo-oor!"): both sabers cut it, then one follows the held note on
             # an arc. Any other held note this near the song's most important hits gives way
             own_hit = [m for m in prio if m.get("lyric") == "hook" and not m.get("finale") and not m.get("stab")
                        and (-VOICE_SHOUT_LEAD_S <= m["t"] - sp["t0"] <= VOICE_SNAP_S + 0.01
@@ -5846,8 +5846,8 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     # (a bar dancing a figure comes back through its figure, and then plays the finished blocks
     # too, where its plan copies the earlier bar's: the dance's moves repeat as human mappers repeat them;
     # a hand may come into a copy on either swing after the rest it needs for that anywhere in the
-    # level, RESET_S, on a hook or the final hit MUST_RESET_S; a copy that would leave the music
-    # without blocks for EMPTY_REST_S where the bar has them stays as it was)
+    # level, RESET_S, on a hook or the final hit MUST_RESET_S (on Easy its shorter RESET_S, 0.8 s); a copy
+    # that would leave the music without blocks for EMPTY_REST_S where the bar has them stays as it was)
     must_times = [m["t"] for m in chosen if is_priority(m) or m.get("final")]
     replayed_bars = choreo.replay_bars(notes, beats, bar, {k: v for k, v in twins.items()
                                                            if k not in fig_bars or fig_bars[k].get("copy_of") == v[0]

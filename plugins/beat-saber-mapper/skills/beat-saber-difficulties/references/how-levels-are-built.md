@@ -631,7 +631,7 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   those belong to another repeat, its first block in the part left out), so the part comes back
   exactly as it was; it may come in on the same swing again only after the rest it needs for that
   anywhere in the level (Easy 0.8 s, Normal 0.9 s, Hard 1.2 s, Expert 1.6 s, Expert+ 2 s; a hook
-  or the final hit after 0.9 s). The blocks after the part turn to swing on from it until the hand
+  or the final hit after 0.9 s, on Easy its 0.8 s). The blocks after the part turn to swing on from it until the hand
   rests. No turning there has one hand cut a two-hand pose the other way while the other hand's
   block stays (both arms coming down would become one up and one down): that hand's last block before
   the part goes instead of its blocks being turned, its first block that would turn after the part
