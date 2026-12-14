@@ -6196,6 +6196,35 @@ def songbuild_r1_blank_tags_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_built_before_checks(tmp: Path) -> list[str]:
+    """create_song.built_before with two made-up albums of one artist ripped as "01.wav" (10 s and 12 s): a song
+    this tool built from the first (0.5 s of lead-in added) is found again for that file under another title,
+    not for the other album's. Until 1.9.1 the file's name was enough: the other song took its folder's name, and
+    --force replaced it."""
+    fails = []
+    sr = 8000
+    place = tmp / "built-before"
+    song = place / "Vela Suni - Mira Tolu (generated)"
+    (song / ".bsmapper").mkdir(parents=True)
+    (song / ".bsmapper-created").write_text("made by beat-saber-mapper create_song.py\n", encoding="utf-8")
+    (song / "Info.dat").write_text(json.dumps({"_version": "2.0.0", "_songName": "Mira Tolu", "_songSubName": "",
+                                               "_songAuthorName": "Vela Suni"}), encoding="utf-8")
+    (song / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": "01.wav", "pad_s": 0.5, "cut_start_s": 0.0,
+                                                                    "cut_end_s": 0.0, "shift_s": 0.5}), encoding="utf-8")
+    sf.write(str(song / "song.egg"), np.zeros(int(10.5 * sr), dtype=np.float32), sr, format="WAV")
+    found = {}
+    for album, secs, title in (("album one", 10.0, "Mira Tolu (Edit)"), ("album two", 12.0, "Kesu Lemi")):
+        src = tmp / album / "01.wav"
+        src.parent.mkdir()
+        sf.write(str(src), np.zeros(int(secs * sr), dtype=np.float32), sr)
+        found[album] = [p.name for p in create_song.built_before([place], src, title, "", "Vela Suni")]
+    if found != {"album one": [song.name], "album two": []}:
+        fails.append(f"built before: the song built from one album's 01.wav found for {found}")
+    print("built before: a song's own recording found again, another of the same file name not" if not fails
+          else "built before: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9547,6 +9576,7 @@ def main() -> int:
         fails += songbuild_r1_cover_tags_checks(Path(tmp))
         fails += songbuild_r1_short_clip_checks(Path(tmp))
         fails += songbuild_r1_blank_tags_checks(Path(tmp))
+        fails += songbuild_r1_built_before_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

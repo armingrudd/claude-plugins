@@ -1952,11 +1952,32 @@ def _plain(s: str) -> str:
     return re.sub(r"[\W_]+", "", (s or "").casefold())
 
 
+SAME_RECORDING_S = 0.1    # a song's audio further than this from the length its prep record gives a file: not made from it
+
+
+def other_recording(folder: Path, src: Path, prep: dict) -> bool:
+    """Is the song in `folder` made from another audio file than `src`, though its prep record `prep` names a
+    file of that name (two albums' "01.mp3")? Its song.egg is not as long as `src` comes out the way the
+    record says it was made (its start and end cut, silence added), within SAME_RECORDING_S. False when a
+    length cannot be read (the name then decides)."""
+    try:
+        made = sf.info(str(Path(folder) / "song.egg")).duration
+        given = sf.info(str(src)).duration
+        want = (given - float(prep.get("cut_start_s", 0.0) or 0.0) - float(prep.get("cut_end_s", 0.0) or 0.0)
+                + float(prep.get("pad_s", 0.0) or 0.0) + float(prep.get("tail_added_s", 0.0) or 0.0)
+                + float(prep.get("end_silence_added_s", 0.0) or 0.0))
+    except Exception:  # noqa: BLE001  (no audio, or one that cannot be read)
+        return False
+    return abs(made - want) > SAME_RECORDING_S
+
+
 def built_before(places, src: Path, title: str, subtitle: str, artist: str) -> list[Path]:
     """The song folders this tool made (.bsmapper-created) in `places` that hold this song as built
-    before: the same artist, and the same audio file (named in the folder's .bsmapper/audio_prep.json)
-    or the same title with its subtitle (letter case, spaces and punctuation aside, without a [Custom]
-    mark: a version note an older build kept in the title, "(... Remix)", is in the subtitle now)."""
+    before: the same artist, and the same audio file (named in the folder's .bsmapper/audio_prep.json, and
+    the song's audio not made from another: other_recording) or the same title with its subtitle (letter case, spaces
+    and punctuation aside, without a [Custom] mark: a version note an older build kept in the title,
+    "(... Remix)", is in the subtitle now). Until 1.9.1 a file's name was enough: another song of the artist's
+    whose file had the same name ("01.mp3") was taken for it, its folder's name kept, and --force replaced it."""
     from upgrade_song import unmarked
     want = _plain(title) + _plain(unmarked(subtitle))
     out = []
@@ -1970,10 +1991,11 @@ def built_before(places, src: Path, title: str, subtitle: str, artist: str) -> l
             if names is None or _plain(names[2]) != _plain(artist):
                 continue
             try:
-                source = json.loads((p / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8")).get("source")
+                prep = json.loads((p / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8"))
+                source = prep.get("source")
             except (OSError, ValueError, AttributeError):
-                source = None
-            if source == src.name or _plain(names[0]) + _plain(unmarked(names[1])) == want:
+                prep, source = {}, None
+            if (source == src.name and not other_recording(p, src, prep)) or _plain(names[0]) + _plain(unmarked(names[1])) == want:
                 out.append(p)
     return out
 
