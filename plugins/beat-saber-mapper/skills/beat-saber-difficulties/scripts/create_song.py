@@ -3670,12 +3670,15 @@ def refuse_time_offset(song) -> None:
     its levels that much off its audio, as this plugin's tools read them (metrics, swap_audio.py, merge.py), and
     levels built from the audio would be off its own levels by as much. Until 1.9.1 they were written so, and
     neither the report's on_sounds nor check.py (which leave the offset out) showed it. (Checked before add_into,
-    not in it: ladder.py calls add_into after it has moved levels aside.)"""
+    not in it: ladder.py calls add_into after it has moved levels aside, and refuses such a song itself.) The
+    message names the swap onto the song's own audio that works the offset in (swap_audio.offset_fix; until
+    1.9.1 it asked the user for audio)."""
     off = float(getattr(song, "song_offset", 0.0) or 0.0)
     if abs(off) > 1e-6:
+        from swap_audio import offset_fix
         sys.exit(f"{Path(song.folder).name}: the song has a time offset (_songTimeOffset {off:+.3f} s): levels built from "
-                 f"its audio would be {abs(off):.3f} s off its own levels in the game, so none are added. swap_audio.py "
-                 "works the offset into every level and sets it to 0 when it moves a song onto audio (ask the user).")
+                 f"its audio would be {abs(off):.3f} s off its own levels in the game, so none are added. "
+                 f"{offset_fix(song.folder, song.song_file)}.")
 
 
 def add_into(folder: Path, args, wanted: list[str] | None) -> int:
