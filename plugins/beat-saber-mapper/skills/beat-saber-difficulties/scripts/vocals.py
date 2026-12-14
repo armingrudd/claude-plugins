@@ -770,7 +770,7 @@ class Voice:
     def _holds(self, notes: list[dict], runs: list[list[dict]]) -> list[dict]:
         """Notes held at least HOLD_MIN_S. A held note the voice wobbles on (a rasp, a tremolo) is
         split by its loudness dips into notes sung on, each after another, on one pitch; those not
-        in a run ("u-u-u") are one held note again."""
+        in a run ("o-o-o") are one held note again."""
         in_run = {id(n) for r in runs for n in r}
         out, cur = [], None
         for n in notes:

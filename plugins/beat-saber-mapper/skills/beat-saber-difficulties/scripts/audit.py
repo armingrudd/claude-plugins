@@ -88,7 +88,7 @@ def sung_share(voice, t0: float, t1: float) -> float:
 def in_hook_line(t: float, lyr: list, hooks: set) -> bool:
     """t inside a sung line that sings a hook word. The generator finds the hook by its sound;
     the timed lyrics only place a word by its syllables in the line, which in a long line ("sa-mo
-    ke-li va-run do-mi ta-le-so, ni-ra-ve") can be two seconds off, so the line itself is the test."""
+    ke-li do-mi ta-le-so ni-ra-ve, Vel Moruni") can be two seconds off, so the line itself is the test."""
     return bool(hooks) and any(t0 - 0.5 <= t <= t1 + 0.5 and any(P._is_hook(w, hooks) for w in WORD.findall(text.lower()))
                                for t0, text, t1 in lyr)
 
@@ -298,7 +298,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
     # both (made up: "...te-va KO-LU (oh)", the hook's doubles on KO-LU): both hands cut them, and its
     # arc starts on the last of them
     # (placement.mark_voice_runs), unless it has its own arc from its start; the ending then reaches
-    # back to the first of them (no hook word's own arc there: placement.mark_voice_runs, phrase_reach)
+    # back to the first of them (no hook word's own arc there: placement.mark_voice_runs, the ending's reach)
     # An ending whose first hit neither hand could cut (both cut a double just before it, less than a
     # hand's gap ago) has its arc from that double (placement.build_level): one that starts an arc
     # counts as where the ending gave way too
@@ -365,7 +365,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
                 misfit(th, c, tt, f"from the double the sung ending gave way to, but the ending runs to {mmss(ge[1])}",
                        end=ge[1], kind="ending")
             continue
-        # inside a line's sung ending ("da-ri-mo, oh-ooh"): ONE arc, from the ending's arc point (an
+        # inside a line's sung ending ("sa varun, oh-ooh"): ONE arc, from the ending's arc point (an
         # exclamation's first syllable, or the held word) to where the singing stops; from as early before it
         # as an ending's own arc starts (ENDING_OWN_LEAD_S: its head on the beat before a first syllable sung a
         # little late. Until 1.9.0 from 0.1 s here, and such an arc 0.12 s before was "no held note there")
@@ -474,7 +474,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
                 by_design.append(f"{mmss(sp['t0'])} held note the build found no arc for ({no_way(sp['t0'], sp['t1'], 'held')})")
             else:
                 issues["held notes with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
-    # a line's sung ending ("da-ri-mo, oh-ooh"): arcs over most of it (from Normal up)
+    # a line's sung ending ("sa varun, oh-ooh"): arcs over most of it (from Normal up)
     if d != "Easy":
         for s0, s1 in end_arcs:
             e0 = end_from[s0]                               # (where its arc starts: on a hook it gave way to)

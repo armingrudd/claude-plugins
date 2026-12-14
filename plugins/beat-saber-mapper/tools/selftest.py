@@ -924,7 +924,7 @@ def voice_arc_keep_checks() -> list[str]:
     au = types.SimpleNamespace(onsets=onsets, hook_words={"kolu"}, duration=10.0, lead=None, phrase_stretches=None)
     lyr = [(4.0, "teva kolu oh", 6.8)]
     with mock.patch.object(P, "line_end_phrases", lambda a_: [[{"t": 5.0, "end": 6.0, "exclaim": True}, {"t": 6.0, "end": 6.6}]]), \
-            mock.patch.object(P, "line_end_arcs", lambda a_: [(5.0, 6.6)]), \
+            mock.patch.object(P, "line_end_arcs", lambda a_, **k_: [(5.0, 6.6)]), \
             mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: [4.7]), \
             mock.patch.object(P, "hook_word_spans", lambda a_, ts: [{"kind": "arc", "t0": t, "t1": t + 0.2, "n": 1} for t in ts]), \
             mock.patch.object(P, "word_attack", lambda a_, t: t), mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
@@ -964,7 +964,7 @@ def voice_arc_keep_checks() -> list[str]:
     # before it, its arc from there; from a double 0.6 s before (past ENDING_GIVE_MAX_S) it does not
     au2 = types.SimpleNamespace(onsets=onsets, hook_words=set(), duration=10.0, lead=None, phrase_stretches=None)
     with mock.patch.object(P, "line_end_phrases", lambda a_: [[{"t": 5.0, "end": 6.0, "exclaim": True}, {"t": 6.0, "end": 6.6}]]), \
-            mock.patch.object(P, "line_end_arcs", lambda a_: [(5.0, 6.6)]), \
+            mock.patch.object(P, "line_end_arcs", lambda a_, **k_: [(5.0, 6.6)]), \
             mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: []), \
             mock.patch.object(P, "hook_word_spans", lambda a_, ts: []), \
             mock.patch.object(P, "word_attack", lambda a_, t: t), mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
@@ -1138,7 +1138,7 @@ def checkers_r1_audit_one_saber_checks(tmp: Path) -> list[str]:
         {"_difficulty": "Hard", "_difficultyRank": 5, "_beatmapFilename": "HardOneSaber.dat", "_noteJumpMovementSpeed": 16.0,
          "_noteJumpStartBeatOffset": 0.0}]}))
     (f / "HardOneSaber.dat").write_text(json.dumps(_v3(rows)), encoding="utf-8")
-    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: []), \
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_, **k_: []), \
             mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: []), \
             mock.patch.object(P, "hook_word_spans", lambda a_, ts: []), mock.patch.object(P, "word_attack", lambda a_, t: t), \
             mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
@@ -1722,7 +1722,7 @@ def checkers_r1_phrase_stretches_checks() -> list[str]:
     vo = types.SimpleNamespace(onsets=onsets, rms=np.ones(500), frame=lambda t: int(round(t / hop)))
     a = types.SimpleNamespace(onsets=onsets, hook_words=set(), duration=5.0, lead=None)
     seen = []
-    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: []), \
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_, **k_: []), \
             mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: []), \
             mock.patch.object(P, "hook_word_spans", lambda a_, ts: []), mock.patch.object(P, "word_attack", lambda a_, t: t), \
             mock.patch.object(P, "voice_spans", lambda a_, *x_, **k_: seen.append(a_.phrase_stretches) or []), \
@@ -1805,7 +1805,7 @@ def audit_arc_kind_checks() -> list[str]:
     def spans(a_, ts):
         return [{"kind": "arc", "t0": t, "t1": ends.get(round(t, 2), t + 1.0), "n": 1, "tail": True, "hookword": True}
                 for t in ts]
-    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: []), \
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_, **k_: []), \
             mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: [1.0, 5.0]), \
             mock.patch.object(P, "hook_word_spans", spans), mock.patch.object(P, "word_attack", lambda a_, t: t), \
             mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), mock.patch.object(P, "_voice_start", lambda a_, t: None), \
@@ -1824,7 +1824,7 @@ def audit_arc_kind_checks() -> list[str]:
                 fails.append(f"audit: a hook arc landing {6.0 - tt:.2f} s before the word ends "
                              f"{'listed' if bad else 'passed'} ({bad})")
     # a shout's down double with a stacked block in one hand's swing is still its down double
-    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: []), \
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_, **k_: []), \
             mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: []), \
             mock.patch.object(P, "hook_word_spans", lambda a_, ts: []), mock.patch.object(P, "word_attack", lambda a_, t: t), \
             mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
@@ -1850,7 +1850,7 @@ def audit_arc_kind_checks() -> list[str]:
     lv2 = [Note(0.0, 1, 0, 0, 1, 0, 2.0), Note(0.0, 2, 0, 1, 1, 0, 3.2), Note(0.0, 1, 0, 0, 1, 0, 4.0),
            Note(0.0, 2, 0, 1, 1, 0, 4.0), Note(0.0, 1, 0, 0, 0, 0, 5.0), Note(0.0, 2, 0, 1, 0, 0, 6.0),
            Note(0.0, 1, 0, 0, 1, 0, 7.5), Note(0.0, 2, 0, 1, 1, 0, 9.0)]
-    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_: [(6.0, 7.5)]), \
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), mock.patch.object(P, "line_end_arcs", lambda a_, **k_: [(6.0, 7.5)]), \
             mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: [4.3]), \
             mock.patch.object(P, "hook_word_spans", lambda a_, ts: [{"t0": t, "t1": 5.0} for t in ts if abs(t - 4.0) < 0.01]), \
             mock.patch.object(P, "word_attack", lambda a_, t: t), \
