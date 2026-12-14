@@ -257,13 +257,14 @@ def _clashes(notes) -> list:
     return [(r, b) for r, b in two_hand_pairs(notes) if hands_clash(r, b)]
 
 
-def _flow_breaks(notes) -> int:
+def _flow_breaks(notes, t0: float = -math.inf, t1: float = math.inf) -> int:
     """The level's flow breaks (a hand cutting (nearly) the same way again with no time to reset) as check.py
-    counts them: metrics.flow_breaks, where a dot is the swing the flow needs, the other way from the hand's
-    cut before it (a turned block's way goes on through the dots after it), and a Mapping Extensions angle is
-    not judged across. Until 1.9.1 a copy of the rule here, counted within a second of a changed block, took
-    every dot as cut either way ("down, dot, up" was no break) and stopped on an angle (KeyError)."""
-    return len(flow_breaks(notes))
+    counts them, those whose second swing starts between t0 and t1 (default all): metrics.flow_breaks over
+    the whole level, where a dot is the swing the flow needs, the other way from the hand's cut before it (a
+    turned block's way goes on through the dots after it), and a Mapping Extensions angle is not judged
+    across. Until 1.9.1 a copy of the rule here, counted within a second of a changed block, took every dot
+    as cut either way ("down, dot, up" was no break) and stopped on an angle (KeyError)."""
+    return sum(1 for _, sw in flow_breaks(notes) if t0 <= sw[0].t <= t1)
 
 
 def _fits(notes, n, diff, njs, mode: str = "Standard") -> bool:
