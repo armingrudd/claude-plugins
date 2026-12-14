@@ -7,8 +7,10 @@ Usage:
     python mapper_moves.py "<song folder>" --add [--from "<folder with the human levels>"]
 
 --add adds the moves to the song's own moves file (.bsmapper/moves.json), next to the moves
-already there (those from the song's video, if any), so the generator plays both. Earlier
-mapper_* moves are replaced. The file is backed up first (moves.before-mapper.json).
+already there (those from the song's video, if any), so the generator plays both: in a file with
+figures as figures danced hit by hit (where no section of the file is, and mixed into a long part
+danced with few figures), else as move_defs. Earlier mapper_* moves are replaced. The file is
+backed up first, as it was before its first mapper_* moves (moves.before-mapper.json).
 """
 from __future__ import annotations
 
@@ -59,7 +61,11 @@ def mapper_moves(song, levels: list[str] | None = None, count: int = 6) -> dict:
             gaps = [b[0] - a[0] for a, b in zip(w, w[1:])]
             if max(gaps) > 1.2 or max(gaps) > 2.5 * min(gaps):
                 continue
-            if any(d == 8 or c not in (0, 1) for _, s in w for c, (_, _, d) in s.items()):
+            # (dots, and off the grid: a level of Mapping Extensions puts blocks at lanes and angles of
+            # 1000 and more, which no moves file takes; until 1.9.1 they were learnt, and the song's moves
+            # file could no longer be read)
+            if any(d == 8 or c not in (0, 1) or not (0 <= x <= 3 and 0 <= y <= 2 and 0 <= d <= 7)
+                   for _, s in w for c, (x, y, d) in s.items()):
                 continue
             seqs[tuple(tuple(sorted(s.items())) for _, s in w)] += 1
     picked, seen = [], []
@@ -81,26 +87,45 @@ def mapper_moves(song, levels: list[str] | None = None, count: int = 6) -> dict:
 
 
 def add_to_song(folder: Path, moves: dict, note: str) -> dict:
-    """Add `moves` to the song's own moves file, next to its other moves (the generator picks
-    from all of them; "moves" keeps a readable order for the user)."""
+    """Add `moves` to the song's own moves file, next to its other moves. A file with figures gets
+    them as figures danced hit by hit ({"steps": ...}: figures.figure_from_spec), named by no
+    section: they are danced where no section of the file is, and mixed into a long part danced with
+    few figures (figures.plan_bars). A file without figures gets them as move_defs, picked from with
+    its other moves ("moves" keeps a readable order for the user). (Until 1.9.1 a file with figures
+    got them as move_defs too, which only a file without figures dances: they were never danced.)
+    The file is backed up first as it was before its first mapper_* moves; a later run keeps that
+    backup (until 1.9.1 each run copied the file over it, the earlier run's moves and all)."""
     path = folder / ".bsmapper" / "moves.json"
     path.parent.mkdir(exist_ok=True)
+    backup = path.with_name("moves.before-mapper.json")
     if path.exists():
-        shutil.copy2(path, path.with_name("moves.before-mapper.json"))
         m = json.loads(path.read_text(encoding="utf-8"))
+        had = any(k.startswith("mapper_") for key in ("move_defs", "figures") for k in (m.get(key) or {}))
+        if not had or not backup.exists():
+            shutil.copy2(path, backup)
     else:
         m = {"move_defs": {}}
-    m["move_defs"] = {k: v for k, v in m.get("move_defs", {}).items() if not k.startswith("mapper_")}
-    m["move_defs"].update(moves)
-    own = [x for x in (m.get("moves") or list(m["move_defs"])) if not x.startswith("mapper_") and x in m["move_defs"]]
-    mine = list(moves)
-    seq = []
-    for i in range(max(len(own), len(mine))):
-        if i < len(own):
-            seq.append(own[i])
-        if i < len(mine):
-            seq.append(mine[i])
-    m["moves"] = seq
+    defs = {k: v for k, v in (m.get("move_defs") or {}).items() if not k.startswith("mapper_")}
+    figs = {k: v for k, v in (m.get("figures") or {}).items() if not k.startswith("mapper_")}
+    if m.get("figures"):                                # (a file with figures dances only figures: song_moves)
+        m["figures"] = {**figs, **{k: {"about": v.get("about", ""), "steps": v["steps"]} for k, v in moves.items()}}
+        own = [x for x in m.get("moves") or [] if x in defs]
+        for key, keep in (("move_defs", defs), ("moves", own)):     # (an earlier run's mapper_* move_defs go)
+            if keep:
+                m[key] = keep
+            else:
+                m.pop(key, None)
+    else:
+        m["move_defs"] = {**defs, **moves}
+        own = [x for x in (m.get("moves") or list(m["move_defs"])) if not x.startswith("mapper_") and x in m["move_defs"]]
+        mine = list(moves)
+        seq = []
+        for i in range(max(len(own), len(mine))):
+            if i < len(own):
+                seq.append(own[i])
+            if i < len(mine):
+                seq.append(mine[i])
+        m["moves"] = seq
     m["moves_from_map"] = note
     path.write_text(json.dumps(m, indent=1), encoding="utf-8")
     return m
