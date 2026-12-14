@@ -5031,6 +5031,33 @@ def elements_r1_ending_lead_checks() -> list[str]:
     return fails
 
 
+def elements_r1_angle_hit_checks() -> list[str]:
+    """A multi-note hit cut at an angle that is none of the game's eight ways (a Mapping Extensions angle,
+    1000 + degrees) has the shape "unknown" (multihits.shape), and check.py judges a made-up level with one
+    through (until 1.9.1 shape stopped with a KeyError, and check.py with it)."""
+    import copy
+    import check
+    import multihits as MH
+    from bsmap import Level, Note, Song
+    fails = []
+    notes = [Note(t * 2.0, 1 if i % 2 == 0 else 2, 0, i % 2, 1 if i % 4 < 2 else 0, 0, t)
+             for i, t in enumerate(1.0 + 0.5 * k for k in range(16))]
+    notes += [Note(19.0, 1, 0, 0, 1030, 0, 9.5), Note(19.0, 1, 1, 0, 1030, 0, 9.5)]     # (a stack cut at 30 degrees)
+    notes.sort(key=lambda n: n.t)
+    try:
+        got = [MH.shape(g) for g in MH.groups(notes)]
+        if got != ["unknown"]:
+            fails.append(f"multi-note hits: a hit cut at a Mapping Extensions angle has the shape {got}, not unknown")
+        song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", 120.0, "song.egg", 0.0)
+        lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0, [copy.copy(n) for n in notes], [], [])
+        song.timeline(lv)
+        check.check_level(song, lv, json.loads(check.STATS_PATH.read_text(encoding="utf-8")), None)
+    except Exception as e:                                  # noqa: BLE001 (the fault this case is about)
+        fails.append(f"multi-note hits: a hit cut at a Mapping Extensions angle stops the check ({e!r})")
+    print("elements r1: hits cut at an angle none of the eight are judged" if not fails else "elements r1: angle hits FAILED")
+    return fails
+
+
 def multi_hit_checks() -> list[str]:
     """Multi-note hits (multihits.py) on made-up blocks: the shapes (stack, window and tower along the
     cut; side by side across it; arrows pointing different ways), the ranking criteria's slider rules,
@@ -9742,6 +9769,7 @@ def main() -> int:
         fails += elements_r1_hook_down_checks()
         fails += elements_r1_burst_link_checks()
         fails += elements_r1_ending_lead_checks()
+        fails += elements_r1_angle_hit_checks()
         fails += generate_wall_checks()
         fails += wall_rule_checks()
         fails += one_saber_view_checks()

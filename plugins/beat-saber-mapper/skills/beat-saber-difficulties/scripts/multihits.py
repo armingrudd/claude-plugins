@@ -78,13 +78,17 @@ def shape(group) -> str:
     "window" (two with one empty cell between, along the cut), "tower" (three in a line along the
     cut), "along" (any other line along the cut: longer, or wider apart), "across" (side by side
     across the cut: hitbox abuse), "awkward" (arrows pointing different ways), "dots" (no arrow),
-    "scattered" (not in one line)."""
+    "scattered" (not in one line), "unknown" (one way that is none of the game's eight, a Mapping
+    Extensions angle: no line along it to judge; until 1.9.1 a KeyError, and check.py stopped)."""
     arrows = {n.d for n in group if n.d != 8}
     if len(arrows) > 1:
         return "awkward"
     if not arrows:
         return "dots"
-    vx, vy = DIR_VEC[next(iter(arrows))]
+    way = next(iter(arrows))
+    if way not in DIR_VEC:
+        return "unknown"
+    vx, vy = DIR_VEC[way]
     cells = sorted({(n.x, n.y) for n in group})
     if len(cells) < len(group):
         return "scattered"                                  # (two on one spot: check.py's own problem)
