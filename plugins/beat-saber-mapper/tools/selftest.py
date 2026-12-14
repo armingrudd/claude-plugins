@@ -3131,7 +3131,7 @@ def tools_r1_footprint_checks(tmp: Path) -> list[str]:
                  "audio": {"songFilename": "song.egg", "bpm": 120},
                  "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
                                          "beatmapAuthors": {"mappers": ["Kestrin"], "lighters": []},
-                                         "customData": {"difficultyLabel": "Hard (Morvel Ashkan + generated)"}}]})
+                                         "customData": {"difficultyLabel": "Hard (Morvel Ashkrel + generated)"}}]})
     try:
         terms, _ = fc.library_terms(lib)
         named = {t for t, _, _ in terms}
@@ -3141,7 +3141,7 @@ def tools_r1_footprint_checks(tmp: Path) -> list[str]:
                 fails.append(f"footprint check: the lyrics line {line!r} (two tags, [mm:ss:xx] or word times) was not read")
         if "valis tremo kanu" not in {t for t, what, _ in terms if what == "quoted lyrics"}:
             fails.append("footprint check: a [mm:ss:xx] line gave no lyric fragments")
-        if not {"Zubrik Tovan", "Morvel Ashkan"} <= named or any(t.lower() == "generated" for t in named):
+        if not {"Zubrik Tovan", "Morvel Ashkrel"} <= named or any(t.lower() == "generated" for t in named):
             fails.append("footprint check: a mapper named only in a level's label was not taken as a name, or "
                          "\"generated\" was")
         artist = [("Vexil Quarn", "artist", True)]
