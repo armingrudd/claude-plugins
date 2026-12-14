@@ -10197,7 +10197,7 @@ def editors_r1_stops_checks(tmp: Path) -> list[str]:
     the first fails to build, or its record raises or exits, with --out too, an earlier copy there kept (until
     1.9.1 the levels written so far stayed, with no record, the half-made copy too, an earlier one gone); --retempo after its first file and --refill in its check (until
     1.9.1 the files written so far stayed); a swap and a lead-in whose checks after the write stop, a lead-in
-    whose openings exit, a remake whose ratings stop (until 1.9.1 they waited, with no report); unmerge.py when
+    whose openings exit (or fail after one level: it as it was, the lead-in kept), a remake whose ratings stop (until 1.9.1 they waited, with no report); unmerge.py when
     an original cannot be moved back (until 1.9.1 the folders stayed half moved, PlayerData.dat changed); merge.py
     when its write stops leaves no archive folder it made (until 1.9.1 it stayed); restore.all_or_nothing, which
     puts back the files and records of the runs that change a song in place, their times too; restore.py that
@@ -10316,6 +10316,21 @@ def editors_r1_stops_checks(tmp: Path) -> list[str]:
             _er1_clicks(f / "song.egg", 14.0, fmt="vorbis")        # (the music from 0 s: a lead-in is added)
             with _er1_patch([pat]):
                 _er1_stop(fails, f"2: a lead-in whose {how} after the write stop", [f], lambda: SA.lead_in(f, **kw), want)
+        f = song("Self Test - Lead fill fails", short)              # (the openings fail after one level: the
+        _er1_clicks(f / "song.egg", 14.0, fmt="vorbis")            # lead-in stays, that level as it was)
+        seen = {}
+
+        def half_fill(folder):
+            p = folder / "ExpertStandard.audio.generated.dat"
+            seen["was"] = p.read_bytes()
+            p.write_text("{", encoding="utf-8")
+            _er1_fail()
+        with _er1_patch([(SA, "fill_openings", half_fill)]):
+            rep = SA.lead_in(f)
+        if not str(rep.get("opening", "")).startswith("not filled") or \
+                (f / "ExpertStandard.audio.generated.dat").read_bytes() != seen.get("was"):
+            fails.append("2: a lead-in whose openings failed after one level left it half filled under a report that "
+                         f"says none was: {str(rep.get('opening'))[:60]}")
 
     def remake_part():                                      # (the analysis and the build stubbed, as editors_r1_remake_checks)
         new_audio = root / "new.wav"

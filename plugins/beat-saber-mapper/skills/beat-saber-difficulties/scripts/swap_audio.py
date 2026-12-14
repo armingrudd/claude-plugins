@@ -462,6 +462,28 @@ def fill_parts(song, folder: Path, files: dict, gaps, src: Path, new_a, f, timin
     return filled
 
 
+def _song_files(folder: Path) -> list[str]:
+    """The files at a song's top level that a run in place may write: all but its audio, pictures and video
+    (Info.dat, the levels, the lightshows, BPMInfo.dat...)."""
+    media = AUDIO_EXT | {".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".mkv", ".mov", ".avi"}
+    return sorted(p.name for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() not in media)
+
+
+def _in_place(run):
+    """A run that changes a song in place, all or nothing (restore.all_or_nothing): when it stops half way (an
+    error, an exit), the song's files and records go back as they were (until 1.9.1 the files written so far
+    stayed: --retempo's at the new tempo under an Info.dat at the old one)."""
+    import functools
+
+    @functools.wraps(run)
+    def all_or_nothing(folder, *a, **k):
+        import restore
+        with restore.all_or_nothing(folder, _song_files(folder)):
+            return run(folder, *a, **k)
+    return all_or_nothing
+
+
+@_in_place
 def refill(folder: Path, gaps: list[tuple[float, float]], dry_run: bool = False) -> dict:
     """Make the filled parts of a swapped song again: everything generated inside the gaps
     (blocks, bombs, walls, arcs, chains, lights) is taken out and generated anew on the
@@ -523,23 +545,20 @@ def refill(folder: Path, gaps: list[tuple[float, float]], dry_run: bool = False)
     if pending and any(name not in written for name in files):
         sys.exit(f"{folder.name}: a swap is waiting that did not write "
                  f"{', '.join(n for n in files if n not in written)}: --finish or --undo it first.")
-    # (all or nothing: a stop half way, in the writes or the checks after them, puts back every file and record
-    # as it was; until 1.9.1 the files written so far stayed)
-    with restore.all_or_nothing(folder, list(files)):
-        for name, raw in files.items():
-            out = v3_to_v4(raw, v4_of[name]) if name in v4_of else raw
-            if not pending:
-                restore.record_edit(folder, name, REFILL, ".before-refill", {"refilled_s": report["refilled_s"]},
-                                    song.info_path.name)
-            (folder / name).write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
-            if not pending:
-                restore.record_left(folder, name, REFILL)
-        report["undo"] = ("the waiting swap's --undo puts back the song as it was before it, these fills too" if pending
-                          else "swap_audio.py --refill --undo (or restore.py) puts back the files as they were before")
-        report["timing"] = timing_check(folder, gaps, new_a)
-        import preview
-        for lv in load_song(folder).levels:
-            report["levels"][lv.filename]["problems"] = sum(p["sev"] == "error" for p in preview.find_problems(lv)) if lv.notes else 0
+    for name, raw in files.items():
+        out = v3_to_v4(raw, v4_of[name]) if name in v4_of else raw
+        if not pending:
+            restore.record_edit(folder, name, REFILL, ".before-refill", {"refilled_s": report["refilled_s"]},
+                                song.info_path.name)
+        (folder / name).write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
+        if not pending:
+            restore.record_left(folder, name, REFILL)
+    report["undo"] = ("the waiting swap's --undo puts back the song as it was before it, these fills too" if pending
+                      else "swap_audio.py --refill --undo (or restore.py) puts back the files as they were before")
+    report["timing"] = timing_check(folder, gaps, new_a)
+    import preview
+    for lv in load_song(folder).levels:
+        report["levels"][lv.filename]["problems"] = sum(p["sev"] == "error" for p in preview.find_problems(lv)) if lv.notes else 0
     return report
 
 
@@ -752,6 +771,7 @@ def timing_check(folder: Path, gaps, a=None) -> dict:
     return out
 
 
+@_in_place
 def retempo(folder: Path, bpm: float | None = None, dry_run: bool = False) -> dict:
     """Give a song its exact tempo (BPM) without moving anything: every object keeps its moment
     in the song, only its beat number changes (beat = seconds x BPM / 60). For songs written with
@@ -811,21 +831,18 @@ def retempo(folder: Path, bpm: float | None = None, dry_run: bool = False) -> di
         report.update({"levels": moved, "would_change": list(new)})
         return report
     made = not (folder / ".bsmapper" / "Info.dat.original").exists()
-    # (all or nothing: a stop half way, in the writes or the check after them, puts back every file and record
-    # as it was; until 1.9.1 the files written so far stayed, at the new tempo under an Info.dat at the old one)
-    with restore.all_or_nothing(folder, list(new)):
-        generate.backup(song)                           # (Info.dat as it was before any tool: restore.py)
-        for name, text in new.items():
-            restore.record_edit(folder, name, RETEMPO, ".before-retempo", {"bpm": [song.bpm, bpm]}, song.info_path.name)
-            (folder / name).write_text(text, encoding="utf-8")
-            restore.record_left(folder, name, RETEMPO)
-        if made:                                        # (its --undo takes it away again when nothing else uses it)
-            man = restore.load_manifest(folder)
-            man["info_original_by"] = RETEMPO
-            restore.save_manifest(folder, man)
-        after = load_song(folder)
-        shift = max((abs(a.t - b.t) for l0 in song.levels for l1 in after.levels if l1.filename == l0.filename
-                     for a, b in zip(l0.notes, l1.notes)), default=0.0)
+    generate.backup(song)                               # (Info.dat as it was before any tool: restore.py)
+    for name, text in new.items():
+        restore.record_edit(folder, name, RETEMPO, ".before-retempo", {"bpm": [song.bpm, bpm]}, song.info_path.name)
+        (folder / name).write_text(text, encoding="utf-8")
+        restore.record_left(folder, name, RETEMPO)
+    if made:                                            # (its --undo takes it away again when nothing else uses it)
+        man = restore.load_manifest(folder)
+        man["info_original_by"] = RETEMPO
+        restore.save_manifest(folder, man)
+    after = load_song(folder)
+    shift = max((abs(a.t - b.t) for l0 in song.levels for l1 in after.levels if l1.filename == l0.filename
+                 for a, b in zip(l0.notes, l1.notes)), default=0.0)
     report.update({"levels": moved, "largest_move_ms": round(shift * 1000, 2),
                    "undo": "swap_audio.py --retempo --undo (or restore.py) puts back the files as they were before"})
     return report
@@ -1337,13 +1354,10 @@ def fill_openings(folder: Path) -> dict:
     first object; the last of them are left out until each hand flows into the level's own first cut
     as in a generated level (_join_flows) and the join has no problem the level did not have
     (crossovers, hidden blocks...). Human-made levels are not touched. Returns {difficulty: what was
-    added}. The levels are written together once all are made: a stop half way leaves them as they were
-    (until 1.9.1 each was written as it was made, and a later one that failed left the first ones filled
-    under a report that said none was)."""
+    added}."""
     import create_song as CS
     import elements as E
     import preview
-    import restore
     song = load_song(folder)
     gens = generated_levels(song)
     if not gens:
@@ -1353,7 +1367,7 @@ def fill_openings(folder: Path) -> dict:
     if abs(bpm - song.bpm) > 1e-6:
         return {lv.difficulty: f"not filled: the levels were made at {bpm} BPM, not the song's {song.bpm}" for lv in gens}
     beat_s = 60.0 / bpm
-    out, writes = {}, {}
+    out = {}
     for lv in gens:
         new = fresh.get(lv.difficulty)
         if new is None:
@@ -1398,15 +1412,12 @@ def fill_openings(folder: Path) -> dict:
             left_out += 1
         entry = {"own_first_s": round(first, 2), "cubes": 0}
         if moments:
-            writes[lv.filename] = json.dumps(raw, separators=(",", ":"))
+            (folder / lv.filename).write_text(json.dumps(raw, separators=(",", ":")), encoding="utf-8")
             entry.update({"cubes": sum(span(o)[0] <= moments[-1] + 1e-3 for o in cubes),
                           "from_s": round(moments[0], 2), "to_s": round(moments[-1], 2)})
         if left_out:
             entry["left_out_at_join"] = left_out
         out[lv.difficulty] = entry
-    with restore.all_or_nothing(folder, list(writes)):
-        for name, text in writes.items():
-            (folder / name).write_text(text, encoding="utf-8")
     return out
 
 
@@ -1715,7 +1726,11 @@ def _after_lead_in(folder: Path, report: dict, old_audio: Path, copy_, shift: fl
         report["voice"] = f"not moved ({e.__class__.__name__}): it is separated again when a level is built"
     if fill and shift > 0:
         try:
-            report["opening"] = fill_openings(folder)
+            # (all filled or none: one that fails leaves those before it as they were too; until 1.9.1 they
+            # stayed filled under a report that said none was)
+            import restore
+            with restore.all_or_nothing(folder, _song_files(folder)):
+                report["opening"] = fill_openings(folder)
         except Exception as e:  # noqa: BLE001  (the lead-in is written, the openings as they were: --undo still puts everything back)
             report["opening"] = (f"not filled ({e.__class__.__name__}: {e}); the generated levels leave out the music's "
                                  "first seconds: --undo, or build them again with create_song.py --into --replace after --finish")
