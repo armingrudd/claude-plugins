@@ -5602,6 +5602,64 @@ def figure_in_step_checks(wav: Path) -> list[str]:
     return fails
 
 
+def between_hands_checks(wav: Path) -> list[str]:
+    """A figure of one hand's poses on count after count (the left arm chopping down on every beat, the right
+    one resting), with hits between the counts: on Expert+ the hand that cut last does not always
+    swing again between its counts to cut the next one as written; where it has gone again its share of the
+    one-hand hits already (SAME_HAND_SHARE), the other hand cuts the hit between and the next pose comes turned
+    over (placement.between_other_hand). Until 1.9.3 the left hand cut nearly every block there, and the hardest
+    levels' singles went to the same hand far more often than human ones (the audit's same_hand_next). The
+    levels stay clean (check.py)."""
+    import contextlib
+    import io
+    import audio
+    import placement as P
+    from metrics import swings
+    fails = []
+    moves = {"version": 2, "song": "Self Test - Drum Loop", "source": "made up for the self-test",
+             "figures": {"chop": {"about": "the left arm chops down on every count, the right one rests", "length": 4,
+                                  "poses": [[0, "....|....|.d.."], [1, "....|....|.d.."], [2, "....|....|.d.."],
+                                            [3, "....|....|.d.."]]}},
+             "sections": [{"from": "0:00", "to": "1:10", "figures": ["chop"], "about": "all of it"}]}
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    a = audio.analyze(wav)
+    for d in ("ExpertPlus",):
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, bpm_, _, song_, lv_ = create_song.build_levels(wav, [d], bpm=BPM, seed=1, title="Self Test", artist="Self Test",
+                                                              a=a, choreo=moves, info={})
+        lv = lv_[d]
+        by: dict = {}
+        for sw in swings(lv.notes):
+            by.setdefault(round(sw[0].t, 2), []).append(sw)
+        seq = [g[0][0].c if len({sw[0].c for sw in g}) == 1 else 2 for _, g in sorted(by.items())]
+        pairs = [(x, y) for x, y in zip(seq, seq[1:]) if x != 2 and y != 2]
+        same = sum(x == y for x, y in pairs) / max(1, len(pairs))
+        if same > 0.65:
+            fails.append(f"between hands: {d} has the same hand cut the next one-hand hit {same:.0%} of the time on a "
+                         f"figure of one hand's poses (the other hand never takes a hit between the counts)")
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = check.check_level(song_, lv, stats, a)
+        for p_ in r["problems"]:
+            fails.append(f"between hands: {d}: {p_}")
+    # (the rule itself: the hand that cut last swinging once more for the next pose gives the hit to the other
+    # hand where that hand is free and the same hand has gone again its share already; not below the share, only
+    # on Expert+, not to a busy or held hand, not where two hands or the other hand would swing anyway)
+    over, under = {"last": 0, "pairs": 10, "same": 5}, {"last": 0, "pairs": 10, "same": 1}
+    for args, want, what in (((("ExpertPlus", [0], over, {0: True, 1: True}, set())), True, "over its share"),
+                             ((("Expert", [0], over, {0: True, 1: True}, set())), False, "Expert"),
+                             ((("ExpertPlus", [0], under, {0: True, 1: True}, set())), False, "under its share"),
+                             ((("Hard", [0], over, {0: True, 1: True}, set())), False, "Hard"),
+                             ((("ExpertPlus", [0], over, {0: True, 1: False}, set())), False, "the other hand busy"),
+                             ((("ExpertPlus", [0], over, {0: True, 1: True}, {1})), False, "the other hand held"),
+                             ((("ExpertPlus", [1], over, {0: True, 1: True}, set())), False, "the other hand swinging"),
+                             ((("ExpertPlus", [0, 1], over, {0: True, 1: True}, set())), False, "both hands swinging")):
+        if P.between_other_hand(*args) != want:
+            fails.append(f"between hands: between_other_hand {what}: {not want}, not {want}")
+    print("between hands: the other hand takes a hit between one hand's counts past its share" if not fails
+          else "between hands: FAILED")
+    return fails
+
+
 def rested_figure_checks(wav: Path) -> list[str]:
     """A dance figure's play keeps its cuts as written where the hand comes in fresh: a hand that rested
     over 2 s (or starts with a dot after a rest) cuts the figure's first block as written, and a figure
@@ -16790,6 +16848,7 @@ def main() -> int:
         fails += moves_one_saber_checks(wav, song, Path(tmp))
         fails += figure_in_step_checks(wav)
         fails += rested_figure_checks(wav)
+        fails += between_hands_checks(wav)
         fails += replay_pose_checks()
         fails += placement_r1_easy_endings_checks()
         fails += placement_r1_hook_offset_checks()
