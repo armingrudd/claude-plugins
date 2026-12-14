@@ -2,7 +2,7 @@
 --follow-voice also give a level made from the audio the arcs over the singing a new build gives.
 
 Usage:
-    python fix_arcs.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--follow-voice] [--strict] [--dry-run] [--undo]
+    python fix_arcs.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--follow-voice] [--strict] [--dry-run] [--undo [--force]]
 
 --follow-voice (levels this plugin made from the audio, v3 and v4 files, with the song's voice separated
 already and its timed lyrics in .bsmapper/lyrics.lrc): every held note, hook word and sung line
@@ -30,7 +30,9 @@ In a level this plugin made (*.generated.dat), and with --strict in every level,
 its way (on its curve, or a block crowding where it lands, as check.py and the preview judge it) also
 goes ("crowd"); its blocks stay.
 Works on v3 and v4 level files. Each changed file is first copied to
-<song>/.bsmapper/<file>.before-fix_arcs; --undo puts it back.
+<song>/.bsmapper/<file>.before-fix_arcs; --undo puts it back, never over a change made after it (by
+another tool, or by hand in an editor: until 1.9.1 a hand edit was put back over without a word),
+unless --force, which loses that change.
 """
 from __future__ import annotations
 
@@ -384,11 +386,17 @@ def main(argv=None):
     ap.add_argument("--follow-voice", action="store_true",
                     help="levels made from the audio: arcs over the held notes, hook words and sung endings that have none")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_arcs")
+    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_arcs (not over a "
+                    "change made after it: see --force)")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: put the files back also over a change made after this tool's (by another "
+                         "tool, or by hand in an editor): that change is lost")
     ap.add_argument("--strict", action="store_true",
                     help="arcs with a block in their way go in every level, mappers' and official ones too (default: "
                          "only in the levels this plugin made)")
     args = ap.parse_args(argv)
+    if args.force and not args.undo:
+        sys.exit("--force goes with --undo only.")
     import bsmap
     bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     want = set(args.levels.split(",")) if args.levels else None
@@ -396,7 +404,7 @@ def main(argv=None):
         if args.undo:
             # (the level's own file: "Expert" must not also undo ExpertPlus)
             files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-            for line in restore.undo_edits(folder, "fix_arcs", files):
+            for line in restore.undo_edits(folder, "fix_arcs", files, force=args.force):
                 print(line)
             continue
         song = load_song(folder)
@@ -457,6 +465,7 @@ def main(argv=None):
             if v4_file is not None:
                 data = v3_to_v4(data, v4_file)
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            restore.record_left(folder, lvl.filename, "fix_arcs")        # (the file as left: --undo sees a later hand edit)
 
 
 if __name__ == "__main__":

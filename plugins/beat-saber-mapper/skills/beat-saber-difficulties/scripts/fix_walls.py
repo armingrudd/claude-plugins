@@ -2,7 +2,7 @@
 
 Usage:
     python fix_walls.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--keep-mod-walls] [--generated]
-                        [--only-generated] [--strict] [--dry-run] [--undo]
+                        [--only-generated] [--strict] [--dry-run] [--undo [--force]]
 
 What it changes (blocks, arcs, bombs and lights are never touched):
   1. Walls placed by the Noodle Extensions / Mapping Extensions mods ("wall art"). The unmodded game
@@ -24,8 +24,10 @@ What it changes (blocks, arcs, bombs and lights are never touched):
      and bombs that early are only listed: the song needs a lead-in for those (swap_audio.py --lead-in).
 
 Each changed level file is first copied to <song>/.bsmapper/<file>.original; --undo (or restore.py)
-puts it back. The windows are measured in seconds around each block, on the level's own clock (its
-tempo changes, the song's tempo regions).
+puts it back; --undo never over a change made after it (by another tool, or by hand in an editor:
+until 1.9.1 a hand edit was put back over without a word), unless --force, which loses that change.
+The windows are measured in seconds around each block, on the level's own clock (its tempo changes,
+the song's tempo regions).
 Levels this tool generated (*.generated.dat) are left alone unless --generated is given;
 --only-generated fixes those and leaves every human level as it is. Works on
 v2, v3 and v4 level files (a v4 wall keeps its custom data, a piece cut from it too).
@@ -180,11 +182,17 @@ def main(argv=None):
     # (until 1.9.1 this said "generated levels stay", from when the tool changed none: it puts back every file
     # it changed, as each fixer's --undo does, and the levels stay in the song: restore.py takes out added ones)
     ap.add_argument("--undo", action="store_true",
-                    help="put back the level files this tool changed (generated ones too) as they were before it")
+                    help="put back the level files this tool changed (generated ones too) as they were before it "
+                         "(not over a change made after it: see --force)")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: put the files back also over a change made after this tool's (by another "
+                         "tool, or by hand in an editor): that change is lost")
     ap.add_argument("--strict", action="store_true",
                     help="also mend a hot start in human levels (a wall to dodge in the first 1.5 s; pass 5), as in the "
                          "levels this plugin made")
     args = ap.parse_args(argv)
+    if args.force and not args.undo:
+        sys.exit("--force goes with --undo only.")
     import bsmap
     bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     want = set(args.levels.split(",")) if args.levels else None
@@ -192,7 +200,7 @@ def main(argv=None):
         for folder in map(Path, args.songs):
             # (the level's own file: "Expert" must not also undo ExpertPlus)
             files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-            for line in restore.undo_edits(folder, "fix_walls", files, legacy="fix_walls"):
+            for line in restore.undo_edits(folder, "fix_walls", files, legacy="fix_walls", force=args.force):
                 print(line)
         return
     for folder in map(Path, args.songs):
@@ -231,6 +239,7 @@ def main(argv=None):
             else:
                 data["_obstacles" if lvl.version.startswith("2") else "obstacles"] = walls
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            restore.record_left(folder, lvl.filename, "fix_walls", legacy="fix_walls")   # (the file as left: --undo sees a later hand edit)
 
 
 if __name__ == "__main__":

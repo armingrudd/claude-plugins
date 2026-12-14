@@ -2,7 +2,7 @@
 turned blocks (multihits.py and check.py), the least way that keeps the hit.
 
 Usage:
-    python fix_wiki.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--strict] [--dry-run] [--undo]
+    python fix_wiki.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--strict] [--dry-run] [--undo [--force]]
 
   hits    one hand's blocks at one moment that are hitbox abuse (side by side across their cut), an awkward
           curve (arrows pointing different ways), any multi-block hit on Easy, or a window, tower or three
@@ -34,7 +34,9 @@ preview mark within KEEP_S grows; what cannot be mended so is listed (LEFT).
 Levels this plugin made (*.generated.dat) by default: check.py holds them to these rules. With --strict
 every level, a mapper's and an official one too (otherwise their style: check.py only warns about these
 there). Works on v3 and v4 level files (a v2 level is listed and left). Each changed file is first copied to
-<song>/.bsmapper/<file>.before-fix_wiki; --undo puts it back.
+<song>/.bsmapper/<file>.before-fix_wiki; --undo puts it back, never over a change made after it (by
+another tool, or by hand in an editor: until 1.9.1 a hand edit was put back over without a word),
+unless --force, which loses that change.
 """
 from __future__ import annotations
 
@@ -526,8 +528,14 @@ def main(argv=None):
     ap.add_argument("--strict", action="store_true",
                     help="every level, mappers' and official ones too (default: only the levels this plugin made)")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_wiki")
+    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_wiki (not over a "
+                    "change made after it: see --force)")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: put the files back also over a change made after this tool's (by another "
+                         "tool, or by hand in an editor): that change is lost")
     args = ap.parse_args(argv)
+    if args.force and not args.undo:
+        sys.exit("--force goes with --undo only.")
     import bsmap
     bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     want = set(args.levels.split(",")) if args.levels else None
@@ -535,7 +543,7 @@ def main(argv=None):
         if args.undo:
             # (the level's own file: "Expert" must not also undo ExpertPlus)
             files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-            for line in restore.undo_edits(folder, "fix_wiki", files):
+            for line in restore.undo_edits(folder, "fix_wiki", files, force=args.force):
                 print(line)
             continue
         song = load_song(folder)
@@ -555,6 +563,7 @@ def main(argv=None):
                 continue
             restore.record_edit(folder, lvl.filename, "fix_wiki", SUFFIX, stats, song.info_path.name)
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            restore.record_left(folder, lvl.filename, "fix_wiki")        # (the file as left: --undo sees a later hand edit)
 
 
 if __name__ == "__main__":

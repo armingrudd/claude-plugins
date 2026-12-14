@@ -354,9 +354,9 @@ Close Beat Saber first. Adding levels never overwrites a human-made one. The too
 levels in place (`fix_*.py`, `idle_walls.py`, `ladder.py`, `swap_audio.py`) keep a copy of each
 file first and put it back with `--undo`; `restore.py` takes out the added levels and puts back
 every original; `unmerge.py` undoes a merge. The fixers', `ladder.py`'s and `upgrade_song.py`'s
-`--undo` never go over a change another tool made later: they say what to undo first (`ladder.py`
-and `upgrade_song.py` then change nothing, and take `--force` to put their run back anyway, losing
-that change).
+`--undo` never go over a change made later, by another tool or by hand in an editor: they say what
+to undo first (`ladder.py` and `upgrade_song.py` then change nothing), and take `--force` to put
+their change back anyway, losing that later change.
 
 ## What it runs and touches
 
