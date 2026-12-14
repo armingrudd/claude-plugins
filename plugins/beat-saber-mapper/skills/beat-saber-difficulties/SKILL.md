@@ -990,8 +990,9 @@ python scripts/ladder.py "<song folder>" --undo
 - Show the plan and ask before `--apply` when human levels would be set aside: they are the
   mapper's work (kept in `.bsmapper/ladder-<time>/`, `--undo` puts them back).
 - `--apply` is all or nothing: a build, or a step after it, that stops (an error, an exit) puts the
-  song back. A song with a time offset (`_songTimeOffset`) is refused before anything changes, as
-  `create_song.py --into` refuses it (section G: its own audio swapped in works the offset in). `--undo` puts back the whole
+  song back. A plan that builds levels on a song with a time offset (`_songTimeOffset`) is refused
+  before anything changes, as `create_song.py --into` refuses it (section G: its own audio swapped in
+  works the offset in). `--undo` puts back the whole
   song (the song's records in `.bsmapper` and a lightshow the build wrote over too), the latest
   ladder only while the files it left (Info.dat, the levels it made) are still as it left them. When another tool changed one since (a fixer, levels added with
   `--into`, `upgrade_song.py`), it changes nothing and names the files: undo that change first, or
