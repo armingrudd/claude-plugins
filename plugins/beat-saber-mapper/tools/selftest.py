@@ -5836,6 +5836,49 @@ def songbuild_r1_tempo_count_checks() -> list[str]:
     return fails
 
 
+def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
+    """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
+    save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
+    0:00.00, a words section's place in the cut and a bar change there are left out, the bar line there gives way
+    to the first bar change after the cut, and the saved file reads with no error (until 1.9.1 the section was
+    saved as 0:00.00-0:00.00 and every later build stopped on it: it ends before it starts)."""
+    import figures as FG
+    CS = create_song
+    fails = []
+    c = {"figures": {"wave": {"poses": ["....|...E|....", "....|....|z..."]},
+                     "twirl": {"poses": ["....|q...|....", "....|....|...C"]}},
+         "bar_line": "0:01.00", "bar_changes": ["0:02.50", "0:21.00"],
+         "sections": [{"from": "0:00", "to": "0:03", "figures": ["wave"], "about": "opening sway"},
+                      {"from": "0:03", "to": "0:40", "figures": ["twirl"], "about": "middle twirl"},
+                      {"words": "dombo kela", "figures": ["wave"], "except": ["0:03.50", "0:30.00"]}]}
+    got = CS.shift_moves(c, -4.0)
+    errs = [e for e in FG.check_moves(got) if not FG.is_note(e)]
+    spans = [(x.get("from"), x.get("to")) for x in got["sections"] if "from" in x]
+    words = next((x for x in got["sections"] if "words" in x), {})
+    if errs or spans != [("0:00.00", "0:36.00")] or words.get("except") != ["0:26.00"] \
+            or got.get("bar_line") != "0:17.00" or got.get("bar_changes"):
+        fails.append(f"moves: a moves file moved onto audio cut by 4 s at the start: sections {spans}, except "
+                     f"{words.get('except')}, bar line {got.get('bar_line')}, bar changes {got.get('bar_changes')}, "
+                     f"errors {errs}")
+    src = tmp / "made-up moves.json"
+    src.write_text(json.dumps(c), encoding="utf-8")
+    song = tmp / "Made Up Song"
+    song.mkdir()
+    import contextlib
+    import io
+    said = io.StringIO()
+    with contextlib.redirect_stderr(said):
+        CS.save_song_moves(song, str(src), -4.0)
+    saved = json.loads((song / ".bsmapper" / CS.MOVES_FILE).read_text(encoding="utf-8"))
+    if [e for e in FG.check_moves(saved) if not FG.is_note(e)] or not all(
+            x in said.getvalue() for x in ("0:00-0:03", "0:03.50", "0:02.50", "0:01.00")):
+        fails.append(f"moves: the saved moves of a song whose start was cut do not read, or what was left out is "
+                     f"not said: {[e for e in FG.check_moves(saved) if not FG.is_note(e)]}, said {said.getvalue()!r}")
+    print("moves: what lies in the audio cut from the start left out of the moved moves file" if not fails
+          else "moves: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -9133,6 +9176,7 @@ def main() -> int:
         fails += grid_alignment_checks(Path(tmp))
         fails += studio_grid_checks()
         fails += songbuild_r1_tempo_count_checks()
+        fails += songbuild_r1_shift_moves_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

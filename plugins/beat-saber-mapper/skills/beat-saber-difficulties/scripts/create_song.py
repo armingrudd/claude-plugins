@@ -1341,7 +1341,11 @@ def save_song_moves(folder: Path, path: str, shift_s: float = 0.0) -> None:
         if Path(path).resolve() != dst.resolve():
             shutil.copy2(path, dst)
         return
-    dst.write_text(json.dumps(shift_moves(c, shift_s), indent=1, ensure_ascii=False), encoding="utf-8")
+    dropped: list = []
+    dst.write_text(json.dumps(shift_moves(c, shift_s, dropped), indent=1, ensure_ascii=False), encoding="utf-8")
+    if dropped:
+        print(f"moves: {', '.join(dropped)} of {Path(path).name} lie in the audio cut from the song's start: left "
+              f"out of its saved moves", file=sys.stderr)
 
 
 def on_model_beat(a: A.Audio, src, bpm: float, beats, info: dict | None = None):
@@ -1417,35 +1421,72 @@ def moves_bar_lines(choreo: dict | None) -> list[float]:
         return []
 
 
-def shift_moves(c: dict | None, s: float) -> dict | None:
+def shift_moves(c: dict | None, s: float, dropped: list | None = None) -> dict | None:
     """A moves file's sections and bar lines moved s seconds later (prepare_audio's shift): their
-    times are the recording's, as its video plays it, like the lyrics' time tags."""
+    times are the recording's, as its video plays it, like the lyrics' time tags. What the shift puts
+    before the song's start (an intro cut from the audio) is left out and named in `dropped`: a section
+    that ends there (one that only starts there starts at 0:00.00), a words section's place left out
+    there, a bar change there, and the bar line (the first bar change after the cut becomes it, else the
+    build finds the bars). Until 1.9.1 each was set to 0:00.00, a section to 0:00.00-0:00.00, which every
+    later build stopped on (it ends before it starts), and the bar line to a beat 1 the music does not have."""
     if not c or not s or not (c.get("sections") or c.get("bar_line") is not None or c.get("bar_changes")):
         return c
     import figures as FG
 
-    def at(v):
-        t = max(0.0, FG.parse_time(v) + s)
+    def text(t: float) -> str:
+        t = round(max(0.0, t), 2)
         return f"{int(t // 60)}:{t % 60:05.2f}"
+
+    def kept(v) -> bool:                                    # (still in the song once moved)
+        return round(FG.parse_time(v) + s, 2) > 0.0
+
+    def gone(what: str) -> None:
+        if dropped is not None:
+            dropped.append(what)
     out = dict(c)
+
     def moved(sec):
         if not isinstance(sec, dict):
             return sec
         if "from" in sec and "to" in sec:
-            return {**sec, "from": at(sec["from"]), "to": at(sec["to"])}
+            t0, t1 = FG.parse_time(sec["from"]) + s, FG.parse_time(sec["to"]) + s
+            if text(t1) == text(t0) and t1 > t0:
+                gone(f"section {sec['from']}-{sec['to']}")
+                return None
+            return {**sec, "from": text(t0), "to": text(t1)}
         if isinstance(sec.get("except"), list):             # (a words section's places left out)
             try:
-                return {**sec, "except": [at(v) for v in sec["except"]]}
+                ex = [v for v in sec["except"] if kept(v)]
             except (TypeError, ValueError):
                 return sec                                  # (check_moves says what is wrong with them)
+            for v in sec["except"]:
+                if v not in ex:
+                    gone(f"the place {v} a words section leaves out")
+            return {**sec, "except": [text(FG.parse_time(v) + s) for v in ex]}
         return sec
     if c.get("sections"):
-        out["sections"] = [moved(sec) for sec in c["sections"]]
+        out["sections"] = [m for m in (moved(sec) for sec in c["sections"]) if m is not None]
     try:
+        changes = c.get("bar_changes")
+        if isinstance(changes, list):
+            for v in changes:
+                if not kept(v):
+                    gone(f"the bar change {v}")
+            changes = [v for v in changes if kept(v)]
+            out["bar_changes"] = [text(FG.parse_time(v) + s) for v in changes]
         if c.get("bar_line") is not None:
-            out["bar_line"] = at(c["bar_line"])
-        if isinstance(c.get("bar_changes"), list):
-            out["bar_changes"] = [at(v) for v in c["bar_changes"]]
+            if kept(c["bar_line"]):
+                out["bar_line"] = text(FG.parse_time(c["bar_line"]) + s)
+            else:
+                gone(f"the bar line {c['bar_line']}")
+                ch = out.get("bar_changes") if isinstance(changes, list) else None
+                if ch:                                      # (a bar change is a beat 1 of the bars too)
+                    out["bar_line"] = min(ch, key=FG.parse_time)
+                    out["bar_changes"] = [v for v in ch if v != out["bar_line"]]
+                else:
+                    out.pop("bar_line")
+                    if "bar_changes" in out and not out["bar_changes"]:
+                        out.pop("bar_changes")
     except (TypeError, ValueError):
         pass                                                # (check_moves says what is wrong with them)
     return out
