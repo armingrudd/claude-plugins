@@ -10596,6 +10596,90 @@ def songbuild_r1_one_saber_dip_checks(wav: Path, tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r2_tempo_inner_checks() -> list[str]:
+    """Between two windows music_phase trusts, with windows left out in between (the tracker 25 ms uneven there), the
+    tempo map follows the left-out windows' own beat where the song's onsets confirm it (create_song.
+    inner_samples), on made-up drums: a band at 120 BPM that plays 32 beats at 114 and 32 at 126 in that stretch
+    gets its drum beats there on their own beats (half of them within 0.1 beat, none 0.45 or more off: the regions
+    are four bars at least and the tempo changes inside one; until 1.9.1 the map ran straight across, 1.6 beats
+    off); a stretch where the drums stop under a held chord and the tracker runs a quarter beat late keeps the
+    straight map there (and with the thresholds off follows the tracker, so the test tells them apart)."""
+    import audio as A
+    CS = create_song
+    fails = []
+
+    def song(segs, quiet=None):
+        """Kick and snare by turns on the beats and a hi-hat on each eighth from 1 s at (beats, BPM) segments (quiet:
+        (t0, t1) no drums there, a held chord instead); the analysis and the beats."""
+        rng = np.random.default_rng(5)
+        times, t = [], 1.0
+        for n, bpm in segs:
+            for _ in range(n):
+                times.append(t)
+                t += 60.0 / bpm
+        y = (rng.standard_normal(int((t + 2.0) * SR)) * 0.002).astype(np.float32)
+        tt = np.arange(int(0.25 * SR)) / SR
+        kick = (np.sin(2 * np.pi * (110 * np.exp(-tt * 18) + 45) * tt) * np.exp(-tt * 14)).astype(np.float32)
+        snare = (rng.standard_normal(len(tt)) * np.exp(-tt * 22) * 0.5).astype(np.float32)
+        th = np.arange(int(0.05 * SR)) / SR
+        hat = (rng.standard_normal(len(th)) * np.exp(-th * 90) * 0.12).astype(np.float32)
+
+        def add(x, sound):
+            i = int(x * SR)
+            seg = sound[:max(0, len(y) - i)]
+            y[i:i + len(seg)] += seg
+        for k, x in enumerate(times):
+            if quiet and quiet[0] <= x < quiet[1]:
+                continue
+            add(x, kick if k % 2 == 0 else snare)
+            add(x, hat)
+            add(x + ((times[k + 1] if k + 1 < len(times) else x + 0.5) - x) / 2, hat)
+        if quiet:
+            i0, i1 = int(quiet[0] * SR), int(quiet[1] * SR)
+            tc = np.arange(i1 - i0) / SR
+            y[i0:i1] += (sum(np.sin(2 * np.pi * f * tc) for f in (220.0, 277.2, 329.6)) * 0.05).astype(np.float32)
+        return A.analyze_array(y, SR), np.asarray(times)
+    hop = A.HOP / SR
+    rng = np.random.default_rng(11)
+    a, times = song([(64, 120.0), (32, 114.0), (32, 126.0), (64, 120.0)])
+    trk = np.round(times / hop) * hop
+    trk[64:128] += rng.uniform(-0.025, 0.025, 64)
+    regs = CS.fit_tempo_map(trk, 120.0, a, a.duration, 0, keep=True)
+    off = np.full(64, 99.0)
+    if regs:
+        tm = CS.TempoMap(regs)
+        mb = np.array([tm.sec_to_beat(float(x)) for x in times]) - np.arange(len(times))
+        off = np.abs(mb[64:128] - np.round(np.median(mb[10:60])))
+    if float(np.median(off)) > 0.1 or float(off.max()) >= 0.45:
+        fails.append(f"tempo map inside: a band that plays 114 then 126 BPM between trusted windows not followed: its "
+                     f"drum beats there {np.median(off):.2f} beats off their own, at most {off.max():.2f} "
+                     f"({len(regs)} regions)")
+    a, times = song([(64, 120.0), (48, 120.0), (64, 120.0)], quiet=(times[64] - 0.1, times[64] + 48 * 0.5 - 0.1))
+    trk = np.round(times / hop) * hop
+    trk[64:112] = times[64:112] + 0.12 + rng.uniform(-0.025, 0.025, 48)
+    regs = CS.fit_tempo_map(trk, 120.0, a, a.duration, 0, keep=True)
+    own = CS.TAIL_CLEAR, CS.TAIL_GAIN
+    CS.TAIL_CLEAR, CS.TAIL_GAIN = 0.0, -1.0
+    try:
+        loose = CS.fit_tempo_map(trk, 120.0, a, a.duration, 0, keep=True)
+    finally:
+        CS.TAIL_CLEAR, CS.TAIL_GAIN = own
+
+    def off_by(r):                                          # (the drum beats' worst place off a whole beat there)
+        tm = CS.TempoMap(r)
+        mb = np.array([tm.sec_to_beat(float(x)) for x in times[64:112]]) if r else np.zeros(1) + 0.5
+        return float(np.max(np.abs(mb - np.round(mb))))
+    if off_by(regs) > 0.1:
+        fails.append(f"tempo map inside: a stretch with no drums under a held chord, the tracker a quarter beat late: "
+                     f"the map follows it ({off_by(regs):.2f} beats off the band's beat)")
+    if off_by(loose) <= 0.15:
+        fails.append("tempo map inside: with the thresholds off the tracker in the drumless stretch still not "
+                     "followed (the test cannot tell)")
+    print("tempo map inside: a stretch the trusted windows leave out followed where the drums confirm it, a "
+          "drumless one not" if not fails else "tempo map inside: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -15979,6 +16063,7 @@ def main() -> int:
         fails += songbuild_r1_lightshow_f_checks(Path(tmp))
         fails += songbuild_r1_into_ladder_checks(wav, song, Path(tmp))
         fails += songbuild_r1_one_saber_dip_checks(wav, Path(tmp))
+        fails += songbuild_r2_tempo_inner_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
