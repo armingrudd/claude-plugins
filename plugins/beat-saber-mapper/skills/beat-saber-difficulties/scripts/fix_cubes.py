@@ -2,7 +2,7 @@
 existed), without building the level again: the rest of the level stays exactly as it is.
 
 Usage:
-    python fix_cubes.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--strict] [--dry-run] [--undo]
+    python fix_cubes.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--strict] [--dry-run] [--undo [--force]]
 
 Levels this plugin made; with --strict every level, a mapper's and an official one too (in the others only a
 block drawn twice goes: a file error, not style).
@@ -66,7 +66,9 @@ level is worked on as v3 data and written back as v4).
 One fix runs on every level, a mapper's too, before the others: a block drawn twice (the
 same moment, spot, colour and direction: a copy in the file, which the player sees as one block
 and can cut once) loses its copy (the report's copies_removed).
-Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_cubes; --undo puts it back.
+Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_cubes; --undo puts it back,
+never over a change made after it (by another tool, or by hand in an editor: until 1.9.1 a hand edit
+was put back over without a word), unless --force, which loses that change.
 """
 from __future__ import annotations
 
@@ -1270,11 +1272,17 @@ def main(argv=None):
     ap.add_argument("songs", nargs="+")
     ap.add_argument("--levels", help="comma list of difficulties (default: all)")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_cubes")
+    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_cubes (not over a "
+                    "change made after it: see --force)")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: put the files back also over a change made after this tool's (by another "
+                         "tool, or by hand in an editor): that change is lost")
     ap.add_argument("--strict", action="store_true",
                     help="every level, mappers' and official ones too (default: only the levels this plugin made; in "
                          "the others only blocks drawn twice)")
     args = ap.parse_args(argv)
+    if args.force and not args.undo:
+        sys.exit("--force goes with --undo only.")
     import bsmap
     bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     want = set(args.levels.split(",")) if args.levels else None
@@ -1282,7 +1290,7 @@ def main(argv=None):
         if args.undo:
             # (the level's own file: "Expert" must not also undo ExpertPlus)
             files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-            for line in restore.undo_edits(folder, "fix_cubes", files):
+            for line in restore.undo_edits(folder, "fix_cubes", files, force=args.force):
                 print(line)
             continue
         song = load_song(folder)
@@ -1308,6 +1316,7 @@ def main(argv=None):
                     restore.record_edit(folder, lvl.filename, "fix_cubes", SUFFIX, stats, song.info_path.name)
                     out = v3_to_v4(copied, v4_file) if v4_file is not None else copied
                     (folder / lvl.filename).write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                    restore.record_left(folder, lvl.filename, "fix_cubes")   # (the file as left: --undo sees a later hand edit)
                 continue
             if copied is not None:
                 lvl = _reparsed(song, lvl, copied)
@@ -1329,6 +1338,7 @@ def main(argv=None):
             if v4_file is not None:
                 data = v3_to_v4(data, v4_file)
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            restore.record_left(folder, lvl.filename, "fix_cubes")       # (the file as left: --undo sees a later hand edit)
 
 
 if __name__ == "__main__":

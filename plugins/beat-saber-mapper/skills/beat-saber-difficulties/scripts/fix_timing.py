@@ -3,7 +3,7 @@ re-timed, and in levels made from the audio every block with no sound under it (
 faint sound) moves onto a sound in time. timing.py measures; check.py and the preview report it.
 
 Usage:
-    python fix_timing.py <song folder> [<song folder> ...] [--levels Hard,Expert] [--dry-run] [--undo]
+    python fix_timing.py <song folder> [<song folder> ...] [--levels Hard,Expert] [--dry-run] [--undo [--force]]
 
 1. Drift (any level: being in time is no matter of style): where both timing measures agree that the
    whole level, or a stretch of it, comes early or late, every object in it (blocks, bombs, walls,
@@ -34,8 +34,10 @@ It works on the Standard and One Saber levels, the ones check.py checks and judg
 A level is changed only when its timing gets better and nothing else gets worse: the preview's marks
 (errors in any level; in a generated level its style notes too; in a One Saber level its view marks
 too) do not grow and the ladder of the level's mode stays in order. Each changed file is first copied
-to <song>/.bsmapper/<file>.before-fix_timing (once); --undo puts it back. v2, v3 and v4 files (a v4
-song's lightshow file is shared by all its levels and stays as it is).
+to <song>/.bsmapper/<file>.before-fix_timing (once); --undo puts it back, never over a change made
+after it (by another tool, or by hand in an editor: until 1.9.1 a hand edit was put back over without
+a word), unless --force, which loses that change. v2, v3 and v4 files (a v4 song's lightshow file is
+shared by all its levels and stays as it is).
 """
 from __future__ import annotations
 
@@ -503,6 +505,7 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
         rec = next(r for r in report if r["file"] == fn)
         restore.record_edit(folder, fn, "fix_timing", SUFFIX, {"changes": rec["changes"]}, song.info_path.name)
         (folder / fn).write_text(json.dumps(lv.raw, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        restore.record_left(folder, fn, "fix_timing")                # (the file as left: --undo sees a later hand edit)
     return report
 
 
@@ -520,9 +523,9 @@ def _chain_heads(raw: dict) -> set:
     return set()
 
 
-def undo(folder: Path, want: set | None) -> None:
+def undo(folder: Path, want: set | None, force: bool = False) -> None:
     files = {l.filename for l in load_song(folder).levels if l.difficulty in want} if want else None
-    for line in restore.undo_edits(folder, "fix_timing", files):
+    for line in restore.undo_edits(folder, "fix_timing", files, force=force):
         print(line)
 
 
@@ -531,14 +534,20 @@ def main(argv=None):
     ap.add_argument("songs", nargs="+")
     ap.add_argument("--levels", help="comma list of difficulties (default: all Standard and One Saber levels)")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_timing")
+    ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_timing (not over a "
+                    "change made after it: see --force)")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: put the files back also over a change made after this tool's (by another "
+                         "tool, or by hand in an editor): that change is lost")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
     args = ap.parse_args(argv)
+    if args.force and not args.undo:
+        sys.exit("--force goes with --undo only.")
     want = {x.strip() for x in args.levels.split(",")} if args.levels else None
     out = []
     for folder in map(Path, args.songs):
         if args.undo:
-            undo(folder, want)
+            undo(folder, want, args.force)
             continue
         out.append({"song": folder.name, "levels": fix_song(folder, want, args.dry_run)})
     if args.json:

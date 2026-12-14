@@ -788,10 +788,11 @@ python scripts/fix_wiki.py "<song folder>" --undo      # put the levels back as 
 ```
 Each fixer's `--undo` puts back the files as they were before that tool first changed them (when
 another tool changed a file between two of its runs: before its latest run, and the message says
-what to undo next). A file another fixer, `idle_walls.py` or an evened ladder (`ladder.py`, not
-undone) changed after it stays as it is, and the message says which tool to undo first; while a swapped recording
-waits, `--undo` or `--finish` that first. `restore.py` puts back the original of every file and
-takes out the added levels.
+what to undo next). A file another fixer, `idle_walls.py`, an evened ladder (`ladder.py`, not
+undone) or a hand edit in an editor changed after it stays as it is, and the message says what to
+undo first; `--undo --force` puts it back anyway (not over a waiting ladder), which loses that
+change (say so and ask first). While a swapped recording waits, `--undo` or `--finish` that first.
+`restore.py` puts back the original of every file and takes out the added levels.
 
 The rating model orders levels of the same song correctly 99.8% of the time
 (held-out songs); exact labels differ between mappers, so expect ±1.

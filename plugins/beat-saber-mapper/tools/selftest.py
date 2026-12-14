@@ -5532,17 +5532,11 @@ def fixers_r1_retime_checks(tmp: Path) -> list[str]:
     return fails
 
 
-def fixers_r1_one_saber_timing_checks(song, tmp: Path) -> list[str]:
-    """fix_timing.py on a made-up One Saber level made from the audio (on the self-test's song): blue cuts on
-    the kicks, and an arc lands 40 ms after a beat where nothing sounds (check.py: off the beat). fix_timing
-    moves the block, and the arc's end with it, onto the beat, and check.py finds the level in time (until
-    1.9.1 it left One Saber levels as they were, while check.py sent the user to it for them)."""
-    import contextlib
-    import io
-    import fix_timing as FT
-    import timing as TM
-    fails = []
-    f = _copy_song(song, tmp, "fixers-r1-one-saber")
+def _r1_one_saber_song(song, tmp: Path, name: str) -> tuple[Path, str]:
+    """A copy of the self-test's song with a made-up One Saber Hard level made from the audio: blue cuts on the
+    kicks, and an arc lands 40 ms after a beat where nothing sounds (check.py: off the beat). Returns the song
+    folder and the level's file name."""
+    f = _copy_song(song, tmp, name)
     fn = "HardOneSaber.audio.generated.dat"
     beats = sorted([float(b) for b in range(4, 133, 2)] + [67.08])
     rows = [(b, 2, 0, 1, 1 if k % 2 == 0 else 0) for k, b in enumerate(beats)]
@@ -5555,6 +5549,20 @@ def fixers_r1_one_saber_timing_checks(song, tmp: Path) -> list[str]:
         {"_difficulty": "Hard", "_difficultyRank": 5, "_beatmapFilename": fn, "_noteJumpMovementSpeed": 10.0,
          "_noteJumpStartBeatOffset": 0.0}]})
     (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    return f, fn
+
+
+def fixers_r1_one_saber_timing_checks(song, tmp: Path) -> list[str]:
+    """fix_timing.py on a made-up One Saber level made from the audio (on the self-test's song): blue cuts on
+    the kicks, and an arc lands 40 ms after a beat where nothing sounds (check.py: off the beat). fix_timing
+    moves the block, and the arc's end with it, onto the beat, and check.py finds the level in time (until
+    1.9.1 it left One Saber levels as they were, while check.py sent the user to it for them)."""
+    import contextlib
+    import io
+    import fix_timing as FT
+    import timing as TM
+    fails = []
+    f, fn = _r1_one_saber_song(song, tmp, "fixers-r1-one-saber")
 
     def judged():
         s = load_song(f)
@@ -5705,6 +5713,98 @@ def fixers_r1_wiki_checks(tmp: Path) -> list[str]:
     if head != [out["burstSliders"][0]["d"]]:
         fails.append(f"fix_wiki: a chain's first block turned away from its chain ({head}, the chain {out['burstSliders'][0]['d']}; {log})")
     print("fixers r1, fix_wiki: a chain's first block keeps its cut" if not fails else "fixers r1, fix_wiki: FAILED")
+    return fails
+
+
+def fixers_r1_hand_edit_checks(song, tmp: Path) -> list[str]:
+    """Each fixer (fix_cubes, fix_arcs, fix_timing, fix_walls, idle_walls, fix_wiki) on a made-up song (fix_timing's
+    made from the self-test's audio), then a change by hand to the level it wrote, stamped with the very time of
+    its write: --undo leaves the hand edit as it is and says why, --undo --force puts the level back byte for
+    byte as it was before the fixer, and --force without --undo changes nothing. Until 1.9.1 the fixers kept no
+    fingerprint of the file they left (restore.record_left), so a hand edit within 2 s of their write was taken
+    for their own and put back over without a word, and they had no --force."""
+    import contextlib
+    import io
+    import os
+    import fix_arcs as FA
+    import fix_cubes as FC
+    import fix_timing as FT
+    import fix_walls as FW
+    import fix_wiki as FWK
+    import idle_walls as IW
+    fails = []
+    base = tmp / "fixers-r1-hand-edit"
+    cases = []
+    # fix_cubes: a mapper's level with a block drawn twice (the copy goes)
+    f = base / "Self Test - Hand Cubes"
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", _v3([(4.0, 1, 0, 0, 1), (4.0, 1, 0, 0, 1), (5.0, 2, 0, 1, 1)]))})
+    cases.append(("fix_cubes", FC.main, f, "ExpertStandard.dat", []))
+    # fix_arcs: red's arc ends in the air 0.1 s before blue's block on that spot, after the tempo halved (it goes)
+    rows = [(2.0, 1, 0, 0, 1), (3.0, 2, 0, 1, 1), (4.0, 1, 0, 0, 0), (5.0, 2, 0, 1, 0), (18.0, 1, 0, 0, 1),
+            (20.1, 2, 1, 1, 1), (23.0, 1, 0, 0, 1), (24.0, 2, 0, 1, 0)]
+    arc = {"b": 18.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1, "tb": 20.0, "tx": 2, "ty": 1, "tc": 0, "tmu": 1, "m": 0}
+    f = base / "Self Test - Hand Arcs"
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", {**_v3(rows, arcs=[arc]), "bpmEvents": [{"b": 0, "m": 120}, {"b": 8, "m": 60}]})})
+    cases.append(("fix_arcs", FA.main, f, "ExpertStandard.dat", []))
+    # fix_timing: an arc's end 40 ms off the beat in a One Saber level (it moves onto the beat)
+    f, fn = _r1_one_saber_song(song, base, "hand-timing")
+    cases.append(("fix_timing", FT.main, f, fn, ["--levels", "Hard"]))
+    # fix_walls: a wall over red's block at beat 50 in lane 0 (it is cut)
+    f = base / "Self Test - Hand Walls"
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", _v3([(8.0, 1, 0, 0, 1), (50.0, 0, 0, 0, 1), (52.0, 3, 0, 1, 1)],
+                                                         walls=[(40.0, 0, 0, 20.0, 1, 5)]))})
+    cases.append(("fix_walls", FW.main, f, "ExpertStandard.dat", []))
+    # idle_walls: 12 s with no block before the first (no audio: each bar gets walls)
+    f = base / "Self Test - Hand Idle"
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", _v3([(24.0 + k, 1 + k % 2, 0, k % 2, 1) for k in range(16)]))})
+    cases.append(("idle_walls", IW.main, f, "ExpertStandard.dat", []))
+    # fix_wiki: a stack (a multi-note hit) and two bombs 10 ms apart on one spot in a level the plugin made
+    f = base / "Self Test - Hand Wiki"
+    _mini_song(f, {"Easy": ("EasyStandard.audio.generated.dat",
+                            _v3(_beat_rows(2, 24) + [(16.0, 1, 1, 0, 1)], bombs=[(20.0, 3, 2), (20.02, 3, 2)]))})
+    cases.append(("fix_wiki", FWK.main, f, "EasyStandard.audio.generated.dat", []))
+
+    def run(main, *argv) -> str:
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                main(list(argv))
+        except SystemExit as e:
+            out.write(f"(exit: {e.code})")
+        return out.getvalue()
+
+    def line_of(said: str, fn: str) -> str:
+        return next((x for x in said.splitlines() if fn in x), said.strip())
+    done = []
+    for name, main, f, fn, args in cases:
+        p = f / fn
+        before = p.read_bytes()
+        try:
+            run(main, str(f), *args)
+            if p.read_bytes() == before:
+                fails.append(f"hand edit, {name}: the made-up level was not changed by {name}: the case tests nothing")
+                continue
+            st = p.stat()
+            data = json.loads(p.read_text(encoding="utf-8"))
+            data["customData"] = {**data.get("customData", {}), "bookmarks": [{"b": 4.0, "n": "Mark"}]}
+            p.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))     # (the hand edit stamped with the time of the write)
+            hand = p.read_bytes()
+            said = line_of(run(main, str(f), "--undo"), fn)
+            if p.read_bytes() != hand or "left as it is" not in said or "outside these tools" not in said:
+                fails.append(f"hand edit, {name}: --undo after a hand edit at the time of its write "
+                             f"{'put the level back over it' if p.read_bytes() != hand else 'kept it'}: {said!r}")
+            said = line_of(run(main, str(f), "--undo", "--force"), fn)
+            if p.read_bytes() != before or "--force:" not in said:
+                fails.append(f"hand edit, {name}: --undo --force did not put the level back as it was before {name}: {said!r}")
+            said = run(main, str(f), "--force")
+            if p.read_bytes() != before or "with --undo only" not in said:
+                fails.append(f"hand edit, {name}: --force without --undo not refused: {said.strip()[-200:]!r}")
+            done.append(name)
+        except Exception as e:  # noqa: BLE001
+            fails.append(f"hand edit, {name}: {e.__class__.__name__}: {e}")
+    print(f"fixers r1, a hand edit after a fixer's write: kept by --undo, put back by --undo --force ({', '.join(done)})"
+          if not fails else "fixers r1, a hand edit after a fixer's write: FAILED")
     return fails
 
 
@@ -10765,6 +10865,7 @@ def main() -> int:
         fails += fixers_r1_wall_checks(Path(tmp))
         fails += fixers_r1_idle_wall_checks(Path(tmp))
         fails += fixers_r1_wiki_checks(Path(tmp))
+        fails += fixers_r1_hand_edit_checks(song, Path(tmp))
         fails += one_saber_ladder_checks(song, Path(tmp))
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()
