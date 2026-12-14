@@ -1801,7 +1801,59 @@ def njs_for_format(levels: dict, fmt: str, version: str, a, bpm: float) -> bool:
         ev = NE.plan(lv, a, bpm, hj_s, TM.cut_times(lv.notes))
         lv.njs_events = NE.as_beats(ev, lambda t: t * bpm / 60.0)
         got = got or bool(ev)
+        view_in_dips(lv, bpm)
     return got
+
+
+def view_in_dips(lv: Level, bpm: float) -> int:
+    """A One Saber level with NJS events (lv.njs_events, on the plain grid): the view pass again
+    (view.clear_view) with its blocks moving as the events move them (view.Motion), as check.py and the
+    preview judge it, and kept out of its walls. one_saber.py's pass ran at the base NJS, before the dips were
+    planned; until 1.9.1 a block hidden only in a dip stayed hidden, and check.py reported it. An arc's or a
+    chain's block that moves takes that end along (directions never change); a chain whose slices then leave
+    the grid or meet another block goes, its block staying, and an arc then crowded goes (as
+    add_one_saber_elements). Returns how many blocks moved."""
+    import elements as E
+    import view as VW
+    ev = getattr(lv, "njs_events", None) or []
+    if lv.characteristic != "OneSaber" or not ev or not lv.notes or lv.njs <= 0.01:
+        return 0
+    hj, far = VW.jump(bpm, lv.njs, lv.offset)
+    motion = VW.Motion(lv.njs, far, [(e["b"] * 60.0 / bpm, e["p"], e["e"], e["d"]) for e in ev], max(n.t for n in lv.notes))
+    was = {id(n): (n.x, n.y) for n in lv.notes}
+    moved = VW.clear_view(lv.notes, lv.difficulty, lv.njs, hj, far, walls=lv.walls, motion=motion)
+    if not moved:
+        return 0
+    went = [(n, was[id(n)]) for n in lv.notes if (n.x, n.y) != was[id(n)]]
+
+    def new_spot(b, c, x, y):
+        return next(((n.x, n.y) for n, (ox, oy) in went if n.c == c and (ox, oy) == (x, y) and abs(n.b - float(b)) < 1e-3),
+                    None)
+    raw = lv.raw if lv.raw is not None else {}
+    arcs, chains = list(raw.get("sliders", [])), []
+    for s in arcs:
+        for kb, kx, ky in (("b", "x", "y"), ("tb", "tx", "ty")):
+            to = new_spot(s[kb], s.get("c", 0), s.get(kx, 0), s.get(ky, 0))
+            if to is not None:
+                s[kx], s[ky] = to
+    beat = 60.0 / bpm
+    for ch in raw.get("burstSliders", []):
+        to = new_spot(ch["b"], ch.get("c", 0), ch.get("x", 0), ch.get("y", 0))
+        if to is not None:
+            dx, dy = to[0] - ch["x"], to[1] - ch["y"]
+            ch = {**ch, "x": to[0], "y": to[1], "tx": ch["tx"] + dx, "ty": ch["ty"] + dy}
+            head = E.cube_at(lv.notes, float(ch["b"]), ch.get("c", 0), spot=to)
+            cells, _ = E.chain_cells(ch)
+            if head is None or not (0 <= ch["tx"] <= 3 and 0 <= ch["ty"] <= 2) or \
+                    any(m is not head and abs(m.t - head.t) < 0.5 * beat and (m.x, m.y) in cells for m in lv.notes):
+                continue
+        chains.append(ch)
+    crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
+    crowded |= E.run_orphans(lv.notes, arcs, crowded)
+    arcs = [s for s in arcs if id(s) not in crowded]
+    lv.raw = {**raw, "sliders": arcs, "burstSliders": chains}
+    lv.arcs, lv.chains = len(arcs), len(chains)
+    return moved
 
 
 def drop_v2_extras(levels: dict, bpm: float | None = None) -> None:
@@ -2692,35 +2744,54 @@ def follow_voice(lv: Level, a: A.Audio, beats, bpm: float, arcs: list[dict], cha
 
 
 def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(), light_notes=None,
-                 env: str | None = None, fmt: str = "v3", events: list | None = None):
+                 env: str | None = None, fmt: str = "v3", events: list | None = None, beat_map=None):
     """The level's sabers as the preview will move them (sabers.Blades): its blocks, arcs, walls and
     lights (as make_lights will write them for the environment `env` in the format `fmt`, from
     light_notes when the song shows another level's lights; `events`: lights it has already, as
     make_lights gives them), with the strength of the music it is made from. Every time is the one check.py and the
     page read from the file (a block's beat is written to 4 decimals): how hard each cut is swung is
     ranked against all the level's cuts, and a ten-thousandth of a second can change that rank, and
-    with it where a blade swings."""
+    with it where a blade swings. beat_map: the tempo map the level's file will count its beats by (a new
+    song's TempoMap, or the song --into builds for, with regions): each object at the beat remap_beats or
+    on_tempo_map writes, read back in seconds by the map, and the sabers judge the beats a cut is on by it,
+    as the page does (preview.tempo_map). Until 1.9.1 the plain grid was used on a tempo map too, and the
+    lights past MAX_LIGHT_EVENTS were cut off where the page thins them (preview.thin_lights)."""
+    import types
     import preview as PV
     import sabers as SB
-    # (in seconds as check.py reads the file: Python floats, never numpy's rounding)
-    sec = lambda b: round(float(b) * 60.0 / float(bpm), 4)  # noqa: E731
-    lights = [[sec(e["_time"]), e["_type"], e["_value"], e.get("_floatValue", 1)]
+    # (in seconds as check.py reads the file: Python floats, never numpy's rounding). fb: the beat the file
+    # holds for a beat on the plain grid; fs: the seconds a reader takes from a beat of the file
+    mapped = beat_map is not None and bool(getattr(beat_map, "regions", None))
+    if mapped:
+        fb = lambda b: round(float(beat_map.sec_to_beat(float(b) * 60.0 / float(bpm))), 4)  # noqa: E731
+        fs = lambda b: round(float(beat_map.beat_to_sec(b)), 4)  # noqa: E731
+        sec = lambda b: fs(fb(b))  # noqa: E731   (an arc's ends: moved to the map's beats, 4 decimals)
+    else:
+        fb = lambda b: round(float(b), 4)  # noqa: E731
+        fs = sec = lambda b: round(float(b) * 60.0 / float(bpm), 4)  # noqa: E731   (an arc's beats are written as they are)
+
+    def wall_s(w):
+        b0 = fb(w.b)
+        d = round(fb(w.b + w.d) - b0, 4) if mapped else round(max(w.d, 0), 4)
+        return fs(b0), fs(b0 + d)
+    lights = [[fs(fb(e["_time"])), e["_type"], e["_value"], e.get("_floatValue", 1)]
               for e in (events if events is not None else
                         make_lights(lv.notes if light_notes is None else light_notes, beats, a, bpm, env, fmt))
               if e["_type"] in PV.LIGHT_TYPES]
     lights.sort(key=lambda e: e[0])
     end = max([n.t for n in lv.notes] + [w.t_end for w in walls] + [0.0]) + 2
-    return SB.Blades([(sec(b), x, y, c, d) for b, c, x, y, d in sorted((round(n.b, 4), n.c, n.x, n.y, n.d) for n in lv.notes)],
+    return SB.Blades([(fs(b), x, y, c, d) for b, c, x, y, d in sorted((fb(n.b), n.c, n.x, n.y, n.d) for n in lv.notes)],
                      bpm=bpm, njs=round(lv.njs, 2) if lv.njs > 0.01 else 16.0,
                      arcs=[{**s, "t": sec(s["b"]), "tt": sec(s["tb"])} for s in arcs],
-                     walls=[(sec(round(w.b, 4)), sec(round(w.b, 4) + round(max(w.d, 0), 4)), w.x, w.y, w.w, w.h)
+                     walls=[(*wall_s(w), w.x, w.y, w.w, w.h)
                             for w in walls if w.d > 0 and w.w and w.h],      # (a wall's beat and length as written: 4 decimals)
-                     lights=lights[:PV.MAX_LIGHT_EVENTS], onset=SB.page_onset(a.path) if getattr(a, "path", None) else None,
-                     duration=max(end, float(getattr(a, "duration", 0) or 0)))
+                     lights=PV.thin_lights(lights), onset=SB.page_onset(a.path) if getattr(a, "path", None) else None,
+                     duration=max(end, float(getattr(a, "duration", 0) or 0)),
+                     tempo=PV.tempo_map(beat_map, types.SimpleNamespace(bpm_changes=None)) if mapped else None)
 
 
 def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_notes=None, env: str | None = None,
-                 fmt: str = "v3", events: list | None = None) -> int:
+                 fmt: str = "v3", events: list | None = None, beat_map=None) -> int:
     """Each bomb of the level kept clear of its sabers as the preview will move them
     (elements.clear_bomb_paths): one they swing within reach of moves to the nearest free cell at that
     moment, or goes. Returns how many moved or went."""
@@ -2728,20 +2799,22 @@ def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_not
     if not lv.bombs:
         return 0
     moved = E.clear_bomb_paths(lv.notes, lv.bombs, bpm, lv.difficulty, arcs,
-                               level_blades(lv, a, beats, bpm, arcs, lv.walls, light_notes, env, fmt, events), lv.walls)
+                               level_blades(lv, a, beats, bpm, arcs, lv.walls, light_notes, env, fmt, events, beat_map),
+                               lv.walls)
     lv.bombs = [new for _, new in moved if new is not None]
     return sum(1 for old, new in moved if new is not old)
 
 
 def bombs_for_format(levels: dict, fmt: str, a: A.Audio, beats, bpm: float, env: str | None = None,
-                     light_notes=None, events: list | None = None) -> None:
+                     light_notes=None, events: list | None = None, beat_map=None) -> None:
     """The bombs checked again for the levels as they are written: how hard a cut is swung follows the
     lights too, and those are made for the song's environment `env` (from `light_notes` when every
     level shows one show, as a v4 song's lightshow file; `events`: a lightshow of the song's own, as
-    make_lights gives them), and v2 has no arcs for a hand to follow."""
+    make_lights gives them), and v2 has no arcs for a hand to follow. beat_map: the tempo map the files
+    count their beats by (level_blades)."""
     for lv in levels.values():
         if lv.bombs:
-            settle_bombs(lv, a, beats, bpm, (lv.raw or {}).get("sliders", []), light_notes, env, fmt, events)
+            settle_bombs(lv, a, beats, bpm, (lv.raw or {}).get("sliders", []), light_notes, env, fmt, events, beat_map)
 
 
 def move_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int, arcs, chains, character: dict) -> list:
@@ -2777,8 +2850,10 @@ def music_walls(lv: Level, a: A.Audio, beats, bpm: float, seed: int) -> list:
             + MW.show_walls(lv.notes, a, bpm, beats, bar, spans))
 
 
-def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True):
-    """Arcs, chains, bombs and walls for a finished level (see elements.py)."""
+def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: int, with_elements: bool = True,
+                 beat_map=None):
+    """Arcs, chains, bombs and walls for a finished level (see elements.py); beat_map: the tempo map its file
+    will count its beats by (the sabers the bombs keep clear of: level_blades)."""
     import elements as E
     rng = random.Random(seed * 31 + DIFF_RANK[lv.difficulty])
     d = lv.difficulty
@@ -2788,7 +2863,10 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     spans = getattr(lv, "vocal_spans", None) or []
     arcs = E.make_arcs(lv.notes, a, bpm, d, rng, spans) if with_elements else []
     ends = {(s["b"], s["c"]) for s in arcs} | {(s["tb"], s["c"]) for s in arcs}
-    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends, character) if with_elements else [])
+    # (given the arcs: no chain's slices on the other hand's arc as it runs there; until 1.9.1 the arcs were not
+    # given, and a chain could lie on one)
+    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends, character, arcs=arcs)
+                            if with_elements else [])
               if (ch["b"], ch["c"]) not in ends]
     # the held notes, hook words and sung line endings the arcs above leave without one (as audit.py
     # lists them): one saber follows the voice on an arc, the other keeps the beat (voice_arcs.py)
@@ -2811,7 +2889,7 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # bombs off where the sabers swing, as the preview will move them (sabers.py): the wind-up before
     # a cut, the follow-through after it, where a blade waits in between; checked again once the
     # walls are there (the body leans out of a wall's way, the hands with it)
-    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs, level_blades(lv, a, beats, bpm, arcs),
+    lv.bombs = E.make_bombs(lv.notes, a, bpm, d, rng, beats, arcs, level_blades(lv, a, beats, bpm, arcs, beat_map=beat_map),
                             character) if with_elements else []
     lv.walls = E.make_walls(lv.notes, lv.bombs, a, bpm, d, q(stats, d, "wall_seconds_per_min"), rng, arcs,
                             character, beats)
@@ -2826,7 +2904,7 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     lv.walls = sorted(lv.walls + extra, key=lambda w: w.b)              # in the dance's way from lv.walls)
     lv.walls = sorted(lv.walls + move_walls(lv, a, beats, bpm, seed, arcs, chains, character), key=lambda w: w.b)
     if lv.walls:
-        settle_bombs(lv, a, beats, bpm, arcs)
+        settle_bombs(lv, a, beats, bpm, arcs, beat_map=beat_map)
     lv.raw = {"sliders": arcs, "burstSliders": chains}
     lv.arcs, lv.chains = len(arcs), len(chains)
     lv.version = "3.3.0"
@@ -2967,8 +3045,9 @@ def add_one_saber_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict
     spans = getattr(lv, "vocal_spans", None) or []
     arcs = E.make_arcs(lv.notes, a, bpm, d, rng, spans) if with_elements else []
     ends = {(s["b"], s["c"]) for s in arcs} | {(s["tb"], s["c"]) for s in arcs}
-    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends, character) if with_elements else [])
-              if (ch["b"], ch["c"]) not in ends]
+    chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends, character, arcs=arcs)
+                            if with_elements else [])
+              if (ch["b"], ch["c"]) not in ends]                # (arcs: as in add_elements)
     if with_elements:
         arcs += E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character, chains)    # (chains: as in add_elements)
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
@@ -3413,7 +3492,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 song.timeline(lv)
             levels[d] = lv
     for lv in levels.values():   # after deriving, so the easier levels are built from the plain Expert+
-        add_elements(lv, a, beats, bpm, stats, seed, with_elements)
+        add_elements(lv, a, beats, bpm, stats, seed, with_elements, beat_map)
         song.timeline(lv)
     if finish_ladder and independent and neighbours is None and len(levels) >= 2:
         import difficulty
@@ -3421,7 +3500,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         def finished(d: str, steps: float) -> Level:
             lv_, _ = build(d, steps)
             song.timeline(lv_)
-            add_elements(lv_, a, beats, bpm, stats, seed, with_elements)
+            add_elements(lv_, a, beats, bpm, stats, seed, with_elements, beat_map)
             return song.timeline(lv_)
         def measure(lv_: Level) -> tuple[float, float]:
             m_ = rated_metrics(lv_, a)
@@ -3591,7 +3670,8 @@ def on_tempo_map(data: dict, song, bpm: float) -> dict:
 def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = None):
     """The levels `wanted` made from an existing song's own audio as --into makes them: on the beat
     grid of its levels, with its moves and lyrics (args.moves / args.lyrics, else the song's saved
-    ones), each tuned to rate between the levels that stay. Writes nothing. Returns (analysis, bpm,
+    ones), each tuned to rate between the levels that stay (none staying: the ladder evened and finished as
+    a new song's). Writes nothing. Returns (analysis, bpm,
     beats, generator song, {difficulty: Level}, build info, how far given lyrics moved)."""
     a = a or A.analyze(folder / song.song_file)
     a.src = str(folder / song.song_file)                    # (the beat its blocks are judged on: timing.tracked_beat)
@@ -3619,8 +3699,11 @@ def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = 
                                                 beats_override=grid, info=info,
                                                 music_type=song_music_type(folder, getattr(args, "music_type", None)),
                                                 instrumental=song_instrumental(folder, getattr(args, "instrumental", False)),
-                                                neighbours=None if args.derived else stay,
-                                                neighbour_sps=None if args.derived else stay_sps,
+                                                # (with none of its own that stay, the ladder is evened and
+                                                # finished as a new song's; until 1.9.1 an empty {} skipped both)
+                                                neighbours=None if args.derived or not stay else stay,
+                                                neighbour_sps=None if args.derived or not stay else stay_sps,
+                                                finish_ladder=not stay,
                                                 njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted},
                                                 on_grid=own_grid, beat_map=song if song.regions else None)
     return a, bpm, beats, gsong, levels, info, lyr_shift
@@ -3671,7 +3754,8 @@ def into_environment(song, like: str | None, lk: dict | None) -> str:
 
 def lightshow_events(song, folder: Path, name: str, bpm: float) -> list[dict]:
     """A v4 lightshow file's basic light events as make_lights gives them (v2-style, on a plain grid at
-    `bpm`), for the sabers of the levels that show it."""
+    `bpm`), for the sabers of the levels that show it. A row with no brightness has brightness 0, as official
+    files leave out every field that is 0 (until 1.9.1 it was read as 1: lights off read as lit)."""
     d = json.loads((folder / name).read_text(encoding="utf-8-sig"))
     data = d.get("basicEventsData", [])
     out = []
@@ -3679,7 +3763,7 @@ def lightshow_events(song, folder: Path, name: str, bpm: float) -> list[dict]:
         i = e.get("i", 0)
         x = data[i] if isinstance(i, int) and 0 <= i < len(data) else {}
         out.append({"_time": round(song.beat_to_sec(float(e.get("b", 0))) * bpm / 60.0, 4), "_type": x.get("t", 0),
-                    "_value": x.get("i", 0), "_floatValue": x.get("f", 1)})
+                    "_value": x.get("i", 0), "_floatValue": x.get("f", 0)})
     return out
 
 
@@ -3806,7 +3890,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     # the bombs checked against the lights the new levels show: a v4 song's own lightshow when it has
     # one with lights, else one made for the environment (from the easiest new level in a v4 song)
     bombs_for_format(levels, fmt, a, beats, bpm, env, first.notes if v4 else None,
-                     lightshow_events(song, folder, lit, bpm) if lit else None)
+                     lightshow_events(song, folder, lit, bpm) if lit else None, song if song.regions else None)
     vnjs = njs_for_format(levels, fmt, v4_level_version(song) if v4 else "", a, bpm)
     report = {"song": folder.name, "method": "audio, Expert+ then derived" if args.derived else "audio, each level on its own",
               "format": fmt, "bpm": bpm, **{k: v for k, v in info.items() if k not in ("music_profile", "ladder")},
@@ -3945,7 +4029,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     lit = lit_lightshow(song, folder) if v4 else None
     first = one[min(one, key=lambda d: DIFF_RANK[d])]
     bombs_for_format(one, fmt, a, beats, bpm, env, first.notes if v4 else None,     # (as add_into)
-                     lightshow_events(song, folder, lit, bpm) if lit else None)
+                     lightshow_events(song, folder, lit, bpm) if lit else None, song if song.regions else None)
     vnjs = njs_for_format(one, fmt, v4_level_version(song) if v4 else "", a, bpm)
     report = {"song": folder.name, "method": "audio, One Saber", "format": fmt, "bpm": bpm,
               **{k: v for k, v in info.items() if k not in ("music_profile", "ladder", "one_saber")},
@@ -4167,16 +4251,17 @@ def main(argv=None):
     env = lk["environment"]
     # (a new v4 song lights every level with one show, made from its hardest level)
     show_notes = levels[max(levels, key=lambda d: DIFF_RANK[d])].notes if fmt == "v4" and levels else None
-    bombs_for_format(levels, fmt, a, beats, bpm, env, show_notes)
-    bombs_for_format(one, fmt, a, beats, bpm, env, show_notes)
-    vnjs = [njs_for_format(group, fmt, chosen["level_version"], a, bpm) for group in (levels, one)]
     # (a song whose band drifts from its one tempo: its tempo map, the last tempo on to the song's end, and
-    # every object counted by it, none moved: the levels were built on its beats, grid_beats)
+    # every object counted by it, none moved: the levels were built on its beats, grid_beats; the bombs are
+    # judged on the sabers as the map times them)
     if regions:
         s0_, s1_, b0_, b1_ = regions[-1]
         end_ = a.duration + extra
         regions[-1] = (s0_, round(end_, 6), b0_, round(b0_ + (end_ - s0_) * (b1_ - b0_) / (s1_ - s0_), 6))
     tm = TempoMap(regions) if regions else None
+    bombs_for_format(levels, fmt, a, beats, bpm, env, show_notes, beat_map=tm)
+    bombs_for_format(one, fmt, a, beats, bpm, env, show_notes, beat_map=tm)
+    vnjs = [njs_for_format(group, fmt, chosen["level_version"], a, bpm) for group in (levels, one)]
     if tm is not None:
         for group in (levels, one):
             for lv in group.values():

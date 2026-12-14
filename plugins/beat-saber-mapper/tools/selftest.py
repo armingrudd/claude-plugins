@@ -9980,6 +9980,253 @@ def songbuild_r1_tempo_tail_checks() -> list[str]:
     return fails
 
 
+def songbuild_r1_chain_arc_build_checks() -> list[str]:
+    """The song builder gives make_chains the level's arcs (create_song.add_elements, made up: 120 BPM drums,
+    Expert): with the right hand's arc running high through lanes 2-3 at 1.5 s and a drum roll there on the left
+    hand's right cut at (1,1), no chain is made whose slices lie on that arc as it runs (until 1.9.1 the build
+    called make_chains without the arcs, and the chain was made)."""
+    import random
+    import audio as A
+    import elements as E
+    from bsmap import Level, Note
+    fails = []
+    t = np.arange(int(6.0 * SR)) / SR
+    y = (np.random.default_rng(3).standard_normal(len(t)) * 0.002).astype(np.float32)
+    tt = np.arange(int(0.2 * SR)) / SR
+    kick = (np.sin(2 * np.pi * (110 * np.exp(-tt * 18) + 45) * tt) * np.exp(-tt * 14)).astype(np.float32)
+    for k in range(11):
+        i = int((0.5 + 0.5 * k) * SR)
+        y[i:i + len(kick)] += kick
+    a = A.analyze_array(y, SR)
+
+    def cube(s, x, y_, c, d):
+        return Note(s * 2.0, x, y_, c, d, 0, s)
+    arc = {"b": 2.0, "c": 1, "x": 2, "y": 0, "d": 0, "mu": 1, "tb": 4.0, "tx": 3, "ty": 0, "tc": 1, "tmu": 1, "m": 0}
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0,
+               [cube(0.5, 1, 0, 0, 1), cube(1.0, 2, 0, 1, 0), cube(1.5, 1, 1, 0, 3), cube(2.0, 3, 0, 1, 1),
+                cube(3.0, 1, 0, 0, 0), cube(3.5, 2, 0, 1, 0)], [], [])
+    real = E.make_arcs, E.find_rolls, E._bass_hit, E._flourish
+    E.make_arcs = lambda *a_, **k_: [dict(arc)]
+    E.find_rolls, E._bass_hit, E._flourish = (lambda a_: [(1.5, 1.7, 4)]), (lambda a_, t_: 0.0), (lambda a_, t_: 0)
+    try:
+        create_song.add_elements(lv, a, np.arange(0.5, 6.0, 0.5), 120.0, create_song.load_stats(), 1)
+    finally:
+        E.make_arcs, E.find_rolls, E._bass_hit, E._flourish = real
+    on = [ch for ch in lv.raw.get("burstSliders", []) if ch["c"] == 0 and abs(ch["b"] - 3.0) < 1e-3]
+    if on:
+        fails.append(f"chains: the build made a chain with its slices on the other hand's arc ({on})")
+    print("chains in a build: none on the other hand's arc" if not fails else "chains in a build: FAILED")
+    return fails
+
+
+def songbuild_r1_blades_lights_checks() -> list[str]:
+    """The song builder's sabers (create_song.level_blades) see the lights the page plays: a made-up show of
+    36,000 basic events over 200 s is thinned evenly as the page thins it (preview.thin_lights), its last event
+    at the show's end (until 1.9.1 the events past 30,000 were cut off, the lights frozen from 166 s on)."""
+    import types
+    import preview as PV
+    from bsmap import Level, Note
+    fails = []
+    bpm = 120.0
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0,
+               [Note(2.0 * k, k % 4, 0, k % 2, 1, 0, float(k)) for k in range(1, 200)], [], [])
+    events = [{"_time": round(k * 200.0 / 36000 * bpm / 60.0, 4), "_type": k % 5, "_value": 1 + k % 3, "_floatValue": 1.0}
+              for k in range(36000)]
+    bl = create_song.level_blades(lv, types.SimpleNamespace(path=None, duration=200.0), None, bpm, [], events=events)
+    want = PV.thin_lights([[round(e["_time"] * 60.0 / bpm, 4), e["_type"], e["_value"], e["_floatValue"]] for e in events])
+    if [list(e) for e in bl.lights] != [list(e) for e in want]:
+        fails.append(f"blade lights: the builder's sabers read {len(bl.lights)} light events to "
+                     f"{bl.lights[-1][0] if bl.lights else None} s, the page {len(want)} to {want[-1][0]} s")
+    print("blade lights: the builder's sabers see the page's thinned lights" if not fails else "blade lights: FAILED")
+    return fails
+
+
+def songbuild_r1_blades_tempo_checks() -> list[str]:
+    """On a song with a tempo map (made up: 120 BPM, then 126 from 10 s; blocks on the map's beats, built on the
+    plain grid as the builder builds them) the builder's sabers (create_song.level_blades with the map) move as
+    check.py's and the page's move on the file the map writes: every block, wall and arc at the time the file
+    gives it, and each cut as hard, judged on the map's beats (until 1.9.1 the builder took the plain grid's
+    times and one tempo: the cuts after the change counted off the beat)."""
+    import copy
+    import types
+    import elements as E
+    import sabers as SB
+    from bsmap import Level, Note, Song, Wall, parse_beatmap
+    fails = []
+    bpm = 120.0
+    tm = create_song.TempoMap([(0.0, 10.0, 0.0, 20.0), (10.0, 60.0, 20.0, 125.0)])
+    notes, walls = [], []
+    for k in range(80):
+        s = tm.beat_to_sec(4.0 + k * 1.5)
+        notes.append(Note(s * bpm / 60.0, (k * 3) % 4, k % 3 if k % 5 else 0, k % 2, (0, 1, 2, 3, 8)[k % 5], 0, s))
+    for s0 in (5.0, 21.3, 33.7):
+        walls.append(Wall(s0 * bpm / 60.0, 0, 0, 1.37, 1, 5, s0, s0 + 1.37 * 60.0 / bpm))
+    arc = {"b": notes[30].b, "c": notes[30].c, "x": notes[30].x, "y": notes[30].y, "d": notes[30].d, "mu": 1,
+           "tb": notes[32].b, "tx": notes[32].x, "ty": notes[32].y, "tc": notes[32].d, "tmu": 1, "m": 0}
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0, notes, [], walls)
+    lv.raw = {"sliders": [arc], "burstSliders": []}
+    a = types.SimpleNamespace(path=None, duration=60.0)
+    try:
+        mine = create_song.level_blades(lv, a, None, bpm, [arc], walls, events=[], beat_map=tm)
+    except TypeError:
+        fails.append("blades on a tempo map: level_blades takes no tempo map")
+        print("blades on a tempo map: FAILED")
+        return fails
+    # the file as the build writes it (remap_beats, the map's tempos as BPM events), read back as check.py reads it
+    lv2 = copy.deepcopy(lv)
+    create_song.remap_beats(lv2, tm, bpm)
+    data = E.beatmap_v3(lv2.notes, lv2.walls, [], lv2.raw["sliders"], [], {})
+    data["bpmEvents"] = [{"b": round(r[2], 4), "m": round((r[3] - r[2]) / (r[1] - r[0]) * 60.0, 6)} for r in tm.regions]
+    data = json.loads(json.dumps(data))
+    ver, n_, b_, w_, a2, c2, ch_ = parse_beatmap(data)
+    song_ = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", bpm, "song.egg", 0.0)
+    back = song_.timeline(Level("Expert", "Standard", "ExpertStandard.dat", ver, 16.0, 0.0, n_, b_, w_, a2, c2, data, ch_))
+    theirs = SB.level_blades(song_, back, None, mine.duration, lights=[])
+    if mine.notes != theirs.notes or sorted(mine.walls) != sorted(theirs.walls) \
+            or [(s["t"], s["tt"]) for s in mine.arcs] != [(s["t"], s["tt"]) for s in theirs.arcs]:
+        fails.append("blades on a tempo map: the builder's blocks, walls or arcs are not at the file's times")
+    if [tuple(round(v, 4) for v in m) for m in mine.tempo] != [tuple(round(v, 4) for v in m) for m in theirs.tempo]:
+        fails.append(f"blades on a tempo map: the builder's sabers count beats by {mine.tempo}, the page by {theirs.tempo}")
+    if [k["s"] for c in (0, 1) for k in mine.cuts[c]] != [k["s"] for c in (0, 1) for k in theirs.cuts[c]]:
+        fails.append("blades on a tempo map: the builder ranks how hard its cuts are swung differently from check.py")
+    print("blades on a tempo map: the builder's sabers are check.py's" if not fails else "blades on a tempo map: FAILED")
+    return fails
+
+
+def songbuild_r1_lightshow_f_checks(tmp: Path) -> list[str]:
+    """A v4 lightshow row with no brightness (official files leave out every field that is 0) is read with
+    brightness 0 for the builder's sabers (create_song.lightshow_events); until 1.9.1 it was read as 1."""
+    import types
+    fails = []
+    tmp = tmp / "v4-lightshow-f"
+    tmp.mkdir()
+    (tmp / "Lights.lightshow.dat").write_text(json.dumps({
+        "version": "4.0.0", "basicEvents": [{"b": 4.0, "i": 0}, {"b": 6.0, "i": 1}],
+        "basicEventsData": [{"t": 1, "i": 1}, {"t": 4, "i": 5, "f": 0.5}]}), encoding="utf-8")
+    ev = create_song.lightshow_events(types.SimpleNamespace(beat_to_sec=lambda b: b * 0.5), tmp, "Lights.lightshow.dat", 120.0)
+    got = [(e["_time"], e["_type"], e["_value"], e["_floatValue"]) for e in ev]
+    if got != [(4.0, 1, 1, 0), (6.0, 4, 5, 0.5)]:
+        fails.append(f"v4 lightshow: rows read as {got}, meant [(4.0, 1, 1, 0), (6.0, 4, 5, 0.5)]")
+    print("v4 lightshow: a row with no brightness read as 0" if not fails else "v4 lightshow: FAILED")
+    return fails
+
+
+def songbuild_r1_into_ladder_checks(wav: Path, song, tmp: Path) -> list[str]:
+    """--into on a song with none of its own Standard levels (the self-test's song with them taken out) evens
+    and finishes its ladder as a new song's build does: build_levels gets no neighbours and finish_ladder, the
+    finished ladder is made (even_finished_ladder), and the levels come out as build_levels makes them with
+    those arguments from the same analysis and seed (until 1.9.1 build_into passed an empty {} and no
+    finish_ladder, which skipped both the even ladder and the finished one)."""
+    import contextlib
+    import io
+    import shutil
+    fails = []
+    f = tmp / "into-ladder"
+    shutil.copytree(song.folder, f, ignore=shutil.ignore_patterns(".bsmapper"))
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    for key in ("_difficultyBeatmapSets", "difficultyBeatmaps"):
+        if key in info:
+            info[key] = [x for x in info[key] if x.get("_beatmapCharacteristicName", x.get("characteristic")) != "Standard"]
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    s_ = load_song(f)
+    if any(lv.characteristic == "Standard" for lv in s_.levels):
+        fails.append("into ladder: the song still has Standard levels")
+        return fails
+    wanted = ["Normal", "Hard", "Expert"]
+    real_build, real_even = create_song.build_levels, create_song.even_finished_ladder
+    seen, kws = [], []
+
+    def build(src, wanted_, **kw):
+        kws.append(dict(kw))
+        return real_build(src, wanted_, **kw)
+
+    def even(*a_, **k_):
+        seen.append(1)
+        return real_even(*a_, **k_)
+    import audio as A
+    a = A.analyze(f / s_.song_file)
+    try:
+        create_song.build_levels, create_song.even_finished_ladder = build, even
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, _, _, _, levels, _, _ = create_song.build_into(
+                f, s_, create_song.make_parser().parse_args(["--into", str(f), "--seed", "1"]), wanted, a=a)
+    finally:
+        create_song.build_levels, create_song.even_finished_ladder = real_build, real_even
+    kw = kws[-1] if kws else {}
+    if kw.get("neighbours") is not None or not kw.get("finish_ladder") or not seen:
+        fails.append(f"into ladder: built with neighbours {kw.get('neighbours')!r}, finish_ladder "
+                     f"{kw.get('finish_ladder')!r}, the finished ladder {'made' if seen else 'not made'}")
+    else:
+        ref_kw = {**kw, "neighbours": None, "neighbour_sps": None, "finish_ladder": True, "info": {}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, _, _, _, ref = real_build(f / s_.song_file, wanted, **{**ref_kw, "a": A.analyze(f / s_.song_file)})
+        sig = lambda ls: {d: [(round(n.b, 3), n.x, n.y, n.c, n.d) for n in lv.notes] for d, lv in ls.items()}  # noqa: E731
+        if sig(levels) != sig(ref):
+            fails.append("into ladder: --into's levels are not the new song's ladder from the same audio and seed")
+    print("into ladder: a song with no levels of its own gets a new song's even, finished ladder" if not fails
+          else "into ladder: FAILED")
+    return fails
+
+
+def songbuild_r1_one_saber_dip_checks(wav: Path, tmp: Path) -> list[str]:
+    """One Saber levels in v4.1 are kept clear of blocks hidden at the speed their NJS dips set
+    (create_song.view_in_dips, run as njs_for_format plans the dips; until 1.9.1 the view pass ran only at the
+    base NJS, before the dips were planned, and check.py reported the blocks a dip hides). Made up, 120 BPM,
+    NJS 16: a middle-row block, then a bottom-row block in its lane 0.42 s later, in a calm passage the dip
+    slows by 2 m/s (hidden half its time on screen there, not at the base speed): after njs_for_format check.py finds
+    no block hidden. And a One Saber build in v4.1 with a dip as deep as the wiki's range allows over most of
+    the song (made-up calm passage): check.py --strict finds nothing wrong."""
+    import contextlib
+    import io
+    import elements as E
+    import njs_events as NE
+    from bsmap import Level, Note
+    fails = []
+    rows = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(4, 16)] + [(20.0, 1, 1, 1, 1), (20.84, 1, 0, 1, 0)] \
+        + [(float(b), 3, 0, 1, b % 2) for b in range(24, 34)]
+    lv = Level("Expert", "OneSaber", "ExpertOneSaber.generated.dat", "3.3.0", 16.0, 0.0,
+               [Note(b, x, y, c, d, 0, b / 2.0) for b, x, y, c, d in rows], [], [])
+    lv.raw = {"sliders": [], "burstSliders": []}
+    real = NE.calm_passages
+    NE.calm_passages = lambda times, a_: [(2.0, 17.0, 24)]
+    try:
+        create_song.njs_for_format({"Expert": lv}, "v4", "4.1.0", None, 120.0)
+    finally:
+        NE.calm_passages = real
+    raw = E.beatmap_v4(lv.notes, lv.walls, [], [], [], "4.1.0", lv.njs_events)
+    song_ = _mini_song(tmp / "Zq One", {"Expert": ("ExpertOneSaber.generated.dat", json.loads(json.dumps(raw)))})
+    info = json.loads((song_.folder / "Info.dat").read_text(encoding="utf-8"))
+    info["_difficultyBeatmapSets"][0]["_beatmapCharacteristicName"] = "OneSaber"
+    (song_.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    song_ = load_song(song_.folder)
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    hid = [x for x in check.check_level(song_, song_.levels[0], stats, None)["problems"] if "hidden behind a nearer block" in x]
+    if not lv.njs_events or hid:
+        fails.append(f"one saber dip: {'no NJS dip planned' if not lv.njs_events else 'check.py: ' + hid[0][:160]}")
+    out = tmp / "one-saber-dip"
+    out.mkdir()
+    real = NE.calm_passages, NE.DIP
+    NE.calm_passages, NE.DIP = (lambda times, a_: [(8.0, max(times) + 0.5, 1.0)]), NE.LIMIT
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main([str(wav), "--out", str(out), "--seed", "1", "--difficulties", "Expert", "--one-saber",
+                              "--format", "v4"])
+    finally:
+        NE.calm_passages, NE.DIP = real
+    folder = next(out.iterdir())
+    one = [lv_ for lv_ in load_song(folder).levels if lv_.characteristic == "OneSaber"]
+    if not one or not (one[0].raw or {}).get("njsEvents"):
+        fails.append(f"one saber dip: the build made no One Saber level with NJS events ({[lv_.version for lv_ in one]})")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        bad = check.main([str(folder), "--strict"])
+    if bad != 0:
+        fails.append(f"one saber dip: check.py --strict reports problems on the build ({buf.getvalue()[-600:]})")
+    print("one saber dip: blocks clear at the dip's speed, check.py --strict clean" if not fails
+          else "one saber dip: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -14809,6 +15056,12 @@ def main() -> int:
         fails += songbuild_r1_bar_for_lights_checks(wav)
         fails += songbuild_r1_moves_shape_checks(Path(tmp))
         fails += songbuild_r1_tempo_tail_checks()
+        fails += songbuild_r1_chain_arc_build_checks()
+        fails += songbuild_r1_blades_lights_checks()
+        fails += songbuild_r1_blades_tempo_checks()
+        fails += songbuild_r1_lightshow_f_checks(Path(tmp))
+        fails += songbuild_r1_into_ladder_checks(wav, song, Path(tmp))
+        fails += songbuild_r1_one_saber_dip_checks(wav, Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
