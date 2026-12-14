@@ -134,6 +134,9 @@ def main():
             if lv.characteristic in ("Standard", "OneSaber") and lv.notes:
                 s = score(level_metrics(song, lv))
                 name = lv.difficulty if lv.characteristic == "Standard" else f"{lv.difficulty} (One Saber)"
+                if s is None:                       # (too few blocks for its measures; until 1.9.1 this stopped the run)
+                    print(f"{name:21} not rated (too few blocks to measure how it plays)")
+                    continue
                 print(f"{name:21} rated {s:.2f} (plays like {label_for(s)})")
     else:
         sys.exit(__doc__)

@@ -4,7 +4,8 @@ and the separated voice.
     python scripts/audit.py "<song folder>" [--levels Hard,Expert] [--all] [--source <mp3>] [--json]
 
 Needs the song's voice separated already (create_song.py does it when Demucs is installed;
-nothing is separated here) and, for the voice checks, its timed lyrics (.bsmapper/lyrics.lrc).
+nothing is separated here, the other parts neither: those kept with the song are used) and, for the
+voice checks, its timed lyrics (.bsmapper/lyrics.lrc).
 For each level it lists:
   - blocks off any sound: a block moment more than 50 ms from a hit in the mix, a syllable
     attack of the voice or a hit of a separated part the mix buries (when the parts are kept:
@@ -18,12 +19,14 @@ For each level it lists:
   - held notes with no arc (those the level would follow: long enough for it, or the hook's);
   - sung line endings with no arcs, and hook words sung on with no arc;
   - shouted one-word lines ("Go!") with no down double where the voice shouts them.
+A One Saber level gets the blocks' timing only (the voice's rules are a two-hand level's).
 Exit code 1 when anything is listed. --all lists every item, not only the first ten of each.
 The song builder and fix_arcs.py use the same checks (level_items) on levels in memory.
 What a level's build left without an arc on purpose (.bsmapper/voice_record.json, written with the
 levels: held notes past its budget of voice arcs, singing a dance danced on its words keeps the hands
 off, held notes sung into a powerful double, the hooks it found) is listed "(by design)"; a song made
-before 1.9.0 has none.
+before 1.9.0 has none. It holds while the song keeps the audio it was built on, or audio written again
+on the same clock (keep_record: upgrade_song.py's loudness or tail).
 """
 from __future__ import annotations
 
@@ -42,7 +45,7 @@ import elements as E  # noqa: E402
 import placement as P  # noqa: E402
 import vocals  # noqa: E402
 import words as LW  # noqa: E402
-from bsmap import arc_ends, audio_shift, load_song, shift_note  # noqa: E402
+from bsmap import arc_ends, audio_shift, level_names, load_song, shift_note  # noqa: E402
 
 OFF_S = 0.05            # a block this far from every sound is off
 ARC_START_S = 0.12      # an arc starts this close to its held note (or on the hook's hit up to VOICE_WORD_LEAD_S before)
@@ -69,6 +72,7 @@ def _union_len(spans) -> float:
 
 
 def mmss(t: float) -> str:
+    t = round(t, 2)                                 # (rounded first: until 1.9.1 59.996 s read "0:60.00")
     return f"{int(t // 60)}:{t % 60:05.2f}"
 
 
@@ -126,19 +130,45 @@ class Context:
         return any(TM.clear_sound(float(x), self.music, self.grid) for x in near)
 
 
+def _record_sizes(d: dict) -> set:
+    """The sizes of the audio files a build record holds for: the one it was built on, and those keep_record
+    added (the same music on the same clock: louder, or ending sooner)."""
+    return {d.get("audio_size")} | set(d.get("same_timing_sizes") or [])
+
+
 def read_records(folder: Path, song) -> dict:
     """What each level's build left without an arc on purpose ({"<characteristic>/<difficulty>": record},
-    placement.build_level's voice_record), when it was built on the song's audio as it is now (a song
-    whose audio swap_audio.py changed is judged without it)."""
+    placement.build_level's voice_record), when it was built on the song's audio as it is now, or on audio
+    keep_record says keeps its times (a song whose audio swap_audio.py changed is judged without it)."""
     p = Path(folder) / ".bsmapper" / RECORD_FILE
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
         audio = Path(folder) / song.song_file
-        if d.get("audio_size") != audio.stat().st_size:
+        if audio.stat().st_size not in _record_sizes(d):
             return {}
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         return {}
     return d.get("levels") or {}
+
+
+def keep_record(folder: Path, old: Path, new: Path) -> bool:
+    """The build record (read_records) holds for `new` too, the song's audio written again with every time
+    where it was in `old` (upgrade_song.py: its loudness set, its quiet tail cut): `new`'s size is added to
+    the sizes it holds for, so the audit keeps listing what the build left out on purpose as by design.
+    (Until 1.9.1 any new size dropped the record.) Only where it held for `old`; not for a lead-in, which
+    moves every time. False when there is no record or it did not hold for `old`."""
+    p = Path(folder) / ".bsmapper" / RECORD_FILE
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        old_size, new_size = Path(old).stat().st_size, Path(new).stat().st_size
+        if old_size not in _record_sizes(d):
+            return False
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    if new_size not in _record_sizes(d):
+        d["same_timing_sizes"] = sorted(set(d.get("same_timing_sizes") or []) | {new_size})
+        p.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    return True
 
 
 def level_record(ctx: Context, lv) -> dict | None:
@@ -175,7 +205,9 @@ def song_context(folder: Path, song=None, source: Path | None = None) -> Context
     a.voice, a.lyrics = voice, CS.song_lyrics(folder, on_voice=True) or []   # (the lines where the build found them sung)
     CS.unwritten_singing(a)
     lyr = a.lyrics
-    a.parts = vocals.parts(source or path) if voice else None   # (the held-lead measure of flow arcs)
+    # (the held-lead measure of flow arcs: the parts kept when the song was built; nothing is separated here,
+    # until 1.9.1 a recording with none kept was separated by Demucs)
+    a.parts = (vocals.cached_parts(source or path) or (vocals.cached_parts(path) if source else None)) if voice else None
     import lead as LD
     a.instrumental = CS.song_instrumental(folder)            # (made with --instrumental)
     a.lead = LD.lead_line(a) if a.parts else None            # (a lead instrument's line where nobody sings)
@@ -205,11 +237,14 @@ def _item(text: str, t0: float, t1: float | None = None, **kw) -> dict:
     return {"text": text, "t0": round(float(t0), 3), "t1": round(float(t1 if t1 is not None else t0), 3), **kw}
 
 
-def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | None = None) -> tuple[dict, list]:
+def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | None = None,
+                voice_rules: bool = True) -> tuple[dict, list]:
     """The audit of one level: ({kind: [item]}, [by-design notes]). notes: the level's blocks (with
     .t in seconds); arcs: (head s, colour, tail s). An item is {"text", "t0", "t1", ...}: for a
     missing arc the stretch it should cover; for an arc that does not fit, the arc (and "c").
-    record: what the level's build left without an arc on purpose (level_record), or None."""
+    record: what the level's build left without an arc on purpose (level_record), or None.
+    voice_rules False: the blocks' timing only (a One Saber level: the voice's rules are a two-hand
+    level's, its shouts' down doubles among them)."""
     a, voice, lyr, lines, sounds = ctx.a, ctx.voice, ctx.lyr, ctx.lines, ctx.sounds
     record = record or {}
 
@@ -256,7 +291,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
         if dist > OFF_S and (silent is None or (len(silent) and float(np.min(np.abs(silent - t))) < 0.002)):
             key = "doubles off any sound" if two_hands(g) else "blocks off any sound"
             issues[key].append(_item(f"{mmss(t)} ({dist * 1000:.0f} ms from a sound)", t))
-    if not voice:
+    if not voice or not voice_rules:
         return issues, by_design
     holds = voice.holds
     phrases, end_arcs = ctx.phrases, ctx.end_arcs
@@ -331,7 +366,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
                 misfit(th, c, tt, f"from the double the sung ending gave way to, but the ending runs to {mmss(ge[1])}",
                        end=ge[1], kind="ending")
             continue
-        # inside a line's sung ending ("my way, oh-ooh"): ONE arc, from the ending's arc point (an
+        # inside a line's sung ending ("da-ri-mo, oh-ooh"): ONE arc, from the ending's arc point (an
         # exclamation's first syllable, or the held word) to where the singing stops; from as early before it
         # as an ending's own arc starts (ENDING_OWN_LEAD_S: its head on the beat before a first syllable sung a
         # little late. Until 1.9.0 from 0.1 s here, and such an arc 0.12 s before was "no held note there")
@@ -349,11 +384,11 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
             if far > OFF_S:
                 issues["arcs that do not fit the voice"].append(_item(f"{mmss(th)}-{mmss(tt)} word pair off the sound", th, tt, c=c))
             continue
-        # an arced burst's link (one saber's block on each syllable of a run, "to-o-o-o", a hook word's
+        # an arced burst's link (one saber's block on each syllable of a run, "ku-u-u-u", a hook word's
         # too, each linked to the next): judged as a burst, below, not as one arc over the whole word
         linked = any(abs(o[0] - tt) < 0.02 or abs(o[2] - th) < 0.02 for o in arcs if o != (th, c, tt) and o[1] == c)
         burst = tt - th <= 0.55 and linked
-        # a hook word sung on from its double ("Go!", "to-mor-rooow"): to where it stops (an arc
+        # a hook word sung on from its double ("Go!", "ka-lin-dooor"): to where it stops (an arc
         # from a double where the lyrics sing a hook word or a shout: a double alone is no hook, a
         # held note may start on any strong hit)
         at_hook = not burst and (any(abs(th - he) <= 1.5 for he in ctx.hook_est)   # (a lyric estimate: up to a second or so off)
@@ -406,12 +441,15 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
             misfit(th, c, tt, "; ".join(why), end=h["end"], kind="held")
     # held notes the level follows (long enough, or the hook's) with no arc on them
     cap = int(round(P.VOICE_ARCS_PER_MIN[d] * max(0.5, a.duration / 60.0)))
-    saved = getattr(a, "phrase_stretches", None)
+    had, saved = hasattr(a, "phrase_stretches"), getattr(a, "phrase_stretches", None)
     a.phrase_stretches = [(r[0]["t"], r[-1]["end"]) for r in phrases]   # (a sung ending's held notes: in its chain)
     try:
         spans = P.voice_spans(a, d, every=True)[:cap]       # (those the level would follow)
     finally:
-        a.phrase_stretches = saved
+        if had:
+            a.phrase_stretches = saved
+        else:                                           # (never set: left unset, as it was; until 1.9.1 set to
+            del a.phrase_stretches                      # None, which a build after it took for a list of stretches)
     dbls = [t for t, g in by_t.items() if two_hands(g)]
     for sp in spans:
         if not any(l0 <= sp["t0"] <= l1 for l0, l1 in lines):
@@ -437,7 +475,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
                 by_design.append(f"{mmss(sp['t0'])} held note the build found no arc for ({no_way(sp['t0'], sp['t1'], 'held')})")
             else:
                 issues["held notes with no arc"].append(_item(f"{mmss(sp['t0'])}-{mmss(sp['t1'])}", sp["t0"], sp["t1"]))
-    # a line's sung ending ("my way, oh-ooh"): arcs over most of it (from Normal up)
+    # a line's sung ending ("da-ri-mo, oh-ooh"): arcs over most of it (from Normal up)
     if d != "Easy":
         for s0, s1 in end_arcs:
             e0 = end_from[s0]                               # (where its arc starts: on a hook it gave way to)
@@ -464,7 +502,7 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
                     continue
                 issues["sung line endings with no arcs"].append(
                     _item(f"{mmss(s0)}-{mmss(s1)} (arcs over {covered / (s1 - c0):.0%} of it, to {mmss(reach) if reach else '-'})", s0, s1))
-    # every hook word or shout the voice sings on from ("Go!", "to-mor-rooow"): an arc from its
+    # every hook word or shout the voice sings on from ("Go!", "ka-lin-dooor"): an arc from its
     # double, every time it comes (not inside a run of doubles); where the hook word is sung, by
     # its syllables in the line, and where each shout starts
     shouts = [vs for vs in (P._voice_start(a, t0) for t0, text, _ in lyr if len(WORD.findall(text)) == 1) if vs is not None]
@@ -535,13 +573,18 @@ def audit(folder: Path, levels: list[str] | None = None, show_all: bool = False,
         if levels and d not in levels:
             continue
         arcs = level_arcs(song, lv)
-        issues, by_design = level_items(ctx, lv.notes, arcs, d, level_record(ctx, lv))
+        # (a One Saber level: its blocks' timing only; the voice's rules are a two-hand level's, and no fixer
+        # follows the voice in it. Until 1.9.1 each of its shouts was an item, a down double being two hands')
+        one = lv.characteristic == "OneSaber"
+        issues, by_design = level_items(ctx, lv.notes, arcs, d, level_record(ctx, lv), voice_rules=not one)
         n_issues = sum(len(v) for v in issues.values())
         total += n_issues
         out["levels"][f"{lv.characteristic}/{d}"] = {"items": n_issues, "issues": issues, "by_design": by_design}
         if as_json:
             continue
-        print(f"\n== {d}: {len({round(n.t, 3) for n in lv.notes})} block moments, {len(arcs)} arcs - {n_issues} items")
+        name = d if lv.characteristic == "Standard" else f"{lv.characteristic} {d}"
+        print(f"\n== {name}: {len({round(n.t, 3) for n in lv.notes})} block moments, {len(arcs)} arcs - {n_issues} items"
+              + (" (block timing only: the voice's rules are a two-hand level's)" if one and ctx.voice else ""))
         for x in by_design:
             print(f"  (by design) {x}")
         for k, v in issues.items():
@@ -564,8 +607,11 @@ def main(argv=None):
     ap.add_argument("--source", help="the recording the song was made from (mp3 etc.): its hits are measured")
     ap.add_argument("--json", action="store_true", help="every item as data (times in seconds)")
     args = ap.parse_args(argv)
-    n = audit(Path(args.song), args.levels.split(",") if args.levels else None, args.all,
-              Path(args.source) if args.source else None, args.json)
+    try:                                                # ("Expert+" as the game names it, or ExpertPlus)
+        levels = level_names(args.levels) if args.levels else None
+    except ValueError as e:
+        ap.error(str(e))
+    n = audit(Path(args.song), levels, args.all, Path(args.source) if args.source else None, args.json)
     sys.exit(1 if n else 0)
 
 

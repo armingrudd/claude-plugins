@@ -156,7 +156,7 @@ model separated (Demucs) is separated again by RoFormer once it is installed, an
 follow the voice they were found in. Without a separator, songs are built from the mixed song alone.
 The report's `voice` line says which (and the model); tell the user. Warnings about CUDA 13
 libraries that onnxruntime prints when audio-separator loads are harmless (the voice model runs in
-PyTorch). `python scripts/vocals.py "<song>"` lists what the voice does (held notes, runs). Before
+PyTorch). `python scripts/vocals.py "<song>"` lists what the voice does (sung notes, held notes, runs). Before
 saying a separator is not installed or offering to install it, check with
 `python -m pip show demucs audio-separator torch`: `pip install` often puts them in the user's own
 packages folder, which Python leaves out when started with `-I` or `-s`. The scripts add that folder

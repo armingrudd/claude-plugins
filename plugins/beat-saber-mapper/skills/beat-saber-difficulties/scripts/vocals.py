@@ -1,5 +1,5 @@
 """The song's voice on its own: what the singer does, for the levels to follow; and its other
-parts (drums, bass, the other instruments) on their own, for the part that leads (stems.py).
+parts (drums, bass, the other instruments) on their own, for the part that leads (lead.py).
 
 Optional: needs a separator, with PyTorch (on a CUDA GPU when there is one):
   - the voice: the MelBand-RoFormer vocal model (pip install "audio-separator[gpu]", or
@@ -15,7 +15,7 @@ other parts as a small file of their sound features (no audio). A voice an older
 (Demucs) is separated again once the RoFormer model is installed. From the voice:
   - notes: each sung note (start, end, pitch), from the voice's onsets and its pitch;
   - holds: notes the singer holds or glides on (an arc fits: the saber follows the voice);
-  - runs: one syllable sung again and again quickly ("to-o-o-o", "na-na-na"): an arced burst
+  - runs: one syllable sung again and again quickly ("ku-u-u-u", "na-na-na"): an arced burst
     fits (one saber, a block per syllable, linked by arcs).
 """
 from __future__ import annotations
@@ -244,13 +244,57 @@ def carry_beats(old: Path, new: Path, shift_s: float, duration_s: float) -> bool
                        lambda t: np.savez(t, beats=moved(bt), downbeats=moved(db), model=model))
 
 
+def carry_parts(old: Path, new: Path, shift_s: float, duration_s: float, gain_db: float = 0.0) -> bool:
+    """Keep the other parts' sound features kept for `old` (parts()) for `new`, the same recording with
+    silence added or cut at its start, or its loudness set: each frame moved shift_s later (earlier when
+    < 0), cut or padded with silence to duration_s, the onsets moved with them (those before its start or
+    past duration_s left out), the plain loudness made gain_db louder as `new` was (onset strength and held
+    tone are each part's own, the pitch is the same). Until 1.9.1 they were left behind: a song moved by
+    swap_audio.py or upgrade_song.py was checked without the hits its mix buries, and its next build
+    separated them again. False when `old` has none."""
+    key = _key_of(Path(old))
+    p = cache_dir() / f"{key}.parts.npz" if key is not None else None
+    if p is None or not p.exists():
+        return False
+    try:
+        with np.load(p) as z:
+            hop = float(z["hop_s"])
+            feats = {k: np.asarray(z[k]) for k in z.files if k != "hop_s"}
+        new_key = _crc(Path(new))
+    except Exception:
+        return False
+    if not hop > 0:
+        return False
+    if new_key == key and abs(shift_s) < 1e-9 and not gain_db:
+        return True                                         # (the same file: its parts are there)
+    k = int(round(shift_s / hop))
+    n = 1 + int(duration_s / hop + 1e-6) if np.isfinite(duration_s) else None   # (frames as audio.analyze counts them)
+    out = {}
+    for name, x in feats.items():
+        if name.endswith("_onsets"):
+            t = x.astype(np.float64) + shift_s
+            out[name] = t[(t >= 0.0) & (t <= duration_s)].astype(x.dtype)
+            continue
+        fill = np.array(np.nan if name.endswith("_midi") else 0, dtype=x.dtype)
+        y = np.concatenate([np.full(k, fill, dtype=x.dtype), x]) if k >= 0 else x[-k:]
+        if n is not None:
+            y = y[:n] if len(y) >= n else np.concatenate([y, np.full(n - len(y), fill, dtype=x.dtype)])
+        if name.endswith("_level") and gain_db:
+            y = (y.astype(np.float32) * np.float32(10 ** (gain_db / 20.0))).astype(x.dtype)
+        out[name] = y
+    return write_whole(cache_dir() / f"{new_key}.parts.npz",
+                       lambda t: np.savez_compressed(t, hop_s=np.float32(hop), **out))
+
+
 def carry_over(old: Path, new: Path, shift_s: float, duration_s: float, gain_db: float = 0.0) -> bool:
     """Keep the voice separated from `old` for `new`, the same recording with silence added or cut
     at its start (swap_audio.py --lead-in), so it is not separated again: the voice moved shift_s
     later (earlier when < 0), cut or padded to duration_s, and made gain_db louder as `new` was (its
-    loudness set to the game's). The beat model's beats move with it (carry_beats), with or without a
-    voice. False when `old` has no voice cached."""
+    loudness set to the game's). The beat model's beats move with it (carry_beats), and the other
+    parts' sound features (carry_parts; until 1.9.1 left behind), with or without a voice. False when
+    `old` has no voice cached."""
     carry_beats(old, new, shift_s, duration_s)
+    carry_parts(old, new, shift_s, duration_s, gain_db)
     stem = cached_stem(old)
     if stem is None:
         return False
@@ -587,6 +631,14 @@ def _yin(y: np.ndarray, sr: int, hop: int, fmin: float = 80.0, fmax: float = 100
     return f0, ap
 
 
+def _fit(x: np.ndarray, n: int, fill: float) -> np.ndarray:
+    """x cut or padded with `fill` to n values."""
+    x = np.asarray(x)
+    if len(x) >= n:
+        return x[:n]
+    return np.concatenate([x, np.full(n - len(x), fill, dtype=x.dtype)])
+
+
 class Voice:
     """What the singer does (times in seconds)."""
 
@@ -596,7 +648,9 @@ class Voice:
         self.a = A.analyze(path)                      # onsets, loudness, flux of the voice alone
         f0, ap = _yin(y, sr, HOP)
         nf = len(self.a.rms)
-        f0, ap = np.resize(f0, nf), np.resize(ap, nf)
+        # (to the analysis' frames: frames past the pitch track's end unvoiced, as _pitch_track pads; until
+        # 1.9.1 np.resize filled them with the track's start over again)
+        f0, ap = _fit(f0, nf, 0.0), _fit(ap, nf, 1.0)
         loud = float(np.percentile(self.a.rms, 95)) or 1.0
         clear = (self.a.rms >= VOICED_LOUD * loud) & (ap < VOICED_YIN)
         rasp = (self.a.rms >= RASP_LOUD * loud) & (ap < RASP_YIN) & ~clear
@@ -628,7 +682,7 @@ class Voice:
             self.midi[f] = m if abs(m - ref) <= RASP_PITCH else ref
         self.hop_s = self.a.hop_s
         # the sung notes, their starts and the runs: the clearly sung voice. The held notes: the
-        # voice with its raspy stretches too (a shouted "Go!", a rough "to-mor-row" held out)
+        # voice with its raspy stretches too (a shouted "Go!", a rough "ka-lin-door" held out)
         rough_voiced, rough_midi = self.voiced, self.midi
         self.voiced, self.midi = clear, np.where(clear, midi, np.nan)
         self.notes = self._notes()
@@ -716,7 +770,7 @@ class Voice:
     def _holds(self, notes: list[dict], runs: list[list[dict]]) -> list[dict]:
         """Notes held at least HOLD_MIN_S. A held note the voice wobbles on (a rasp, a tremolo) is
         split by its loudness dips into notes sung on, each after another, on one pitch; those not
-        in a run ("o-o-o") are one held note again."""
+        in a run ("u-u-u") are one held note again."""
         in_run = {id(n) for r in runs for n in r}
         out, cur = [], None
         for n in notes:
@@ -740,7 +794,7 @@ class Voice:
         return [h for h in raw if h["end"] - h["t"] >= HOLD_MIN_S]
 
     def split_holds(self, mix_onsets) -> list[dict]:
-        """A held note ends where the voice attacks a new syllable ("ti-red of the": a line sung on
+        """A held note ends where the voice attacks a new syllable ("ve-lo sa mi": a line sung on
         one note is no held note): the voice's own onsets inside it split it, except one that is
         a hit in the mix too (a drum bleeding into the separated voice). Sets and returns
         self.holds (the pieces still HOLD_MIN_S long)."""
@@ -765,7 +819,7 @@ class Voice:
         return out
 
     def _runs(self, notes: list[dict] | None = None) -> list[list[dict]]:
-        """One syllable sung again and again quickly ("to-o-o-o"): notes on one pitch, each sung on
+        """One syllable sung again and again quickly ("ku-u-u-u"): notes on one pitch, each sung on
         from the one before without a breath. A breath, or RUN_MAX_S, starts the next run; a quick
         ornament between two of them is skipped."""
         runs, cur = [], []
@@ -813,12 +867,23 @@ def voice(src: Path, folder: Path | None = None) -> Voice | None:
     return Voice(p) if p is not None else None
 
 
-if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+def mmss(t: float) -> str:
+    """m:ss.xx, rounded first (until 1.9.1 59.996 s read 0:60.00)."""
+    t = round(t, 2)
+    return f"{int(t // 60)}:{t % 60:05.2f}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """python vocals.py "<song folder or audio file>": the voice separated (once: it is kept) and what it does,
+    each sung note (start-end, pitch), the held notes split at the voice's own attacks as the build and the
+    audit split them (Voice.split_holds, at the song's onsets), and the runs. Until 1.9.1 the notes were only
+    counted, and the holds listed unsplit, not the ones the levels follow."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
         print(__doc__)
-        sys.exit(0 if sys.argv[1:] in (["-h"], ["--help"]) else 2)
+        return 0 if argv in (["-h"], ["--help"]) else 2
     import bsmap
-    arg = Path(sys.argv[1])
+    arg = Path(argv[0])
     if arg.is_dir():
         song = bsmap.load_song(arg)
         src, folder = arg / song.song_file, arg
@@ -827,9 +892,16 @@ if __name__ == "__main__":
     v = voice(src, folder)
     if v is None:
         sys.exit("No voice separator is installed (pip install audio-separator, or demucs): no separated voice.")
-    fmt = lambda t: f"{int(t // 60)}:{t % 60:05.2f}"
+    v.split_holds(A.analyze(src).onsets)
     print(f"{len(v.notes)} sung notes, {len(v.holds)} holds, {len(v.runs)} runs")
+    for n in v.notes:
+        print(f"note {mmss(n['t'])}-{mmss(n['end'])} pitch {n['pitch']:.1f}")
     for h in v.holds:
-        print(f"hold {fmt(h['t'])}-{fmt(h['end'])} pitch {h['pitch']:.1f} glide {h['glide']:.1f}")
+        print(f"hold {mmss(h['t'])}-{mmss(h['end'])} pitch {h['pitch']:.1f} glide {h['glide']:.1f}")
     for r in v.runs:
-        print(f"run  {fmt(r[0]['t'])}-{fmt(r[-1]['t'])} {len(r)} notes, pitch {r[0]['pitch']:.1f}")
+        print(f"run  {mmss(r[0]['t'])}-{mmss(r[-1]['t'])} {len(r)} notes, pitch {r[0]['pitch']:.1f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
