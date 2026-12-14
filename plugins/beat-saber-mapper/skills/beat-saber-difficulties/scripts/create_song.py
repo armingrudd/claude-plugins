@@ -437,10 +437,38 @@ def audio_prep_shift(folder: Path) -> float:
 def lyrics_shift(folder: Path, path: str | None) -> float:
     """How far lyrics given with --lyrics move onto a song's audio: they are timed to the recording
     the song was made from (lrclib's timing), so by audio_prep_shift; the song's own saved lyrics are
-    on its audio already."""
+    on its audio already, and another song's saved lyrics on that song's (saved_on_audio)."""
     if not path or Path(path).resolve() == (Path(folder) / ".bsmapper" / LYRICS_FILE).resolve():
         return 0.0
-    return audio_prep_shift(folder)
+    return audio_prep_shift(folder) - saved_on_audio(path)
+
+
+def saved_on_audio(path: str | None) -> float:
+    """How much later than the recording a file given with --moves or --lyrics is timed: a song's saved
+    copy (its folder's .bsmapper, as save_song_moves and save_song_lyrics keep them) is on that song's
+    audio, its audio_prep_shift later; any other file is timed to the recording (0). Until 1.9.1 a song's
+    saved copy given again was moved by the whole shift a second time."""
+    if not path:
+        return 0.0
+    p = Path(path).resolve()
+    if p.parent.name != ".bsmapper" or p.name not in (MOVES_FILE, LYRICS_FILE):
+        return 0.0
+    return audio_prep_shift(p.parent.parent)
+
+
+def keep_given(work: Path, *paths: str | None) -> list[str | None]:
+    """The files given with --moves, --lyrics and --look copied into the work folder as they are now, for
+    the new song to keep: --force replaces the song's folder, its .bsmapper too, before they are kept, and
+    a file given from there is gone by then (until 1.9.1 the build stopped there, or kept none of it)."""
+    out = []
+    for n, path in enumerate(paths):
+        if path and Path(path).is_file():
+            d = Path(work) / "given" / str(n)
+            d.mkdir(parents=True, exist_ok=True)
+            out.append(str(shutil.copy2(path, d / Path(path).name)))
+        else:
+            out.append(path)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1494,10 +1522,11 @@ def shift_moves(c: dict | None, s: float, dropped: list | None = None) -> dict |
 
 def moves_shift(folder: Path, path: str | None) -> float:
     """How far the sections of a moves file given with --moves move onto a song's audio (as
-    lyrics_shift: by audio_prep_shift); the song's own saved moves are on its audio already."""
+    lyrics_shift: by audio_prep_shift); the song's own saved moves are on its audio already, and
+    another song's saved moves on that song's (saved_on_audio)."""
     if not path or Path(path).resolve() == (Path(folder) / ".bsmapper" / MOVES_FILE).resolve():
         return 0.0
-    return audio_prep_shift(folder)
+    return audio_prep_shift(folder) - saved_on_audio(path)
 
 
 # ---------------------------------------------------------------------------
@@ -3855,6 +3884,10 @@ def main(argv=None):
     import tempfile
     work = Path(tempfile.mkdtemp(prefix="bsmapper-"))
     atexit.register(shutil.rmtree, work, True)
+    # (a song's saved moves or lyrics given again are on its audio: moved onto the new one by what is left of
+    # the shift; the given files kept as they are now, for --force replaces that folder before they are kept)
+    moves_back, lyrics_back = saved_on_audio(args.moves), saved_on_audio(args.lyrics)
+    kept_moves, kept_lyrics, kept_look = keep_given(work, args.moves, args.lyrics, args.look)
     play, prep = prepare_audio(src, work)
     play, loud = level_audio(play, work)                    # (at the game's loudness: the voice is separated from it)
     # ... and the levels are built on song.egg itself, encoded once here: check.py, audit.py and the
@@ -3866,7 +3899,7 @@ def main(argv=None):
     # (its beats onto the levels' whole beats: a little more lead-in, and the audio made and heard again;
     # a band that drifts, its tempo map's first tempo onto them, in a format that keeps a map)
     plan: dict = {}
-    lead = grid_lead(a0, egg, args.bpm, moves_bar_lines(shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0))),
+    lead = grid_lead(a0, egg, args.bpm, moves_bar_lines(shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0) - moves_back)),
                      tempo_map=chosen["format"] != "v2", plan=plan)
     if lead:
         play, prep = prepare_audio(src, work, extra=lead)
@@ -3876,14 +3909,14 @@ def main(argv=None):
     encoded["loudness"] = loud
     a, bpm, beats, song, levels = build_levels(play, wanted, a=a0, bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
-                                               style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)), info=binfo,
-                                               lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
+                                               style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0) - moves_back), info=binfo,
+                                               lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0) - lyrics_back),
                                                pace=args.pace, hook_offset=args.hook_offset, music_type=args.music_type,
                                                instrumental=args.instrumental, finish_ladder=True, on_grid=True,
                                                tempo_map=plan["tempo_map"])
     regions = binfo.pop("_tempo_map", None) or []
     binfo["audio_prep"] = prep
-    one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)),
+    one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0) - moves_back),
                                  pace=args.pace, with_elements=not args.no_elements, info=binfo) if args.one_saber else {}
     # the song ends more than 2 s after its last thing to hit or dodge (the ranking criteria): where a level's
     # last object comes closer to its end (a song that stops on its last hit), silence after the music, and
@@ -4011,12 +4044,12 @@ def main(argv=None):
         (folder / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": src.name, **prep}, indent=1),
                                                               encoding="utf-8")
     if args.moves:
-        save_song_moves(folder, args.moves, prep.get("shift_s", 0.0))
+        save_song_moves(folder, kept_moves, prep.get("shift_s", 0.0) - moves_back)
     if args.lyrics:
-        save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0), a)
+        save_song_lyrics(folder, kept_lyrics, prep.get("shift_s", 0.0) - lyrics_back, a)
     save_lyric_moves(folder, a)
     if args.look:
-        LK.save_look(folder, args.look, lk)
+        LK.save_look(folder, kept_look, lk)
     save_song_music_type(folder, args.music_type or binfo.get("music_type"))
     if args.instrumental:
         save_song_instrumental(folder)

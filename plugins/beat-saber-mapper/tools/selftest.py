@@ -5910,6 +5910,54 @@ def songbuild_r1_singing_order_checks() -> list[str]:
     return fails
 
 
+def songbuild_r1_force_given_checks(wav: Path, tmp: Path) -> list[str]:
+    """create_song.py --force over a song it made, given the moves, lyrics and look that song keeps in its own
+    .bsmapper (SKILL.md: pass the same files again): the new song keeps all three, the moves and lyrics where the
+    first build put them (on the song's audio already: not moved by its lead-in a second time). Until 1.9.1 they
+    were gone with the old folder before they were kept (the build stopped, or kept none) and were moved twice."""
+    import contextlib
+    import io
+    fails = []
+    out = tmp / "force-given"
+    out.mkdir()
+    mf, lf, kf = tmp / "force-moves.json", tmp / "force-lyrics.lrc", tmp / "force-look.json"
+    mf.write_text(json.dumps(SELFTEST_MOVES), encoding="utf-8")
+    lf.write_text("[00:08.00]Tavi mora lun\n[00:12.00]Sena kilo dava\n[00:16.00]\n", encoding="utf-8")
+    kf.write_text(json.dumps({"environment": "TheWeekndEnvironment",
+                              "colors": {"left": "#e8293b", "right": "#2f7bff", "walls": "#a0182a"}}), encoding="utf-8")
+    base = [str(wav), "--out", str(out), "--seed", "1", "--format", "v3", "--difficulties", "Normal"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        create_song.main(base + ["--moves", str(mf), "--lyrics", str(lf), "--look", str(kf)])
+    keep = next(out.iterdir()) / ".bsmapper"
+    names = ("moves.json", "lyrics.lrc", "look.json")
+    first = {n: (keep / n).read_text(encoding="utf-8") for n in names}
+    err = None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main(base + ["--force", "--moves", str(keep / names[0]), "--lyrics", str(keep / names[1]),
+                                     "--look", str(keep / names[2])])
+    except (Exception, SystemExit) as e:                    # noqa: BLE001  (the old build stopped here)
+        err = e
+    again = {n: (keep / n).read_text(encoding="utf-8") if (keep / n).exists() else None for n in names}
+    moved = [n for n in names if again[n] is not None and again[n] != first[n]]
+    if err is not None or None in again.values() or moved:
+        fails.append(f"--force given the song's own moves, lyrics and look: {err!r}; kept "
+                     f"{[n for n in names if again[n] is not None]}, moved again {moved}")
+    # (--into a song with a 2 s lead-in, given another song's saved files, 1.5 s on that song's audio: 0.5 s on)
+    into, other = tmp / "force-into", tmp / "force-other"
+    for f_, sh in ((into, 2.0), (other, 1.5)):
+        (f_ / ".bsmapper").mkdir(parents=True)
+        (f_ / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"shift_s": sh}), encoding="utf-8")
+    sm = create_song.moves_shift(into, str(other / ".bsmapper" / "moves.json"))
+    sl = create_song.lyrics_shift(into, str(other / ".bsmapper" / "lyrics.lrc"))
+    if abs(sm - 0.5) > 1e-9 or abs(sl - 0.5) > 1e-9:
+        fails.append(f"--into given another song's saved moves and lyrics: moved {sm:+.2f} s and {sl:+.2f} s, not "
+                     "+0.50 s (they are on that song's audio)")
+    print("--force: the song's own moves, lyrics and look given again are kept where they were" if not fails
+          else "--force: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9252,6 +9300,7 @@ def main() -> int:
         fails += songbuild_r1_tempo_count_checks()
         fails += songbuild_r1_shift_moves_checks(Path(tmp))
         fails += songbuild_r1_singing_order_checks()
+        fails += songbuild_r1_force_given_checks(wav, Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
