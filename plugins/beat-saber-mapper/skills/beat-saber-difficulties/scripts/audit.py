@@ -113,7 +113,9 @@ class Context:
         self.hook_est = P.hook_word_times(lyr, a.hook_words) + [t0 for t0, text, _ in lyr if len(WORD.findall(text)) == 1]
         if voice is not None:
             self.phrases = P.line_end_phrases(a)
-            self.end_arcs = P.line_end_arcs(a)
+            # ("about a beat" in a sung ending measured on the level's beat, spb, as the build measures it
+            # since placement 1.9.1; without spb the song's beat estimated from its sound)
+            self.end_arcs = P.line_end_arcs(a, beat_s=spb)
         else:
             self.phrases, self.end_arcs = [], []
 
