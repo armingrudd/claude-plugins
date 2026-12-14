@@ -16,10 +16,14 @@ What it does:
      a level never covered (e.g. a radio edit vs the album version) are filled
      with notes from the audio-only generator at that level's difficulty
      (turn off with --no-fill).
-  4. Writes the merged song as a new folder "<Artist> - <Title> (<mappers>)",
-     moves the original folders to an archive folder outside CustomLevels, and
-     moves scores/favourites in PlayerData.dat to the new levels (backup first;
-     the scores of levels it does not keep stay with their own version).
+  4. Writes the merged song as a new folder "<Artist> - <Title> (<mappers>)"
+     ("..., merged)" when that is one of the versions' own folders), with the
+     base version's records that hold for it (its moves, look, lyrics, type of
+     music), moves the original folders to an archive folder outside CustomLevels,
+     and moves scores/favourites in PlayerData.dat to the new levels (backup first;
+     the scores of levels it does not keep stay with their own version). The new
+     song is made in the archive folder and moved into place last; when a step
+     fails, everything is put back as it was.
 
 Undo: python unmerge.py "<merged song folder>"
 """
@@ -39,7 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import audio as A  # noqa: E402
-from bsmap import (DIFF_RANK, Level, lights_v4_to_v3, load_song, offset_for_reaction,  # noqa: E402
+from bsmap import (DIFF_RANK, Level, default_njs, lights_v4_to_v3, load_song, offset_for_reaction,  # noqa: E402
                    reaction_time_ms, read_json, swing_parity, v4_to_v3, STACK_S)
 from difficulty import score  # noqa: E402
 from metrics import level_metrics  # noqa: E402
@@ -65,10 +69,13 @@ def mapper_of(folder: Path, info: dict) -> str:
 
 
 def norm_title(s: str) -> str:
-    s = s.lower()
+    """A title as --find compares it: without case, brackets, "feat." and what is not a letter or digit, in
+    any script (until 1.9.1 only a-z and 0-9 were kept: every title in another script came out empty, and
+    all of them one group of duplicates)."""
+    s = s.casefold()
     s = re.sub(r"\(.*?\)|\[.*?\]", "", s)
     s = re.sub(r"\b(feat|ft)\b.*", "", s)
-    return re.sub(r"[^a-z0-9]+", "", s)
+    return re.sub(r"[\W_]+", "", s)
 
 
 def find_groups(levels_dir: Path):
@@ -80,7 +87,9 @@ def find_groups(levels_dir: Path):
             s = load_song(f, with_levels=False)
         except Exception:  # noqa: BLE001
             continue
-        groups.setdefault(norm_title(s.title), []).append(f)
+        key = norm_title(s.title)
+        if key:                                             # (a title of signs only says nothing)
+            groups.setdefault(key, []).append(f)
     return [g for g in groups.values() if len(g) > 1]
 
 
@@ -179,7 +188,11 @@ def v4_info(base_v4: dict, folder: Path, entries: list[dict]) -> dict:
             if who:
                 x["beatmapAuthors"] = {"mappers": [who], "lighters": [who]}
         if e.get("_customData"):
-            x["customData"] = {k: v for k, v in e["_customData"].items()}
+            # (the label under its v4 name, as the plugin writes it in Info.dat v4: until 1.9.1 it went in under
+            # v2's "_difficultyLabel", next to the level's old v4 label, which then stayed what mods show)
+            x["customData"] = {k: v for k, v in e["_customData"].items() if k not in ("_difficultyLabel", "difficultyLabel")}
+            if label:
+                x["customData"]["difficultyLabel"] = label
         std.append(x)
     info["difficultyBeatmaps"] = std + [e for e in old if e.get("characteristic") != "Standard"]
     return info
@@ -192,6 +205,7 @@ V3_TIMED = ["colorNotes", "bombNotes", "waypoints", "basicBeatmapEvents", "color
             "lightColorEventBoxGroups", "lightRotationEventBoxGroups", "lightTranslationEventBoxGroups", "vfxEventBoxGroups"]
 V2_TIMED = ["_notes", "_events", "_waypoints"]
 CUSTOM_TIMED = ("_bookmarks", "_customEvents", "bookmarks", "customEvents")   # (editor bookmarks, mod events: in customData)
+FAKE_TIMED = ("fakeColorNotes", "fakeBombNotes", "fakeObstacles", "fakeBurstSliders")   # (a v3 level's fake objects)
 
 
 def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> tuple[dict, int, int]:
@@ -225,6 +239,10 @@ def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> t
                 o["_time"] = nb
                 kept += key == "_notes"
                 out.append(o)
+            if key == "_events":
+                # (its tempo changes go: every time is on the base song's single tempo now, as v3's bpmEvents
+                # and _BPMChanges; until 1.9.1 they stayed, and the game timed the level by them again)
+                out = [o for o in out if o.get("_type") != 100]
             if key in raw:
                 raw[key] = out
         walls = []
@@ -239,7 +257,7 @@ def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> t
         sl = []
         for o in raw.get("_sliders", []):
             h = to_base(o.get("_headTime", 0))
-            if h is None:
+            if h is None or h < 0:                          # (until 1.9.1 an arc whose head fell before 0 stayed)
                 continue
             o["_tailTime"] = round(h + length(o.get("_headTime", 0), o.get("_tailTime", 0) - o.get("_headTime", 0)), 4)
             o["_headTime"] = h
@@ -276,7 +294,7 @@ def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> t
             out = []
             for o in raw.get(key, []):
                 h = to_base(o.get("b", 0))
-                if h is None:
+                if h is None or h < 0:                      # (until 1.9.1 one whose head fell before 0 stayed)
                     continue
                 o["tb"] = round(h + length(o.get("b", 0), o.get("tb", 0) - o.get("b", 0)), 4)
                 o["b"] = h
@@ -287,6 +305,21 @@ def convert_raw(lvl: Level, own, tmap, base_bpm: float, base_offset: float) -> t
     else:
         raise ValueError(f"Level format v{lvl.version} can't be merged")
     cd = raw.get("_customData" if major == "2" else "customData")
+    for key in FAKE_TIMED if isinstance(cd, dict) and major == "3" else ():
+        # (a v3 level's fake objects, in its customData: until 1.9.1 left at their old times)
+        if isinstance(cd.get(key), list):
+            out = []
+            for o in cd[key]:
+                nb = to_base(o.get("b", 0)) if isinstance(o, dict) else None
+                if nb is None or nb < 0:
+                    continue
+                if key == "fakeObstacles":
+                    o["d"] = max(length(o.get("b", 0), o.get("d", 0)), 0)
+                elif "tb" in o:
+                    o["tb"] = round(nb + length(o.get("b", 0), o.get("tb", 0) - o.get("b", 0)), 4)
+                o["b"] = nb
+                out.append(o)
+            cd[key] = out
     for key in CUSTOM_TIMED if isinstance(cd, dict) else ():
         if isinstance(cd.get(key), list):
             tk = "_time" if key.startswith("_") else "b"
@@ -324,12 +357,18 @@ JOIN_S = 2.0     # (s) a hand's swing this soon after its last one keeps the flo
                  # it may start again either way
 
 
-def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float, float]], base_bpm: float, min_gap: float) -> int:
+def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float, float]], base_bpm: float, min_gap: float,
+               base_offset: float = 0.0) -> int:
     """Add generated notes (same difficulty) inside base-time gaps the level never covered: none closer than
     `min_gap` to a block of the level's own of the same hand, none inside a wall, and each hand's swing flow kept
-    across the joins without turning a block over (fill_joins)."""
+    across the joins without turning a block over (fill_joins). gen_level and gaps are timed on the base audio;
+    the level's beats count from the base song's time offset (base_offset, s: v2 _songTimeOffset; until 1.9.1
+    left out, and the fills landed that much late)."""
     if not gaps:
         return 0
+    import dataclasses
+    gaps = [(g0 - base_offset, g1 - base_offset) for g0, g1 in gaps]
+    gen_notes = [dataclasses.replace(n, t=n.t - base_offset) for n in gen_level.notes]
     major = version.split(".")[0]
     notes_key = "_notes" if major == "2" else "colorNotes"
     existing = raw.get(notes_key, [])
@@ -350,7 +389,7 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
             t0, d, x, w = o.get("b", 0), o.get("d", 0), o.get("x", 0), o.get("w", 1)
         wall_spans.append((t0 * 60 / base_bpm - 0.3, (t0 + d) * 60 / base_bpm + 0.3, x, x + w))
     added = []
-    for n in gen_level.notes:
+    for n in gen_notes:
         if not any(g0 + 0.5 <= n.t <= g1 - 0.5 for g0, g1 in gaps):
             continue
         if any(c == n.c and abs(t - n.t) < min_gap for t, c in ex):
@@ -413,6 +452,88 @@ def fill_joins(own: list[tuple[float, int]], added: list, dirs: dict) -> set[int
             if run and after is not None and run[-1][4] == after[4] and after[0] - run[-1][1] < JOIN_S:
                 out.update(id(n) for n in run[-1][3])
     return out
+
+
+# ---------------------------------------------------------------------------
+# writing the merged song
+# ---------------------------------------------------------------------------
+# the base song's records that hold for the merged song too (the same audio: its moves, look, lyrics and where
+# they are sung, type of music, the lead-in its audio was made with, the sounds heard in it, its levels' build
+# records): a later --into or ladder on the merged song builds with them (until 1.9.1 they stayed with the
+# archived original). Not its restore point or the copies of its levels.
+CARRIED = ("moves.json", "look.json", "lyrics.lrc", "lyrics_on_voice.json", "music_type.txt", "instrumental",
+           "audio_prep.json", "sounds.json", "voice_record.json")
+
+
+def merged_folder(parent: Path, name: str, versions: list[Path]) -> Path:
+    """The merged song's folder: parent / name, or, when that is one of the versions' own folders (a base named
+    "<Artist> - <Title> (<mapper>)" whose other versions bring no other mapper, a "(merged)" song merged again),
+    "<Artist> - <Title> (<mappers>, merged)", numbered when that is taken too (until 1.9.1 the merged song took
+    that version's place: its id, and so its scores; unmerge.py then refused, the original's path taken)."""
+    own = {str(v.resolve()).casefold() for v in versions}
+    folder = parent / name
+    if str(folder.resolve()).casefold() not in own:
+        return folder
+    m = re.match(r"^(.*?)\s*\(([^()]*)\)$", name)
+    head, who = (m.group(1), m.group(2)) if m else (name, "")
+    who = "" if who == "merged" else who
+    k = 1
+    while True:
+        cand = parent / f"{head} ({who + ', ' if who else ''}merged{'' if k == 1 else f' {k}'})"
+        if str(cand.resolve()).casefold() not in own and not cand.exists():
+            return cand
+        k += 1
+
+
+def _write_merged(tmp: Path, base, kept_items: list, base_entries: dict, files: dict, entries: list, own_v4: dict) -> None:
+    """The merged song's folder `tmp`: the base song's files without its levels that go, the levels moved
+    from the other versions, its Info.dat, and the base's records that hold for it (CARRIED)."""
+    shutil.copytree(base.folder, tmp, ignore=shutil.ignore_patterns(".bsmapper"))
+    keep_base_files = {it["level"].filename for it in kept_items if it["song"] is base}
+    for fn in base_entries:
+        if fn not in keep_base_files and (tmp / fn).exists():
+            (tmp / fn).unlink()
+    for fn, raw in files.items():
+        (tmp / fn).write_text(json.dumps(raw, separators=(",", ":")), encoding="utf-8")
+    if own_v4[base.folder] is not None:                     # (a v4 base: the merged song stays v4)
+        info = v4_info(own_v4[base.folder], tmp, entries)
+    else:
+        info = copy.deepcopy(base.info)
+        for e in entries:
+            e.pop("_v4", None)
+            (e.get("_customData") or {}).pop("difficultyLabel", None)     # (a v4 version's old label: v2's is set)
+        for st in info["_difficultyBeatmapSets"]:
+            if st.get("_beatmapCharacteristicName") == "Standard":
+                st["_difficultyBeatmaps"] = entries
+    (tmp / base.info_path.name).write_text(json.dumps(info, indent=2), encoding="utf-8")
+    bdir = tmp / ".bsmapper"
+    bdir.mkdir(exist_ok=True)
+    for n in CARRIED:
+        if (base.folder / ".bsmapper" / n).is_file():
+            shutil.copy2(base.folder / ".bsmapper" / n, bdir / n)
+
+
+def _save_merge(bdir: Path, manifest: dict) -> None:
+    bdir.mkdir(parents=True, exist_ok=True)
+    (bdir / "merge.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+
+
+def _roll_back(tmp: Path, new_folder: Path, manifest: dict) -> None:
+    """A merge that failed half way undone: PlayerData.dat (and its .bak) as they were, the originals moved
+    back, the half-made merged song gone (it did not exist before the run)."""
+    pd = manifest.get("playerdata") or {}
+    saved = next((d / ".bsmapper" / "playerdata-backup" for d in (tmp, new_folder)
+                  if (d / ".bsmapper" / "playerdata-backup").is_dir()), None)
+    if pd.get("path") and saved is not None:
+        for p_ in saved.iterdir():
+            shutil.copy2(p_, Path(pd["path"]).with_name(p_.name))
+    for o in reversed(manifest.get("originals", [])):
+        src, dst = Path(o["archived_to"]), Path(o["from"])
+        if src.exists() and not dst.exists():
+            shutil.move(str(src), str(dst))
+    for d in (tmp, new_folder):
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -560,7 +681,7 @@ def main(argv=None):
         artist = m.group(1)             # keep the folder's main-singer naming
     new_name = re.sub(r'[\\/:*?"<>|]', "", f"{artist} - {title} ({', '.join(mappers) or 'merged'})")
     parent = Path(args.out) if args.out else base.folder.parent
-    new_folder = parent / new_name
+    new_folder = merged_folder(parent, new_name, [s.folder for s in songs])
     fills = {}
     if not args.no_fill and any(gaps_of[it["song"].folder] for it in kept_items):
         from create_song import build_levels
@@ -587,16 +708,22 @@ def main(argv=None):
             if fills.get(lab) and gaps_of[s.folder]:
                 from generate import load_stats, q
                 nfill = fill_notes(raw, lv.version, fills[lab], gaps_of[s.folder], base.bpm,
-                                   q(load_stats(), lab, "hand_gap_p5_s"))
+                                   q(load_stats(), lab, "hand_gap_p5_s"), base.song_offset)
             slug = re.sub(r"[^A-Za-z0-9]+", "", it["mapper"]) or "map"
             fname = f"{lab}Standard.{slug}{'.generated' if lv.generated else ''}.dat"
-            # keep the reaction time the mapper chose
-            rms = reaction_time_ms(s.bpm, lv.njs or 10, lv.offset)
-            e["_noteJumpStartBeatOffset"] = offset_for_reaction(base.bpm, lv.njs or 10, rms)
+            # keep the reaction time the mapper chose (a note speed of 0 is the game's default for the level's
+            # own difficulty: until 1.9.1 taken as 10)
+            njs = lv.njs if lv.njs > 0.01 else default_njs(lv.difficulty)
+            rms = reaction_time_ms(s.bpm, njs, lv.offset)
+            e["_noteJumpStartBeatOffset"] = offset_for_reaction(base.bpm, njs, rms)
             for k in ("_beatmapColorSchemeIdx", "_environmentNameIdx"):
                 e.pop(k, None)
             files[fname] = raw
             note = f"{kept} notes moved, {dropped} outside the base audio" + (f", {nfill} generated notes fill the parts it never covered" if nfill else "")
+        if lab != lv.difficulty and not float(e.get("_noteJumpMovementSpeed", 0) or 0) > 0.01:
+            # (a note speed of 0 under its new label would be the new difficulty's default: until 1.9.1 a
+            # Hard made the Expert+ then flew at 16) the speed it played at, written out
+            e["_noteJumpMovementSpeed"] = default_njs(lv.difficulty)
         e["_difficulty"], e["_difficultyRank"], e["_beatmapFilename"] = lab, DIFF_RANK[lab], fname
         cd = e.setdefault("_customData", {})
         who = "generated" if it["generated"] else it["mapper"]
@@ -612,61 +739,58 @@ def main(argv=None):
     if args.dry_run:
         print(json.dumps(report, indent=1))
         return 0
-    if new_folder.exists() and new_folder != base.folder:
+    if new_folder.exists():
         sys.exit(f"{new_folder} already exists.")
 
-    # 4. write: copy base folder (minus its Standard level files we don't keep), add converted levels
-    tmp = new_folder.with_name(new_folder.name + ".tmp-merge")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    shutil.copytree(base.folder, tmp, ignore=shutil.ignore_patterns(".bsmapper"))
-    keep_base_files = {it["level"].filename for it in kept_items if it["song"] is base}
-    for fn in base_entries:
-        if fn not in keep_base_files and (tmp / fn).exists():
-            (tmp / fn).unlink()
-    for fn, raw in files.items():
-        (tmp / fn).write_text(json.dumps(raw, separators=(",", ":")), encoding="utf-8")
-    if own_v4[base.folder] is not None:                     # (a v4 base: the merged song stays v4)
-        info = v4_info(own_v4[base.folder], tmp, entries)
-    else:
-        info = copy.deepcopy(base.info)
-        for e in entries:
-            e.pop("_v4", None)
-        for st in info["_difficultyBeatmapSets"]:
-            if st.get("_beatmapCharacteristicName") == "Standard":
-                st["_difficultyBeatmaps"] = entries
-    (tmp / base.info_path.name).write_text(json.dumps(info, indent=2), encoding="utf-8")
-
+    # 4. write: copy base folder (minus its Standard level files we don't keep), add converted levels. Built
+    # outside CustomLevels (in the archive folder; with --out in that folder), its record (merge.json) written
+    # before any original is moved and after each step, all put back when a step fails (until 1.9.1 a failure
+    # half way left some originals archived, a whole "<name>.tmp-merge" song in CustomLevels that the game
+    # listed, and no record: unmerge.py could not help)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    bdir = tmp / ".bsmapper"
-    bdir.mkdir(exist_ok=True)
-    manifest = {"merged": stamp, "originals": [], "report": report, "score_moves": []}
+    archive = None
     if not args.out:
         archive = Path(args.archive) if args.archive else base.folder.parent.with_name(base.folder.parent.name + " (merged originals)")
         archive.mkdir(parents=True, exist_ok=True)
-        mapping, id_map = {}, {}
-        new_id = f"custom_level_{new_folder.name}"
-        for s in songs:
-            id_map[f"custom_level_{s.folder.name}"] = new_id
-        for it in kept_items:
-            old = (f"custom_level_{it['song'].folder.name}", DIFF_INT[it["level"].difficulty])
-            mapping[old] = (new_id, DIFF_INT[it["label"]])
-            manifest["score_moves"].append([old[0], old[1], new_id, DIFF_INT[it["label"]]])
-        for s in songs:
-            dst = archive / s.folder.name
-            if dst.exists():
-                dst = archive / f"{s.folder.name} {stamp}"
-            shutil.move(str(s.folder), str(dst))
-            manifest["originals"].append({"from": str(s.folder), "archived_to": str(dst)})
-        pd = Path(args.playerdata)
-        if pd.exists():
-            manifest["playerdata"] = migrate_playerdata(pd, mapping, id_map, bdir / "playerdata-backup",
-                                                        modes_from=f"custom_level_{base.folder.name}")
-            manifest["playerdata"]["path"] = str(pd)
-        else:
-            manifest["playerdata"] = {"skipped": f"{pd} not found"}
-    (bdir / "merge.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-    tmp.rename(new_folder)
+    tmp = (archive or parent) / (new_folder.name + ".tmp-merge")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    manifest = {"merged": stamp, "originals": [], "report": report, "score_moves": [], "complete": False}
+    bdir = tmp / ".bsmapper"
+    try:
+        _write_merged(tmp, base, kept_items, base_entries, files, entries, own_v4)
+        _save_merge(bdir, manifest)
+        if archive is not None:
+            mapping, id_map = {}, {}
+            new_id = f"custom_level_{new_folder.name}"
+            for s in songs:
+                id_map[f"custom_level_{s.folder.name}"] = new_id
+            for it in kept_items:
+                old = (f"custom_level_{it['song'].folder.name}", DIFF_INT[it["level"].difficulty])
+                mapping[old] = (new_id, DIFF_INT[it["label"]])
+                manifest["score_moves"].append([old[0], old[1], new_id, DIFF_INT[it["label"]]])
+            for s in songs:
+                dst = archive / s.folder.name
+                if dst.exists():
+                    dst = archive / f"{s.folder.name} {stamp}"
+                manifest["originals"].append({"from": str(s.folder), "archived_to": str(dst)})
+                _save_merge(bdir, manifest)
+                shutil.move(str(s.folder), str(dst))
+            pd = Path(args.playerdata)
+            if pd.exists():
+                manifest["playerdata"] = {"path": str(pd), "started": True}
+                _save_merge(bdir, manifest)
+                manifest["playerdata"] = migrate_playerdata(pd, mapping, id_map, bdir / "playerdata-backup",
+                                                            modes_from=f"custom_level_{base.folder.name}")
+                manifest["playerdata"]["path"] = str(pd)
+            else:
+                manifest["playerdata"] = {"skipped": f"{pd} not found"}
+        manifest.pop("complete")
+        _save_merge(bdir, manifest)
+        shutil.move(str(tmp), str(new_folder))
+    except BaseException:
+        _roll_back(tmp, new_folder, manifest)
+        raise
     print(json.dumps({**report, "playerdata": manifest.get("playerdata"), "originals": manifest["originals"]}, indent=1))
     return 0
 
