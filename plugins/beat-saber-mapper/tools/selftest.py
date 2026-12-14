@@ -3100,15 +3100,17 @@ def _r1_fp_run(fc, market: Path, lib: Path) -> tuple[int, str]:
 
 def tools_r1_footprint_checks(tmp: Path) -> list[str]:
     """tools/footprint_check.py in 1.9.1. A lyrics file's lines are read as create_song reads them (a line
-    with two time tags, a [mm:ss:xx] tag, an enhanced line's word times); a mapper named only in a level's
-    label is a name ("generated" no one's); a name is found in any case and in an identifier, a one-word or
-    everyday title only as written; a lyric fragment counts in single quotes and backticks (an apostrophe is
-    no quote mark), as a YAML value and with a lyrics line's time tag in its quote (until 1.9.1 such a quote
-    was taken for code); a name written with escapes in a Python or JSON string is found; a
-    quote of two words of a lyric line, or of one word of it written as sung ("ab-cd", "abcccd"), is found,
-    not when its words are everyday, sung fillers or the repository's own. Run on made-up repositories: a
-    text file in UTF-16 or Windows-1252 is read, one that cannot be read fails the run, a name in a file or
-    folder name is found, and what .gitignore keeps local is not searched. Made-up words only."""
+    with two time tags, a [mm:ss:xx] tag, an enhanced line's word times, a line with no time tag but not a
+    note in brackets); a mapper named only in a level's label is a name ("generated" no one's); a name is
+    found in any case and in an identifier, a one-word or everyday title only as written; a lyric fragment
+    counts in single quotes and backticks (an apostrophe is no quote mark), as a YAML value and with a lyrics
+    line's time tag in its quote (until 1.9.1 such a quote was taken for code); a word only such quotes or
+    YAML values use is not the repository's own; a name written with escapes in a Python or JSON string is
+    found; a quote of two words of a lyric line, or of one word of it written as sung ("ab-cd", "abcccd"), is
+    found, not when its words are everyday, sung fillers or the repository's own. Run on made-up
+    repositories: a text file in UTF-16 or Windows-1252 is read, one that cannot be read fails the run, a
+    name in a file or folder name is found, and what .gitignore keeps local is not searched. Made-up words
+    only."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import footprint_check as fc
     fails = []
@@ -3127,7 +3129,8 @@ def tools_r1_footprint_checks(tmp: Path) -> list[str]:
                      {"_difficulty": "Expert", "_customData": {"_difficultyLabel": "Expert (Zubrik Tovan)"}}]}]},
          "[ar:Vexil Quarn]\n[00:12.00][00:45.50] dorvan kelis amura teshvo\n[00:20:50] quenor valis tremo kanu\n"
          "[00:30.00]<00:30.00>zelvi <00:30.40>moranth <00:30.80>ostu <00:31.20>prenna\n"
-         "[00:40.00] zevan kuvo dalem\n[00:44.00] whoa the ilvaro stays\n[00:48.00] oh yeah zevan\n")
+         "[00:40.00] zevan kuvo dalem\n[00:44.00] whoa the ilvaro stays\n[00:48.00] oh yeah zevan\n"
+         "[Chorus]\nkavren dulo mista perel\n")
     song("two", {"version": "4.0.1", "song": {"title": "Plavik Morrow", "author": "Self Test"},
                  "audio": {"songFilename": "song.egg", "bpm": 120},
                  "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
@@ -3137,9 +3140,13 @@ def tools_r1_footprint_checks(tmp: Path) -> list[str]:
         terms, _ = fc.library_terms(lib)
         named = {t for t, _, _ in terms}
         lines = {t for t, what, _ in terms if what == "lyrics"}
-        for line in ("dorvan kelis amura teshvo", "quenor valis tremo kanu", "zelvi moranth ostu prenna"):
+        for line in ("dorvan kelis amura teshvo", "quenor valis tremo kanu", "zelvi moranth ostu prenna",
+                     "kavren dulo mista perel"):
             if line not in lines:
-                fails.append(f"footprint check: the lyrics line {line!r} (two tags, [mm:ss:xx] or word times) was not read")
+                fails.append(f"footprint check: the lyrics line {line!r} (two tags, [mm:ss:xx], word times or none) "
+                             "was not read")
+        if any("chorus" in t.lower() for t in lines):
+            fails.append("footprint check: a lyrics file's note in brackets was read as a line")
         if "valis tremo kanu" not in {t for t, what, _ in terms if what == "quoted lyrics"}:
             fails.append("footprint check: a [mm:ss:xx] line gave no lyric fragments")
         if not {"Zubrik Tovan", "Morvel Ashkrel"} <= named or any(t.lower() == "generated" for t in named):
@@ -3177,6 +3184,11 @@ def tools_r1_footprint_checks(tmp: Path) -> list[str]:
         for name, text in (("e.py", 'T = "Caf\\u00e9 Vorn"\n'), ("e.json", '{"t": "Caf\\u00e9 Vorn"}\n')):
             if len(fc.find_in(text, Path(name), cafe, set())) != 1:
                 fails.append(f"footprint check: a title written with escapes in a {name[2:]} string was not found")
+        own_ = fc.own_words([(Path("a.md"), "we say 'ilvaro' here\n"), (Path("b.md"), "it is `ilvaro` there\n"),
+                             (Path("c.yml"), "prompt: ilvaro\n"), (Path("d.yml"), "- ilvaro\n")])
+        if "ilvaro" in own_:
+            fails.append("footprint check: a word only quotes in single quotes or backticks, or YAML values, use was "
+                         "taken as the repository's own")
         pairs = {t for t, what, _ in terms if what == "two-word lyric piece"}
         said = {t for t, what, _ in terms if what == "lyric word"}
         own = frozenset({"stays"})
