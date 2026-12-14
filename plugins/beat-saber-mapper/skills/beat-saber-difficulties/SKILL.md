@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs Python 3.10+ with numpy and soundfile, and access to the song folders on the user's computer (Claude Code or the Claude desktop app). Close Beat Saber before changing its library.
 metadata:
   author: armingrudd
-  version: "1.9.2"
+  version: "1.9.3"
 ---
 
 # Beat Saber difficulties
@@ -35,7 +35,7 @@ What it does, built on that base and on what human mappers do: measured from 826
 | A level to rate / check | `check.py`, `difficulty.py rate` (section E) |
 | A level that feels out of sync ("the blocks come late in the chorus"), or blocks check.py finds with no sound under them or off the beat | `fix_timing.py` (section E; undo: `--undo`) |
 | Blocks inside walls in a human-made level | `fix_walls.py` (section E; undo: `--undo`) |
-| An older generated song that check.py or the preview flags (crossovers, hidden blocks, blocked swings, flow breaks, bombs on a saber's path or an arc, two hands cutting opposite ways in the top row); blocks drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
+| An older generated song that check.py or the preview flags (crossovers, crossed arms too quick or too wide, hidden blocks, blocked swings, flow breaks, bombs on a saber's path or an arc, two hands cutting opposite ways in the top row); blocks drawn twice, in any level | `fix_cubes.py` (section E; undo: `--undo`) |
 | Arcs that end in the air (no block of their colour where they end), in any level; an older generated song whose held notes and hook words have no arcs | `fix_arcs.py` (`--follow-voice`; section E; undo: `--undo`) |
 | The mapping wiki's and the ranking criteria's limits check.py lists in an older generated song (multi-note hits, sliders, bombs on one spot, flash or fake walls, turned blocks) | `fix_wiki.py` (section E; undo: `--undo`) |
 | The user wants their own or downloaded levels held to the plugin's strict rules (every rule a generated level keeps) | `--strict` on `check.py` and the fixers (section E) |
