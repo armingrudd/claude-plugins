@@ -7,10 +7,19 @@ For every difficulty it prints each feature's median over the reference levels (
 and marks features where the generated median falls outside the reference range. This is the
 tool to run after changing the generator: it shows where generated levels still play unlike
 human ones. Reference folders stay local; only the printed aggregates leave this tool.
+
+--simulate N builds the five levels of the first N songs of --gen in memory instead (nothing is
+written), as create_song.py builds a song's levels from its audio and what is saved with it
+(simulate). A song with no lyrics saved with it is built without them, as create_song builds a
+song given no lyrics: none of its levels has hooks, shouts, sung endings, voice arcs or dances on
+the words; the run names such songs. --ref-cache keeps the reference measurements, with the --ref
+folders, their level files and this tool's measuring code they were taken with: when any of these
+differs, they are measured again.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -18,7 +27,8 @@ from collections import Counter
 from pathlib import Path
 from statistics import median
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "beat-saber-difficulties" / "scripts"))
+SCRIPTS = Path(__file__).resolve().parent.parent / "skills" / "beat-saber-difficulties" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
 from bsmap import DIFFS, DIR_VEC, load_song  # noqa: E402
 from metrics import level_metrics, swings, swing_dir  # noqa: E402
 
@@ -142,8 +152,30 @@ def collect(folder: Path, generated: bool) -> dict:
     return out
 
 
-def simulate(folder: Path, limit: int, seed: int) -> dict:
-    """Build all five levels for each song in memory (nothing is written) and measure them."""
+def build_args(sub: Path, song, a) -> dict:
+    """What create_song.py builds a song's levels with, from the song's audio analysis `a` and what is saved
+    with it (as build_into reads them for --into): the beat grid of its human levels (human_grid), else its
+    own grid; its saved moves, lyrics, type of music and instrumental mark; the lyrics moved as its audio
+    was. Like a new song's, all five levels are made at once and finished into an even ladder. (Until 1.9.1
+    --simulate built every song with no lyrics, type of music, instrumental mark, lyrics move or own grid:
+    a change to hooks, shouts, sung endings or voice arcs showed no difference under it.)"""
+    import create_song as C
+    grid = C.human_grid(song, a)
+    own_grid = song if grid is None and abs(song.song_offset) < 1e-6 and \
+        (song.regions or not any(lv.bpm_changes for lv in song.levels)) else False
+    lyr_shift = C.lyrics_shift(sub, None)
+    return dict(bpm=song.bpm, title=song.title, artist=song.artist, a=a,
+                choreo=C.shift_moves(C.song_moves(sub, None), C.moves_shift(sub, None)),
+                lyrics=C.shift_lyrics(C.song_lyrics(sub, None), lyr_shift),
+                saved_lyrics_move=0.0 if lyr_shift else C.audio_prep_shift(sub),
+                beats_override=grid, music_type=C.song_music_type(sub, None),
+                instrumental=C.song_instrumental(sub, False), on_grid=own_grid, finish_ladder=True, info={})
+
+
+def simulate(folder: Path, limit: int, seed: int, built: list | None = None) -> dict:
+    """Build all five levels for each song in memory (nothing is written) and measure them: built as
+    create_song.py builds them (build_args). A song with no saved lyrics is built without them. `built`:
+    each song built goes into it as (name, built with lyrics?)."""
     import audio as A
     import create_song as C
     out: dict = {d: [] for d in DIFFS}
@@ -156,19 +188,54 @@ def simulate(folder: Path, limit: int, seed: int) -> dict:
             if not (sub / song.song_file).exists():          # (any format: a v4 song's tempo regions give its grid)
                 continue
             a = A.analyze(sub / song.song_file)
-            _, _, _, gsong, levels = C.build_levels(sub / song.song_file, list(DIFFS), bpm=song.bpm, seed=seed, title=song.title,
-                                                    artist=song.artist, a=a, beats_override=C.human_grid(song, a),
-                                                    choreo=C.song_moves(sub), finish_ladder=True)
-        except Exception as e:  # noqa: BLE001
+            kw = build_args(sub, song, a)
+            _, _, _, gsong, levels = C.build_levels(sub / song.song_file, list(DIFFS), seed=seed, **kw)
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (a song's saved file create_song refuses: that song only)
             print(f"skip {sub.name}: {type(e).__name__}: {e}", file=sys.stderr)
             continue
         done += 1
+        if built is not None:
+            built.append((sub.name, kw["lyrics"] is not None))
         for d, lv in levels.items():
             f = features(gsong, lv)
             if f:
                 f["_song"] = sub.name
                 out[d].append(f)
     return out
+
+
+def ref_key(refs: list[str]) -> dict:
+    """What the reference measurements depend on: the --ref folders, their songs' .dat files (name, size, time
+    changed) and the code that measures them (this tool, metrics.py and bsmap.py). A cache made with another
+    is measured again (until 1.9.1 a cache was used whatever --ref folders were given and whatever the
+    features were by then)."""
+    files = hashlib.sha256()
+    for r in refs:
+        for p in sorted(Path(r).rglob("*.dat")):
+            st = p.stat()
+            files.update(f"{p.relative_to(r).as_posix()}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8"))
+    code = hashlib.sha256()
+    for p in (Path(__file__).resolve(), SCRIPTS / "metrics.py", SCRIPTS / "bsmap.py"):
+        code.update(p.read_bytes())
+    return {"refs": [str(Path(r).resolve()) for r in refs], "files": files.hexdigest(), "code": code.hexdigest()}
+
+
+def cached_ref(cache: Path, key: dict) -> dict | None:
+    """The reference measurements kept in `cache` when they were taken with `key` (ref_key); else None, and
+    why it is measured again is said."""
+    try:
+        kept = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        kept = None
+    old = kept.get("key") if isinstance(kept, dict) and isinstance(kept.get("ref"), dict) else None
+    why = ("it was made before 1.9.1 (it says nothing of what it measured)" if not isinstance(old, dict) else
+           "it was made for other --ref folders" if old.get("refs") != key["refs"] else
+           "the reference songs changed since" if old.get("files") != key["files"] else
+           "the measuring code changed since" if old.get("code") != key["code"] else "")
+    if why:
+        print(f"reference cache {cache}: {why}: measured again", file=sys.stderr)
+        return None
+    return kept["ref"]
 
 
 def pct(vals, p):
@@ -188,16 +255,23 @@ def main(argv=None):
     ap.add_argument("--ref-cache", help="file to keep the reference measurements in between runs")
     args = ap.parse_args(argv)
     cache = Path(args.ref_cache) if args.ref_cache else None
-    if cache and cache.exists():
-        ref = json.loads(cache.read_text(encoding="utf-8"))
-    else:
+    key = ref_key(args.ref) if cache else None
+    ref = cached_ref(cache, key) if cache and cache.exists() else None
+    if ref is None:
         ref = {d: [] for d in DIFFS}
         for r in args.ref:
             for d, v in collect(Path(r), False).items():
                 ref[d] += v
         if cache:
-            cache.write_text(json.dumps(ref), encoding="utf-8")
-    gen = simulate(Path(args.gen), args.simulate, args.seed) if args.simulate else collect(Path(args.gen), True)
+            cache.write_text(json.dumps({"key": key, "ref": ref}), encoding="utf-8")
+    built: list = []
+    gen = simulate(Path(args.gen), args.simulate, args.seed, built) if args.simulate else collect(Path(args.gen), True)
+    unlyriced = [name for name, lyrics in built if not lyrics]
+    if unlyriced:
+        print(f"--simulate: {len(unlyriced)} of the {len(built)} songs built have no lyrics saved with them "
+              "(.bsmapper/lyrics.lrc) and were built without: their levels have no hooks, shouts, sung endings, voice "
+              "arcs or dances on the words, as a song create_song builds with no --lyrics")
+        print("built without lyrics: " + ", ".join(unlyriced), file=sys.stderr)
     report = {}
     for d in DIFFS:
         if not gen[d] or not ref[d]:
