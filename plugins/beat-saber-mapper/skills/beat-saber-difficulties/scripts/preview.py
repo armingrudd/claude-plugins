@@ -424,9 +424,8 @@ def group_lit(song, lvl, env: str | None = None) -> bool:
     if major == "3":
         return bool(raw.get("lightColorEventBoxGroups") or raw.get("lightRotationEventBoxGroups"))
     if major == "4":
-        name = _info_entry(song, lvl).get("lightshowDataFilename")
-        p = song.folder / name if name else None
-        if p and p.is_file():
+        p = song_path(song, _info_entry(song, lvl).get("lightshowDataFilename"))   # (until 1.9.1 any path)
+        if p:
             try:
                 return bool(json.loads(p.read_text(encoding="utf-8-sig")).get("eventBoxGroups"))
             except (OSError, ValueError):
@@ -450,9 +449,8 @@ def light_events(song, lvl) -> list[list]:
             if e.get("et", 0) in LIGHT_TYPES:
                 out.append([sec(e.get("b", 0)), e.get("et", 0), int(e.get("i", 0)), float(e.get("f", 1))])
     else:
-        name = _info_entry(song, lvl).get("lightshowDataFilename")
-        p = song.folder / name if name else None
-        if p and p.is_file():
+        p = song_path(song, _info_entry(song, lvl).get("lightshowDataFilename"))   # (until 1.9.1 any path)
+        if p:
             try:
                 ls = json.loads(p.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError):
@@ -564,9 +562,8 @@ def light_layout(env: str) -> tuple[dict, dict]:
 
 def _lightshow(song, lvl) -> dict:
     """A v4 level's lightshow file, read once per change of the file."""
-    name = _info_entry(song, lvl).get("lightshowDataFilename")
-    p = song.folder / name if name else None
-    if not p or not p.is_file():
+    p = song_path(song, _info_entry(song, lvl).get("lightshowDataFilename"))   # (until 1.9.1 any path)
+    if not p:
         return {}
     try:
         st = p.stat()
@@ -1523,6 +1520,20 @@ def start_level(levels: list[dict]) -> str:
                                     -rank.get(lv["id"].split("-")[-1], 0)))["id"]
 
 
+def find_level(levels: list[dict], name: str | None) -> str | None:
+    """The id of the level a name asks for, read as the page's findLevel reads one: case, spaces and
+    signs left out, "+" as "plus"; a Standard level by its plain name first ("expert+", "Expert Plus"),
+    then any level by its id or full name ("OneSaber-Expert", "One Saber Expert"). None when no level
+    has that name. (Until 1.9.1 --difficulty had to be the exact id: "Expert+" opened Hard.)"""
+    if not name:
+        return None
+    norm = lambda v: re.sub(r"[^a-z0-9]", "", str(v).lower().replace("+", "plus"))  # noqa: E731
+    want = norm(name)
+    hit = next((lv for lv in levels if not lv["mode"] and want in (norm(lv["id"]), norm(lv["label"]))), None) \
+        or next((lv for lv in levels if want in (norm(lv["id"]), norm(f"{lv['mode']} {lv['label']}"))), None)
+    return hit["id"] if hit else None
+
+
 def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bool = True,
                audio_url: str | None = None) -> tuple[str, dict]:
     """The page as one HTML string. With audio_url the page streams the audio from there
@@ -1556,8 +1567,8 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
     # all but hides them; the page still draws them as bright as that, to be read)
     import look as LK
     data["wallFloor"] = LK.game_limits()["walls_darkest"]
-    ids = [lv["id"] for lv in data["levels"]]
-    data["start"] = difficulty if difficulty in ids else start_level(data["levels"])
+    asked = find_level(data["levels"], difficulty)
+    data["start"] = asked or start_level(data["levels"])
     data["mapper"] = song_mappers(song)
     cover = song_cover(song)                  # shown in the song card: served, or packed into the page if small
     if cover and audio_url:
@@ -1581,11 +1592,17 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
         note = "no audio file found"
     data["audio"] = bool(audio_b64 or data.get("audioUrl"))
     html = TEMPLATE.read_text(encoding="utf-8")
-    page_json = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
-    # title first, data last, so text inside the song's own data is never taken for a placeholder
-    html = html.replace("__TITLE__", _esc(f"{data['artist']} - {data['title']}" if data["artist"] else data["title"]), 1)
-    html = html.replace("__IMPORTMAP__", import_map(served=bool(audio_url)), 1).replace("/*__GL__*/", gl_code(), 1)
-    html = html.replace("__AUDIO__", audio_b64, 1).replace("/*__DATA__*/null", page_json, 1)
+    # the data as script text: no "<", ">" or "&" in it at all (until 1.9.1 only "</" was escaped, and a
+    # name holding "<!--<script" kept the page's own </script> from ending the script: a dead page)
+    page_json = (json.dumps(data, separators=(",", ":"))
+                 .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
+    # every placeholder in one pass over the template: text the song brings in (its title, its data) is
+    # never read again for a placeholder (until 1.9.1 the title went in first, and a title holding one
+    # took the place of what was meant to fill it)
+    fills = {"__TITLE__": _esc(f"{data['artist']} - {data['title']}" if data["artist"] else data["title"]),
+             "__IMPORTMAP__": import_map(served=bool(audio_url)), "/*__GL__*/": gl_code(),
+             "__AUDIO__": audio_b64, "/*__DATA__*/null": page_json}
+    html = re.sub("|".join(re.escape(k) for k in fills), lambda m: fills[m.group(0)], html)
     report = {"levels": {(lv["mode"] + " " + lv["label"]).strip(): {"cubes": len(lv["notes"]), "rated": lv["rated"],
                                        "problems": sum(p["sev"] == "error" for p in lv["problems"]),
                                        "style_notes": sum(p["sev"] == "style" for p in lv["problems"])}
@@ -1593,12 +1610,35 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
               "start": data["start"], "audio": data["audio"]}
     if note:
         report["note"] = note
+    if difficulty and not asked:
+        report["difficulty"] = (f"no level {difficulty!r} in this song (its levels: "
+                                f"{', '.join(lv['id'] for lv in data['levels'])}): it opens on {data['start']}")
     return html, report
 
 
+AUDIO_SUFFIXES = {".egg", ".ogg", ".wav", ".mp3", ".flac", ".m4a"}
+
+
+def song_path(song, name, suffixes=None) -> Path | None:
+    """A file the song's Info.dat names, only when it is in the song's own folder (or a folder in it)
+    and, with `suffixes`, of one of those types; None otherwise, as if it were missing. (Until 1.9.1 the
+    name was joined to the folder as it was: "../" or an absolute path reached any file on the
+    computer, packed into the page and served by --serve.)"""
+    if not name or not isinstance(name, str):
+        return None
+    try:
+        root = Path(song.folder).resolve()
+        p = (Path(song.folder) / name).resolve()
+        if root not in p.parents or not p.is_file():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return p if suffixes is None or p.suffix.lower() in suffixes else None
+
+
 def song_audio(song) -> Path | None:
-    p = song.folder / song.song_file if song.song_file else None
-    return p if p and p.is_file() else None
+    """The song's audio file (named in Info.dat), if it is there, in the song's folder, and is audio."""
+    return song_path(song, getattr(song, "song_file", None), AUDIO_SUFFIXES)
 
 
 COVER_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
@@ -1606,10 +1646,9 @@ MAX_COVER_MB = 2
 
 
 def song_cover(song) -> Path | None:
-    """The song's cover image (named in Info.dat), if it is there and is an image."""
+    """The song's cover image (named in Info.dat), if it is there, in the song's folder, and is an image."""
     name = song.info.get("_coverImageFilename") or song.info.get("coverImageFilename")
-    p = song.folder / name if name else None
-    return p if p and p.is_file() and p.suffix.lower() in COVER_TYPES else None
+    return song_path(song, name, COVER_TYPES)
 
 
 def song_mappers(song) -> str:

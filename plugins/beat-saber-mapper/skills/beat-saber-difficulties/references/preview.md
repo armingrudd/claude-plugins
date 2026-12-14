@@ -55,7 +55,10 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   the game's own sounds). The view options (effects, sabers, dodge, style notes, review panel) are
   switches in the View dropdown at the top right. **Defaults:** every view option on, hit sounds on,
   and the page opens paused on Hard (or the level nearest to it) at the start of the song; change
-  these only when the user asks (`--difficulty`, or address settings such as `&sabers=0`). A page
+  these only when the user asks (`--difficulty`, or address settings such as `&sabers=0`).
+  `--difficulty` takes a level's name as the address's `level=` does (`Expert+`, `expertplus`,
+  `OneSaber-Expert`, `One Saber Expert`); a name the song has no level for opens the default, and the
+  report says so and lists the levels. A page
   that another song's server takes over starts afresh like that too. Every control shows its key
   beside it (Space, ←/→, 1-9 and 0 for the first ten levels, N/B next/previous problem, −/+ speed,
   E, H, D, Y, S, T, F); the bottom bar uses icons for speed, hit sounds and volume. The 3D view

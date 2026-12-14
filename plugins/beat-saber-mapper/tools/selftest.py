@@ -190,7 +190,9 @@ def serve_checks(song) -> list[str]:
         if '"three": "/vendor/three/build/three.module.js"' not in page or "from 'three/core'" not in get("vendor/three/build/three.module.js").read().decode("utf-8"):
             fails.append("serve: three.js is not served for the 3D view")
         try:
-            get("vendor/three/../preview.py")
+            # (a .js file that is there, outside the vendor folder: until 1.9.1 the test asked for one that
+            # is not there, and passed with the server's check taken out too)
+            get("vendor/three/../../preview_gl.js")
             fails.append("serve: a path outside the vendor folder was served")
         except urllib.error.HTTPError:
             pass
@@ -6871,6 +6873,96 @@ def ladder_room_checks() -> list[str]:
     return fails
 
 
+def preview_r1_files_checks() -> list[str]:
+    """1.9.1, the preview's audit: a file Info.dat names is read only in the song's own folder (an audio
+    or cover named with "../" or an absolute path is missing: not packed into the page, not served, not
+    read for the sabers; a lightshow file the same), the page's data and title never break the page (a
+    name holding "<!--<script", a title holding a placeholder), and --difficulty is read as the page reads
+    a level's name."""
+    import base64
+    import re
+    import threading
+    import urllib.error
+    import urllib.request
+    import preview as PV
+    import sabers as SB
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        out = root / "elsewhere"
+        out.mkdir()
+        sf.write(str(out / "zq.egg"), np.full((6 * 8000, 1), 0.01, dtype="float32"), 8000, format="OGG", subtype="VORBIS")
+        pic = b"\x89PNG\r\n\x1a\n" + b"zq-made-up-picture" * 8
+        (out / "zq.png").write_bytes(pic)
+        notes = [(float(b), 1 + b % 2, 0, b % 2, 1) for b in range(2, 6)]
+        song = _mini_song(root / "Zq Song", {"Hard": ("Hard.dat", _v3(notes)), "ExpertPlus": ("ExpertPlus.dat", _v3(notes))})
+        info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+        for audio, cover in (("../elsewhere/zq.egg", "../elsewhere/zq.png"), (str(out / "zq.egg"), str(out / "zq.png"))):
+            info.update({"_songFilename": audio, "_coverImageFilename": cover})
+            (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+            s2 = load_song(song.folder)
+            if PV.song_audio(s2) or PV.song_cover(s2):
+                fails.append(f"preview files: an audio or cover file outside the song's folder is read ({audio})")
+            html, rep = PV.build_page(song.folder)
+            if rep.get("audio") or rep.get("note") != "no audio file found" or "zq-made-up-picture" in html \
+                    or base64.b64encode(pic).decode()[:40] in html:
+                fails.append(f"preview files: a file outside the song's folder is packed into the page ({audio})")
+            if abs(SB.song_duration(s2) - 4.5) > 0.01 or SB.song_onset(s2) is not None:
+                fails.append(f"preview files: the sabers read an audio file outside the song's folder ({audio})")
+        httpd, url = PV.make_server(song.folder, port=0)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            for path in ("audio", "cover", "vendor/three/../../preview_gl.js"):
+                try:
+                    urllib.request.urlopen(url + path, timeout=30)
+                    fails.append(f"preview files: --serve sends a file outside its folders (/{path})")
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:
+                        fails.append(f"preview files: /{path} outside its folder got {e.code}, not 404")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        # a v4 level's lightshow file named outside the song: not read (and read when it is in the folder)
+        v4 = root / "Zq Four"
+        v4.mkdir()
+        show = {"version": "4.0.0", "basicEvents": [{"b": 2, "i": 0}], "basicEventsData": [{"t": 0, "i": 1, "f": 1}],
+                "eventBoxGroups": [{"b": 1, "g": 0, "t": 0}]}
+        (out / "Show.dat").write_text(json.dumps(show), encoding="utf-8")
+        (v4 / "Show.dat").write_text(json.dumps(show), encoding="utf-8")
+        (v4 / "Hard.dat").write_text(json.dumps({"version": "4.0.0", "colorNotes": [{"b": 2, "i": 0}], "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1}]}),
+                                     encoding="utf-8")
+        for name, lit in (("../elsewhere/Show.dat", False), ("Show.dat", True)):
+            (v4 / "Info.dat").write_text(json.dumps({"version": "4.0.1", "song": {"title": "Zq Four", "author": "Self Test"},
+                                                     "audio": {"songFilename": "song.egg", "bpm": 120.0},
+                                                     "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
+                                                                             "beatmapDataFilename": "Hard.dat", "lightshowDataFilename": name,
+                                                                             "noteJumpMovementSpeed": 16, "noteJumpStartBeatOffset": 0}]}),
+                                         encoding="utf-8")
+            s4 = load_song(v4)
+            lv = s4.levels[0]
+            got = (bool(PV.light_events(s4, lv)), PV.group_lit(s4, lv), bool(PV._lightshow(s4, lv)))
+            if got != (lit, lit, lit):
+                fails.append(f"preview files: the lightshow file {name!r} read {got}, meant {lit}")
+        # the page's data never ends or breaks its script; a title holding a placeholder stays the title
+        info.update({"_songFilename": "song.egg", "_coverImageFilename": "", "_levelAuthorName": "<!--<script>Zq & Qz",
+                     "_songName": "Zq __IMPORTMAP__ /*__DATA__*/null __AUDIO__ /*__GL__*/"})
+        (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        html, rep = PV.build_page(song.folder, with_audio=False)
+        m = re.search(r"const SONG = (\{.*?\});\n", html)
+        data = json.loads(m.group(1)) if m else {}
+        if not m or any(ch in m.group(1) for ch in "<>&") or data.get("mapper") != "<!--<script>Zq & Qz":
+            fails.append("preview files: the page's data holds a raw <, > or & (a name with \"<!--<script\" breaks the page)")
+        if '<script type="importmap">{"imports"' not in html or "Zq __IMPORTMAP__ /*__DATA__*/null __AUDIO__ /*__GL__*/ - level preview" not in html \
+                or data.get("title") != info["_songName"]:
+            fails.append("preview files: a title holding a placeholder takes the place of what fills it")
+        # --difficulty as the page reads a level's name ("Expert+" opened Hard until 1.9.1)
+        for asked, meant in (("Expert+", "ExpertPlus"), ("expert plus", "ExpertPlus"), ("hard", "Hard"), ("Medium", "Hard")):
+            rep = PV.build_page(song.folder, asked, with_audio=False)[1]
+            if rep["start"] != meant or (asked == "Medium") != ("difficulty" in rep):
+                fails.append(f"preview files: --difficulty {asked!r} opens {rep['start']}, meant {meant}")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9066,6 +9158,7 @@ def main() -> int:
         fails += light_checks()
         fails += lightshow_wiki_checks()
         fails += preview_light_checks()
+        fails += preview_r1_files_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

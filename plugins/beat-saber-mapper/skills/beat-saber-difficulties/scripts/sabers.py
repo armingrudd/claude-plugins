@@ -827,8 +827,9 @@ def song_duration(song) -> float:
             if w.d > 0 and w.w and w.h:
                 end = max(end, w.t_end)
     end += 2
-    p = song.folder / song.song_file if getattr(song, "song_file", None) else None
-    if p is not None and p.is_file():
+    import preview as PV
+    p = PV.song_audio(song)     # (only an audio file in the song's folder: until 1.9.1 any path Info.dat named)
+    if p is not None:
         try:
             import soundfile as sf
             end = max(end, float(sf.info(str(p)).duration))
@@ -838,11 +839,11 @@ def song_duration(song) -> float:
 
 
 def song_onset(song):
-    """page_onset() of the song's own audio file, or None."""
-    if not getattr(song, "song_file", None):
-        return None
-    p = song.folder / song.song_file
-    return page_onset(p) if p.is_file() else None
+    """page_onset() of the song's own audio file, or None. (Only an audio file in the song's folder:
+    until 1.9.1 any path Info.dat named was read.)"""
+    import preview as PV
+    p = PV.song_audio(song)
+    return page_onset(p) if p is not None else None
 
 
 def level_blades(song, lvl, onset=None, duration: float | None = None, lights=None) -> Blades:
