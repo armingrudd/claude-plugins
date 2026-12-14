@@ -201,6 +201,12 @@ DANCE_HOLE_S = 1.9        # ... and a stretch this long with no hit while the mu
 # together it sits out (torn_hand), the other hand playing it alone. Easier levels leave the hit out
 # and play the pose as written.
 BETWEEN_TURNS = {"Easy": False, "Normal": False, "Hard": False, "Expert": True, "ExpertPlus": True}
+# On Expert+ a hit between a figure's counts that only the hand that cut last would swing for (once more, to
+# cut the next pose as written) goes to the other hand once the same hand has gone again its share of the
+# one-hand hits (SAME_HAND_SHARE): the next pose comes turned over whole (between_other_hand). Expert keeps
+# its figures as written there (its same-hand share is within the human range; doing it there too made its
+# two-hand hits mirrored more often than human ones)
+BETWEEN_OTHER_HAND = ("ExpertPlus",)
 ROT180 = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5, 8: 8}     # a cut turned half round
 POSE_TOL = 0.3           # a hit this close to a pose's count (beats) plays that pose
 
@@ -2673,13 +2679,15 @@ def between_free(ok: dict, need: dict) -> list[int]:
 def between_other_hand(diff: str, fix: list[int], single: dict, ok: dict, held: set) -> bool:
     """Whether a hit between a dance figure's counts goes to the other hand rather than to the hand that cut
     last (single["last"]) swinging once more to cut the figure's next pose as written (fix == [that hand]):
-    on the levels that turn a pose over for a hit between its counts (BETWEEN_TURNS), where the other hand
-    can cut now (ok), is not held for a count right after (held), and the hand that cut last has already gone
-    again its share of the one-hand hits (single: the running count, "pairs" and "same"; SAME_HAND_SHARE).
+    on Expert+ (BETWEEN_OTHER_HAND, a level that turns a pose over for a hit between its counts), where the
+    other hand can cut now (ok), is not held for a count right after (held), and the hand that cut last has
+    already gone again its share of the one-hand hits (single: the running count, "pairs" and "same";
+    SAME_HAND_SHARE).
     The next pose then comes turned over whole: the first hand's block (it did not swing again) and the other
     hand's, if it has one (it swung here)."""
     ls = single.get("last")
-    if not BETWEEN_TURNS.get(diff) or ls is None or fix != [ls] or not ok.get(1 - ls) or 1 - ls in held:
+    if diff not in BETWEEN_OTHER_HAND or not BETWEEN_TURNS.get(diff) or ls is None or fix != [ls] \
+            or not ok.get(1 - ls) or 1 - ls in held:
         return False
     return single["same"] >= SAME_HAND_SHARE[diff] * (single["pairs"] + 1)
 

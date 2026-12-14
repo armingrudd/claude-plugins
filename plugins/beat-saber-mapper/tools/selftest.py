@@ -5604,7 +5604,7 @@ def figure_in_step_checks(wav: Path) -> list[str]:
 
 def between_hands_checks(wav: Path) -> list[str]:
     """A figure of one hand's poses on count after count (the left arm chopping down on every beat, the right
-    one resting), with hits between the counts: on Expert and Expert+ the hand that cut last does not always
+    one resting), with hits between the counts: on Expert+ the hand that cut last does not always
     swing again between its counts to cut the next one as written; where it has gone again its share of the
     one-hand hits already (SAME_HAND_SHARE), the other hand cuts the hit between and the next pose comes turned
     over (placement.between_other_hand). Until 1.9.3 the left hand cut nearly every block there, and the hardest
@@ -5623,7 +5623,7 @@ def between_hands_checks(wav: Path) -> list[str]:
              "sections": [{"from": "0:00", "to": "1:10", "figures": ["chop"], "about": "all of it"}]}
     stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
     a = audio.analyze(wav)
-    for d in ("Expert", "ExpertPlus"):
+    for d in ("ExpertPlus",):
         with contextlib.redirect_stdout(io.StringIO()):
             _, bpm_, _, song_, lv_ = create_song.build_levels(wav, [d], bpm=BPM, seed=1, title="Self Test", artist="Self Test",
                                                               a=a, choreo=moves, info={})
@@ -5642,11 +5642,11 @@ def between_hands_checks(wav: Path) -> list[str]:
         for p_ in r["problems"]:
             fails.append(f"between hands: {d}: {p_}")
     # (the rule itself: the hand that cut last swinging once more for the next pose gives the hit to the other
-    # hand where that hand is free and the same hand has gone again its share already; not below the share, not
-    # on Hard, not to a busy or held hand, not where two hands or the other hand would swing anyway)
+    # hand where that hand is free and the same hand has gone again its share already; not below the share, only
+    # on Expert+, not to a busy or held hand, not where two hands or the other hand would swing anyway)
     over, under = {"last": 0, "pairs": 10, "same": 5}, {"last": 0, "pairs": 10, "same": 1}
     for args, want, what in (((("ExpertPlus", [0], over, {0: True, 1: True}, set())), True, "over its share"),
-                             ((("Expert", [0], over, {0: True, 1: True}, set())), True, "Expert, over its share"),
+                             ((("Expert", [0], over, {0: True, 1: True}, set())), False, "Expert"),
                              ((("ExpertPlus", [0], under, {0: True, 1: True}, set())), False, "under its share"),
                              ((("Hard", [0], over, {0: True, 1: True}, set())), False, "Hard"),
                              ((("ExpertPlus", [0], over, {0: True, 1: False}, set())), False, "the other hand busy"),
