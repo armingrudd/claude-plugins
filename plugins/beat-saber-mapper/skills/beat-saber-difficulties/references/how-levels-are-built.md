@@ -201,8 +201,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   two-hand step is used on an accent when it fits. Two-hand hits sit on whole beats as in the
   official maps: at most 2% of a level's doubles off the beat on Easy, 5% Normal, 8% Hard, 12%
   Expert, 18% Expert+ (official: 1/4/9/12/17%); the weakest off-beat ones (a sung entrance or a hard
-  hit on a groove's offbeat, then the ending figure's stabs) become single blocks. Hooks, the finale
-  and a word sung twice stay doubles wherever they are sung.
+  hit on a groove's offbeat, then the ending figure's stabs) become single blocks. Hooks, the finale,
+  the final hit and a word sung twice stay doubles wherever they are sung, and so does a sung line's
+  end double from Hard on; a dance's two-hand poses stay as the dance has them.
 
 - **Two hands where the singing lands** (built in, with timed lyrics). Measured on the sung lines
   of 26 songs with timed lyrics and human levels:
@@ -375,11 +376,12 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   preview mark any. Human One Saber levels have none of the second kind in 7,690 blocks.
 
 - **Echo words** (built in, with timed lyrics): a word or two the chorus sings twice in a row
-  ("run run", "move move"), besides the hook, is found by its sound like the hook and gets a
+  ("vok vok", "tesh tesh"), besides the hook, is found by its sound like the hook and gets a
   lighter double each time it comes.
 
 - **No empty stretches while the music plays** (built in): each two beats where the music plays
-  get at least their best hit, so a quieter verse never goes silent for two seconds. The steps
+  (each bar where a window takes only 2-3 hits, as on Easy) get at least their best hit, so a quieter
+  verse never goes silent for two seconds. The steps
   after the rhythm keep to it too: a hit between a dance's counts, the rest before a powerful
   double and a bar played again never leave two seconds without blocks while the music plays on.
   What is left are the stretches in which the music sounds but nothing in it can carry a block (a
@@ -435,8 +437,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   side, and places every line in the order it is written, a token for any other sound taking up what
   the text leaves out (an intro, ad-libs, a chorus sung more often than written). A line it fits
   badly, one placed where the voice hardly sings, or one squeezed in faster than a syllable in 0.08 s
-  is left out (a verse this recording does not have); each line ends where its last word does, or
-  where the voice stops when it then stays quiet for 2 s. The lines it keeps are used as timed
+  is left out (a verse this recording does not have); each line ends where the next one starts (at
+  most 10 s after its own start), or, where the voice then stays quiet for 2 s or more (and on the
+  last line), 0.25 s after it stops. The lines it keeps are used as timed
   lyrics are (hook, shouts, sung entrances and endings, arcs) and saved with the song as its
   `.bsmapper/lyrics.lrc`; the report's `lyrics_timed` says how many were placed and why the others
   were left out. Without the voice or the aligner the song is built with no lyrics, and it says so.
@@ -459,7 +462,7 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   it places loosely): it starts no later than the first of them and no earlier than 2 s before it,
   0.8 s more for each word between (a held first word), and between those at its first word where
   the aligner placed that fairly surely (0.3), else at the nearer of them. Its first word starts it
-  outright where that is sure (0.6) and at most 0.6 s a word before its first sure word, or less sure
+  outright where that is fairly sure (0.45) and at most 0.6 s a word before its first sure word, or less sure
   (0.15) right before its very next word, which is sure: a first word sung over a beat, which the
   aligner is often unsure of, or one taken for a slip because the lines near it moved the other way.
   On the library a chorus line whose question comes 1.4 s after its tag had been moved half a second
@@ -559,7 +562,7 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **No stretch busier than human maps** (built in): a double is two swings, so a run of doubles
   on every beat (an ending's figure, a chorus of stabs) can make the busiest 4 s busier than
   the busiest human maps of the difficulty (their 90th percentile; Easy 3.5 swings/s). There the
-  lightest doubles become single blocks; the hook, the finale and the final hit go last. The
+  lightest doubles become single blocks; the hook and the finale go last, the final hit never. The
   doubles that set the hands up for a run of powerful ones, and a bar played again, come after
   that: a last pass counts the finished level's busiest 4 s as check.py does, and where they are
   still too busy one hand leaves out two of its blocks in a row, each half of a double (its cuts
@@ -626,7 +629,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   that play an earlier bar again by their sound, harmony, groove and voice, with the bars around
   them (a part comes back as a whole). Such a part gets the rhythm it had and replays its blocks
   (Easy and Normal every time, Hard 95%, Expert 90%, Expert+ 85%): the same on Easy and Normal,
-  the same, mirrored (the other hand, the opposite side) or turned to other angles on harder levels,
+  mirrored (the other hand, the opposite side) from Hard on, or turned to other angles on Expert and
+  Expert+,
   so it reads as the same part but plays fresh; the variant is the one the hands arrive set up
   for. A hand arriving on the other swing has its blocks before the part turned over (or, where
   those belong to another repeat, its first block in the part left out), so the part comes back
@@ -690,7 +694,7 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   1.9.0 the arc took it), and the audit lists it as by design.
 
 - **Held notes in a rough voice** (built in, with the voice separated): a raspy or shouted voice
-  ("Go!", a rough "to-mor-row") is only half pitched, and its wobble splits a held note into pieces.
+  ("Go!", a rough "ka-lin-door") is only half pitched, and its wobble splits a held note into pieces.
   Held notes are found with the raspy stretches counted as sung (on the clear pitch next to them), a
   wobbling note and a short slide into it taken as one, and split where the voice attacks a new
   syllable (a line sung on one note, "over and over", is no held note; an attack that is also a hit
@@ -700,8 +704,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   pitch settles, since a word starts with its consonant), a held note with no hit to start from
   gives its place to the next one, and the other hand's blocks in an arc's way step a lane outward. A
   shouted hook held out gets an arc from its powerful double: both sabers cut it, one follows the
-  shout. A hook word sung straight on into its held last syllable ("to-mor-rooow") gets its arc from
-  the hook's double too, and a note held in a hook line counts however short. An arc lands on a block
+  shout. A hook word sung straight on into its held last syllable ("ka-lin-dooor") gets its arc from
+  the hook's double too, and a shouted word's held note counts however short (a note held in a
+  hook line needs as long a hold as any other and is followed first). An arc lands on a block
   as the held note ends: the hand following it cuts the hit there (or its next block comes within
   0.65 s of the note's end, and no later than the next syllable the voice attacks: never on over the
   next words); with no such block, no arc. It never lands sooner than 0.15 s before the note ends, as the audit
@@ -724,29 +729,30 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   took a dance's down double for a hook).
 
 - **A line's sung ending gets ONE arc** (built in, with the voice and timed lyrics): a line ending
-  in an exclamation ("my way, oh-ooh") is sung straight through at its end (0.6 s or more without a
+  in an exclamation ("sa varun, oh-ooh") is sung straight through at its end (0.6 s or more without a
   breath, never into the next line, nor more than a second past a pause the lyrics mark after it
   with an empty time tag: the "voice" heard in an instrumental part after the line is a lead
   instrument, not its ending). Its arc starts where the exclamation starts: the voice's first new
   attack after the held word, or where it steps to another note when that comes clearly sooner (the
   word before it is a plain hit; an arc from it starts a hit early). That holds when the note is
-  sung again about a beat after it starts ("way, oh-OOH"). When the voice holds on with no new
+  sung again about a beat after it starts ("varun, oh-OOH"). When the voice holds on with no new
   attack within 1.15 beats (a slow "oh-ooooh" after a breath, as in a bridge), the arc starts with
   the held note itself; a start a beat or more into it reads as late. With no hit right there, a
-  single block goes exactly on it. The arc lands on a hit within 0.15 s of where the singing stops (a
-  plain one before the next line's first word); the start and landing hits are always taken. The
+  single block goes exactly on it. The arc lands on a hit near where the singing stops: first a plain
+  one from 0.2 s before to 0.15 s after it (before the next line's first word), else as early as
+  0.35 s before or as late as 0.4 s after; the start and landing hits are always taken. The
   block arcs start and land on keep to their hand's side. No burst over each syllable (users find
   those pointless here). Every repeat of the line is mapped the same way; it replaces the held notes
   and runs inside it. The audit checks each ending has its arc, from that start, to its end.
 
 - **Every hook word and shout sung on gets its arc, every time** (built in, with the voice):
-  a hook hit the voice sings on from ("Go!" shouted out, the held "to-mor-rooow") gets an
+  a hook hit the voice sings on from ("Go!" shouted out, the held "ka-lin-dooor") gets an
   arc from its double to where the singing stops or the next clear syllable starts (0.5 to
   1.2 s), and the hit there is always taken so the arc lands on it. Each repeat of the hook
   gets the same, whether or not the voice tracker found a clean held note there. The word
   must start within 0.6 s of the hit: where the voice stays silent longer after it (the word
   sung later), no arc spans that silence. And the arc is sung, not waited for: the word from
-  its start, with any syllables sung softer before it ("to-mor-" before "rooow"), makes at
+  its start, with any syllables sung softer before it (the "ka-lin-" of "ka-lin-dooor"), makes at
   least 0.5 s and 60% of the arc, so a hit that waits over silence for a word sung briefly (a
   backing vocal's first syllable) gets none. A run the separator left in the voice stem that is
   pitched above the singer's range (a lead instrument's run right before the first word; the
@@ -762,7 +768,7 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   as the level follows (until 1.9.0 it had none).
 
 - **A held last word gets its arc too** (built in): any line whose last word is held out
-  ("hold on tiiight", 1.4 s or more with at most 2.5 clear syllable breaks a second; a rapped
+  ("sena ko viiir", 1.4 s or more with at most 2.5 clear syllable breaks a second; a rapped
   ending has more) gets one arc from the word to where the singing stops. Hook words' arcs and
   these are not made on Easy (few arcs there; its hands stay free).
 
@@ -815,7 +821,7 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   double. The audit takes an ending's arc from either. An arc may land on a dot, coming in the
   other way from its first block: on a dot an arc follows the flow (the wiki's ranking rules); the
   flow pass keeps an arc's first block an arrow by turning the hand's cut before it instead, never
-  a hook's or the final hit's.
+  a hook's or the final hit's; where that cannot be done, the first block becomes a dot instead.
 
 - **No bomb where a hand reaches up** (built in): a bomb in the middle or top row is never
   placed a lane or less from a block coming in that row within 1.2 s (the hand rises to where the
@@ -882,8 +888,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   outro the separated voice is backing sounds or instruments; an arc there runs over silence.
 
 - **No stray held-note arcs in a chorus line** (built in): a short held note in a line that
-  sings the hook ("you took me up") needs as long a hold as any other held note, and a note held
-  just before a line's sung ending ("way" in "my way, oh-ooh") gets none: one arc per ending. A
+  sings the hook ("sena vo meli") needs as long a hold as any other held note, and a note held
+  just before a line's sung ending ("varun" in "sa varun, oh-ooh") gets none: one arc per ending. A
   held-note arc on one chorus and not on its repeat reads as a stray arc.
 
 - **No wall on a block's swing side** (built in): a wall right beside a block on the side its
@@ -940,8 +946,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 
 - **Arced bursts only on a syllable sung again** (built in): a voice running on one note is
   a burst only where it holds a syllable out ("o-o-o", "oh-ooh", a last word sung on:
-  "so lo-o-o-ong"), not a line rapped or sung on one note ("one step up, two steps
-  back..."). Where the aligner hears two different words in it, or a word of several syllables,
+  "ve zo-o-o-orm"), not a line rapped or sung on one note ("sela vo ri, mena ka
+  tu..."). Where the aligner hears two different words in it, or a word of several syllables,
   it is a line; where it heard none, the lyric line decides: a run must come where the line
   has an exclamation, a word sung twice, or its last word (placed by syllables).
 
@@ -1194,7 +1200,7 @@ has every number):
   too soon to see past it) moves a lane, towards the next block: a row lower or higher it would
   still be behind the first one on screen. A chop straight back on its spot stays, except on the
   spots in front of the eyes.
-- **Density and the ladder**: a level the song's sounds leave sparse is built a step or two busier,
+- **Density and the ladder**: a level the song's sounds leave sparse is built up to three steps busier,
   up to a share of the lighter human maps' density (the floor); `--pace` comes on top of those
   steps, so a calmer pace makes a level calmer than the floor. The levels are rated as One Saber
   levels (without the crossover share, `difficulty-rules.md`) and evened out: one closer than 0.35
@@ -1249,8 +1255,8 @@ sung one after the other is the title, not a word sung twice: no pair of arced d
 follows the voice over gaps of up to 0.1 s between syllables (two title words sung as one phrase). A
 hook moved by `--hook-offset` stays the hook of its line, and a word the chorus line template places
 between the beats keeps its spot even where the sound there is too faint for an ordinary block (the
-first "dance dance" of a chorus gets its pair like the rest). A hook word in the middle of a line
-("you took me up tomorrow, tomorrow") is looked for as far into the line as its syllables are, not
+first "zim zim" of a chorus gets its pair like the rest). A hook word in the middle of a line
+("sena vo meli kalindor, kalindor") is looked for as far into the line as its syllables are, not
 at the line's start, and a line that sings it twice (often to different notes) has each place found
 by its own sound. A line that is one shouted word ("Go!") is a powerful double where the voice
 starts it: the line's first strong attack (raspy ones too) from 0.4 s before its time tag to 0.9 s
@@ -1269,8 +1275,8 @@ its video as figures on the counts (else general moves and idioms), parts that c
 as before, two-hand hits on strong beats (both the same way on the strongest, more often on easy
 levels; the chorus marked, sung lines landing on them), strict forehand/backhand flow,
 comfortable turns (a hand turns at least 90° between cuts less than a second apart, two-hand
-hits included, except a hand that has rested 0.8 s on Easy or 0.9 s on Normal joining a strong
-two-hand hit, and rarely on a very busy Expert+ where no direction that turns far enough is
+hits included, except a hand that has rested 0.8 s on Easy or 0.9 s on Normal (joining a strong
+two-hand hit, say), and rarely on a very busy Expert+ where no direction that turns far enough is
 free; at least 135° between cuts under 0.3 s apart wherever a direction that far is free, as
 human maps do: `placement.smooth_turns` checks the finished level), no handclaps or crossed
 hands, never a block on the side another block's swing enters from, spots that human maps use,

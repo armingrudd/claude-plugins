@@ -14,7 +14,7 @@ Use these names with the user, and say what you mean when a word could be read t
 | **Wall** (obstacle) | A see-through red panel: keep your head (and body) out of it; walls make you lean (dodge) or crouch. |
 | **Dodge wall** (lean wall) | A wall in a middle lane, or two lanes wide from a side: lean or step out of its way. |
 | **Crouch wall** | A wall over the whole width at head height: crouch under it. |
-| **Arc** (slider) | A glowing ribbon from one note to a later note of the same color: the saber follows it between the two (no cutting along the way). Fits a held sound. (The file format calls arcs `sliders`; in older mapping talk a *slider* is a quick run of one colour's dot notes cut in one swing.) |
+| **Arc** (slider) | A glowing ribbon from one note to a later note of the same color: the saber follows it between the two (no cutting along the way). Fits a held sound. (v3 files call arcs `sliders` and chains `burstSliders`; v4 files call them `arcs` and `chains`; in older mapping talk a *slider* is a quick run of one colour's dot notes cut in one swing.) |
 | **Chain** (burst slider) | One arrow note followed by a short trail of thin slices, all cut in ONE swing. Fits a sound that starts with a hit and runs on in a flutter: a drum roll, a flam, a hard bass hit, a guitar or violin flourish. |
 | **Lightshow** (lighting events) | The environment's lights and lasers, timed to the music (a v4 song keeps it in one lightshow file for its levels). |
 | **Light groups** (group lighting, event box groups) | The newer environments' lights, in groups that light up in waves across their lights and turn; only the v3 and v4 formats have them. |
@@ -32,7 +32,7 @@ Use these names with the user, and say what you mean when a word could be read t
 | **Burst** | A few rapid separate notes one after another (often alternating hands). |
 | **Flow arc** | An arc from a cut to that hand's next cut (cut the other way), over singing that goes on or a held instrument note: the saber is carried from one cut to the next instead of stopping. With the other hand still cutting under it, a one-hand arc (like bowing a violin). |
 | **Sweep** | A double where both hands cut the same diagonal (or sideways) way side by side: one body movement, like a dance move. |
-| **Arced burst** | A burst on ONE hand whose notes are linked by arcs: the saber is carried from cut to cut (the generator uses it for a syllable sung again and again, "to-o-o-o"). |
+| **Arced burst** | A burst on ONE hand whose notes are linked by arcs: the saber is carried from cut to cut (the generator uses it for a syllable sung again and again, "ku-u-u-u"). |
 | **Stream** | A longer run of rapid separate notes, the hands taking turns, often every sixteenth note. |
 | **Jump** | A note far from the previous one of that hand: the arm moves across the grid. |
 | **Crossover** | A hand reaching to the other side, across the other arm. |

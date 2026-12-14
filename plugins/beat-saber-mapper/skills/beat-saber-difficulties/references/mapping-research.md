@@ -63,9 +63,12 @@ Official: 689 levels of 138 songs. Custom: 137 levels of 51 songs.
 | Arcs per level (official) | 14 | 22 | 32 | 33 | 41 |
 | Chains per level (official) | 0 | 2.5 | 3 | 5 | 6 |
 
-What the generator takes from this: two-hand hits on strong beats only (mostly beats 1
-and 3), both hands the same way on easy levels and more varied shapes on harder ones;
-almost no top row below Expert; straight swings and sideways cuts on easy levels; strict flow.
+What the official maps show, and what the generator takes from it where a level is not danced:
+two-hand hits on strong beats only (mostly beats 1 and 3), both hands the same way on easy levels
+and more varied shapes on harder ones; almost no top row below Expert; straight swings and
+sideways cuts on easy levels; strict flow. A level danced from the song's moves keeps its figures'
+two-hand poses on Easy to Hard and their top-row poses by the figure rules (`song-moves.md`,
+`how-levels-are-built.md`).
 
 ## 3. What players rate higher (BeatSaver, 51 custom maps)
 
