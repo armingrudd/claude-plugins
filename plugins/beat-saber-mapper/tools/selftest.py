@@ -6080,6 +6080,83 @@ def songbuild_r1_voice_record_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def _made_up_jpeg(fill: int) -> bytes:
+    """A few bytes a reader takes for a JPEG (its start, an 0xFF 0xE0 marker, its end), told apart by `fill`."""
+    return b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + bytes([fill]) * 40 + b"\xff\xd9"
+
+
+def _id3_tag(ver: int, frames: bytes, flags: int = 0) -> bytes:
+    n = len(frames)
+    return b"ID3" + bytes([ver, 0, flags]) + bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) + frames
+
+
+def songbuild_r1_cover_pic_checks(tmp: Path) -> list[str]:
+    """cover_art reads a v2.2 tag's PIC frame (encoding, a 3-letter format, the picture type, then the
+    description): one of type 0 ("other") and one with a UTF-16 description are found. Until 1.9.1 the
+    description was read from the picture type's byte, and neither was found (the song got a gradient)."""
+    import cover_art as CA
+    fails = []
+    img = _made_up_jpeg(7)
+    for name, enc, ptype, desc in (("type 0", 0, 0, b"\x00"), ("utf-16", 1, 3, b"\xff\xfeA\x00\x00\x00")):
+        body = bytes([enc]) + b"JPG" + bytes([ptype]) + desc + img
+        f = tmp / f"made-up pic {name.replace(' ', '-')}.mp3"
+        f.write_bytes(_id3_tag(2, b"PIC" + len(body).to_bytes(3, "big") + body) + b"\xff\xfb" + b"\x00" * 64)
+        got = CA.embedded_cover(f)
+        if not got or got[0] != img:
+            fails.append(f"cover: a v2.2 PIC picture ({name}) not found")
+    print("cover: v2.2 PIC pictures of type 0 and with a UTF-16 description found" if not fails else "cover pic: FAILED")
+    return fails
+
+
+def songbuild_r1_cover_tags_checks(tmp: Path) -> list[str]:
+    """cover_art takes the front cover (picture type 3) over a back cover stored before it (ID3 and FLAC), and
+    reads an unsynchronised v2.3 tag and a v2.4 frame with a data length and its own unsynchronisation. Until 1.9.1
+    the first picture was taken whatever it showed, and the stored extra bytes stayed in the picture (it broke)."""
+    import cover_art as CA
+    fails = []
+    back, front = _made_up_jpeg(4), _made_up_jpeg(3)
+
+    def unsync(b: bytes) -> bytes:
+        out = bytearray()
+        for k, x in enumerate(b):
+            out.append(x)
+            if x == 0xFF and (k + 1 == len(b) or b[k + 1] >= 0xE0 or b[k + 1] == 0):
+                out.append(0)
+        return bytes(out)
+
+    def apic(ver: int, ptype: int, img: bytes, fmt_flags: int = 0) -> bytes:
+        body = b"\x00image/jpeg\x00" + bytes([ptype]) + b"\x00" + img
+        if fmt_flags & 0x02:
+            body = unsync(body)
+        if fmt_flags & 0x01:
+            n = len(b"\x00image/jpeg\x00" + bytes([ptype]) + b"\x00" + img)
+            body = bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) + body
+        n = len(body)
+        size = (bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) if ver == 4 else n.to_bytes(4, "big"))
+        return b"APIC" + size + bytes([0, fmt_flags]) + body
+
+    def flac_picture(ptype: int, img: bytes, last: bool) -> bytes:
+        b = (ptype.to_bytes(4, "big") + len(b"image/jpeg").to_bytes(4, "big") + b"image/jpeg" + (0).to_bytes(4, "big")
+             + bytes(16) + len(img).to_bytes(4, "big") + img)
+        return bytes([(0x80 if last else 0) | 6]) + len(b).to_bytes(3, "big") + b
+    cases = {
+        "an ID3 back cover before the front": (".mp3", _id3_tag(3, apic(3, 4, back) + apic(3, 3, front))),
+        "an unsynchronised v2.3 tag": (".mp3", _id3_tag(3, unsync(apic(3, 3, front)), flags=0x80)),
+        "a v2.4 frame with a data length, unsynchronised": (".mp3", _id3_tag(4, apic(4, 3, front, fmt_flags=0x03))),
+        "a FLAC back cover before the front": (".flac", b"fLaC" + bytes([0]) + (34).to_bytes(3, "big") + bytes(34)
+                                               + flac_picture(4, back, False) + flac_picture(3, front, True)),
+    }
+    for n, (name, (ext, data)) in enumerate(cases.items()):
+        f = tmp / f"made-up cover {n}{ext}"
+        f.write_bytes(data + (b"\xff\xfb" + b"\x00" * 64 if ext == ".mp3" else b""))
+        got = CA.embedded_cover(f)
+        if not got or got[0] != front:
+            fails.append(f"cover: {name}: {'the back cover' if got and got[0] == back else 'no or a broken picture'}")
+    print("cover: the front cover first (ID3, FLAC), unsynchronised tags and v2.4 frame data read" if not fails
+          else "cover tags: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9427,6 +9504,8 @@ def main() -> int:
         fails += songbuild_r1_docstring_checks()
         fails += songbuild_r1_ladder_on_map_checks(wav, Path(tmp))
         fails += songbuild_r1_voice_record_checks(Path(tmp))
+        fails += songbuild_r1_cover_pic_checks(Path(tmp))
+        fails += songbuild_r1_cover_tags_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
