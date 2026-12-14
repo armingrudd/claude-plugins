@@ -1087,7 +1087,7 @@ def music_phase(beats, bpm: float, a: A.Audio, span: tuple[float, float]) -> lis
 
 
 def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
-                  first: dict | None = None, keep: bool = False) -> list[tuple[float, float, float, float]]:
+                  first: dict | None = None, keep: bool = False, inner: bool = True) -> list[tuple[float, float, float, float]]:
     """A tempo map for a new song whose band drifts from its one tempo (recorded without a click): regions
     (sec0, sec1, beat0, beat1), the first from the song's start (beat 0 at 0 s: one tempo from there when it
     keeps the music's first TEMPO_MIN_BEATS, else a lead-in up to the bar line at or before the music's first
@@ -1099,7 +1099,9 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     a stretch that one tempo cannot follow keeps the nearest and its blocks off the lines). No region counts
     a beat more or fewer than the music between its first and last windows (counted_regions: merged, else no
     map). Past the last window, the tracked beats' tempo where the music keeps it, else the running tempo
-    (followed_tail). [] when the
+    (followed_tail); between two windows with windows left out in between, the left-out windows' own beat where
+    the music keeps it (inner_samples), unless that makes a region count the music wrong (then, inner False,
+    the map runs straight there as before). [] when the
     music keeps within TEMPO_DRIFT_S of the one tempo's grid (grid_lead put it there), when the song's own
     sounds keep one place in the beat that close (onset_grid: a studio band; the tracker wanders), and when the map
     would not put TEMPO_GAIN more of the song's sounds (a.onsets, where its blocks go; the tracked beats when
@@ -1133,6 +1135,13 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     d0 = d0[(d0 > spb / (1 + TEMPO_STEP)) & (d0 < spb * (1 + TEMPO_STEP))]
     shift = int(round(float(bt[0]) / (float(np.median(d0)) if len(d0) else spb))) - int(kt[0])
     K, kt = K + shift, kt + shift
+    extra = inner_samples(bt, kt, K, T, a, spb) if inner else []
+    if extra:
+        got_ = dict(zip(K.tolist(), T.tolist()))
+        for k_, t_ in extra:
+            got_.setdefault(float(k_), float(t_))
+        K = np.array(sorted(got_), dtype=float)
+        T = np.array([got_[k_] for k_ in K], dtype=float)
     P = T - K * spb
     if not keep and float(P.max() - P.min()) <= TEMPO_DRIFT_S:
         return []
@@ -1246,6 +1255,8 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
         if i >= n:
             regions.append((t0, float(end_s), float(k0), k0 + (float(end_s) - t0) / beta))
             break
+    if extra and any(abs(x) >= 0.5 for x in map_count_off(regions, bt, (float(T[0]), float(T[-1])))):
+        return fit_tempo_map(beats, bpm, a, end_s, bar, first, keep, inner=False)
     regions = counted_regions(regions, bt, K, T)
     if not regions:
         return []
@@ -1336,6 +1347,42 @@ def followed_tail(regions: list, beats, a: A.Audio, spb: float, m: int, span: tu
         if all(abs(x) < 0.5 for x in map_count_off(new, bt, (span[0], t_end))):
             return new
     return regions
+
+
+def inner_samples(bt, kt, K, T, a: A.Audio, spb: float) -> list[tuple[float, float]]:
+    """Samples (K, sec) for the stretches between two of music_phase's samples with windows left out in between
+    (the tracked beats too uneven there, or the kick off them), where the map would run straight: each window of
+    TEMPO_MIN_BEATS tracked beats there (half that apart: a stretch may hold two tempos; kt: their music's beat
+    numbers, as K counts them) whose own
+    steady beat (the line through them) the song's onsets stand out at as followed_tail asks a tail's (at least
+    TAIL_CLEAR times their mean over the window, and TAIL_GAIN more than at the straight line's beats between the
+    two samples) gives its middle beat. Until 1.9.1 the map always ran straight there, and a band that changed
+    tempo in such a stretch (a bridge, a medley's next song) was 80-200 ms off the grid's lines."""
+    if getattr(a, "flux", None) is None or len(K) < 2:
+        return []
+    top, out = None, []
+    lo_b, hi_b = spb / (1 + TEMPO_STEP), spb * (1 + TEMPO_STEP)
+    for j in range(len(K) - 1):
+        if K[j + 1] - K[j] < 2 * TEMPO_HOP:
+            continue
+        idx = np.where((bt > T[j]) & (bt < T[j + 1]))[0]
+        for i in range(int(idx[0]) if len(idx) else 0, (int(idx[-1]) if len(idx) else -1) - TEMPO_MIN_BEATS + 2,
+                       TEMPO_MIN_BEATS // 2):
+            w, kk = bt[i:i + TEMPO_MIN_BEATS], kt[i:i + TEMPO_MIN_BEATS]
+            if len(np.unique(kk)) < 2:
+                continue
+            s_, c_ = np.polyfit(kk, w, 1)
+            if not lo_b < s_ < hi_b:
+                continue
+            ks = np.arange(int(kk[0]), int(kk[-1]) + 1, dtype=float)
+            top = onset_top(a) if top is None else top
+            span = (float(w[0]), float(w[-1]))
+            got = onset_standout(a, c_ + s_ * ks, span, top)
+            run = onset_standout(a, np.interp(ks, K, T), span, top)
+            if got is not None and run is not None and got >= max(TAIL_CLEAR, run * (1 + TAIL_GAIN)):
+                kc = float(kk[len(kk) // 2])
+                out.append((kc, float(c_ + s_ * kc)))
+    return out
 
 
 def map_count_off(regions, beats, span: tuple[float, float]) -> list[float]:
