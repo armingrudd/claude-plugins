@@ -632,6 +632,19 @@ def _put_back(folder: Path, bdir: Path, man: dict) -> list[str]:
     return kept
 
 
+def _record_names(man) -> list[tuple[str, object]]:
+    """(field, name) for each file a ladder's record names (in the song folder, its .bsmapper or the ladder's)."""
+    if not isinstance(man, dict):
+        return []
+    out = [("info", man["info"])] if "info" in man else []
+    for k in ("created", "moved", "built"):
+        out += [(k, n) for n in man.get(k) or []]
+    out += [("left", n) for n in (man.get("left") or {})]
+    rec = man.get("records") if isinstance(man.get("records"), dict) else {}
+    out += [("records.had", n) for n in rec.get("had") or []] + [("records.left", n) for n in (rec.get("left") or {})]
+    return out
+
+
 def undo(folder: Path, force: bool = False) -> dict:
     """Put back the latest evened ladder, when the files it left are still as it left them; with
     `force` also over another tool's later change (which is then lost). A run that stopped half way is
@@ -648,6 +661,11 @@ def undo(folder: Path, force: bool = False) -> dict:
                                                                                                 "ladder.json")),
                "created": [], "info": next((n for n in ("Info.dat", "info.dat") if (bdir / n).is_file()), "Info.dat"),
                "complete": False}
+    from bsmap import OutsideFolder, check_record_names
+    try:                                                # (a crafted record: until 1.9.1 followed anywhere)
+        check_record_names(folder, _record_names(man), f".bsmapper/{bdir.name}/ladder.json")
+    except OutsideFolder as e:
+        return {"song": folder.name, "undo": f"left as it is: {e}"}
     since = changed_since(folder, bdir, man) if man.get("complete") is not False else []
     if since and not force:
         return {"song": folder.name, "undo": f"left as it is: changed after the ladder of {bdir.name[len('ladder-'):]}",

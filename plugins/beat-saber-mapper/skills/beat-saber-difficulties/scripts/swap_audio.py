@@ -900,6 +900,11 @@ def _read_record(folder: Path) -> dict:
                 "restore_point": (sorted(p.name for p in (pend / "restore_point").iterdir())
                                   if (pend / "restore_point").is_dir() else []),
                 "written": [], "complete": False, "no_record": True}
+    from bsmap import check_record_names
+    # (a crafted record is refused, bsmap.OutsideFolder: until 1.9.1 --undo deleted and moved where it said)
+    check_record_names(folder, [(k, n) for k in ("written", "moved") for n in man.get(k) or []]
+                       + [("restore_point", n) for n in man.get("restore_point") or []],
+                       ".bsmapper/audio-swap-pending/swap.json")
     if man.get("complete") is False and man.get("before") is not None:
         man["written"] = sorted(set(man.get("written") or []) | {n for n in _listing(folder) if n not in set(man["before"])})
     return man
@@ -909,7 +914,11 @@ def undo(folder: Path, dry_run: bool = False) -> dict:
     pend = pending_dir(folder)
     if not pend.exists():
         return {"song": folder.name, "undo": "nothing waiting"}
-    man = _read_record(folder)
+    from bsmap import OutsideFolder
+    try:
+        man = _read_record(folder)
+    except OutsideFolder as e:
+        return {"song": folder.name, "undo": f"left as it is: {e}"}
     if dry_run:
         return {"song": folder.name, "undo": "would put back the old audio and levels (--dry-run: nothing changed)",
                 "would_delete": man.get("written", []), "would_put_back": man.get("moved", []) + [
@@ -959,7 +968,11 @@ def finish(folder: Path, dry_run: bool = False) -> dict:
     pend = pending_dir(folder)
     if not pend.exists():
         return {"song": folder.name, "finish": "nothing waiting"}
-    man = _read_record(folder)
+    from bsmap import OutsideFolder
+    try:
+        man = _read_record(folder)
+    except OutsideFolder as e:
+        return {"song": folder.name, "finish": f"left as it is: {e}"}
     if man.get("complete") is False:
         sys.exit(f"{folder.name}: the waiting swap stopped half way: --undo it (it puts back the song as it was).")
     gone = [n for n in man["moved"] if Path(n).suffix.lower() in AUDIO_EXT]
