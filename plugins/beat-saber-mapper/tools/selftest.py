@@ -10833,6 +10833,40 @@ def songbuild_r3_tempo_drums_checks() -> list[str]:
     return fails
 
 
+def songbuild_r3_into_round_checks() -> list[str]:
+    """The builder's sabers for a v3 level --into writes for a song with a tempo map (create_song.level_blades with
+    the song as the map, made up: 120 BPM, then 123 from 10 s in its BPMInfo-style regions): every block at the time
+    the file gives it, the file written on the plain grid (beats to 4 decimals) and then moved onto the map
+    (on_tempo_map), so rounded twice, and read back by the BPM events the file then carries. Until 1.9.3
+    level_blades rounded once and read by the song's regions, and some blocks were a ten-thousandth off the file's."""
+    import types
+    import elements as E
+    import sabers as SB
+    from bsmap import Level, Note, Song, parse_beatmap
+    fails = []
+    bpm = 120.0
+    song_ = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", bpm, "song.egg", 0.0)
+    song_.regions = [(0.0, 10.0, 0.0, 20.0), (10.0, 90.0, 20.0, 184.0)]
+    notes = []
+    for k in range(240):
+        s = song_.beat_to_sec(2.0 + k * 0.6667)
+        notes.append(Note(s * bpm / 60.0, k % 4, k % 3, k % 2, (0, 1, 2, 3)[k % 4], 0, s))
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0, notes, [], [])
+    lv.raw = {"sliders": [], "burstSliders": []}
+    mine = create_song.level_blades(lv, types.SimpleNamespace(path=None, duration=90.0), None, bpm, [], [], fmt="v3",
+                                    events=[], beat_map=song_)
+    data = json.loads(json.dumps(create_song.on_tempo_map(E.beatmap_v3(notes, [], [], [], [], {}), song_, bpm)))
+    ver, n_, b_, w_, a2, c2, ch_ = parse_beatmap(data)
+    back = song_.timeline(Level("Expert", "Standard", "ExpertStandard.dat", ver, 16.0, 0.0, n_, b_, w_, a2, c2, data, ch_))
+    theirs = SB.level_blades(song_, back, None, mine.duration, lights=[])
+    off = sum(1 for p, q in zip(sorted(mine.notes), sorted(theirs.notes)) if p != q)
+    if off or len(mine.notes) != len(theirs.notes):
+        fails.append(f"blades --into on a tempo map: {off} of {len(theirs.notes)} blocks not at the v3 file's times")
+    print("blades --into on a tempo map: the builder's blocks at the v3 file's times" if not fails
+          else "blades --into on a tempo map: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -16478,6 +16512,7 @@ def main() -> int:
         fails += songbuild_r1_one_saber_dip_checks(wav, Path(tmp))
         fails += songbuild_r2_tempo_inner_checks()
         fails += songbuild_r3_tempo_drums_checks()
+        fails += songbuild_r3_into_round_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

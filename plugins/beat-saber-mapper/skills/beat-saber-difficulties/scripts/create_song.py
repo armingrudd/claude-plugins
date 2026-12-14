@@ -2839,7 +2839,10 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
     song's TempoMap, or the song --into builds for, with regions): each object at the beat remap_beats or
     on_tempo_map writes, read back in seconds by the map, and the sabers judge the beats a cut is on by it,
     as the page does (preview.tempo_map). Until 1.9.1 the plain grid was used on a tempo map too, and the
-    lights past MAX_LIGHT_EVENTS were cut off where the page thins them (preview.thin_lights)."""
+    lights past MAX_LIGHT_EVENTS were cut off where the page thins them (preview.thin_lights). A v2 or v3 level
+    --into writes for a song with a tempo map is written on the plain grid first (its blocks' beats, and a v2
+    file's walls, to 4 decimals) and then moved onto the map (on_tempo_map): those beats are rounded twice, as the
+    file has them (until 1.9.3 once, a ten-thousandth of a beat off now and then)."""
     import types
     import preview as PV
     import sabers as SB
@@ -2854,7 +2857,23 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
         fb = lambda b: round(float(b), 4)  # noqa: E731
         fs = sec = lambda b: round(float(b) * 60.0 / float(bpm), 4)  # noqa: E731   (an arc's beats are written as they are)
 
+    fn = fb                                                 # (a block's beat as the file holds it)
+    twice = mapped and fmt in ("v2", "v3") and not isinstance(beat_map, TempoMap)
+    changes = None
+    if twice:
+        fn = lambda b: fb(round(float(b), 4))  # noqa: E731
+        s0_, s1_, b0_, b1_ = beat_map.regions[0]
+        if fmt == "v3" and abs(s0_ - b0_ * (s1_ - s0_) / (b1_ - b0_)) < 1e-3:
+            # (the file's own BPM events, as on_tempo_map writes them: check.py and the page read its beats by those)
+            changes = [(round(r[2], 4), round((r[3] - r[2]) / (r[1] - r[0]) * 60.0, 6)) for r in beat_map.regions]
+            fs = lambda b: round(float(beat_map.beat_to_sec(b, changes)), 4)  # noqa: E731
+            sec = lambda b: fs(fb(b))  # noqa: E731
+
     def wall_s(w):
+        if twice and fmt == "v2":                           # (a v2 wall's beat and length to 4 decimals, then moved)
+            wb, wd = round(w.b, 4), round(w.d, 4)
+            b0 = fb(wb)
+            return fs(b0), fs(b0 + round(fb(wb + wd) - b0, 4))
         b0 = fb(w.b)
         d = round(fb(w.b + w.d) - b0, 4) if mapped else round(max(w.d, 0), 4)
         return fs(b0), fs(b0 + d)
@@ -2864,14 +2883,14 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
               if e["_type"] in PV.LIGHT_TYPES]
     lights.sort(key=lambda e: e[0])
     end = max([n.t for n in lv.notes] + [w.t_end for w in walls] + [0.0]) + 2
-    return SB.Blades([(fs(b), x, y, c, d) for b, c, x, y, d in sorted((fb(n.b), n.c, n.x, n.y, n.d) for n in lv.notes)],
+    return SB.Blades([(fs(b), x, y, c, d) for b, c, x, y, d in sorted((fn(n.b), n.c, n.x, n.y, n.d) for n in lv.notes)],
                      bpm=bpm, njs=round(lv.njs, 2) if lv.njs > 0.01 else 16.0,
                      arcs=[{**s, "t": sec(s["b"]), "tt": sec(s["tb"])} for s in arcs],
                      walls=[(*wall_s(w), w.x, w.y, w.w, w.h)
                             for w in walls if w.d > 0 and w.w and w.h],      # (a wall's beat and length as written: 4 decimals)
                      lights=PV.thin_lights(lights), onset=SB.page_onset(a.path) if getattr(a, "path", None) else None,
                      duration=max(end, float(getattr(a, "duration", 0) or 0)),
-                     tempo=PV.tempo_map(beat_map, types.SimpleNamespace(bpm_changes=None)) if mapped else None)
+                     tempo=PV.tempo_map(beat_map, types.SimpleNamespace(bpm_changes=changes)) if mapped else None)
 
 
 def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_notes=None, env: str | None = None,
