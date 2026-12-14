@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import bisect
 import json
 import math
 import re
@@ -45,11 +46,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, _version_of, blocked_entry, default_njs,  # noqa: E402
-                   arm_cross, half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides, wall_keeps_out)
+from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, WALL_HIDE_S, WALL_REACH_S, _version_of, blocked_entry,  # noqa: E402
+                   default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides,
+                   wall_keeps_out)
 import elements as E  # noqa: E402
 from difficulty import score  # noqa: E402
-from metrics import level_metrics, swing_dir, swing_exit_dir, swings  # noqa: E402
+from metrics import DOUBLE_S, level_metrics, swing_dir, swing_exit_dir, swings  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent / "preview_page.html"
 GL_CODE = Path(__file__).resolve().parent / "preview_gl.js"      # the 3D view (three.js)
@@ -136,6 +138,77 @@ def timing_problems(lvl, tf: dict | None) -> list[tuple]:
     return out
 
 
+def in_wall(w, n) -> bool:
+    """Is block n inside wall w: in a cell the wall covers while it passes, as check.py counts "notes
+    inside walls" (metrics.level_metrics). (Until 1.9.1 the preview also counted a block up to 20 ms
+    before the wall, and only walls of a positive length: an error check.py did not report.)"""
+    return w.t <= n.t <= w.t_end and wall_covers(w, n.x, n.y)
+
+
+class WallsNear:
+    """A level's walls by the second they can touch a block in (by the rules here: inside it, beside its
+    swing's way in, hiding it, keeping the player from it), so each block is tested against the walls
+    near it in time only, in the level's own order. (Until 1.9.1 every block was tested against every
+    wall, three times: a level with thousands of walls took tens of seconds.)"""
+    LEAD_S = max(WALL_REACH_S, E.WALL_ENTRY_PAD_S) + 0.05             # (before a wall starts)
+    TAIL_S = max(WALL_HIDE_S, WALL_REACH_S, E.WALL_ENTRY_PAD_S) + 0.05  # (after it ends)
+    SPAN_S = 3600.0                                                      # (a wall longer than this: always near)
+
+    def __init__(self, walls):
+        self.walls = list(walls)
+        self.by_s: dict = {}
+        self.always: list = []
+        for i, w in enumerate(self.walls):
+            lo, hi = min(w.t, w.t_end) - self.LEAD_S, max(w.t, w.t_end) + self.TAIL_S
+            if not (math.isfinite(lo) and math.isfinite(hi)) or hi - lo > self.SPAN_S:
+                self.always.append(i)
+                continue
+            for k in range(math.floor(lo), math.floor(hi) + 1):
+                self.by_s.setdefault(k, []).append(i)
+
+    def at(self, t: float) -> list:
+        """The walls that may touch a block at t seconds."""
+        near = self.by_s.get(math.floor(t), []) if math.isfinite(t) else range(len(self.walls))
+        return [self.walls[i] for i in (sorted({*near, *self.always}) if self.always else near)]
+
+
+def spot_pairs(notes: list) -> list[tuple]:
+    """(block, the block before it on its spot, copy) for each block that comes less than 20 ms after
+    another on the same spot, as check.py finds them: copy when it is the same block again (moment,
+    colour and direction: a block drawn twice, fix_cubes.py takes the copy out), else two blocks on
+    one spot. (Until 1.9.1 the preview compared blocks within one hundredth of a second only: a pair
+    10-20 ms apart, or one across such a step, was not marked.)"""
+    out, seen = [], {}
+    for n in notes:
+        k = (n.x, n.y)
+        key = (round(n.b, 3), n.c, n.d)
+        if k in seen and abs(seen[k][0] - n.t) < 0.02:
+            out.append((n, seen[k][2], seen[k][1] == key))
+        seen[k] = (n.t, key, n)
+    return out
+
+
+def crossed_pairs(notes: list, difficulty: str) -> list[tuple]:
+    """(red block, blue block) for each two-hand hit with crossed hands, as check.py counts them
+    (metrics.level_metrics): a red swing and the blue swing within metrics.DOUBLE_S of it, the red
+    swing's first block right of the blue one's, in any rows; from Hard on only the shapes official
+    maps never cross (bsmap.arm_cross). (Until 1.9.1 the preview marked only hands crossed in one row,
+    and paired blocks within one hundredth of a second only.)"""
+    sws = swings(notes)
+    blue = [s for s in sws if s[0].c == 1]
+    bt = [s[0].t for s in blue]
+    out = []
+    for s in sws:
+        if s[0].c != 0:
+            continue
+        j = bisect.bisect_left(bt, s[0].t - DOUBLE_S)
+        if j < len(bt) and abs(bt[j] - s[0].t) <= DOUBLE_S:
+            r, b = s[0], blue[j][0]
+            if r.x > b.x and (difficulty in ("Easy", "Normal") or not arm_cross(r, b)):
+                out.append((r, b))
+    return out
+
+
 def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | None = None) -> list[dict]:
     """What a reviewer should look at, each tied to its moment and blocks (indices into
     lvl.notes): the checks of check.py, pinned to the block so the page can mark it. `timing`:
@@ -160,9 +233,11 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
 
     for kind, n, text, others in timing_problems(lvl, timing):
         add(kind, n, text, others)
+    near = WallsNear(lvl.walls)
     # a wall right beside a block on the side its swing comes from: the saber goes through the wall
-    for n, _w in E.wall_entry_blocks(notes, lvl.walls):
-        add("wallside", n, "A wall on the side this block's swing comes from (the saber goes through it)")
+    for n in notes:
+        if E.wall_entry_blocks([n], near.at(n.t)):
+            add("wallside", n, "A wall on the side this block's swing comes from (the saber goes through it)")
 
     # flow: one hand has to cut (nearly) the same way again with no time to bring the saber
     # back (a reset). Turns of 90 degrees or more flow; slower resets are normal mapping.
@@ -179,33 +254,30 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
                     add("flow", sw[0], f"{'Left' if c == 0 else 'Right'} hand cuts {DIR_NAMES[prev[0]]} then {DIR_NAMES[d]} "
                                        f"{sw[0].t - prev[1]:.2f} s later (no time to reset)")
             prev = (swing_exit_dir(sw), sw[-1].t)     # (a flick leaves the way its last block is cut)
-    # blocks inside a wall
+    # blocks inside a wall (in_wall: check.py's rule)
     for n in notes:
-        w = next((w for w in lvl.walls if w.t - 0.02 <= n.t <= w.t_end and w.d > 0 and wall_covers(w, n.x, n.y)), None)
-        if w is not None:
+        if any(in_wall(w, n) for w in near.at(n.t)):
             add("wall", n, "Block inside a wall")
-    # two blocks on one spot, hands swinging into each other, crossed hands
+    # two blocks on one spot (less than 20 ms apart, as check.py finds them)
+    for n, o, copy in spot_pairs(notes):
+        add("spot", n, "The same block twice (fix_cubes.py takes the copy out)" if copy else "Two blocks on the same spot", [o])
+    # hands swinging into each other: two blocks of a moment side by side, the hands' cuts meeting
     by_t: dict = {}
     for n in notes:
         by_t.setdefault(round(n.t, 2), []).append(n)
     for grp in by_t.values():
-        seen = {}
-        for n in grp:
-            if (n.x, n.y) in seen:
-                o = seen[(n.x, n.y)]
-                add("spot", n, "The same block twice (fix_cubes.py takes the copy out)" if (o.c, o.d) == (n.c, n.d)
-                    and abs(o.b - n.b) < 0.001 else "Two blocks on the same spot", [o])
-            seen[(n.x, n.y)] = n
         for r in (n for n in grp if n.c == 0):
             for b in (n for n in grp if n.c == 1):
                 if r.x <= b.x and ((r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or
                                    (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2)):   # (two rows apart: an arm cross)
                     add("clash", r, "Both hands swing into each other", [b])
-                elif r.x > b.x and r.d in (2, 4, 6) and b.d in (3, 5, 7) and abs(r.y - b.y) < 2:
-                    add("clash", r, "Both hands swing into each other (arms crossed)", [b])
-                elif r.x > b.x and r.y == b.y and (lvl.difficulty in ("Easy", "Normal") or not arm_cross(r, b)):
-                    # (official maps cross the arms in a few shapes from Hard on: bsmap.arm_cross)
-                    add("crossed", r, "Hands crossed (red right of blue)", [b])
+    # crossed hands, as check.py counts them (crossed_pairs); crossed arms swinging into each other named so
+    # (official maps cross the arms in a few shapes from Hard on: bsmap.arm_cross)
+    for r, b in crossed_pairs(notes, lvl.difficulty):
+        if r.d in (2, 4, 6) and b.d in (3, 5, 7) and abs(r.y - b.y) < 2:
+            add("clash", r, "Both hands swing into each other (arms crossed)", [b])
+        else:
+            add("crossed", r, "Hands crossed (red right of blue)", [b])
     # a block on the side another block's swing comes in from (with one saber only one arriving with it)
     for a, b in blocked_entry(notes, mode_entry_window(lvl.characteristic, lvl.njs)):
         add("blocked", a, "Another block is in the way of this swing", [b])
@@ -216,11 +288,11 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             add("bomb", n, "Bomb on the same spot as a block")
     # blocks coming right after a floor wall in its lanes: hidden behind it until too late
     for n in notes:
-        if any(wall_hides(w, n) for w in lvl.walls):
+        if any(wall_hides(w, n) for w in near.at(n.t)):
             add("hidden", n, "Block hidden behind a wall until just before it arrives")
     # blocks a wall keeps the player from reaching: past a middle-lane wall, above a crouch wall
     for n in notes:
-        if any(wall_keeps_out(w, n) for w in lvl.walls):
+        if any(wall_keeps_out(w, n) for w in near.at(n.t)):
             add("reach", n, "A wall keeps the player from reaching this block")
     # a block right behind a block on the same spot, of the other colour or of its own colour straight
     # in front of the eyes: hidden until late

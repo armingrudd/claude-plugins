@@ -163,9 +163,11 @@ def _walls_ok(c, walls) -> bool:
     if not walls:
         return True
     import elements as EL
-    from bsmap import wall_covers, wall_hides, wall_keeps_out
+    from bsmap import wall_hides, wall_keeps_out
+    from preview import in_wall
     for w in walls:
-        if (w.t - 0.02 <= c.t <= w.t_end and w.d > 0 and wall_covers(w, c.x, c.y)) or wall_hides(w, c) or wall_keeps_out(w, c):
+        # (in a wall as check.py and the preview count it: until 1.9.1 also up to 20 ms before the wall)
+        if in_wall(w, c) or wall_hides(w, c) or wall_keeps_out(w, c):
             return False
     return not EL.wall_entry_blocks([c], walls)
 

@@ -6963,6 +6963,115 @@ def preview_r1_files_checks() -> list[str]:
     return fails
 
 
+def preview_r1_check_rule_checks() -> list[str]:
+    """1.9.1, the preview's audit: the marks for crossed hands, two blocks on one spot and a block in a wall
+    follow check.py's own rules (made-up generated levels, 120 BPM): crossed hands in any rows (from Hard on
+    the shapes official maps never cross) paired within 20 ms, blocks on one spot less than 20 ms apart, a
+    block in a wall only while the wall passes (not 20 ms before it, and view.py's moves the same)."""
+    import preview as PV
+    import view as VW
+    from bsmap import Note
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    fails = []
+
+    def marks(diff, notes, walls=(), version="3.3.0", human=False):
+        fn = f"{diff}Standard.dat" if human else f"{diff}Standard.generated.dat"
+        raw = _v3(notes, walls=walls) if version.startswith("3") else {
+            "_version": version, "_notes": [{"_time": b, "_lineIndex": x, "_lineLayer": y, "_type": c, "_cutDirection": d} for b, x, y, c, d in notes],
+            "_obstacles": [{"_time": b, "_lineIndex": x, "_type": 0 if h >= 3 else 1, "_duration": dd, "_width": w} for b, x, y, dd, w, h in walls]}
+        with tempfile.TemporaryDirectory() as tmp:
+            song = _mini_song(Path(tmp) / "Zq", {diff: (fn, raw)})
+            lv = song.levels[0]
+            got = PV.find_problems(lv, bpm=song.bpm)
+            r = check.check_level(song, lv, stats, None)
+        return got, r["problems"] + r["warnings"], lv
+
+    flow = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(8, 24)]   # (the blue hand alone: no cross)
+    # crossed hands: in other rows (Easy any; Hard a shape official maps never cross), and 1 ms apart across a
+    # hundredth of a second (12.0045 / 12.0055 s); none where official maps cross (Hard, both cutting down)
+    for diff, pair, crossed in (("Easy", [(24.0, 2, 0, 0, 1), (24.0, 1, 1, 1, 1)], True),
+                                ("Hard", [(24.0, 2, 0, 0, 0), (24.0, 1, 1, 1, 1)], True),
+                                ("Hard", [(24.0, 2, 0, 0, 1), (24.0, 1, 1, 1, 1)], False),
+                                ("Easy", [(24.009, 2, 0, 0, 1), (24.011, 1, 0, 1, 1)], True)):
+        got, said, _ = marks(diff, flow + pair)
+        mark = any(p["kind"] in ("crossed", "clash") and abs(p["t"] - 12.0) < 0.01 for p in got)
+        told = any("crossed hands" in x for x in said)
+        if mark != crossed or told != crossed:
+            fails.append(f"preview r1: crossed hands {pair} on {diff}: marked {mark}, check.py {told}, meant {crossed}")
+    # two blocks on one spot 4 ms apart across a hundredth (10.004 / 10.006 s) and 15 ms apart: marked, as
+    # check.py; a copy of a block named a copy
+    for pair, kind in (([(20.008, 0, 2, 0, 1), (20.012, 0, 2, 1, 1)], "Two blocks on the same spot"),
+                       ([(20.0, 0, 2, 0, 1), (20.03, 0, 2, 1, 1)], "Two blocks on the same spot"),
+                       ([(20.0, 0, 2, 0, 1), (20.0, 0, 2, 0, 1)], "The same block twice")):
+        got, said, _ = marks("Expert", flow + pair)
+        spot = [p for p in got if p["kind"] == "spot"]
+        if len(spot) != 1 or not spot[0]["text"].startswith(kind) or len(spot[0]["notes"]) != 2 \
+                or not any("same spot" in x or "drawn twice" in x for x in said):
+            fails.append(f"preview r1: blocks on one spot {pair}: marked {[p['text'] for p in spot]}, check.py {said}")
+    # a block 10 ms before a wall in its lane (a human v2 Easy): no block in a wall, as check.py; one while the
+    # wall passes: in it; view.py's moves count a wall as the marks do
+    for wall_b, inside in ((60.02, False), (59.9, True)):
+        got, said, lv = marks("Easy", [(float(b), 3, 0, 1, 8) for b in (8, 10, 12, 14)] + [(60.0, 0, 0, 0, 8)],
+                              walls=[(wall_b, 0, 0, 2.0, 1, 5)], version="2.6.0", human=True)
+        mark = any(p["kind"] == "wall" for p in got)
+        told = any("inside walls" in x for x in said)
+        ok_view = VW._walls_ok(lv.notes[-1], lv.walls)
+        if mark != inside or told != inside or ok_view == inside:
+            fails.append(f"preview r1: a block and a wall from beat {wall_b}: marked {mark}, check.py {told}, "
+                         f"view.py's moves take the spot {ok_view}; meant in the wall {inside}")
+    return fails
+
+
+def preview_r1_wall_index_checks() -> list[str]:
+    """1.9.1, the preview's audit: find_problems tests a block only against the walls near it in time (a
+    level with thousands of walls took tens of seconds), with the same marks as testing every wall
+    (made-up blocks and walls)."""
+    import random
+    import elements as E
+    import preview as PV
+    from bsmap import Level, wall_hides, wall_keeps_out
+    rng = random.Random(7)
+    notes = sorted((_cube(round(rng.uniform(2, 120), 3), rng.randrange(4), rng.randrange(3), rng.randrange(2), rng.randrange(9))
+                    for _ in range(300)), key=lambda n: n.t)
+    walls = []
+    for _ in range(600):
+        t0 = round(rng.uniform(1, 121), 3)
+        walls.append(_wall(t0, t0 + rng.choice([0.0, 0.05, 0.4, 1.5, 6.0]), rng.randrange(4), rng.choice([0, 0, 1, 2]),
+                           rng.choice([1, 1, 2, 3, 4]), rng.choice([1, 2, 3, 5])))
+    walls.sort(key=lambda w: w.t)
+    walls.append(_wall(0.5, 140.0, 0, 0, 1, 1))          # (one long wall over everything)
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16, 0, notes, [], walls)
+    calls = [0]
+    keep = PV.wall_hides, PV.wall_keeps_out
+
+    def counted(f):
+        def g(w, n):
+            calls[0] += 1
+            return f(w, n)
+        return g
+    PV.wall_hides, PV.wall_keeps_out = counted(wall_hides), counted(wall_keeps_out)
+    try:
+        got = PV.find_problems(lv)
+    finally:
+        PV.wall_hides, PV.wall_keeps_out = keep
+    every = 2 * len(notes) * len(walls)
+    if calls[0] > every / 10:
+        fails = [f"preview r1: find_problems tested {calls[0]} block-wall pairs of {every} (every block against every wall)"]
+    else:
+        fails = []
+    # the same marks as every wall tested
+    meant = {("wall", i) for i, n in enumerate(notes) if any(w.t <= n.t <= w.t_end and PV.wall_covers(w, n.x, n.y) for w in walls)}
+    meant |= {("hidden", i) for i, n in enumerate(notes) if any(wall_hides(w, n) for w in walls)}
+    meant |= {("reach", i) for i, n in enumerate(notes) if any(wall_keeps_out(w, n) for w in walls)}
+    ids = {id(n): i for i, n in enumerate(notes)}
+    meant |= {("wallside", ids[id(n)]) for n, _ in E.wall_entry_blocks(notes, walls)}
+    have = {(p["kind"], p["notes"][0]) for p in got if p["kind"] in ("wall", "hidden", "reach", "wallside")}
+    if have != meant or len(meant) < 20:
+        fails.append(f"preview r1: the walls near a block in time mark other blocks than every wall does "
+                     f"({len(have - meant)} more, {len(meant - have)} fewer, of {len(meant)})")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9159,6 +9268,8 @@ def main() -> int:
         fails += lightshow_wiki_checks()
         fails += preview_light_checks()
         fails += preview_r1_files_checks()
+        fails += preview_r1_check_rule_checks()
+        fails += preview_r1_wall_index_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()
