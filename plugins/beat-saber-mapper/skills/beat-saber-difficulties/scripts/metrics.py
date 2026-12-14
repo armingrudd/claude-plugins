@@ -138,8 +138,9 @@ def flow_break_info(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[di
     sws = swings(sorted(notes, key=lambda n: n.t))
     for c in (0, 1):
         hand = [s for s in sws if s[0].c == c]
-        # readings: (the way the hand leaves, the time it left, the swing, the way of the cut before a dot or None);
-        # None in the list: a fresh hand, any way flows
+        # readings: (the way the hand leaves, the time it left, the swing, the way of the cut before a dot or None,
+        # the straight line: the way a cut leaves, or a dot's straight back; dots in a row swing back and forth on
+        # it, each angled 45 degrees at most, so the leeway never adds up); None: a fresh hand, any way flows
         reads: list = [None]
         for i, sw in enumerate(hand):
             d = swing_dir(sw)
@@ -151,12 +152,12 @@ def flow_break_info(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[di
                     if r is None or sw[0].t - r[1] >= DOT_FRESH_S:
                         new = [None]
                         break
-                    new += [(w, sw[-1].t, sw, r[0]) for w in dot_ways(r[0])]
+                    new += [(w, sw[-1].t, sw, r[0], OPPOSITE[r[4]]) for w in dot_ways(r[4])]
                 if new != [None] and near:
                     new += [r for r in reads if r is not None]
                 seen, reads = set(), []
                 for r in new:                       # (one reading per way and time)
-                    k = None if r is None else (r[0], r[1])
+                    k = None if r is None else (r[0], r[1], r[4])
                     if k not in seen:
                         seen.add(k)
                         reads.append(r)
@@ -178,7 +179,7 @@ def flow_break_info(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[di
                 _, _, r = min(worst, key=lambda w: (w[0], w[1]))
                 dot = any(n.d == 8 for h in hand[:i] if h[0].t >= r[2][0].t for n in h) or r[3] is not None
                 out.append({"before": r[2], "swing": sw, "way": r[0], "dot_after": r[3], "dot": dot})
-            reads = [(swing_exit_dir(sw), sw[-1].t, sw, None)]
+            reads = [(swing_exit_dir(sw), sw[-1].t, sw, None, swing_exit_dir(sw))]
     return sorted(out, key=lambda b: (b["swing"][0].t, b["swing"][0].c))
 
 
@@ -207,7 +208,7 @@ def sharp_turns(notes: list[Note], reset_s: float) -> int:
     sharp = 0
     for c in (0, 1):
         hand = sorted((n for n in notes if n.c == c), key=lambda n: n.t)
-        reads: list = [None]            # (the way the hand's last cut goes, its time); None: fresh, any way
+        reads: list = [None]            # (the way the hand's last cut goes, its time, the straight line); None: fresh
         last_t = None
         for i, q in enumerate(hand):
             if q.d == 8:
@@ -220,7 +221,7 @@ def sharp_turns(notes: list[Note], reset_s: float) -> int:
                     if r is None or q.t - r[1] >= DOT_FRESH_S:
                         new = [None]
                         break
-                    new += [(w, q.t) for w in dot_ways(r[0])]
+                    new += [(w, q.t, OPPOSITE[r[2]]) for w in dot_ways(r[2])]
                 if new != [None] and near:
                     new += [r for r in reads if r is not None]
                 reads, last_t = list(dict.fromkeys(new)), q.t
@@ -235,7 +236,7 @@ def sharp_turns(notes: list[Note], reset_s: float) -> int:
                     ang = math.degrees(math.acos(max(-1, min(1, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
                     return (q.t - r[1] < 0.3 and ang < 135) or ang < 90
                 sharp += all(is_sharp(r) for r in judged)
-            reads, last_t = [(q.d, q.t)], q.t
+            reads, last_t = [(q.d, q.t, q.d)], q.t
     return sharp
 
 
