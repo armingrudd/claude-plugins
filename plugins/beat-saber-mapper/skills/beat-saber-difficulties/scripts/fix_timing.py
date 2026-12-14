@@ -8,16 +8,19 @@ Usage:
 1. Drift (any level: being in time is no matter of style): where both timing measures agree that the
    whole level, or a stretch of it, comes early or late, every object in it (blocks, bombs, walls,
    arcs, chains; in v2 and v3 files the level's lights too) moves by the measured lag, so the patterns
-   stay exactly as the mapper made them. A stretch's correction reaches EDGE_S past its first and last
-   block (a wall or a light right at its edge goes with it). A level thinned from another (sharing its
-   block moments) takes that level's correction.
+   stay exactly as the mapper made them (a chain moves whole, with its first block). A stretch's
+   correction reaches EDGE_S past its first and last block (a wall or a light right at its edge goes
+   with it); an object no correction reaches keeps its beat exactly as written. The level is measured
+   again after each correction, up to DRIFT_ROUNDS times. A level thinned from another (sharing its
+   block moments) takes that level's correction, every round of it.
 2. Off-time blocks (levels made from the audio): each moves onto the nearest sound in time within
    0.2 s (timing.plan_fixes: one on the beat first, else a clear hit or a sung syllable), else it is
    taken out, with an arc or chain that starts or ends on it. An arc's landing block only snaps onto
    the beat; an arc's or chain's first block is never taken out. Arcs and chains move with their
-   blocks. Then fix_cubes.py's passes smooth what a removal left (a flow break, ...), an arc left with
-   a block in its way goes (its blocks stay), and a wall a moved or turned block now stands beside or
-   behind is cut around it as fix_walls.py cuts it (walls are scenery in a generated level).
+   blocks. Then fix_cubes.py's passes smooth what a removal left (a flow break, ...; in a One Saber
+   level a block hidden on screen too), an arc left with a block in its way goes (its blocks stay),
+   and in a generated level every wall fix_walls.py would cut is cut as it cuts it (walls are scenery
+   there): one a moved or turned block now stands beside or behind, and so any other, a hot start too.
    A block still off time after that (its way had none, or would add a mark) gets a second look
    (timing.fix_options), smallest change first: onto another sound in time, or onto a grid point (a
    quarter or third of the mapped beat) with a sound within 50 ms, up to 0.25 s away; else taken out.
@@ -25,11 +28,14 @@ Usage:
 3. Bombs (levels made from the audio): a moved or removed block can leave a bomb where a saber now
    swings; in every level changed here such a bomb moves to a free cell or goes, as fix_cubes.py's
    pass 8 does (elements.clear_bomb_paths).
+It works on the Standard and One Saber levels, the ones check.py checks and judges the timing of
+(until 1.9.1 Standard levels only, while check.py sent the user here for a One Saber level too);
+--levels names difficulties, of both.
 A level is changed only when its timing gets better and nothing else gets worse: the preview's marks
-(errors in any level; in a generated level its style notes too) do not grow and the song's ladder
-stays in order. Each changed file is first copied to <song>/.bsmapper/<file>.before-fix_timing
-(once); --undo puts it back. v2, v3 and v4 files (a v4 song's lightshow file is shared by all its
-levels and stays as it is).
+(errors in any level; in a generated level its style notes too; in a One Saber level its view marks
+too) do not grow and the ladder of the level's mode stays in order. Each changed file is first copied
+to <song>/.bsmapper/<file>.before-fix_timing (once); --undo puts it back. v2, v3 and v4 files (a v4
+song's lightshow file is shared by all its levels and stays as it is).
 """
 from __future__ import annotations
 
@@ -47,6 +53,7 @@ import timing as TM  # noqa: E402
 from bsmap import DIFF_RANK, Level, _version_of, arc_ends, load_song, parse_beatmap, v3_to_v4, v4_to_v3  # noqa: E402
 
 SUFFIX = ".before-fix_timing"
+MODES = ("Standard", "OneSaber")   # the levels it works on: check.py's (until 1.9.1 Standard only)
 EDGE_S = 0.06
 DRIFT_ROUNDS = 3       # measure again after a correction, up to this many times
 LIGHT_KEYS_V3 = ("basicBeatmapEvents", "colorBoostBeatmapEvents", "lightColorEventBoxGroups", "lightRotationEventBoxGroups",
@@ -91,54 +98,84 @@ def _num(o: dict, k: str) -> float:
 
 def retime_raw(raw: dict, song, lvl, whole: float, stretches: list) -> dict:
     """The level file with every object moved by the correction at its moment (seconds of the
-    level's own timeline -> beats at the local tempo)."""
+    level's own timeline -> beats at the local tempo). An object no correction reaches keeps its beat
+    exactly as written (until 1.9.1 every beat in the file was rounded to 4 decimals on the way: in a
+    level on a tempo map, the beats outside a stretch changed by hundredths of a millisecond, and the
+    file's diff showed every object as moved). A chain moves whole, by its first block's correction: its
+    links keep their length (until 1.9.1 its end moved by the correction at its own moment, and at a
+    stretch's edge a chain came out squashed or ran backwards). A wall ends where its end moves to; a
+    wall a mapper gave a negative length (a fake wall: check.py lists it, fix_wiki.py takes it out)
+    keeps it (until 1.9.1 it became 0 long, a flash wall)."""
     raw = copy.deepcopy(raw)
     bps = beats_per_second(song, lvl)
 
-    def nb(b: float) -> float:
-        return round(b + lag_at(song.beat_to_sec(b, lvl.bpm_changes), whole, stretches) * bps(b), 4)
+    def shift(b: float) -> float:
+        """The correction at beat b, in beats (0.0: none reaches it)."""
+        lag = lag_at(song.beat_to_sec(b, lvl.bpm_changes), whole, stretches)
+        return lag * bps(b) if lag else 0.0
+
+    def move(o: dict, k: str) -> float:
+        """o[k] moved by the correction at its beat, left as written where none reaches it; the shift."""
+        b = _num(o, k)
+        s = shift(b)
+        if s:
+            o[k] = round(b + s, 4)
+        return s
+
+    def wall(o: dict, k: str, d: float) -> float | None:
+        """A wall's start o[k] moved; its new length, or None where it keeps its own."""
+        s = _num(o, k)
+        ds = move(o, k)
+        de = shift(s + d) if d >= 0 else ds
+        return round(max(0.0, d + de - ds), 4) if de != ds else None
 
     major = _version_of(raw).split(".")[0]
     if major == "2":
         for key in ("_notes", "_events", "_waypoints"):
             for o in raw.get(key, []):
-                o["_time"] = nb(_num(o, "_time"))
+                move(o, "_time")
         for o in raw.get("_obstacles", []):
-            s, e = _num(o, "_time"), _num(o, "_time") + _num(o, "_duration")
-            o["_time"] = nb(s)
-            o["_duration"] = round(max(0.0, nb(e) - o["_time"]), 4)
+            nd = wall(o, "_time", _num(o, "_duration"))
+            if nd is not None:
+                o["_duration"] = nd
         for o in raw.get("_sliders", []):
             for k in ("_headTime", "_tailTime"):
                 if k in o:
-                    o[k] = nb(_num(o, k))
+                    move(o, k)
     elif major == "3":
         for key in ("colorNotes", "bombNotes") + LIGHT_KEYS_V3:
             for o in raw.get(key, []):
-                o["b"] = nb(_num(o, "b"))
+                move(o, "b")
         for o in raw.get("obstacles", []):
-            s, e = _num(o, "b"), _num(o, "b") + _num(o, "d")
-            o["b"] = nb(s)
-            o["d"] = round(max(0.0, nb(e) - o["b"]), 4)
-        for key in ("sliders", "burstSliders"):
-            for o in raw.get(key, []):
-                o["b"], o["tb"] = nb(_num(o, "b")), nb(_num(o, "tb"))
+            nd = wall(o, "b", _num(o, "d"))
+            if nd is not None:
+                o["d"] = nd
+        for o in raw.get("sliders", []):
+            move(o, "b")
+            move(o, "tb")
+        for o in raw.get("burstSliders", []):
+            h = _num(o, "b")
+            if move(o, "b"):
+                o["tb"] = round(_num(o, "tb") + o["b"] - h, 4)
     else:
         for key in ("colorNotes", "bombNotes", "spawnRotations", "njsEvents"):
             for o in raw.get(key, []):
-                o["b"] = nb(_num(o, "b"))
+                move(o, "b")
         data = raw.get("obstaclesData", [])
         for o in raw.get("obstacles", []):
             i = int(o.get("i", 0))
             d = _num(data[i], "d") if 0 <= i < len(data) else 0.0
-            s = _num(o, "b")
-            o["b"] = nb(s)
-            nd = round(max(0.0, nb(s + d) - o["b"]), 4)
-            if 0 <= i < len(data) and abs(nd - d) > 1e-4:   # (the shape table is shared: a new shape)
+            nd = wall(o, "b", d)
+            if nd is not None and 0 <= i < len(data) and abs(nd - d) > 1e-4:   # (the shape table is shared: a new shape)
                 data.append({**data[i], "d": nd})
                 o["i"] = len(data) - 1
-        for key in ("arcs", "chains"):
-            for o in raw.get(key, []):
-                o["hb"], o["tb"] = nb(_num(o, "hb")), nb(_num(o, "tb"))
+        for o in raw.get("arcs", []):
+            move(o, "hb")
+            move(o, "tb")
+        for o in raw.get("chains", []):
+            h = _num(o, "hb")
+            if move(o, "hb"):
+                o["tb"] = round(_num(o, "tb") + o["hb"] - h, 4)
     return raw
 
 
@@ -224,17 +261,21 @@ def level_from(song, lvl, raw: dict) -> Level:
 
 
 def smooth(song, lvl) -> Level:
-    """fix_cubes.py's passes on a level a removal left, then an arc left with a block in its way goes
-    (its blocks stay), and in a generated level a wall now beside or right before a block is cut around
-    it (fix_walls.fix_level: the block moved, so the wall makes way). A v4 level is worked on as v3
-    data and comes back as v4."""
+    """fix_cubes.py's passes on a level a removal left (a One Saber level's view too, with the song's
+    tempo), then an arc left with a block in its way goes (its blocks stay), and in a generated level
+    every wall fix_walls.fix_level cuts is cut: a wall now beside, right before or over a block (the
+    block moved, so the wall makes way), and so any other it would cut there, a hot start too (walls
+    are scenery in a generated level; mod-placed ones stay). A v4 level is worked on as v3 data and
+    comes back as v4."""
     import fix_cubes
     import fix_walls
     import elements as E
     v4_file = lvl.raw if _version_of(lvl.raw).startswith("4") else None
     if v4_file is not None:
         lvl = level_from(song, lvl, v4_to_v3(v4_file))
-    raw, _ = fix_cubes.fix_level(lvl, torn="off")          # (poses cut opposite ways: fix_cubes.py's own pass 11)
+    # (poses cut opposite ways: fix_cubes.py's own pass 11; the song's tempo for a One Saber level's view,
+    # as fix_cubes.py gives it)
+    raw, _ = fix_cubes.fix_level(lvl, song.bpm, torn="off")
     lv = level_from(song, lvl, raw) if raw is not None else lvl
     if _version_of(lv.raw).startswith("3") and lv.raw.get("sliders"):
         crowded = {id(s) for s in E.crowded_arcs(lv.notes, lv.raw["sliders"])}
@@ -264,12 +305,13 @@ def marks(lvl, tf: dict | None) -> tuple[int, int]:
     return len(tf["off_time"]) + len(tf["drift"]["stretches"]) + (tf["drift"]["whole"] is not None), other
 
 
-def ladder(song, levels: dict) -> list[float]:
-    """The Standard levels' ratings in difficulty order (levels: filename -> level to use)."""
+def ladder(song, levels: dict, mode: str = "Standard") -> list[float]:
+    """The ratings of the mode's levels (Standard, One Saber: check.py's ladders) in difficulty order
+    (levels: filename -> level to use)."""
     from difficulty import score
     from metrics import level_metrics
     out = []
-    for lv in sorted((l for l in song.levels if l.characteristic == "Standard"), key=lambda l: DIFF_RANK.get(l.difficulty, 0)):
+    for lv in sorted((l for l in song.levels if l.characteristic == mode), key=lambda l: DIFF_RANK.get(l.difficulty, 0)):
         use = levels.get(lv.filename, lv)
         try:
             out.append(score(level_metrics(song, use)) or 0.0)
@@ -380,36 +422,37 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
         print(f"{folder.name}: the audio could not be read")
         return []
     grid = TM.grid_of(music, song.bpm)
-    std = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes]
-    ht = TM.human_timed(std)
+    # (the levels check.py checks, and which of them it judges as made from the audio, as it does)
+    std = [lv for lv in song.levels if lv.characteristic in MODES and lv.notes]
+    ht = TM.human_timed(song.levels)
     src = TM.timing_sources(std)
     spb = TM.spb_of(song)
     found = {id(lv): timing_findings(song, lv, music, grid, lv.generated and id(lv) not in ht) for lv in std}
     changed: dict = {}
+    rounds_of: dict = {}                                    # (file -> the drift corrections made in it, round by round)
     report = []
     for lv in sorted(std, key=lambda l: -len(l.notes)):     # (densest first: a thinned level takes its source's correction)
         if want and lv.difficulty not in want:
             continue
         tf = found[id(lv)]
-        dr = tf["drift"]
         s = src.get(id(lv))
-        inherited = s is not None and s.filename in changed and (found[id(s)]["drift"]["whole"] is not None
-                                                                or found[id(s)]["drift"]["stretches"])
-        if inherited:
-            dr = found[id(s)]["drift"]                    # (thinned from a level just re-timed: the same correction)
+        # (thinned from a level just re-timed: the same correction, every round of it; until 1.9.1 only its
+        # first round, and a stretch the first one brought out in the source stayed off in this level)
+        replay = list(rounds_of.get(s.filename, [])) if s is not None and s.filename in changed else []
+        inherited = bool(replay)
+        dr = replay.pop(0) if inherited else tf["drift"]
         rec = {"level": lv.difficulty, "file": lv.filename}
-        what = []
+        what, made = [], []
         cur = lv
         for _round in range(DRIFT_ROUNDS):                 # (a correction can bring out a stretch inside it)
-            if dr["whole"] is None and not dr["stretches"]:
+            if dr is None or (dr["whole"] is None and not dr["stretches"]):
                 break
             cur = level_from(song, lv, retime_raw(cur.raw, song, cur, dr["whole"] or 0.0, dr["stretches"]))
+            made.append(dr)
             what.append("re-timed: " + "; ".join(
                 ([f"whole level {TM.describe_lag(dr['whole'])}"] if dr["whole"] is not None else [])
                 + [f"{TM.mmss(x['t0'])}-{TM.mmss(x['t1'])} {TM.describe_lag(x['lag'])}" for x in dr["stretches"]]))
-            if inherited:
-                break
-            dr = TM.drift(TM.cut_times(cur.notes), music, grid)
+            dr = (replay.pop(0) if replay else None) if inherited else TM.drift(TM.cut_times(cur.notes), music, grid)
         if tf["off_time"] and lv.generated and id(lv) not in ht:
             cur, nm, nd = fix_off_time(song, cur, music, grid, spb)
             if nm or nd:
@@ -421,7 +464,7 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
         t1, o1 = marks(cur, music_tf)
         trial = dict(changed)
         trial[lv.filename] = cur
-        before_r, after_r = ladder(song, changed), ladder(song, trial)
+        before_r, after_r = ladder(song, changed, lv.characteristic), ladder(song, trial, lv.characteristic)
         ok = (t1 < t0 or (inherited and t1 <= t0)) and o1 <= o0 and (in_order(after_r) or not in_order(before_r))
         rec.update({"changes": what, "timing_before": t0, "timing_after": t1, "marks_before": o0, "marks_after": o1,
                     "kept": ok})
@@ -433,6 +476,7 @@ def fix_song(folder: Path, want: set | None, dry_run: bool) -> list[dict]:
         report.append(rec)
         if ok:
             changed[lv.filename] = cur
+            rounds_of[lv.filename] = made
     # a block moved or taken out can leave a bomb where a saber now swings (sabers.py): in each changed
     # level made by this tool such a bomb moves to a free cell or goes, as fix_cubes.py's pass 8 does
     hear = None
@@ -485,7 +529,7 @@ def undo(folder: Path, want: set | None) -> None:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("songs", nargs="+")
-    ap.add_argument("--levels", help="comma list of difficulties (default: all Standard levels)")
+    ap.add_argument("--levels", help="comma list of difficulties (default: all Standard and One Saber levels)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--undo", action="store_true", help="put back the level files from before fix_timing")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
