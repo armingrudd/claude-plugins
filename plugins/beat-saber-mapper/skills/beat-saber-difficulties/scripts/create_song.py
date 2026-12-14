@@ -2705,10 +2705,10 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     # lists them): one saber follows the voice on an arc, the other keeps the beat (voice_arcs.py)
     if with_elements:
         follow_voice(lv, a, beats, bpm, arcs, chains)
-        # then the flow arcs over legato singing or a held lead, up to what the song's kind gets
-        chain_heads = {(round(ch["b"], 3), ch["c"]) for ch in chains}
-        arcs += [s for s in E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character)
-                 if (round(s["b"], 3), s["c"]) not in chain_heads and (round(s["tb"], 3), s["c"]) not in chain_heads]
+        # then the flow arcs over legato singing or a held lead, up to what the song's kind gets (none
+        # on a chain's first block, none over a chain: connector_arcs is given the chains; until 1.9.1 the
+        # arcs on one were dropped here, after blocks had stepped aside for them)
+        arcs += E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character, chains)
     # an arc left with a block in its way (a chain or a later pass moved one): it goes, its blocks
     # stay, as fix_arcs.py does to older songs (a generated level promises no preview marks)
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
@@ -2881,9 +2881,7 @@ def add_one_saber_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict
     chains = [ch for ch in (E.make_chains(lv.notes, a, bpm, d, rng, spans, ends, character) if with_elements else [])
               if (ch["b"], ch["c"]) not in ends]
     if with_elements:
-        chain_heads = {(round(ch["b"], 3), ch["c"]) for ch in chains}
-        arcs += [s for s in E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character)
-                 if (round(s["b"], 3), s["c"]) not in chain_heads and (round(s["tb"], 3), s["c"]) not in chain_heads]
+        arcs += E.connector_arcs(lv.notes, arcs, a, bpm, d, rng, character, chains)    # (chains: as in add_elements)
     crowded = {id(s) for s in E.crowded_arcs(lv.notes, arcs)}
     crowded |= E.run_orphans(lv.notes, arcs, crowded)     # (a burst's link left alone goes with them)
     arcs = [s for s in arcs if id(s) not in crowded]

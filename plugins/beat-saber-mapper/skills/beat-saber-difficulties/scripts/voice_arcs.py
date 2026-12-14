@@ -4,8 +4,8 @@ song builder for every level it makes from the audio, and by fix_arcs.py for lev
 
 For each such stretch (t0..t1, where the singing starts and stops), in time order:
   - the arc's first block: that hand's block where the stretch starts (as audit.py looks for it: within
-    0.12 s of a held note's start, 0.03 s of a hook word's double, 0.1 s before to 0.26 s after a
-    sung ending's start, early enough for the arc to cover three quarters of it); for a held note
+    0.12 s of a held note's start, 0.03 s of a hook word's double, 0.15 s before (audit.ENDING_OWN_LEAD_S)
+    to 0.26 s after a sung ending's start, early enough for the arc to cover three quarters of it); for a held note
     with none there, the hand's block up to VOICE_LEAD_S before it while the voice sings on from it
     into the note (as audit.py takes such an arc too); never a block that already starts or ends an arc
     or a chain. A dot there is turned into the cut the hand's flow brings it to (an arc starts on a
@@ -45,6 +45,7 @@ import math
 import userpkgs  # noqa: F401  (python -I: the user's own packages folder)
 import elements as E
 import timing as TM
+from audit import ENDING_OWN_LEAD_S
 from bsmap import DIR_VEC, Level, Note, swing_parity
 from metrics import DOUBLE_S
 
@@ -54,8 +55,10 @@ MIN_SWING_S = 0.3      # the landing block and the hand's next block at least th
 FLOW_RESET_S = 0.75    # (as the preview: a hand cutting again within this needs a turn of 90 degrees or more)
 WINDOW_S = 2.0         # preview marks are compared this far around an arc
 KINDS = {"held notes with no arc": "held", "hook words sung on with no arc": "hook", "sung line endings with no arcs": "ending"}
-# where the arc's first block may be (before, after the stretch's start) and how early it may land
-HEAD = {"held": (0.12, 0.12, 0.15), "hook": (0.03, 0.03, 0.32), "ending": (0.1, 0.26, 0.35)}
+# where the arc's first block may be (before, after the stretch's start) and how early it may land; a sung ending's
+# from as early before it as the audit takes an ending's own arc (until 1.9.1 from 0.1 s, though the audit takes one
+# from 0.15 s since 1.9.0: a block 0.12 s before an ending started no arc)
+HEAD = {"held": (0.12, 0.12, 0.15), "hook": (0.03, 0.03, 0.32), "ending": (ENDING_OWN_LEAD_S, 0.26, 0.35)}
 VOICE_LEAD_S = 0.6     # a held note's arc may start this long before it ...
 SUNG_SHARE = 0.6       # ... on the hand's block there, when the voice sings this share of the time from it to the note
 CLEAR_FREE_S = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}   # (as make_arcs: a spot
@@ -145,15 +148,19 @@ def spots(c: int, head: Note, d: int, diff: str | None = None) -> list[tuple[int
     return out
 
 
-def local_marks(lv: Level, arcs: list[dict], t0: float, t1: float, spb: float) -> set:
+def local_marks(lv: Level, arcs: list[dict], t0: float, t1: float, beat_of) -> set:
     """The preview's marks between t0 and t1 (a level cut down to that window, so a check costs
-    little): {(kind, time)}."""
+    little): {(kind, time)}. beat_of(t): the level's beat at time t; the arcs (in beats) in the window
+    are those with an end between its first and last beat (until 1.9.1 an arc's beat times the seconds
+    per beat around t1, its time only with one tempo from beat 0: on a level with a tempo map the new
+    arc and the ones next to it could be left out of the window, and far ones taken in)."""
     from preview import find_problems
     lo, hi = t0 - WINDOW_S, t1 + WINDOW_S
+    blo, bhi = beat_of(lo), beat_of(hi)
     sub = Level(lv.difficulty, lv.characteristic, "window.generated.dat", "3.3.0", lv.njs, lv.offset,
                 [n for n in lv.notes if lo <= n.t <= hi], [o for o in lv.bombs if lo <= o.t <= hi],
                 [w for w in lv.walls if w.t_end >= lo and w.t <= hi])
-    sub.raw = {"version": "3.3.0", "sliders": [s for s in arcs if lo <= s["b"] * spb <= hi or lo <= s["tb"] * spb <= hi]}
+    sub.raw = {"version": "3.3.0", "sliders": [s for s in arcs if blo <= float(s["b"]) <= bhi or blo <= float(s["tb"]) <= bhi]}
     return {(p["kind"], round(p["t"], 2)) for p in find_problems(sub) if t0 - 1.0 <= p["t"] <= t1 + 1.0}
 
 
@@ -261,8 +268,19 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
     ends = taken(arcs, chains)
     va = [u for u in voice_onsets if u >= t1 - 0.05]
     syllable_limit = (min(va) + 0.15) if va else 1e9      # (not over the next syllable sung on)
-    spb = 1.0 / max(1e-6, beat_of(t1 + 1.0) - beat_of(t1))  # (seconds per beat here)
     from placement import RESET_S
+    from bsmap import STACK_S
+
+    def at_once(n: Note) -> bool:
+        """Block n is cut at one moment with another of its hand (a stack, a pair of dots, a slider's blocks):
+        turned alone it would break their shape."""
+        return any(o is not n and o.c == n.c and abs(o.t - n.t) <= STACK_S for o in lv.notes)
+    # (the chains' cells: a block stepping out of the arc's way never steps onto a chain's)
+    beat_s = 1.0 / max(1e-6, beat_of(t1 + 1.0) - beat_of(t1))  # (seconds per beat here)
+    spots_ = E.chains_at(lv.notes, chains)
+
+    def on_chain(x_: int, y_: int, t_: float) -> bool:
+        return any(abs(t_ - tc) < 0.5 * beat_s and (x_, y_) in cells for tc, _, cells, _ in spots_)
     rest = RESET_S.get(lv.difficulty, FLOW_RESET_S)       # (a hand rested this long may come in on either swing)
 
     def no(c, text):
@@ -283,7 +301,10 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
             x = min(heads, key=lambda n: abs(n.t - t0))
             hd = x.d
         else:
-            dots = [n for n in hand if n.d == 8 and (round(n.b, 3), c) not in ends and -lead <= n.t - t0 <= late]
+            # (a dot cut at one moment with another of its hand, a pair of dots, is not turned alone:
+            # until 1.9.1 it was, and its mate stayed a dot beside the new arrow)
+            dots = [n for n in hand if n.d == 8 and (round(n.b, 3), c) not in ends and -lead <= n.t - t0 <= late
+                    and not at_once(n)]
             nb = None if dots else added_head(lv, hand, c, t0, t0 - lead, t0 + late, music, grid, beat_of,
                                               voice_onsets, rest)
             if nb is None and not dots and kind == "held" and sung is not None:
@@ -330,7 +351,7 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
         options.append((len(gone) + (fix is not None), -other_busy, c, x, tt, gone, y, hd, fix))
     options.sort(key=lambda o: (o[0], o[1]))
     for _, _, c, x, tt, gone, y, hd, fix in options:
-        before = local_marks(lv, arcs, x.t, tt, spb)
+        before = local_marks(lv, arcs, x.t, tt, beat_of)
         was = x.d
         if fix == "added":
             lv.notes.append(x)
@@ -340,7 +361,9 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
         placed, stepped, any_cuts, heads_tried = None, [], False, 0
         miss = {"spot": 0, "path": 0, "marks": {}, "audit": {}}     # (what kept each landing out, how often)
         used = {id(n) for n in lv.notes if (round(n.b, 3), n.c) in ends}
-        for h_d in [hd] + turned_heads(c, hd):
+        # (a first block cut with another of its hand at one moment keeps its cut: until 1.9.1 it turned alone,
+        # and the stack's other block kept the old one)
+        for h_d in [hd] + ([] if at_once(x) else turned_heads(c, hd)):
             if h_d != hd and not miss["path"]:
                 break                                       # (a turned first block only for an arc's way blocked)
             x.d = h_d
@@ -364,13 +387,16 @@ def try_span(lv: Level, arcs: list[dict], chains: list[dict], kind: str, t0: flo
                     clear = E.arc_path_clear(x, land, lv.notes)
                     if not clear:                           # (the other hand's blocks on the curve: a lane or two out)
                         was_xy = [(n, n.x, n.y) for n in lv.notes if n.c != c and x.t < n.t < tt + 0.2]
-                        clear = E._clear_arc_way(x, land, lv.notes, used, CLEAR_FREE_S.get(lv.difficulty, 0.3), lv.difficulty)
+                        clear = E._clear_arc_way(x, land, lv.notes, used, CLEAR_FREE_S.get(lv.difficulty, 0.3), lv.difficulty,
+                                                 taken=on_chain)
                         stepped = [(n, ox, oy) for n, ox, oy in was_xy if (n.x, n.y) != (ox, oy)]
+                    if clear and E.over_chain(x, land, spots_):
+                        clear = False                       # (over the other hand's chain as it is cut: until 1.9.1 not asked)
                     if clear:
                         arc = {"b": round(x.b, 4), "c": c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
                                "tb": land.b, "tx": sx, "ty": sy, "tc": d, "tmu": 1, "m": 0}
                         arcs.append(arc)
-                        new_marks = local_marks(lv, arcs, x.t, tt, spb) - before
+                        new_marks = local_marks(lv, arcs, x.t, tt, beat_of) - before
                         ok = (accept() if accept is not None else True) if not new_marks else False
                         if ok and not isinstance(ok, str):
                             placed = land
@@ -439,12 +465,16 @@ def level_audit(ctx, lv: Level, arcs: list[dict], sec_of) -> dict:
                              lv.difficulty, rec)[0]
 
 
-def off_count(lv: Level, arcs: list[dict], music: TM.Music, grid: TM.Grid, sec_of) -> tuple[int, int]:
+def off_count(lv: Level, arcs: list[dict], music: TM.Music, grid: TM.Grid, sec_of,
+              spb: float | None = None) -> tuple[int, int]:
     """What an arc must not add, each on its own: off-time block moments (timing.off_time, arcs'
     landing blocks as such: taking a hand's blocks out can leave a block of a steady run alone, with no
-    sound under it) and arcs whose two blocks swing the same way (forehand or backhand both)."""
+    sound under it) and arcs whose two blocks swing the same way (forehand or backhand both). spb: the
+    seconds per mapped beat check.py judges the timing with (audit.Context's spb, timing.spb_of: the song's
+    BPM); without it, the tempo at beat 0 (all until 1.9.1 took that one, another beat than check.py's on
+    a level with a tempo map)."""
     tails = [sec_of(float(s["tb"])) for s in arcs]
-    spb = sec_of(1.0) - sec_of(0.0)
+    spb = spb or (sec_of(1.0) - sec_of(0.0))
     return len(TM.off_time(TM.cut_times(lv.notes), music, grid, spb, tails)), len(E.same_way_arcs(lv.notes, arcs))
 
 
@@ -480,7 +510,8 @@ def complete(lv: Level, arcs: list[dict], chains: list[dict], ctx, music: TM.Mus
     voice_on = [float(u) for u in ctx.voice.a.onsets] if ctx.voice is not None else []
     sung = (lambda a, b: audit.sung_share(ctx.voice, a, b)) if ctx.voice is not None else None  # noqa: E731
     cur = level_audit(ctx, lv, arcs, sec_of)
-    off = off_count(lv, arcs, music, grid, sec_of)
+    spb = getattr(ctx, "spb", None)                        # (check.py's seconds per beat: off_count)
+    off = off_count(lv, arcs, music, grid, sec_of, spb)
     kept = []
     for kind, t0, t1 in missing(cur):
         if (kind, t0, t1) not in missing(cur):             # (an arc made for an earlier stretch covers this one too)
@@ -493,7 +524,7 @@ def complete(lv: Level, arcs: list[dict], chains: list[dict], ctx, music: TM.Mus
             # takes more than it gives is taken back, and try_span tries the next place; refused,
             # the reason in words)
             new = level_audit(ctx, lv, arcs, sec_of)
-            new_off = off_count(lv, arcs, music, grid, sec_of)
+            new_off = off_count(lv, arcs, music, grid, sec_of, spb)
             # (and it lists nothing it did not list before: until 1.9.0 a repair could trade a shout's
             # down double for an arc, one item fewer in all with a new one among them)
             had_ = {(k_, round(it_["t0"], 2)) for k_ in cur for it_ in cur[k_]}

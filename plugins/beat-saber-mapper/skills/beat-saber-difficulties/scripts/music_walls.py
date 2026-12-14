@@ -295,16 +295,18 @@ def _moving(w) -> bool:
 
 
 def _points(notes, bombs, arcs, chains, bpm: float) -> list[tuple[float, int, int]]:
-    """(s, lane, row) of everything in the lanes: blocks, bombs, the arcs' curves, the chains' links."""
-    from elements import arc_path
+    """(s, lane, row) of everything in the lanes: blocks, bombs, the arcs' curves, the chains' links (a point
+    between two lanes or rows in both: elements.arc_cells; until 1.9.1 rounded half to even, and an arc's
+    curve clipped at the right edge, 3.5, counted as a lane 4 no wall stands in)."""
+    from elements import arc_cells, arc_path
     pts = [(n.t, n.x, n.y) for n in notes] + [(b.t, b.x, b.y) for b in bombs]
-    pts += [(t, int(round(x)), int(round(y))) for s in arcs for t, x, y in arc_path(s, bpm)]
+    pts += [(t, cx, cy) for s in arcs for t, x, y in arc_path(s, bpm) for cx, cy in arc_cells(x, y)]
     for ch in chains:
         k = max(2, int(ch.get("sc", 3)))
         for i in range(k):
             f = i / (k - 1)
-            pts.append(((ch["b"] + f * (ch["tb"] - ch["b"])) * 60.0 / bpm,
-                        int(round(ch["x"] + f * (ch["tx"] - ch["x"]))), int(round(ch["y"] + f * (ch["ty"] - ch["y"])))))
+            t = (ch["b"] + f * (ch["tb"] - ch["b"])) * 60.0 / bpm
+            pts += [(t, cx, cy) for cx, cy in arc_cells(ch["x"] + f * (ch["tx"] - ch["x"]), ch["y"] + f * (ch["ty"] - ch["y"]))]
     return pts
 
 
@@ -440,8 +442,11 @@ def move_walls(notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: st
 
 
 def _accent(w) -> bool:
-    """An accent wall (elements.make_walls): one lane wide on an outer lane, nothing to move for."""
-    return w.w == 1 and w.x in (0, 3) and not _moving(w)
+    """An accent wall (elements.make_walls makes them as elements.AccentWall). Until 1.9.1 any wall one lane
+    wide on an outer lane with nothing to move for counted: a stretch with no beat lost its pulse and gate
+    walls (span_walls), and a long one its idle walls, where the dance leaned or went down."""
+    from elements import AccentWall
+    return isinstance(w, AccentWall)
 
 
 def body_walls(moves, notes, bombs, arcs, chains, walls, a, bpm: float, beats, diff: str, factor: float = 0.8,
