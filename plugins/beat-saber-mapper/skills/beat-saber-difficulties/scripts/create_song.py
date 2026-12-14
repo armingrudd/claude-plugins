@@ -3614,6 +3614,18 @@ def lightshow_for_entry(song, folder: Path, fn: str, new_files: list[str], need_
                                                       if need_lights else [GENERATOR])
 
 
+def refuse_time_offset(song) -> None:
+    """--into stops on a song with a time offset (a v2 Info.dat's _songTimeOffset): the game plays its levels
+    that much off its audio, as this plugin's tools read them (metrics, swap_audio.py, merge.py), and levels
+    built from the audio would be off its own levels by as much. Until 1.9.1 they were written so, and neither
+    the report's on_sounds nor check.py (which leave the offset out) showed it."""
+    off = float(getattr(song, "song_offset", 0.0) or 0.0)
+    if abs(off) > 1e-6:
+        sys.exit(f"{Path(song.folder).name}: the song has a time offset (_songTimeOffset {off:+.3f} s): levels built from "
+                 f"its audio would be {abs(off):.3f} s off its own levels in the game, so none are added. swap_audio.py "
+                 "works the offset into every level and sets it to 0 when it moves a song onto audio (ask the user).")
+
+
 def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     """Add audio-based levels to an existing song (its own audio and BPM), with the
     same backup/manifest as generate.py, so restore.py undoes it."""
@@ -3633,6 +3645,7 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
         kept = keep_given_marks(folder, args)
         print("Nothing to do: every difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
+    refuse_time_offset(song)
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it. "
@@ -3757,6 +3770,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
         kept = keep_given_marks(folder, args)
         print("Nothing to do: every One Saber difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
+    refuse_time_offset(song)
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
         sys.exit(f"This song has no audio file ({song.song_file}), and levels built from the audio need it.")

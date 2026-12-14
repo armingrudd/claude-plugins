@@ -6225,6 +6225,39 @@ def songbuild_r1_built_before_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_time_offset_checks(song, tmp: Path) -> list[str]:
+    """create_song.py --into a copy of the self-test's song given a time offset (_songTimeOffset 0.35 s) and no
+    Easy: it stops and says why (levels built from the audio would be 0.35 s off the song's own in the game),
+    with nothing written. Until 1.9.1 it built them on the audio's seconds, the offset left out."""
+    import contextlib
+    import io
+    import shutil
+    fails = []
+    f = tmp / "time-offset"
+    shutil.copytree(song.folder, f)
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    if "_songTimeOffset" not in info:
+        return [f"time offset: the self-test's song has no v2 Info.dat to give one ({info.get('version')})"]
+    info["_songTimeOffset"] = 0.35
+    for st in info["_difficultyBeatmapSets"]:
+        st["_difficultyBeatmaps"] = [e for e in st["_difficultyBeatmaps"] if e["_difficulty"] != "Easy"]
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    said, code = io.StringIO(), None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
+            code = create_song.main(["--into", str(f), "--difficulties", "Easy", "--dry-run"])
+    except SystemExit as e:
+        code = e.code
+    after = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    if "time offset" not in str(code) or after != before:
+        fails.append(f"time offset: --into a song with _songTimeOffset 0.35 s not stopped ({str(code)[:80]!r}), "
+                     f"or it wrote files")
+    print("time offset: --into stops on a song whose levels the game plays off its audio" if not fails
+          else "time offset: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9577,6 +9610,7 @@ def main() -> int:
         fails += songbuild_r1_short_clip_checks(Path(tmp))
         fails += songbuild_r1_blank_tags_checks(Path(tmp))
         fails += songbuild_r1_built_before_checks(Path(tmp))
+        fails += songbuild_r1_time_offset_checks(song, Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
