@@ -492,35 +492,50 @@ def _copy_song(song, tmp: Path, name: str) -> Path:
     return dst
 
 
+def _files_of(folder: Path) -> dict:
+    """The song folder's files and their bytes (its .bsmapper records left out)."""
+    return {p.name: p.read_bytes() for p in Path(folder).iterdir() if p.is_file()}
+
+
 def timing_checks(song, tmp: Path) -> list[str]:
     """timing.py through check.py and fix_timing.py: blocks put where nothing sounds are found and
-    put right, a stretch of a human-made level moved 50 ms late is found and re-timed, and --undo
-    puts each file back byte for byte."""
+    put right (moved or taken out), a stretch of a human-made level moved 50 ms late is found and
+    re-timed, and --undo puts each file back byte for byte."""
     import fix_timing
     fails = []
     stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
-    # 1. two blocks off the grid where nothing sounds (the quiet stretch: kicks on every other beat only)
+    # 1. two blocks off the grid where nothing sounds (the quiet stretch: kicks on every other beat only),
+    # each where no red block is within a beat. Until 1.9.1 the part passed with none put in, testing nothing.
     f = _copy_song(song, tmp, "offtime")
     fn = next(lv.filename for lv in song.levels if lv.difficulty == "Hard")
     raw = json.loads((f / fn).read_text(encoding="utf-8"))
-    added = 0
+    planted: list[float] = []
     for b in (65.26, 69.26):
         if not any(abs(float(o.get("b", 0)) - b) < 1.0 and o.get("c", 0) == 0 for o in raw["colorNotes"]):
-            raw["colorNotes"].append({"b": b, "x": 1, "y": 0, "c": 0, "d": 1 if added == 0 else 0, "a": 0})
-            added += 1
+            raw["colorNotes"].append({"b": b, "x": 1, "y": 0, "c": 0, "d": 1 if not planted else 0, "a": 0})
+            planted.append(b)
+    if not planted:
+        fails.append("timing: no room for a block where nothing sounds in the Hard level (a red block within a beat "
+                     "of 65.26 and of 69.26): the off-time part tests nothing")
     raw["colorNotes"].sort(key=lambda o: o.get("b", 0))
     (f / fn).write_text(json.dumps(raw), encoding="utf-8")
-    before_bytes = (f / fn).read_bytes()
-    p0 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p]
-    if added and not p0:
+    before_off = _files_of(f)
+    off0 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p]
+    if planted and not off0:
         fails.append("timing: blocks put where nothing sounds are not found by check.py")
     fix_timing.main([str(f)])
-    p1 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p or "off the beat" in p]
-    if p1:
-        fails.append(f"fix_timing: blocks with no sound left after it: {p1}")
+    off1 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p or "off the beat" in p]
+    if off1:
+        fails.append(f"fix_timing: blocks with no sound left after it: {off1}")
+    now = json.loads((f / fn).read_text(encoding="utf-8"))
+    stayed = [b for b in planted if any(abs(float(o.get("b", 0)) - b) < 1e-3 and o.get("c", 0) == 0
+                                        for o in now["colorNotes"])]
+    if stayed:
+        fails.append(f"fix_timing: the blocks put where nothing sounds neither moved nor taken out: {stayed}")
     fix_timing.main([str(f), "--undo"])
-    if (f / fn).read_bytes() != before_bytes:
-        fails.append("fix_timing --undo: the level file is not back as it was")
+    off_back = [n for n, b in before_off.items() if not (f / n).is_file() or (f / n).read_bytes() != b]
+    if off_back:
+        fails.append(f"fix_timing --undo: not back as it was: {off_back}")
     # 2. a human-made level whose blocks from 20 to 45 s come 50 ms late (0.1 beat at 120 BPM)
     f = _copy_song(song, tmp, "drift")
     src = next(lv for lv in song.levels if lv.difficulty == "Expert")
@@ -539,13 +554,21 @@ def timing_checks(song, tmp: Path) -> list[str]:
             if e["_beatmapFilename"] == src.filename:
                 e["_beatmapFilename"] = human
     (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
-    p0 = [p for p in _check(load_song(f), "Expert", stats) if "late from" in p]
-    if not p0:
+    before_late = _files_of(f)
+    late0 = [p for p in _check(load_song(f), "Expert", stats) if "late from" in p]
+    if not late0:
         fails.append("timing: a stretch of a level 50 ms late is not found by check.py")
     fix_timing.main([str(f)])
-    p1 = [p for p in _check(load_song(f), "Expert", stats) if " late " in p or " early " in p]
-    if p1:
-        fails.append(f"fix_timing: the late stretch is still there after it: {p1}")
+    late1 = [p for p in _check(load_song(f), "Expert", stats) if " late " in p or " early " in p]
+    if late1:
+        fails.append(f"fix_timing: the late stretch is still there after it: {late1}")
+    if (f / human).read_bytes() == before_late[human]:
+        fails.append("fix_timing: the late stretch's level file was not re-timed")
+    # (until 1.9.1 the re-timing was never undone here, while this part's docstring said it was)
+    fix_timing.main([str(f), "--undo"])
+    late_back = [n for n, b in before_late.items() if not (f / n).is_file() or (f / n).read_bytes() != b]
+    if late_back:
+        fails.append(f"fix_timing --undo: the re-timed level is not back byte for byte: {late_back}")
     # a level whose blocks sit as a whole on the half beats (or the thirds) of the music's beat: built on a beat
     # that far off; not one on the beat with eighths among them, nor on a grid not trusted or at twice the tempo
     import types
@@ -561,8 +584,10 @@ def timing_checks(song, tmp: Path) -> list[str]:
             or TM.off_place(half_t, types.SimpleNamespace(trusted=True, mult=2, beats=g.beats)) is not None:
         fails.append(f"timing: a level built half a beat (a third) off the music's beat not found, or one on it "
                      f"flagged: {got}")
-    print(f"timing: off-time blocks found {len(p0) > 0 and added}, drift found {p0[:1]}, fixed: {not p1}, a level "
-          f"built off the beat found: {bool(got['half'] and got['third'])}")
+    # (until 1.9.1 this line read the drift part's results for the off-time part's too)
+    print(f"timing: off-time blocks found {bool(planted and off0)}, put right {bool(planted) and not off1 and not stayed}"
+          f", drift found {late0[:1]}, fixed: {bool(late0) and not late1}, undone byte for byte: "
+          f"{not off_back and not late_back}, a level built off the beat found: {bool(got['half'] and got['third'])}")
     return fails
 
 
@@ -4848,6 +4873,383 @@ def fix_cubes_more_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def fixers_r1_cube_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py on made-up levels: in a level with a block drawn twice (red twice on one spot at one
+    moment, cut two ways) a double written blue first keeps each block in its own entry (until 1.9.1 the
+    level went to a pairing in file order and the double came out crossed); a level whose problem no pass
+    mends is no new file (until 1.9.1 it was rewritten and recorded on every run); and fix_level_checked
+    leaves the song's own level as it was read (until 1.9.1 the passes moved its blocks in place)."""
+    import fix_cubes as FC
+    fails = []
+    rows = [(2.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(60)
+            if 2.0 + k not in (10.0, 11.0, 20.0, 21.0, 30.0, 31.0)]
+    rows += [(10.0, 2, 0, 1, 1), (10.0, 1, 0, 0, 1),          # (a double, written blue first)
+             (20.0, 1, 0, 0, 1), (20.5, 1, 0, 1, 1),          # (blue right behind red: something to mend)
+             (30.0, 0, 0, 0, 1), (30.0, 0, 0, 0, 0)]          # (red drawn twice on one spot, cut two ways)
+    rows.sort(key=lambda r: r[0])                             # (by beat only, as editors write them)
+    song = _mini_song(tmp / "fixers-r1" / "Self Test - Entries", {"Expert": ("ExpertStandard.generated.dat", _v3(rows))})
+    data, _ = FC.fix_level(song.levels[0], song.bpm)
+    at10 = {o["c"]: o["x"] for o in (data or {}).get("colorNotes", []) if abs(float(o["b"]) - 10.0) < 1e-6}
+    if data is None or not at10.get(0, 9) < at10.get(1, -1):
+        fails.append(f"fix_cubes: a double written blue first, in a level with a block drawn twice, came out crossed "
+                     f"or was not written (red's lane {at10.get(0)}, blue's {at10.get(1)})")
+    # a level whose problem (blue right behind red) no pass mends: the passes stood in for by one that changes nothing
+    rows = [(2.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(20) if 2.0 + k not in (10.0, 11.0)]
+    rows += [(10.0, 1, 0, 0, 1), (10.5, 1, 0, 1, 1)]
+    arc = {"b": 4.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 6.0, "tx": 1, "ty": 0, "tc": 1}   # (fields left out, as editors do)
+    f = tmp / "fixers-r1" / "Self Test - Unmended"
+    song = _mini_song(f, {"Expert": ("ExpertStandard.generated.dat", _v3(sorted(rows), arcs=[arc]))})
+    keep = FC.fix_notes
+    FC.fix_notes = lambda notes, *a, **k: notes
+    try:
+        data, _ = FC.fix_level(song.levels[0], song.bpm)
+    finally:
+        FC.fix_notes = keep
+    if data is not None:
+        fails.append("fix_cubes: a level no pass changed came back as a new file (rewritten and recorded on every run)")
+    # fix_level_checked works on a copy: the song's own level stays as it was read
+    song = load_song(f)
+    lvl = song.levels[0]
+    before = [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes]
+    data, _ = FC.fix_level_checked(song, lvl, song.bpm)
+    if data is None:
+        fails.append("fix_cubes: fix_level_checked mended nothing in a level with blue right behind red")
+    elif [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes] != before:
+        fails.append("fix_cubes: fix_level_checked moved or turned the song's own blocks in place")
+    print("fixers r1, fix_cubes: each block its own entry, no new file with no change, the song's level left as read"
+          if not fails else "fixers r1, fix_cubes: FAILED")
+    return fails
+
+
+def fixers_r1_arc_checks(tmp: Path) -> list[str]:
+    """fix_arcs.py on made-up levels: an arc ending in the air in a level whose tempo halves is judged on the
+    level's own clock (no block added where the other hand's block comes 0.1 s later on that very spot; until
+    1.9.1 the end was read at the song's one BPM); an arc's end snaps onto a block a hair off on another spot
+    only with the way there clear (until 1.9.1 onto any); two entries alike (a block drawn twice) each keep
+    their own (until 1.9.1 both took the last); and --follow-voice leaves the caller's blocks as they were
+    (voice_arcs.py stood in for; until 1.9.1 its turned and stepped blocks stayed in the caller's level)."""
+    import types
+    import fix_arcs as FA
+    import voice_arcs as VA
+    from bsmap import Note
+    fails = []
+    # 120 BPM, 60 from beat 8: red's arc from beat 18 ends in the air at beat 20 (16 s) in lane 2, middle row,
+    # where a blue block comes at beat 20.1 (16.1 s)
+    rows = [(2.0, 1, 0, 0, 1), (3.0, 2, 0, 1, 1), (4.0, 1, 0, 0, 0), (5.0, 2, 0, 1, 0), (18.0, 1, 0, 0, 1),
+            (20.1, 2, 1, 1, 1), (23.0, 1, 0, 0, 1), (24.0, 2, 0, 1, 0)]
+    arc = {"b": 18.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1, "tb": 20.0, "tx": 2, "ty": 1, "tc": 0, "tmu": 1, "m": 0}
+    raw = {**_v3(rows, arcs=[arc]), "bpmEvents": [{"b": 0, "m": 120}, {"b": 8, "m": 60}]}
+    song = _mini_song(tmp / "fixers-r1" / "Self Test - Arc Tempo", {"Expert": ("ExpertStandard.dat", raw)})
+    acts = [act for _, act, _ in FA.plan(song.levels[0], song)]
+    if acts != ["drop"]:
+        fails.append(f"fix_arcs: an arc ending in the air 0.1 s before the other hand's block on that spot, after the "
+                     f"tempo halved: {acts}, not taken out")
+    # the arc's end onto a block 0.03 beats off on another spot: with red crowding there, not; the way clear, or
+    # the block on the arc's own spot, yes
+    got = []
+    for i, (spot, crowd) in enumerate((((2, 2), True), ((2, 2), False), ((1, 0), True))):
+        rows = [(2.0 + 2 * k, 0, 0, 0, 1 if k % 2 == 0 else 0) for k in range(12)]        # (red keeps time in lane 0)
+        rows += [(8.0, 1, 0, 1, 1), (10.03, *spot, 1, 0), (14.0, 2, 0, 1, 1)] + ([(10.1, 2, 1, 0, 0)] if crowd else [])
+        arc = {"b": 8.0, "c": 1, "x": 1, "y": 0, "d": 1, "mu": 1, "tb": 10.0, "tx": 1, "ty": 0, "tc": 0, "tmu": 1, "m": 0}
+        s = _mini_song(tmp / "fixers-r1" / f"Self Test - Snap {i}", {"Expert": ("ExpertStandard.dat", _v3(sorted(rows), arcs=[arc]))})
+        got.append([act for _, act, _ in FA.plan(s.levels[0], s)])
+    if "snap" in got[0] or got[1] != ["snap"] or got[2] != ["snap"]:
+        fails.append(f"fix_arcs: an arc's end onto a block a hair off on another spot, red crowding there / the way clear "
+                     f"/ on its own spot: {got} (expected no snap, snap, snap)")
+    # two entries alike (a block drawn twice): each block its own
+    entries = [{"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1, "a": 0}, {"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1, "a": 15}]
+    out = FA.cube_entries(entries, [Note(4.0, 1, 0, 0, 1), Note(4.0, 1, 0, 0, 1)])
+    if sorted(o.get("a") for o in out) != [0, 15]:
+        fails.append(f"fix_arcs: a block drawn twice written back with one entry twice ({[o.get('a') for o in out]})")
+    # --follow-voice: voice_arcs turns a first block and steps a block aside in place, in a span it does not keep
+    lvl = song.levels[0]
+    before = [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes]
+
+    def complete(lv, arcs, chains, *a):
+        lv.notes[0].d, lv.notes[1].x = 8, 3
+        return []
+    keep = {k: getattr(VA, k) for k in ("level_audit", "off_count", "complete", "missing", "count")}
+    VA.level_audit, VA.off_count, VA.complete = (lambda *a, **k: {}), (lambda *a, **k: 0), complete
+    VA.missing, VA.count = (lambda *a, **k: []), (lambda *a, **k: 0)
+    try:
+        ctx = types.SimpleNamespace(voice=types.SimpleNamespace(a=types.SimpleNamespace(onsets=[])))
+        FA.follow_voice(song, lvl, ctx, None, None)
+    finally:
+        for k, v in keep.items():
+            setattr(VA, k, v)
+    if [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes] != before:
+        fails.append("fix_arcs --follow-voice: the caller's level kept the blocks voice_arcs turned and stepped aside")
+    print("fixers r1, fix_arcs: the level's own clock, snaps with the way clear, entries alike, the caller's blocks kept"
+          if not fails else "fixers r1, fix_arcs: FAILED")
+    return fails
+
+
+def fixers_r1_retime_checks(tmp: Path) -> list[str]:
+    """fix_timing.py's re-timing on made-up levels: a chain moves whole with its first block in v3 and v4
+    files (until 1.9.1 its end moved by the correction at its own moment: at a stretch's edge it came out
+    squashed or ran backwards); a wall a mapper gave a negative length keeps it (until 1.9.1 it became 0
+    long); an object no correction reaches keeps its beat exactly, in a v4 level on two tempo regions (until
+    1.9.1 every beat was rounded on the way); and a level thinned from another takes every round of that
+    level's correction (the measures stood in for; until 1.9.1 only the first)."""
+    import contextlib
+    import io
+    import types
+    import fix_timing as FT
+    import timing as TM
+    from bsmap import Level, Song, parse_beatmap
+    fails = []
+
+    def level(song, raw):
+        ver, notes, bombs, walls, arcs, chains, _ = parse_beatmap(raw)
+        lv = Level("Expert", "Standard", "ExpertStandard.dat", ver, 16.0, 0.0, notes, bombs, walls, arcs, chains, raw, None)
+        song.timeline(lv)
+        return lv
+
+    plain = Song(tmp, tmp / "Info.dat", {}, "2.1.0", "Self Test", "Self Test", 120.0, "song.egg", 0.0)
+    # a stretch from 5 to 10 s ends on red's block at beat 20 (10 s), where a chain a quarter beat long starts;
+    # a wall of negative length (a fake wall) at beat 14
+    rows = [(10.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(11)] + [(24.0, 1, 0, 0, 1)]
+    raw3 = {**_v3(rows, walls=[(14.0, 0, 0, -1.0, 1, 5)]),
+            "burstSliders": [{"b": 20.0, "x": 1, "y": 0, "c": 0, "d": 1, "tb": 20.25, "tx": 1, "ty": 0, "sc": 4, "s": 1}]}
+    raw4 = {"version": "4.0.0", "colorNotes": [{"b": r[0], "r": 0, "i": 0} for r in rows],
+            "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1, "a": 0}], "bombNotes": [], "bombNotesData": [],
+            "obstacles": [{"b": 14.0, "r": 0, "i": 0}], "obstaclesData": [{"x": 0, "y": 0, "d": -1.0, "w": 1, "h": 5}],
+            "arcs": [], "arcsData": [], "chains": [{"hb": 20.0, "tb": 20.25, "hr": 0, "tr": 0, "i": 0, "ci": 0}],
+            "chainsData": [{"tx": 1, "ty": 0, "c": 4, "s": 1}], "spawnRotations": [], "spawnRotationsData": []}
+    lv3 = level(plain, raw3)
+    bad = []
+    for lag in (0.06, 0.12):
+        st_ = [{"t0": 5.0, "t1": 10.0, "lag": lag}]
+        o3, o4 = FT.retime_raw(raw3, plain, lv3, 0.0, st_), FT.retime_raw(raw4, plain, lv3, 0.0, st_)
+        ch3, ch4 = o3["burstSliders"][0], o4["chains"][0]
+        head = next(o["b"] for o in o3["colorNotes"] if o["c"] == 0 and abs(o["b"] - 20.0) < 0.5)
+        w4 = o4["obstaclesData"][o4["obstacles"][0]["i"]]["d"]
+        if abs(ch3["tb"] - ch3["b"] - 0.25) > 1e-3 or abs(ch4["tb"] - ch4["hb"] - 0.25) > 1e-3 or abs(ch3["b"] - head) > 1e-3:
+            bad.append(f"lag {lag}: chain v3 {ch3['b']}-{ch3['tb']}, v4 {ch4['hb']}-{ch4['tb']}, its block at {head}")
+        if o3["obstacles"][0]["d"] != -1.0 or w4 != -1.0:
+            bad.append(f"lag {lag}: the fake wall's length {o3['obstacles'][0]['d']} (v3), {w4} (v4)")
+    if bad:
+        fails.append(f"fix_timing: a re-timed stretch's chain or fake wall: {bad}")
+    # a v4 level on two tempo regions (120 BPM to 10 s, 120 BPM on twice the beats after): a stretch from 12 to 18 s
+    regions = Song(tmp, tmp / "Info.dat", {}, "4.0.1", "Self Test", "Self Test", 120.0, "song.egg", 0.0,
+                   regions=[(0.0, 10.0, 0.0, 20.0), (10.0, 40.0, 20.0, 80.0)])
+    rawc = {"version": "4.0.0", "colorNotes": [{"b": 2.123456 + 1.5 * k, "r": 0, "i": k % 2} for k in range(40)],
+            "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1, "a": 0}, {"x": 2, "y": 0, "c": 1, "d": 1, "a": 0}],
+            "bombNotes": [{"b": 33.333333, "r": 0, "i": 0}], "bombNotesData": [{"x": 0, "y": 2}],
+            "obstacles": [{"b": 5.555555, "r": 0, "i": 0}, {"b": 40.777777, "r": 0, "i": 0}],
+            "obstaclesData": [{"x": 0, "y": 0, "d": 1.234567, "w": 1, "h": 5}],
+            "arcs": [], "arcsData": [], "chains": [], "chainsData": []}
+    outc = FT.retime_raw(rawc, regions, level(regions, rawc), 0.0, [{"t0": 12.0, "t1": 18.0, "lag": 0.04}])
+    objs = list(zip(rawc["colorNotes"] + rawc["bombNotes"] + rawc["obstacles"],
+                    outc["colorNotes"] + outc["bombNotes"] + outc["obstacles"]))
+    inside = [(a["b"], o["b"]) for a, o in objs if 11.9 <= regions.beat_to_sec(a["b"]) <= 18.1]
+    outside = [(a["b"], o["b"]) for a, o in objs if not 11.8 <= regions.beat_to_sec(a["b"]) <= 18.2]
+    if any(a == o for a, o in inside) or any(a != o for a, o in outside) or outc["obstaclesData"] != rawc["obstaclesData"]:
+        fails.append(f"fix_timing: in a v4 level on two tempo regions, objects outside the re-timed stretch changed "
+                     f"({[x for x in outside if x[0] != x[1]][:3]}) or ones inside it did not move")
+    # a level thinned from another (every other pair of its blocks) when the denser one is re-timed in two rounds
+    f = tmp / "fixers-r1" / "Self Test - Rounds"
+    rows = [(4.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(48)]
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", _v3(rows)),
+                   "Hard": ("HardStandard.dat", _v3([r for k, r in enumerate(rows) if k % 4 < 2]))})
+    (f / "song.egg").write_bytes(b"\0")
+    first = {"whole": None, "stretches": [{"t0": 5.0, "t1": 10.0, "lag": -0.04}], "measured": True}
+    second = {"whole": None, "stretches": [{"t0": 6.0, "t1": 8.0, "lag": -0.02}], "measured": True}
+    none = {"whole": None, "stretches": [], "measured": True}
+    seen: dict = {}
+    later = [second]
+
+    def findings(song, lv, music, grid, audio_timed):
+        seen[lv.filename] = seen.get(lv.filename, 0) + 1
+        return {"off_time": [], "drift": first if seen[lv.filename] == 1 else none}
+    keep = (check.timing_findings, TM.music_of, TM.grid_of, TM.drift, FT.ladder)
+    check.timing_findings, FT.ladder = findings, (lambda *a, **k: [1.0, 2.0])
+    TM.music_of, TM.grid_of = (lambda *a, **k: types.SimpleNamespace()), (lambda *a, **k: types.SimpleNamespace(trusted=True, mult=1))
+    TM.drift = lambda *a, **k: later.pop(0) if later else none
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            rep = FT.fix_song(f, None, True)
+    finally:
+        check.timing_findings, TM.music_of, TM.grid_of, TM.drift, FT.ladder = keep
+    got = {r["level"]: (sum(c.startswith("re-timed") for c in r.get("changes", [])), r.get("kept")) for r in rep}
+    if got.get("Expert") != (2, True) or got.get("Hard") != (2, True):
+        fails.append(f"fix_timing: a level thinned from one re-timed in two rounds: (rounds, kept) {got}, both (2, True) expected")
+    print("fixers r1, fix_timing: chains whole, fake walls kept, untouched beats exact, every round for a thinned level"
+          if not fails else "fixers r1, fix_timing: FAILED")
+    return fails
+
+
+def fixers_r1_one_saber_timing_checks(song, tmp: Path) -> list[str]:
+    """fix_timing.py on a made-up One Saber level made from the audio (on the self-test's song): blue cuts on
+    the kicks, and an arc lands 40 ms after a beat where nothing sounds (check.py: off the beat). fix_timing
+    moves the block, and the arc's end with it, onto the beat, and check.py finds the level in time (until
+    1.9.1 it left One Saber levels as they were, while check.py sent the user to it for them)."""
+    import contextlib
+    import io
+    import fix_timing as FT
+    import timing as TM
+    fails = []
+    f = _copy_song(song, tmp, "fixers-r1-one-saber")
+    fn = "HardOneSaber.audio.generated.dat"
+    beats = sorted([float(b) for b in range(4, 133, 2)] + [67.08])
+    rows = [(b, 2, 0, 1, 1 if k % 2 == 0 else 0) for k, b in enumerate(beats)]
+    d = {b: r[4] for b, r in zip(beats, rows)}
+    arc = {"b": 66.0, "c": 1, "x": 2, "y": 0, "d": d[66.0], "mu": 1, "tb": 67.08, "tx": 2, "ty": 0, "tc": d[67.08],
+           "tmu": 1, "m": 0}
+    (f / fn).write_text(json.dumps(_v3(rows, arcs=[arc])), encoding="utf-8")
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    info["_difficultyBeatmapSets"].append({"_beatmapCharacteristicName": "OneSaber", "_difficultyBeatmaps": [
+        {"_difficulty": "Hard", "_difficultyRank": 5, "_beatmapFilename": fn, "_noteJumpMovementSpeed": 10.0,
+         "_noteJumpStartBeatOffset": 0.0}]})
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+
+    def judged():
+        s = load_song(f)
+        lv = next(x for x in s.levels if x.characteristic == "OneSaber")
+        music = TM.music_of(f / s.song_file)
+        grid = TM.grid_of(music, s.bpm)
+        ht = TM.human_timed(s.levels)
+        return lv, check.timing_findings(s, lv, music, grid, lv.generated and id(lv) not in ht)["off_time"]
+    lv, off0 = judged()
+    land = next(n.t for n in lv.notes if abs(n.b - 67.08) < 1e-6)
+    if not any(abs(o["t"] - land) < 0.01 for o in off0):
+        fails.append(f"one saber timing: the arc's end 40 ms after the beat is not found off time ({off0}): the case tests nothing")
+    with contextlib.redirect_stdout(io.StringIO()):
+        FT.main([str(f), "--levels", "Hard"])
+    lv, off1 = judged()
+    there = [n.b for n in lv.notes if 66.5 < n.b < 67.5]
+    tails = [float(s_["tb"]) for s_ in lv.raw.get("sliders", [])]
+    if off1 or len(there) != 1 or abs(there[0] - 67.0) > 0.02 or not any(abs(t - there[0]) < 1e-3 for t in tails):
+        fails.append(f"one saber timing: fix_timing left the arc's end off the beat (block at {there}, arc ends {tails}, "
+                     f"off time {off1})")
+    print("fixers r1, fix_timing on One Saber: the arc's end moved onto the beat" if not fails
+          else "fixers r1, fix_timing on One Saber: FAILED")
+    return fails
+
+
+def _r1_v4_song(folder: Path, regions: list, level: dict) -> Path:
+    """A made-up v4 song folder (Info.dat, AudioData.dat with these tempo regions (sec0, sec1, beat0, beat1),
+    an empty lightshow) with one Standard Expert level, Expert.dat; no audio."""
+    folder.mkdir(parents=True)
+    fs = 44100
+    info = {"version": "4.0.1", "song": {"title": folder.name, "subTitle": "", "author": "Self Test"},
+            "audio": {"songFilename": "song.egg", "songDuration": regions[-1][1], "audioDataFilename": "AudioData.dat",
+                      "bpm": 120.0, "lufs": 0, "previewStartTime": 0, "previewDuration": 10},
+            "songPreviewFilename": "song.egg", "coverImageFilename": "", "environmentNames": ["DefaultEnvironment"],
+            "colorSchemes": [], "difficultyBeatmaps": [
+                {"characteristic": "Standard", "difficulty": "Expert", "beatmapAuthors": {"mappers": [], "lighters": []},
+                 "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0, "noteJumpMovementSpeed": 16,
+                 "noteJumpStartBeatOffset": 0, "lightshowDataFilename": "Lightshow.dat", "beatmapDataFilename": "Expert.dat"}]}
+    audio_data = {"version": "4.0.0", "songChecksum": "", "songSampleCount": int(regions[-1][1] * fs), "songFrequency": fs,
+                  "bpmData": [{"si": int(s0 * fs), "ei": int(s1 * fs), "sb": b0, "eb": b1} for s0, s1, b0, b1 in regions],
+                  "lufsData": []}
+    for name, data in (("Info.dat", info), ("AudioData.dat", audio_data), ("Expert.dat", level),
+                       ("Lightshow.dat", {"version": "4.0.0", "basicEvents": [], "basicEventsData": []})):
+        (folder / name).write_text(json.dumps(data), encoding="utf-8")
+    return folder
+
+
+def fixers_r1_wall_checks(tmp: Path) -> list[str]:
+    """fix_walls.py on made-up v4 songs: a wall over a block where the song's tempo map runs twice as fast is
+    cut by the seconds around the block on the level's own clock (until 1.9.1 by the level's own tempo
+    changes only: on a tempo map the piece before ended half a second too close); and a v4 wall's custom
+    data, in its moment and its shape row, stays with the pieces cut from it (until 1.9.1 it was lost)."""
+    import contextlib
+    import io
+    import fix_walls as FW
+    fails = []
+
+    def level(walls):
+        return {"version": "4.0.0",
+                "colorNotes": [{"b": 8.0, "r": 0, "i": 0}, {"b": 50.0, "r": 0, "i": 1}, {"b": 52.0, "r": 0, "i": 2}],
+                "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1, "a": 0}, {"x": 0, "y": 0, "c": 0, "d": 1, "a": 0},
+                                   {"x": 3, "y": 0, "c": 1, "d": 1, "a": 0}],
+                "bombNotes": [], "bombNotesData": [], "arcs": [], "arcsData": [], "chains": [], "chainsData": [],
+                "spawnRotations": [], "spawnRotationsData": [], **walls}
+    # 120 BPM, twice as fast from 10 s (beat 20): red's block at beat 50 (17.5 s) in lane 0, under a wall there
+    # from beat 40 (15 s) to 60 (20 s)
+    f = _r1_v4_song(tmp / "fixers-r1" / "Self Test - Wall Regions", [(0.0, 10.0, 0.0, 20.0), (10.0, 30.0, 20.0, 100.0)],
+                    level({"obstacles": [{"b": 40.0, "r": 0, "i": 0}],
+                           "obstaclesData": [{"x": 0, "y": 0, "d": 20.0, "w": 1, "h": 5}]}))
+    with contextlib.redirect_stdout(io.StringIO()):
+        FW.main([str(f)])
+    lv = load_song(f).levels[0]
+    t = next(n.t for n in lv.notes if n.b == 50.0)
+    lane0 = [(round(w.t, 3), round(w.t_end, 3)) for w in lv.walls if w.x == 0]
+    over = [p for p in lane0 if p[0] < t + FW.GAP_S - 1e-3 and p[1] > t - (FW.HIDE_S + FW.HIDE_PAD_S) + 1e-3]
+    if not lane0 or over:
+        fails.append(f"fix_walls: on a tempo map, the wall over a block at {t:.2f} s cut to {lane0} (a piece within "
+                     f"{FW.HIDE_S + FW.HIDE_PAD_S:.2f} s before it or {FW.GAP_S:.2f} s after)")
+    # 120 BPM all through: the same wall and block, the wall with custom data in its moment and in its shape row
+    f = _r1_v4_song(tmp / "fixers-r1" / "Self Test - Wall Data", [(0.0, 30.0, 0.0, 60.0)],
+                    level({"obstacles": [{"b": 40.0, "r": 0, "i": 0, "customData": {"track": "wallA"}}],
+                           "obstaclesData": [{"x": 0, "y": 0, "d": 20.0, "w": 1, "h": 5,
+                                              "customData": {"color": [0.2, 0.4, 0.6, 1.0]}}]}))
+    with contextlib.redirect_stdout(io.StringIO()):
+        FW.main([str(f)])
+    raw = json.loads((f / "Expert.dat").read_text(encoding="utf-8"))
+    rows = raw.get("obstaclesData", [])
+    pieces = [(o.get("customData"), rows[o["i"]].get("customData") if 0 <= o.get("i", -1) < len(rows) else None)
+              for o in raw.get("obstacles", [])]
+    if len(pieces) < 2 or any(p != ({"track": "wallA"}, {"color": [0.2, 0.4, 0.6, 1.0]}) for p in pieces):
+        fails.append(f"fix_walls: a v4 wall's custom data not kept by the pieces cut from it: {pieces}")
+    print("fixers r1, fix_walls: cut by the level's own clock on a tempo map, a v4 wall's custom data kept"
+          if not fails else "fixers r1, fix_walls: FAILED")
+    return fails
+
+
+def fixers_r1_idle_wall_checks(tmp: Path) -> list[str]:
+    """idle_walls.py on a made-up level whose first block comes at 12 s, in a song whose audio is 3 s ahead of
+    its levels (a time offset of 3 s): no wall in the level's first seconds (LEAD_S; until 1.9.1 the lead-in
+    was measured on the audio's clock and walls came at once), and a bar is heard where it sounds: with the
+    audio silent until 9 s, the bar from 6 s (the audio's 9 s) gets walls and the one from 4 s none (until
+    1.9.1 each bar was heard 3 s early)."""
+    import types
+    import idle_walls as IW
+    fails = []
+    f = tmp / "fixers-r1" / "Self Test - Idle Offset"
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", _v3([(24.0 + k, 1 + k % 2, 0, k % 2, 1) for k in range(16)]))})
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    info["_songTimeOffset"] = 3.0
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    song = load_song(f)
+    lvl = song.levels[0]
+    walls, _ = IW.plan(song, lvl, None, 8.0)
+    early = sorted(round(w["b"] * 0.5, 2) for w in walls if w["b"] * 0.5 < IW.LEAD_S)
+    if not walls or early:
+        fails.append(f"idle_walls: with a time offset, walls in the level's first {IW.LEAD_S} s: {early} s")
+    heard = types.SimpleNamespace(duration=60.0, loudness=lambda t0, t1: 1.0 if t1 - t0 > 20 or t0 >= 9.0 else 0.0)
+    walls, _ = IW.plan(song, lvl, heard, 8.0)
+    bars = {b0: [w for w in walls if b0 <= w["b"] < b0 + 4] for b0 in (8.0, 12.0)}
+    if bars[8.0] or not bars[12.0]:
+        fails.append(f"idle_walls: with a time offset, the bars heard at the level's clock, not the audio's: walls in the "
+                     f"bar from 4 s {len(bars[8.0])} (silent), from 6 s {len(bars[12.0])} (sounding)")
+    print("fixers r1, idle_walls: lead-in on the level's clock, bars heard at the audio's"
+          if not fails else "fixers r1, idle_walls: FAILED")
+    return fails
+
+
+def fixers_r1_wiki_checks(tmp: Path) -> list[str]:
+    """fix_wiki.py on a made-up generated level: red's two-block hit at beat 20 (a down cut below an up cut,
+    a chain going up from the upper one) between red's up cuts: what the fix does with the stack leaves the
+    chain's first block cut along its chain (until 1.9.1 the stack was turned down, the chain still going up)."""
+    import fix_wiki as FWK
+    fails = []
+    rows = [(4.0 + k, 2, 0, 1, 1 if k % 2 == 0 else 0) for k in range(30)]               # (blue keeps time in lane 2)
+    rows += [(18.0, 1, 0, 0, 1), (19.0, 1, 0, 0, 0), (20.0, 1, 0, 0, 1), (20.0, 1, 1, 0, 0), (21.0, 1, 0, 0, 0),
+             (22.0, 1, 0, 0, 1)]
+    raw = {**_v3(sorted(rows)),
+           "burstSliders": [{"b": 20.0, "x": 1, "y": 1, "c": 0, "d": 0, "tb": 20.25, "tx": 1, "ty": 2, "sc": 3, "s": 1}]}
+    song = _mini_song(tmp / "fixers-r1" / "Self Test - Wiki Chain", {"Expert": ("ExpertStandard.generated.dat", raw)})
+    data, _, log = FWK.fix_level(song, song.levels[0])
+    out = data or raw
+    head = [o["d"] for o in out["colorNotes"] if o["b"] == 20.0 and o["c"] == 0 and (o["x"], o["y"]) == (1, 1)]
+    if head != [out["burstSliders"][0]["d"]]:
+        fails.append(f"fix_wiki: a chain's first block turned away from its chain ({head}, the chain {out['burstSliders'][0]['d']}; {log})")
+    print("fixers r1, fix_wiki: a chain's first block keeps its cut" if not fails else "fixers r1, fix_wiki: FAILED")
+    return fails
+
+
 def torn_pose_fix_checks() -> list[str]:
     """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
     cuts with it, rests 2.5 s and comes back on the other swing, so its next six blocks are cut opposite
@@ -9045,6 +9447,13 @@ def main() -> int:
         fails += wiki_look_checks(song, Path(tmp))
         fails += fix_cubes_more_checks(Path(tmp))
         fails += torn_pose_fix_checks()
+        fails += fixers_r1_cube_checks(Path(tmp))
+        fails += fixers_r1_arc_checks(Path(tmp))
+        fails += fixers_r1_retime_checks(Path(tmp))
+        fails += fixers_r1_one_saber_timing_checks(song, Path(tmp))
+        fails += fixers_r1_wall_checks(Path(tmp))
+        fails += fixers_r1_idle_wall_checks(Path(tmp))
+        fails += fixers_r1_wiki_checks(Path(tmp))
         fails += one_saber_ladder_checks(song, Path(tmp))
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()

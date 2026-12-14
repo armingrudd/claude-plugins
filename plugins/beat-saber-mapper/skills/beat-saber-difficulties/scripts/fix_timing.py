@@ -10,8 +10,9 @@ Usage:
    arcs, chains; in v2 and v3 files the level's lights too) moves by the measured lag, so the patterns
    stay exactly as the mapper made them (a chain moves whole, with its first block). A stretch's
    correction reaches EDGE_S past its first and last block (a wall or a light right at its edge goes
-   with it). The level is measured again after each correction, up to DRIFT_ROUNDS times. A level
-   thinned from another (sharing its block moments) takes that level's correction, every round of it.
+   with it); an object no correction reaches keeps its beat exactly as written. The level is measured
+   again after each correction, up to DRIFT_ROUNDS times. A level thinned from another (sharing its
+   block moments) takes that level's correction, every round of it.
 2. Off-time blocks (levels made from the audio): each moves onto the nearest sound in time within
    0.2 s (timing.plan_fixes: one on the beat first, else a clear hit or a sung syllable), else it is
    taken out, with an arc or chain that starts or ends on it. An arc's landing block only snaps onto
@@ -27,8 +28,9 @@ Usage:
 3. Bombs (levels made from the audio): a moved or removed block can leave a bomb where a saber now
    swings; in every level changed here such a bomb moves to a free cell or goes, as fix_cubes.py's
    pass 8 does (elements.clear_bomb_paths).
-The Standard and One Saber levels, the ones check.py checks and judges the timing of (until 1.9.1
-Standard levels only, while check.py sent the user here for a One Saber level too).
+It works on the Standard and One Saber levels, the ones check.py checks and judges the timing of
+(until 1.9.1 Standard levels only, while check.py sent the user here for a One Saber level too);
+--levels names difficulties, of both.
 A level is changed only when its timing gets better and nothing else gets worse: the preview's marks
 (errors in any level; in a generated level its style notes too; in a One Saber level its view marks
 too) do not grow and the ladder of the level's mode stays in order. Each changed file is first copied
