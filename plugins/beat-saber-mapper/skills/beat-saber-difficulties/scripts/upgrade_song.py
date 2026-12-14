@@ -219,8 +219,10 @@ def tail_cut(folder: Path, y, sr: int) -> tuple[object, dict]:
     if heard is None:
         return None, {"tail": "left: the audio is silent or too short to tell"}
     song = load_song(folder)
-    if song.song_offset:
-        return None, {"tail": "left: the song has a time offset (_songTimeOffset)"}
+    if song.song_offset:                                    # (the note names what works it in: until 1.9.1 nothing)
+        from swap_audio import offset_fix
+        return None, {"tail": f"left: the song has a time offset (_songTimeOffset): {offset_fix(folder, song.song_file)}, "
+                              "then --tail"}
     last = object_end(song)
     end = heard + TAIL_KEEP_S if last is None else max(heard + TAIL_KEEP_S, last + TAIL_AFTER_LAST_S)
     done = {"heard_until_s": round(heard, 2), "last_object_s": None if last is None else round(last, 2)}
@@ -389,8 +391,10 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
                 rep["length"] = "added to its Info.dat v4"
             else:
                 rep["length"] = "shown already (Info.dat v4)"
-        elif float(info.get("_songTimeOffset", 0) or 0):
-            rep["length"] = "left: the song has a time offset (_songTimeOffset), which Info.dat v4 has no place for"
+        elif float(info.get("_songTimeOffset", 0) or 0):        # (the note names what works it in: until 1.9.1 nothing)
+            from swap_audio import offset_fix
+            rep["length"] = ("left: the song has a time offset (_songTimeOffset), which Info.dat v4 has no place for: "
+                             f"{offset_fix(folder, audio_name)}, then --length")
         elif game_fmt and game_fmt.get("format") != "v4":
             rep["length"] = f"left: Beat Saber {game_fmt.get('version')} shows no length for custom songs (1.34.5 and later do)"
         else:
@@ -445,10 +449,14 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
     if dry_run:
         rep["dry_run"] = True
         return rep
-    bdir.mkdir(parents=True)
+    import restore as R
+    no_folder = not bdir.parent.exists()
     manifest = {"when": stamp, "info": ip.name, "added": [], "audio": None, "sounds": False, "changed": []}
-    shutil.copy2(ip, bdir / ip.name)
+    # (all or nothing, the run's record too: a stop half way puts the song back as it was, its folder in .bsmapper
+    # gone; until 1.9.1 that folder stayed, and a stop after the writes left the song changed with no record)
     try:
+        bdir.mkdir(parents=True)
+        shutil.copy2(ip, bdir / ip.name)
         if audio_new is not None:
             import tempfile
             import timing as TM
@@ -488,18 +496,20 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
                 manifest["added"].append(name)
         if changed_info:
             ip.write_text(json.dumps(new_info, indent=2, ensure_ascii=False), encoding="utf-8")
+        left = [ip.name] if changed_info else []            # (each file as the run left it: --undo checks them)
+        left += ([audio.name] if audio_new is not None else []) + manifest["changed"] + manifest["added"]
+        left = list(dict.fromkeys(left))
+        record = {**manifest, "info_changed": changed_info, "left": {n: R.fingerprint(folder / n) for n in left}}
+        (bdir / "upgrade.json").write_text(json.dumps({**record, "report": rep}, indent=1, ensure_ascii=False), encoding="utf-8")
     except BaseException:
         _put_back(folder, bdir, manifest)
+        shutil.rmtree(bdir, ignore_errors=True)
+        if no_folder and bdir.parent.is_dir() and not any(bdir.parent.iterdir()):
+            bdir.parent.rmdir()
         raise
     finally:
         if work:
             shutil.rmtree(work, ignore_errors=True)
-    import restore as R
-    left = [ip.name] if changed_info else []                # (each file as the run left it: --undo checks them)
-    left += ([audio.name] if audio_new is not None else []) + manifest["changed"] + manifest["added"]
-    left = list(dict.fromkeys(left))
-    record = {**manifest, "info_changed": changed_info, "left": {n: R.fingerprint(folder / n) for n in left}}
-    (bdir / "upgrade.json").write_text(json.dumps({**record, "report": rep}, indent=1, ensure_ascii=False), encoding="utf-8")
     return rep
 
 

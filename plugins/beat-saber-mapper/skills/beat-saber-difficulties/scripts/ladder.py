@@ -374,10 +374,16 @@ def _save(bdir: Path, man: dict) -> None:
 
 
 def apply(folder: Path, p: dict) -> dict:
-    """Carry out plan p. All or nothing: when a step fails (a build that stops), the song is put back as it
-    was before the error is raised again."""
+    """Carry out plan p. All or nothing: when a step stops (a build that fails or exits, the result's ratings
+    after it), the song is put back as it was before the error or exit goes on (until 1.9.1 a stop in the
+    ratings left the ladder done, with no result). A plan that builds levels from the audio of a song with a
+    time offset is refused before anything changes, as create_song.py --into refuses it (until 1.9.1 they
+    were built so, that much off the song's own levels in the game)."""
     import restore as R
     song = load_song(folder)
+    if p.get("remake") or (p.get("one_saber") or {}).get("remake"):
+        from create_song import refuse_time_offset
+        refuse_time_offset(song)
     bs = folder / ".bsmapper"
     no_folder = not bs.exists()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -399,9 +405,14 @@ def apply(folder: Path, p: dict) -> dict:
     _save(bdir, man)
     try:
         lifted, parted, one = _apply(folder, p, song, bdir, man)
+        return _result(folder, p, bdir, lifted, parted, one)
     except BaseException:
         _put_back(folder, bdir, man)
         raise
+
+
+def _result(folder: Path, p: dict, bdir: Path, lifted, parted, one) -> dict:
+    """apply's result: the ladder now, each level's maker and problems, the One Saber ladder's."""
     after = load_song(folder)
     import preview
     rated = ratings(after)

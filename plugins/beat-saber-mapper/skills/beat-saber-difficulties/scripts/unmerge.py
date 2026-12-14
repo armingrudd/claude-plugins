@@ -16,11 +16,13 @@ moved aside to the archive, not deleted, and its scores come back if it is put b
 A merged song made in one of the originals' folders (merge.py until 1.9.0, when its name was that
 version's) is moved aside first. A merge made with --out moved no originals: there is nothing to
 put back. A merge that stopped half way (its merge.json says "complete": false) is put back as far
-as it went.
+as it went. An unmerge that stops half way (a folder held open) puts back what it did before the stop:
+PlayerData.dat and every folder as they were.
 """
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from datetime import datetime
@@ -91,36 +93,60 @@ def main():
         todo.append(o)
     pd = man.get("playerdata", {})
     moved = stayed = 0
-    if pd.get("path"):
-        pd_path = Path(pd["path"])
-        merged_id = man["score_moves"][0][2] if man.get("score_moves") else f"custom_level_{folder.name}"
-        base_name = man.get("report", {}).get("base") or Path(man["originals"][0]["from"]).name
-        old_ids = {f"custom_level_{Path(o['from']).name}" for o in man["originals"]}
-        favs_before: set = set()
-        before = folder / ".bsmapper" / "playerdata-backup" / pd_path.name     # (merge.py's copy)
-        if before.exists():
-            for player in json.loads(before.read_text(encoding="utf-8-sig")).get("localPlayers", []):
-                favs_before |= set(player.get("favoritesLevelIds", [])) & old_ids
-        files = [p for p in (pd_path, pd_path.with_name(pd_path.name + ".bak")) if p.exists()]
-        saved = folder / ".bsmapper" / "playerdata-before-unmerge"
-        saved.mkdir(parents=True, exist_ok=True)
-        for p in files:
-            if not (saved / p.name).exists():      # (a copy from an earlier try is from before any change)
-                shutil.copy2(p, saved / p.name)
-        for p in files:
-            data = json.loads(p.read_text(encoding="utf-8-sig"))
-            m, s = move_back(data, man, merged_id, f"custom_level_{base_name}", favs_before)
-            if p == pd_path:
-                moved, stayed = m, s
-            p.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
-    # park the merged folder in the archive (outside CustomLevels, so the game won't list it), first: it can sit in
-    # an original's folder (until 1.9.1 unmerge.py then refused for good)
-    keep = Path(man["originals"][0]["archived_to"]).parent / (folder.name + " (unmerged)")
-    if keep.exists():
-        keep = keep.with_name(f"{keep.name} {datetime.now():%Y%m%d-%H%M%S}")
-    shutil.move(str(folder), str(keep))
-    for o in todo:
-        shutil.move(o["archived_to"], o["from"])
+    # all or nothing: a step that stops (a folder held open, a full disk) puts back what the steps before it did,
+    # PlayerData.dat as it was and every folder where it was, before the stop goes on (until 1.9.1 a stop half way
+    # left some originals back and some archived, the merged folder aside: a state unmerge.py then refused)
+    pd_was, copies, parked, back = {}, [], None, []
+    saved = folder / ".bsmapper" / "playerdata-before-unmerge"
+    made_saved = not saved.exists()
+    try:
+        if pd.get("path"):
+            pd_path = Path(pd["path"])
+            merged_id = man["score_moves"][0][2] if man.get("score_moves") else f"custom_level_{folder.name}"
+            base_name = man.get("report", {}).get("base") or Path(man["originals"][0]["from"]).name
+            old_ids = {f"custom_level_{Path(o['from']).name}" for o in man["originals"]}
+            favs_before: set = set()
+            before = folder / ".bsmapper" / "playerdata-backup" / pd_path.name     # (merge.py's copy)
+            if before.exists():
+                for player in json.loads(before.read_text(encoding="utf-8-sig")).get("localPlayers", []):
+                    favs_before |= set(player.get("favoritesLevelIds", [])) & old_ids
+            files = [p for p in (pd_path, pd_path.with_name(pd_path.name + ".bak")) if p.exists()]
+            saved.mkdir(parents=True, exist_ok=True)
+            for p in files:
+                if not (saved / p.name).exists():  # (a copy from an earlier try is from before any change)
+                    shutil.copy2(p, saved / p.name)
+                    copies.append(p.name)
+            for p in files:
+                st = p.stat()
+                pd_was[p] = (p.read_bytes(), (st.st_atime_ns, st.st_mtime_ns))
+                data = json.loads(p.read_text(encoding="utf-8-sig"))
+                m, s = move_back(data, man, merged_id, f"custom_level_{base_name}", favs_before)
+                if p == pd_path:
+                    moved, stayed = m, s
+                p.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+        # park the merged folder in the archive (outside CustomLevels, so the game won't list it), first: it can sit
+        # in an original's folder (until 1.9.1 unmerge.py then refused for good)
+        keep = Path(man["originals"][0]["archived_to"]).parent / (folder.name + " (unmerged)")
+        if keep.exists():
+            keep = keep.with_name(f"{keep.name} {datetime.now():%Y%m%d-%H%M%S}")
+        shutil.move(str(folder), str(keep))
+        parked = keep
+        for o in todo:
+            shutil.move(o["archived_to"], o["from"])
+            back.append(o)
+    except BaseException:
+        for o in reversed(back):
+            shutil.move(o["from"], o["archived_to"])
+        if parked is not None:
+            shutil.move(str(parked), str(folder))
+        for p, (data, times) in pd_was.items():
+            p.write_bytes(data)
+            os.utime(p, ns=times)
+        for n in copies:
+            (saved / n).unlink(missing_ok=True)
+        if made_saved and saved.is_dir() and not any(saved.iterdir()):
+            saved.rmdir()
+        raise
     print(f"Restored {len(todo)} original folders. The merged folder was moved aside to '{keep}' "
           "(delete it when you're happy).")
     if pd.get("path"):

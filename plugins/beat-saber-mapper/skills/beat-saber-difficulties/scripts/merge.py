@@ -386,7 +386,9 @@ def fill_notes(raw: dict, version: str, gen_level: Level, gaps: list[tuple[float
         if major == "2":
             t0, d, x, w = o.get("_time", 0), o.get("_duration", 0), o.get("_lineIndex", 0), o.get("_width", 1)
         else:
-            t0, d, x, w = o.get("b", 0), o.get("d", 0), o.get("x", 0), o.get("w", 1)
+            # (a v3 wall with no "w" is 0 wide, as bsmap reads it: the game's files leave out what is 0; until
+            # 1.9.1 it was taken as one lane wide, and no block was filled in that lane next to it)
+            t0, d, x, w = o.get("b", 0), o.get("d", 0), o.get("x", 0), o.get("w", 0)
         wall_spans.append((t0 * 60 / base_bpm - 0.3, (t0 + d) * 60 / base_bpm + 0.3, x, x + w))
     added = []
     for n in gen_notes:
@@ -749,8 +751,10 @@ def main(argv=None):
     # listed, and no record: unmerge.py could not help)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     archive = None
+    made_archive = False
     if not args.out:
         archive = Path(args.archive) if args.archive else base.folder.parent.with_name(base.folder.parent.name + " (merged originals)")
+        made_archive = not archive.exists()
         archive.mkdir(parents=True, exist_ok=True)
     tmp = (archive or parent) / (new_folder.name + ".tmp-merge")
     if tmp.exists():
@@ -790,6 +794,8 @@ def main(argv=None):
         shutil.move(str(tmp), str(new_folder))
     except BaseException:
         _roll_back(tmp, new_folder, manifest)
+        if made_archive and archive.is_dir() and not any(archive.iterdir()):
+            archive.rmdir()                                 # (this run made it: until 1.9.1 it stayed, empty)
         raise
     print(json.dumps({**report, "playerdata": manifest.get("playerdata"), "originals": manifest["originals"]}, indent=1))
     return 0

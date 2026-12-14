@@ -591,7 +591,8 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
 - Undo: `python scripts/unmerge.py "<merged folder>"`. The originals come back, and each score
   of the merged song moves back to the level it was made from (PlayerData.dat is backed up first;
   a score with nowhere to go stays under the merged song's id). A merge written with `--out` moved
-  nothing: there is nothing to put back (delete the copy).
+  nothing: there is nothing to put back (delete the copy). An unmerge that stops half way puts
+  PlayerData.dat and every folder back as they were.
 
 ## E. Check and rate
 
@@ -962,6 +963,13 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
   `other_modes_set_aside`); offer `create_song.py --into --one-saber` for the new one.
 - AI-made levels (`*.generated.dat`) from an edit that was much shorter are better made again
   from the new audio (`create_song.py --into ... --replace`) than filled.
+- **A song with a time offset** (a v2 Info.dat's `_songTimeOffset`: its levels play that much off
+  its audio): `create_song.py --into` and `ladder.py --apply` refuse it, and `upgrade_song.py`
+  leaves its length and end. Swapping it onto its own audio file
+  (`swap_audio.py "<song folder>" "<song folder>/<its audio file>"`) works the offset into every
+  level, each object sounding when it did, and sets it to 0 (the audio at the game's loudness, as
+  in every swap); their messages name that command. It changes every level file: ask the user,
+  then `--finish`.
 - The old audio and files wait in `.bsmapper/audio-swap-pending/` until `--finish` (the user
   checks the song in the preview first) or `--undo`, which puts back the whole song, `.bsmapper`
   too. Earlier restore points belong to the old timing, so they wait there too and go with
@@ -999,7 +1007,10 @@ python scripts/ladder.py "<song folder>" --undo
   aside with the rest.
 - Show the plan and ask before `--apply` when human levels would be set aside: they are the
   mapper's work (kept in `.bsmapper/ladder-<time>/`, `--undo` puts them back).
-- `--apply` is all or nothing: a build that fails puts the song back. `--undo` puts back the whole
+- `--apply` is all or nothing: a build, or a step after it, that stops (an error, an exit) puts the
+  song back. A plan that builds levels on a song with a time offset (`_songTimeOffset`) is refused
+  before anything changes, as `create_song.py --into` refuses it (section G: its own audio swapped in
+  works the offset in). `--undo` puts back the whole
   song (the song's records in `.bsmapper` and a lightshow the build wrote over too), the latest
   ladder only while the files it left (Info.dat, the levels it made) are still as it left them. When another tool changed one since (a fixer, levels added with
   `--into`, `upgrade_song.py`), it changes nothing and names the files: undo that change first, or
