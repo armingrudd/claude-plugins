@@ -10200,8 +10200,10 @@ def editors_r1_stops_checks(tmp: Path) -> list[str]:
     whose openings exit, a remake whose ratings stop (until 1.9.1 they waited, with no report); unmerge.py when
     an original cannot be moved back (until 1.9.1 the folders stayed half moved, PlayerData.dat changed); merge.py
     when its write stops leaves no archive folder it made (until 1.9.1 it stayed); restore.all_or_nothing, which
-    puts back the files and records of the runs that change a song in place, their times too. Each part on its
-    own: one that cannot run says so and the others still run."""
+    puts back the files and records of the runs that change a song in place, their times too; restore.py that
+    stops on a copy held open keeps its record, so running it again finishes (until 1.9.1 its files went in a
+    set's order, and a stop after the record left the rest for good). Each part on its own: one that cannot run
+    says so and the others still run."""
     import contextlib
     import io
     import os
@@ -10399,15 +10401,53 @@ def editors_r1_stops_checks(tmp: Path) -> list[str]:
                 (h / ".bsmapper" / "manifest.json").write_text("{}", encoding="utf-8")
                 _er1_exit()
         _er1_stop(fails, "2: restore.all_or_nothing (a .bsmapper the run made)", [h], run2, SystemExit)
+    def restore_part():                                     # (restore.py stopped by a copy held open)
+        f = song("Self Test - Restore")
+        before = _er1_all(f)
+        old_order = lambda c: list({"manifest.json", "Info.dat.original"} | {c})  # noqa: E731
+        # (a copy whose name the set restore.py used until 1.9.1 gives after the manifest, so that there the stop
+        # on it came after the record went: the order is this process's own, and about 1 run in 8 has none)
+        cands = [f"ExpertStandard.dat.before-x{i}" for i in range(64)]
+        b = next((c for c in cands if old_order(c).index("manifest.json") < old_order(c).index(c)), cands[0])
+        bs = f / ".bsmapper"
+        bs.mkdir()
+        shutil.copy2(f / "ExpertStandard.dat", bs / b)
+        shutil.copy2(f / "Info.dat", bs / "Info.dat.original")
+        (f / "ExpertStandard.dat").write_text(json.dumps(_v3(_beat_rows(2, 8))), encoding="utf-8")
+        (f / "EasyStandard.generated.dat").write_text(json.dumps(lv), encoding="utf-8")
+        info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+        info["_songSubName"] = "changed"
+        (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        (bs / "manifest.json").write_text(json.dumps({
+            "info_file": "Info.dat", "generated": [{"file": "EasyStandard.generated.dat"}],
+            "edited": [{"file": "ExpertStandard.dat", "backup": b, "when": "2026-01-01 00:00:00"}]}), encoding="utf-8")
+        real = Path.unlink
+
+        def held(self, missing_ok=False):
+            if self.name == b:
+                raise PermissionError("made-up: held open")
+            return real(self, missing_ok=missing_ok)
+        with _er1_patch([(Path, "unlink", held)]):
+            try:
+                R.restore(f)
+                fails.append("2: restore.py with a copy held open did not stop")
+            except PermissionError:
+                pass
+        if not (bs / "manifest.json").is_file():
+            fails.append("2: restore.py stopped by a copy held open had taken away its record: run again, it cannot finish")
+        R.restore(f)
+        if _er1_all(f) != before:
+            fails.append("2: restore.py stopped by a copy held open, then run again, did not put the song back: "
+                         f"{sorted(k for k in set(before) | set(_er1_all(f)) if before.get(k) != _er1_all(f).get(k))[:6]}")
     for part in (ladder_part, upgrade_part, generate_part, retempo_part, refill_part, swap_part, remake_part,
-                 unmerge_part, merge_part, helper_part):
+                 unmerge_part, merge_part, helper_part, restore_part):
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 part()
         except (Exception, SystemExit) as e:  # noqa: BLE001
             fails.append(f"stops: {part.__name__} could not run: {e.__class__.__name__}: {e}")
-    print("stops (round 1b): ladder, upgrade, generate, retempo, refill, swap, lead-in, remake, unmerge, merge"
-          if not fails else "stops (round 1b): FAILED")
+    print("stops (round 1b): ladder, upgrade, generate, retempo, refill, swap, lead-in, remake, unmerge, merge, "
+          "restore" if not fails else "stops (round 1b): FAILED")
     return fails
 
 

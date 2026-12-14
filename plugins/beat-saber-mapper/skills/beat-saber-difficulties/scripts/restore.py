@@ -9,7 +9,8 @@ The song's own records in .bsmapper stay: its moves, look and lyrics, how its au
 (audio_prep.json) and the sounds heard before a lead-in (sounds.json). So do the records other tools
 undo themselves: a merge (merge.json and the player data backup, for unmerge.py), an evened ladder
 (ladder-<time>/, ladder.py --undo) and a swapped recording (audio-swap-pending/, swap_audio.py
---undo or --finish). While a ladder or a swap is still waiting, undo that first.
+--undo or --finish). While a ladder or a swap is still waiting, undo that first. A restore that stops
+half way (a file held open) is finished by running it again.
 """
 from __future__ import annotations
 
@@ -384,9 +385,11 @@ def restore(folder: Path) -> str:
     if orig.exists():
         shutil.copy2(orig, folder / man.get("info_file", "Info.dat"))
     # what those tools wrote goes (the manifest, Info.dat.original and the copies it names); the
-    # song's own records and every folder (another tool's record) stay
-    names = {"manifest.json", "Info.dat.original"} | {str(e["backup"]) for e in man.get("edited", []) if e.get("backup")}
-    for n in names:
+    # song's own records and every folder (another tool's record) stay. The manifest goes last: a run that
+    # stops before the end (a file held open) is finished by running it again (until 1.9.1 they went in a
+    # set's order, and a stop after the manifest left the rest for good, an Info.dat.original later tools kept)
+    names = {"Info.dat.original"} | {str(e["backup"]) for e in man.get("edited", []) if e.get("backup")}
+    for n in [*sorted(names - {"manifest.json"}), "manifest.json"]:
         p = bdir / n
         if p.is_file() and p.parent == bdir:
             p.unlink()
