@@ -7264,6 +7264,47 @@ def preview_r1_flow_dot_checks() -> list[str]:
     return fails
 
 
+def preview_r1_light_f_checks() -> list[str]:
+    """1.9.1, the preview's audit: a v3 or v4 basic light event with no brightness has brightness 0 (official
+    files leave out every field whose value is 0, as bsmap reads a v4 lightshow), a v2 event with none full
+    brightness (made-up songs: an event on at full, then one fading to brightness 0 with its field left out)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        v3 = {"version": "3.3.0", "colorNotes": [{"b": 2, "x": 1, "y": 0, "c": 0, "d": 1}],
+              "basicBeatmapEvents": [{"b": 4, "et": 1, "i": 1, "f": 1.0}, {"b": 6, "et": 4, "i": 4}]}
+        v2 = {"_version": "2.6.0", "_notes": [{"_time": 2, "_lineIndex": 1, "_lineLayer": 0, "_type": 0, "_cutDirection": 1}],
+              "_events": [{"_time": 4, "_type": 1, "_value": 1}]}
+        for name, raw, meant in (("v3", v3, [1.0, 0.0]), ("v2", v2, [1.0])):
+            song = _mini_song(root / f"Zq {name}", {"Hard": ("HardStandard.dat", raw)})
+            lv = song.levels[0]
+            got = [e[3] for e in PV.light_events(song, lv)], [e[3] for e in PV._basic_and_boost(song, lv)[0]]
+            if got != (meant, meant):
+                fails.append(f"preview r1: {name} light brightness read {got}, meant {meant} (a left-out v3 brightness is 0)")
+        v4 = root / "Zq Four"
+        v4.mkdir()
+        show = {"version": "4.0.0", "basicEvents": [{"b": 4, "i": 0}, {"b": 6, "i": 1}],
+                "basicEventsData": [{"t": 1, "i": 1, "f": 1.0}, {"t": 1, "i": 4}]}
+        (v4 / "Show.dat").write_text(json.dumps(show), encoding="utf-8")
+        (v4 / "Hard.dat").write_text(json.dumps({"version": "4.0.0", "colorNotes": [{"b": 2, "i": 0}],
+                                                 "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1}]}), encoding="utf-8")
+        (v4 / "Info.dat").write_text(json.dumps({"version": "4.0.1", "song": {"title": "Zq Four", "author": "Self Test"},
+                                                 "audio": {"songFilename": "song.egg", "bpm": 120.0},
+                                                 "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
+                                                                         "beatmapDataFilename": "Hard.dat", "lightshowDataFilename": "Show.dat",
+                                                                         "noteJumpMovementSpeed": 16, "noteJumpStartBeatOffset": 0}]}),
+                                     encoding="utf-8")
+        from bsmap import lights_v4_to_v3
+        s4 = load_song(v4)
+        lv = s4.levels[0]
+        got = [e[3] for e in PV.light_events(s4, lv)], [e[3] for e in PV._basic_and_boost(s4, lv)[0]]
+        bs = [float(e["f"]) for e in lights_v4_to_v3(show)[0]]
+        if got != ([1.0, 0.0], [1.0, 0.0]) or bs != [1.0, 0.0]:
+            fails.append(f"preview r1: v4 light brightness read {got} (bsmap {bs}), meant [1.0, 0.0]")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9466,6 +9507,7 @@ def main() -> int:
         fails += preview_r1_tempo_checks()
         fails += preview_r1_check_mark_checks()
         fails += preview_r1_flow_dot_checks()
+        fails += preview_r1_light_f_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

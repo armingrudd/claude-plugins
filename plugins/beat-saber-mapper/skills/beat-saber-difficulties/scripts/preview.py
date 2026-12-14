@@ -682,7 +682,10 @@ def group_lit(song, lvl, env: str | None = None) -> bool:
 def light_events(song, lvl) -> list[list]:
     """The level's basic lighting events as [seconds, type, value, brightness] (v2 _events, v3
     basicBeatmapEvents, v4 the song's lightshow file). Group lighting (v3/v4 event boxes) is
-    not read; the page then makes lights that pulse with the hits."""
+    not read; the page then makes lights that pulse with the hits. A v3/v4 event with no
+    brightness has brightness 0 (official files leave out every field whose value is 0; until 1.9.1
+    it was read as full brightness); a v2 event with none full brightness (older files have no
+    _floatValue)."""
     raw, out = lvl.raw or {}, []
     sec = lambda b: round(song.beat_to_sec(float(b), lvl.bpm_changes), 4)  # noqa: E731
     major = _version_of(raw).split(".")[0] if raw else "2"
@@ -693,7 +696,7 @@ def light_events(song, lvl) -> list[list]:
     elif major == "3":
         for e in raw.get("basicBeatmapEvents", []):
             if e.get("et", 0) in LIGHT_TYPES:
-                out.append([sec(e.get("b", 0)), e.get("et", 0), int(e.get("i", 0)), float(e.get("f", 1))])
+                out.append([sec(e.get("b", 0)), e.get("et", 0), int(e.get("i", 0)), float(e.get("f", 0))])
     else:
         p = song_path(song, _info_entry(song, lvl).get("lightshowDataFilename"))   # (until 1.9.1 any path)
         if p:
@@ -706,7 +709,7 @@ def light_events(song, lvl) -> list[list]:
                 i = e.get("i", 0)
                 d = data[i] if 0 <= i < len(data) else {}
                 if d.get("t", 0) in LIGHT_TYPES:
-                    out.append([sec(e.get("b", 0)), d.get("t", 0), int(d.get("i", 0)), float(d.get("f", 1))])
+                    out.append([sec(e.get("b", 0)), d.get("t", 0), int(d.get("i", 0)), float(d.get("f", 0))])
     out.sort(key=lambda e: e[0])
     return out[:MAX_LIGHT_EVENTS]
 
@@ -828,7 +831,9 @@ def _num(v, d: float = 0.0) -> float:
 
 def _basic_and_boost(song, lvl) -> tuple[list, list]:
     """Every basic event of the level, [seconds, type, value, brightness], and its colour boost
-    switches, [seconds, 1 on / 0 off] (v2 type 5, v3 colour boost events, v4 the lightshow file's)."""
+    switches, [seconds, 1 on / 0 off] (v2 type 5, v3 colour boost events, v4 the lightshow file's).
+    A v3/v4 event's left-out brightness is 0, a v2 event's 1 (as light_events reads them; until 1.9.1
+    1 in every version)."""
     raw = lvl.raw or {}
     sec = lambda b: round(song.beat_to_sec(_num(b), lvl.bpm_changes), 4)  # noqa: E731
     major = _version_of(raw).split(".")[0] if raw else "2"
@@ -847,7 +852,7 @@ def _basic_and_boost(song, lvl) -> tuple[list, list]:
             if ty == 5:
                 boost.append([sec(e.get("b")), 1 if int(_num(e.get("i"))) == 1 else 0])
             else:
-                ev.append([sec(e.get("b")), ty, int(_num(e.get("i"))), _num(e.get("f"), 1.0)])
+                ev.append([sec(e.get("b")), ty, int(_num(e.get("i"))), _num(e.get("f"))])
         for e in raw.get("colorBoostBeatmapEvents") or []:
             boost.append([sec(e.get("b")), 1 if e.get("o") else 0])
     else:
@@ -856,7 +861,7 @@ def _basic_and_boost(song, lvl) -> tuple[list, list]:
         for e in ls.get("basicEvents") or []:
             i = e.get("i", 0)
             d = data[i] if isinstance(i, int) and 0 <= i < len(data) else {}
-            ev.append([sec(e.get("b")), int(_num(d.get("t"))), int(_num(d.get("i"))), _num(d.get("f"), 1.0)])
+            ev.append([sec(e.get("b")), int(_num(d.get("t"))), int(_num(d.get("i"))), _num(d.get("f"))])
         for e in ls.get("colorBoostEvents") or []:
             i = e.get("i", 0)
             d = bdata[i] if isinstance(i, int) and 0 <= i < len(bdata) else {}
