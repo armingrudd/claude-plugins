@@ -332,10 +332,14 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
         add("vision", hidden, "Block hidden right behind a block of the other colour (its arrow shows too late)"
             if front.c != hidden.c else "Block hidden right in front of the eyes behind a block of its own colour "
             "(its arrow shows too late)")
-    # One Saber: a block behind a nearer one for half its time on screen or more (view.py)
+    # One Saber: a block behind a nearer one for half its time on screen or more (view.py), the blocks
+    # moving as the page moves them (with the level's NJS events: until 1.9.1 at the base NJS)
     if bpm and lvl.characteristic == "OneSaber" and notes:
+        import njs_events as NE
         import view as VW
-        for m, share, front in VW.level_hidden(lvl, bpm):
+        njs_ev = [(sec(b), p_, e_, d_) for b, p_, e_, d_ in NE.read(lvl.raw)] \
+            if lvl.raw and str(lvl.version).startswith("4") else []
+        for m, share, front in VW.level_hidden(lvl, bpm, njs_ev=njs_ev):
             add("view", m, f"Block hidden behind a nearer block for {share:.0%} of its time on screen", [front])
     # a quick crossover: the arms must cross
     for first, second in PL.crossovers(notes, PL.CROSS_S.get(lvl.difficulty, 0.2)):

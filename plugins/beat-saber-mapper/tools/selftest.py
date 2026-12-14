@@ -7305,6 +7305,47 @@ def preview_r1_light_f_checks() -> list[str]:
     return fails
 
 
+def preview_r1_view_motion_checks() -> list[str]:
+    """1.9.1, the preview's audit: view.py judges One Saber blocks moving as the page moves them, at the speed
+    the level's NJS events set (made-up One Saber Expert, v4.1, 120 BPM, NJS 16, eased 12% lower by 2 s: a
+    middle-row block, then a bottom-row block in its lane 0.45 s later is hidden half its time on screen in
+    the dip, 0.40 s later is not, the other way round at the base speed); check.py and the page agree."""
+    import preview as PV
+    import view as VW
+    from bsmap import v3_to_v4
+    fails = []
+    hj, far = VW.jump(120.0, 16.0, 0.0)
+    if not hasattr(VW, "Motion"):
+        fails.append("preview r1: view.py has no Motion (it moves every block at the base NJS)")
+    else:
+        mo = VW.Motion(16.0, far, [(2.0, 0, 3, -1.92)], 20.0)
+        if abs(mo.pos(5.0) - 72.32) > 0.01 or abs(mo.appears(10.0, hj) - (10.0 - far / 14.08)) > 0.002:
+            fails.append(f"preview r1: Motion pos(5) {mo.pos(5.0):.3f} (meant 72.32), appears {mo.appears(10.0, hj):.4f}")
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    flow = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(4, 16)]
+    for gap_b, hidden in ((0.9, True), (0.8, False)):
+        rows = flow + [(20.0, 1, 1, 1, 1), (20.0 + gap_b, 1, 0, 1, 0)] + [(float(b), 3, 0, 1, b % 2) for b in range(24, 34)]
+        raw = v3_to_v4(_v3(rows), {"version": "4.1.0", "njsEvents": [{"b": 4.0, "i": 0}],
+                                   "njsEventData": [{"p": 0, "e": 3, "d": -1.92}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            song = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertOneSaber.generated.dat", raw)})
+            info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+            info["_difficultyBeatmapSets"][0]["_beatmapCharacteristicName"] = "OneSaber"
+            (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+            song = load_song(song.folder)
+            lv = song.levels[0]
+            got = [round(m.t, 2) for m, _, _ in VW.level_hidden(lv, song.bpm)]
+            marks = [p["t"] for p in PV.find_problems(lv, bpm=song.bpm, song=song) if p["kind"] == "view"] \
+                if "song" in PV.find_problems.__code__.co_varnames else \
+                [p["t"] for p in PV.find_problems(lv, bpm=song.bpm) if p["kind"] == "view"]
+            told = any("hidden behind a nearer block" in x for x in check.check_level(song, lv, stats, None)["problems"])
+        meant = [round((20.0 + gap_b) / 2, 2)] if hidden else []
+        if got != meant or marks != meant or told != hidden:
+            fails.append(f"preview r1: One Saber blocks {gap_b / 2:.2f} s apart in an NJS dip: view.py hides {got}, the page "
+                         f"marks {marks}, check.py {'reports' if told else 'does not report'} it; meant {meant}")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9508,6 +9549,7 @@ def main() -> int:
         fails += preview_r1_check_mark_checks()
         fails += preview_r1_flow_dot_checks()
         fails += preview_r1_light_f_checks()
+        fails += preview_r1_view_motion_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()
