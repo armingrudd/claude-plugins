@@ -39,7 +39,7 @@ import figures as FG
 import music_walls as MW
 import timing as TM
 import words as LW
-from bsmap import (DIR_VEC, FLIP, Level, Note, arm_cross, blocked_entry, clear_entry_sides, entry_cells, entry_window,
+from bsmap import (DIR_VEC, FLIP, Level, Note, arm_cross, cross_fault, blocked_entry, clear_entry_sides, entry_cells, entry_window,
                    offset_for_reaction, opposite_cuts, swing_parity)
 from metrics import DOT_FRESH_S, DOT_LEAD_S, FLOW_RESET_S, OPPOSITE, SWING_MERGE_S, dot_ways, swings
 
@@ -2241,8 +2241,11 @@ def cross_arms(notes: list[Note], diff: str, rank: dict, designed, njs: float, b
     def try_cross(t, r, b) -> bool:
         r.x, b.x = b.x, r.x
         near = [n for n in notes if abs(n.t - t) <= 1.0]
-        if any(o is r or o is b for prs in (crossovers(near, CROSS_S[diff]), vision_blocks(near, VISION_S[diff]),
-                                            blocked_entry(near, window)) for pr in prs for o in pr):
+        if cross_fault(r, b, near) or \
+                any(o is r or o is b for prs in (crossovers(near, CROSS_S[diff]), vision_blocks(near, VISION_S[diff]),
+                                                 blocked_entry(near, window)) for pr in prs for o in pr):
+            # (nor a cross too quick for the lanes the hands travel to it: bsmap.cross_fault, the rule no_clash
+            # and check.py hold it to; until 1.9.3 a figure's cross 0.6 of ARM_CROSS_GAP_S from its blocks was)
             r.x, b.x = b.x, r.x
             return False
         return True
@@ -5933,8 +5936,12 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             bs = [n for n in grp if n.c == 1]
             if len(rs) == 1 and len(bs) == 1:
                 r, b = rs[0], bs[0]
-                if (r.x > b.x and not (diff in ARM_CROSS_SHARE and arm_cross(r, b))) or (r.x, r.y) == (b.x, b.y):
-                    r.x, b.x = min(r.x, b.x, 1), max(r.x, b.x, 2)   # (a cross official maps play stays: cross_arms)
+                # (a cross official maps play stays, cross_arms', where the hands have the time for it and it
+                # spans neighbouring lanes, bsmap.cross_fault; until 1.9.3 any up/up or down/down cross stayed,
+                # one a pass had widened or a mirrored play had made across the whole grid in a quarter second)
+                if (r.x > b.x and not (diff in ARM_CROSS_SHARE and arm_cross(r, b) and not cross_fault(r, b, notes))) \
+                        or (r.x, r.y) == (b.x, b.y):
+                    r.x, b.x = min(r.x, b.x, 1), max(r.x, b.x, 2)
                 if r.y == b.y and b.x - r.x == 1 and not (r.d in TOWARD_OTHER[0] and b.d in TOWARD_OTHER[1]):
                     # side by side, one swinging toward the other: that block steps a lane outward
                     # when the spot is free (its direction, which the flow chose, stays)

@@ -89,7 +89,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import v3_to_v4, v4_to_v3  # noqa: E402
 from bsmap import (CUT_DOWNS, CUT_UPS, DIFF_RANK, DIR_STEP, DIR_VEC, FLIP, STACK_S, opposite_cuts, turned_like, arm_cross, blocked_entry, clear_entry_sides, entry_cells,  # noqa: E402
-                   hands_clash, load_song, mode_entry_window, swing_parity, two_hand_pairs, wall_index)
+                   bad_crosses, hands_clash, load_song, mode_entry_window, swing_parity, two_hand_pairs, wall_index)
 from metrics import DOT_FRESH_S, DOT_LEAD_S, OPPOSITE, SWING_MERGE_S, dot_ways, flow_breaks, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
@@ -498,7 +498,43 @@ def _smooth_turns(notes, diff, njs, mode: str = "Standard", walls=None) -> None:
     turn_dot_breaks(notes, diff, njs, mode, walls)
 
 
-def fix_notes(notes, diff, njs, mode: str = "Standard", walls=None) -> list:
+def uncross(notes, diff, njs, mode: str = "Standard", walls=None, wide: bool = True) -> int:
+    """Two-hand hits crossed as official maps cross, but too quickly for the lanes the hands travel or (`wide`:
+    a generated level, which crosses neighbouring lanes only) wider (bsmap.bad_crosses, check.py's rule): the
+    two blocks swap lanes, else go to the nearest spots on their own sides, uncrossed, breaking no rule (_fits:
+    vision, crossover, one spot, the hands swinging into each other, blocked swings, walls). Their cuts stay,
+    so the flow (the 1.9.2 dot rule too) stays as it was. Returns how many were uncrossed. (Until 1.9.3 such
+    crosses stayed: a cross from one edge of the grid to the other a quarter second after the hands' blocks
+    there passed.)"""
+    if diff in ("Easy", "Normal"):
+        return 0
+    done = 0
+    for r, b, _ in bad_crosses(notes, wide):
+        if r.x <= b.x or r not in notes or b not in notes:
+            continue
+        home = (r.x, r.y, b.x, b.y)
+        dist = lambda p, h: abs(p[0] - h[0]) + abs(p[1] - h[1])  # noqa: E731
+        hr, hb = (home[2], home[1]), (home[0], home[3])         # (swapped: each in the other's lane)
+        tries = [(hr, hb)] + sorted(((p, q) for p in _spots(r, diff, hr)[:6] for q in _spots(b, diff, hb)[:6]
+                                     if p[0] < q[0] and (p, q) != (hr, hb)),
+                                    key=lambda pq: dist(pq[0], hr) + dist(pq[1], hb))
+        for (rx, ry), (bx, by) in tries:
+            r.x, r.y, b.x, b.y = rx, ry, bx, by
+            if rx < bx and not hands_clash(r, b) and _fits(notes, r, diff, njs, mode, walls) \
+                    and _fits(notes, b, diff, njs, mode, walls):
+                done += 1
+                break
+        else:
+            r.x, r.y, b.x, b.y = home
+    return done
+
+
+def _cross_count(notes, lvl) -> int:
+    """check.py's crossed hits too quick or (a generated level) too wide (bsmap.bad_crosses), from Hard on."""
+    return 0 if lvl.difficulty in ("Easy", "Normal") else len(bad_crosses(notes, lvl.generated))
+
+
+def fix_notes(notes, diff, njs, mode: str = "Standard", walls=None, wide: bool = True) -> list:
     """Run the build's passes until the four rules hold (or six rounds), then put back what they
     took out where a spot allows and part two-hand hits that swing into each other. No block is turned
     or moved so that one of the level's walls (`walls`) stands on the side its swing comes from (check.py's
@@ -520,6 +556,7 @@ def fix_notes(notes, diff, njs, mode: str = "Standard", walls=None) -> list:
     kept = {id(n) for n in notes}
     rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs, mode, wi)
     part_clashes(notes, diff, njs, mode, wi)
+    uncross(notes, diff, njs, mode, wi, wide)               # (crosses too quick or too wide: bsmap.cross_fault)
     _smooth_turns(notes, diff, njs, mode, wi)              # (parting a two-hand hit can turn a block)
     return notes
 
@@ -1091,16 +1128,17 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
     if entry_of is None:
         return None, {"skipped": "blocks do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
-            "hidden_in_view", "torn_poses")
+            "hidden_in_view", "bad_crosses", "torn_poses")
     view = _view_of(lvl, bpm)
     before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)),
-                                                                                 _hidden_in_view(lvl.notes, view), _torn_count(lvl))
+                                                                                 _hidden_in_view(lvl.notes, view), _cross_count(lvl.notes, lvl), _torn_count(lvl))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic, lvl.walls) if others else sorted(lvl.notes, key=lambda n: n.t)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic, lvl.walls, lvl.generated) if others \
+        else sorted(lvl.notes, key=lambda n: n.t)
     view_moves = VW.clear_view(left, lvl.difficulty, walls=lvl.walls, **view) if view else 0
     turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, [], [], lvl.walls,
                                 sit=torn == "full") if torn != "off" else (0, 0)
@@ -1119,7 +1157,7 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
     raw["_notes"] = sorted(out, key=lambda o: o.get("_time", 0))
     after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(left, [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach])),
                                                                            len(_clashes(left)), _hidden_in_view(left, view),
-                                                                           _torn_count(lvl, left))
+                                                                           _cross_count(left, lvl), _torn_count(lvl, left))
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)]),
                   "cubes_removed": len(lvl.notes) - len(left), "bombs_removed": len(reach)})
@@ -1156,18 +1194,19 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full", njs_ev=None) ->
     if entry_of is None:
         return None, {"skipped": "blocks do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
-            "bombs_on_arcs", "hidden_in_view", "torn_poses")
+            "bombs_on_arcs", "hidden_in_view", "bad_crosses", "torn_poses")
     view = _view_of(lvl, bpm, njs_ev)
     before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(lvl.notes, raw.get("sliders", []))),
                                                                                  len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)),
                                                                                  len(_arc_bombs(raw.get("sliders", []), lvl.bombs)),
-                                                                                 _hidden_in_view(lvl.notes, view), _torn_count(lvl))
+                                                                                 _hidden_in_view(lvl.notes, view), _cross_count(lvl.notes, lvl), _torn_count(lvl))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic, lvl.walls) if others else sorted(lvl.notes, key=lambda n: n.t)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic, lvl.walls, lvl.generated) if others \
+        else sorted(lvl.notes, key=lambda n: n.t)
     view_moves = VW.clear_view(left, lvl.difficulty, walls=lvl.walls, **view) if view else 0
     turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, raw.get("sliders", []),
                                 raw.get("burstSliders", []), lvl.walls, sit=torn == "full") if torn != "off" else (0, 0)
@@ -1252,7 +1291,7 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full", njs_ev=None) ->
     after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(left, raw.get("sliders", []))),
                                                                             len(EL.bombs_in_reach(left, bombs_left)), len(_clashes(left)),
                                                                             len(_arc_bombs(raw["sliders"], bombs_left)), _hidden_in_view(left, view),
-                                                                            _torn_count(lvl, left))
+                                                                            _cross_count(left, lvl), _torn_count(lvl, left))
     changed = sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)])
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": changed, "cubes_removed": len(lvl.notes) - len(left),

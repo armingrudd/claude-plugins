@@ -8953,6 +8953,95 @@ def fixers_r193_v4_wall_data_checks() -> list[str]:
     return fails
 
 
+def _r193_wide_cross_rows() -> list:
+    """A made-up Expert level at 150 BPM (v3 rows b, x, y, c, d): at beat 20 red cuts down-left in the left lane's
+    top row and blue down-right in the right one; 0.24 s later (beat 20.6) both cut up in the middle row, red in
+    the right lane and blue in the left one: a cross the whole grid wide, each hand three lanes over in 0.24 s."""
+    rows = [(4.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(14)]
+    return sorted(rows + [(20.0, 0, 2, 0, 6), (20.0, 3, 2, 1, 7), (20.6, 3, 1, 0, 0), (20.6, 0, 1, 1, 0),
+                          (22.0, 1, 0, 0, 1), (22.0, 2, 0, 1, 1)])
+
+
+def fixers_r193_cross_rule_checks(tmp: Path) -> list[str]:
+    """A two-hand hit crossed as official maps cross (bsmap.arm_cross) but too quick for the lanes the hands
+    travel, or in a generated level wider than neighbouring lanes (bsmap.cross_fault, from the library's human
+    crosses): check.py reports it (a problem in a generated level, a warning in a mapper's level, where only
+    "too quick" counts) and the preview marks it; a cross of neighbouring lanes 0.24 s after each hand's block
+    one lane away is no fault (until 1.9.3 no rule looked at a cross's width or time)."""
+    import preview as PV
+    from bsmap import Note
+    fails = []
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    for fn, where in (("ExpertStandard.generated.dat", "problems"), ("ExpertStandard.dat", "warnings")):
+        song = _mini_song(tmp / "fixers-r193" / f"Self Test - Wide Cross {where}", {"Expert": (fn, _v3(_r193_wide_cross_rows()))},
+                          bpm=150.0)
+        lv = song.levels[0]
+        r = check.check_level(song, lv, stats, None)
+        said = [m for m in r.get(where, []) if "crossed two-hand hits:" in m and "too quick" in m]
+        marked = [p for p in PV.find_problems(lv) if p["kind"] == "crossed" and abs(p["t"] - 20.6 * 0.4) < 0.01]
+        if not said or not marked:
+            fails.append(f"check.py / preview: the whole-grid cross in 0.24 s not reported in {where} ({said}) or "
+                         f"marked ({len(marked)})")
+    try:
+        from bsmap import cross_fault
+    except ImportError:
+        fails.append("bsmap: no shared rule for crosses too quick or too wide (cross_fault)")
+        cross_fault = None
+    calm = []
+    for t, x, y, c, d in ((1.0, 1, 0, 0, 1), (1.0, 2, 0, 1, 1), (1.24, 2, 0, 0, 0), (1.24, 1, 0, 1, 0)):
+        n = Note(t * 2.0, x, y, c, d)
+        n.t = t
+        calm.append(n)
+    if cross_fault is not None and cross_fault(calm[2], calm[3], calm) is not None:
+        fails.append(f"bsmap.cross_fault: neighbouring lanes crossed 0.24 s after one lane over called "
+                     f"{cross_fault(calm[2], calm[3], calm)}")
+    print("fixers r193, crosses: too quick or too wide reported and marked" if not fails
+          else "fixers r193, cross rule: FAILED")
+    return fails
+
+
+def fixers_r193_cross_arms_checks() -> list[str]:
+    """placement.cross_arms crosses a dance figure's crossed count only where the hands have the time for it
+    (bsmap.cross_fault, the rule placement's last pass, no_clash, keeps a cross by and check.py reports by): on
+    Expert+, each hand's block before 0.19 s earlier in the outer lane is too quick for the two lanes it crosses to
+    the cross (until 1.9.3 0.6 of
+    ARM_CROSS_GAP_S, 0.18 s, was enough, and no_clash kept any cross of official maps' shapes)."""
+    import placement as PL
+    from bsmap import Note
+    fails = []
+    notes = []
+    for t, x, y, c, d in ((10.81, 0, 0, 0, 0), (10.81, 3, 0, 1, 0), (11.0, 1, 0, 0, 1), (11.0, 2, 0, 1, 1),
+                          (12.0, 1, 0, 0, 0), (12.0, 2, 0, 1, 0)):
+        n = Note(t * 2.0, x, y, c, d)
+        n.t = t
+        notes.append(n)
+    got = PL.cross_arms(notes, "ExpertPlus", {}, [11.0], 16.0, 0.5)
+    if got or notes[2].x > notes[3].x:
+        fails.append(f"placement.cross_arms: crossed a figure's count 0.19 s after the hands' blocks two lanes away ({got})")
+    print("fixers r193, cross_arms: no cross too quick for the hands" if not fails else "fixers r193, cross_arms: FAILED")
+    return fails
+
+
+def fixers_r193_uncross_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py uncrosses a generated level's crosses that are too quick or too wide (bsmap.bad_crosses): the
+    whole-grid cross in 0.24 s swaps its lanes back, the cuts kept, and check.py reports no crossed hits after
+    (until 1.9.3 fix_cubes left it, so the library could not be fixed in place)."""
+    import contextlib
+    import io
+    import fix_cubes as FC
+    fails = []
+    song = _mini_song(tmp / "fixers-r193" / "Self Test - Uncross", {"Expert": ("ExpertStandard.generated.dat",
+                                                                              _v3(_r193_wide_cross_rows()))}, bpm=150.0)
+    with contextlib.redirect_stdout(io.StringIO()):
+        FC.main([str(song.folder)])
+    lv = load_song(song.folder).levels[0]
+    pair = sorted((n.c, n.x, n.y, n.d) for n in lv.notes if abs(n.b - 20.6) < 1e-3)
+    if pair != [(0, 0, 1, 0), (1, 3, 1, 0)]:
+        fails.append(f"fix_cubes: the whole-grid cross in 0.24 s left as {pair} (colour, lane, row, cut)")
+    print("fixers r193, fix_cubes: crosses too quick or too wide uncrossed" if not fails else "fixers r193, fix_cubes uncross: FAILED")
+    return fails
+
+
 def torn_pose_fix_checks() -> list[str]:
     """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
     cuts with it, rests 2.5 s and comes back on the other swing, so its next six blocks are cut opposite
@@ -16716,6 +16805,9 @@ def main() -> int:
         fails += fixers_r193_trailing_checks(Path(tmp))
         fails += fixers_r193_v2_twice_checks(Path(tmp))
         fails += fixers_r193_v4_wall_data_checks()
+        fails += fixers_r193_cross_rule_checks(Path(tmp))
+        fails += fixers_r193_cross_arms_checks()
+        fails += fixers_r193_uncross_checks(Path(tmp))
         fails += one_saber_ladder_checks(song, Path(tmp))
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()

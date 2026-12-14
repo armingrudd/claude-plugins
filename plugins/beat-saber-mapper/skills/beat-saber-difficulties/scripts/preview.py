@@ -47,7 +47,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, OutsideFolder, _version_of, arc_end_spots, folder_file,  # noqa: E402
-                   hands_clash, two_hand_pairs, wall_index,
+                   bad_crosses, hands_clash, two_hand_pairs, wall_index,
                    blocked_entry, default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window,
                    wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
@@ -267,6 +267,12 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             add("clash", r, "Both hands swing into each other (arms crossed)", [b])
         else:
             add("crossed", r, "Hands crossed (red right of blue)", [b])
+    # a cross official maps play, too quick for the lanes the hands travel or (a generated level) wider than
+    # neighbouring lanes, as check.py reports it (bsmap.cross_fault; until 1.9.3 not marked)
+    if lvl.difficulty not in ("Easy", "Normal"):
+        for r, b, why in bad_crosses(notes, wide=lvl.generated):
+            add("crossed", r, "Hands crossed too quickly for the lanes they travel" if why == "rushed"
+                else "Hands crossed wider than neighbouring lanes", [b])
     # a block on the side another block's swing comes in from (with one saber only one arriving with it);
     # the window at the speed the blocks come at: a level's NJS 0 is its difficulty's default, as the game
     # plays it (until 1.9.1 the window of NJS 0, an Easy level's, in an Expert+ level too)
