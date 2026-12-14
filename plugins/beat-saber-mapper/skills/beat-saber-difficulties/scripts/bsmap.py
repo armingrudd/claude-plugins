@@ -677,7 +677,9 @@ def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], 
             m = _row(od, o.get("i", 0))
             # (its custom data with it, the moment's or its shape's, as a v2 or v3 wall's: mod_positioned sees a
             # mod's wall art; until 1.9.1 a v4 wall's was left out)
-            cd = o.get("customData") or m.get("customData")
+            # (both, the moment's over its shape's: until 1.9.3 only one of them, so a Noodle wall's coordinates in
+            # its shape row were not seen when its moment had custom data of its own)
+            cd = {**(m.get("customData") or {}), **(o.get("customData") or {})}
             walls.append(Wall(float(o.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0)), float(m.get("d", 0)), int(m.get("w", 0)), int(m.get("h", 0)),
                               src={"b": o.get("b", 0), "r": o.get("r", 0), **{k: m.get(k, 0) for k in ("x", "y", "d", "w", "h")},
                                    **({"customData": cd} if cd else {})}))
