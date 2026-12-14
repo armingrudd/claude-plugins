@@ -8354,6 +8354,166 @@ def fixers_r1_view_motion_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def fixers_r1_flow_dot_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py judges flow breaks by check.py's rule (metrics.flow_breaks: a dot is cut the other way from
+    the hand's cut before it, either way only 2 s after it) and turns them: in a made-up generated level with
+    red "down, dot, up" half a second apart check.py --strict reports a flow break, fix_cubes --strict turns
+    it and check.py finds the level clean, with no new note (until 1.9.1 fix_cubes took every dot as either
+    way: it saw no break and changed nothing); with the dot 2.1 s after the down there is no break and the
+    level stays as it was; a block cut at a Mapping Extensions angle stops nothing (until 1.9.1 a KeyError)
+    and stays as it is; and pass 11 (torn poses) makes no break after a dot (until 1.9.1 its plans took a dot
+    as cut either way: by a top-row pose it turned blue's up-right after its "left, dot" over, to down-right,
+    the way the dot after a left is cut)."""
+    import contextlib
+    import io
+    import bsmap
+    import check
+    import fix_cubes as FC
+    from bsmap import Note
+    from metrics import flow_breaks
+    fails = []
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    blue = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(4, 40)]       # (blue keeps time in lane 3)
+
+    def song_of(name, red):
+        return _mini_song(tmp / "fixers-r1" / f"Self Test - {name}", {"Hard": ("HardStandard.generated.dat", _v3(sorted(blue + red)))})
+
+    def judged(f):
+        bsmap.STRICT_ALL = True
+        try:
+            s = load_song(f)
+            r = check.check_level(s, s.levels[0], stats, None)
+        finally:
+            bsmap.STRICT_ALL = False
+        return r["problems"], r["warnings"]
+
+    def fixed(f):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                FC.main([str(f), "--strict"])
+        finally:
+            bsmap.STRICT_ALL = False
+        return [(n.b, n.x, n.y, n.c, n.d) for n in load_song(f).levels[0].notes]
+
+    # 120 BPM: red down at 5 s, a dot at 5.5 s, up at 6 s (the dot is cut up: up twice)
+    song = song_of("Down Dot Up", [(10.0, 1, 0, 0, 1), (11.0, 1, 0, 0, 8), (12.0, 1, 0, 0, 0), (14.0, 1, 0, 0, 1), (16.0, 1, 0, 0, 0)])
+    p0, w0 = judged(song.folder)
+    if not any("flow break" in p for p in p0):
+        fails.append(f"check.py --strict: red down, dot, up half a second apart not reported as a flow break ({p0})")
+    before = [(n.b, n.x, n.y, n.c, n.d) for n in song.levels[0].notes]
+    after = fixed(song.folder)
+    p1, w1 = judged(song.folder)
+    new = [w for w in w1 if w not in w0 and not w.startswith("rated ")]     # (a dot made an arrow rates a hair harder)
+    if after == before or p1 or new:
+        fails.append(f"fix_cubes --strict: red down, dot, up {'not turned' if after == before else 'turned'}; check.py after: "
+                     f"{p1}, new notes {new}")
+    # the dot 2.1 s after the down: cut either way, no break
+    song = song_of("Fresh Dot", [(10.0, 1, 0, 0, 1), (14.2, 1, 0, 0, 8), (15.2, 1, 0, 0, 0), (17.0, 1, 0, 0, 1), (19.0, 1, 0, 0, 0)])
+    p0, _ = judged(song.folder)
+    before = [(n.b, n.x, n.y, n.c, n.d) for n in song.levels[0].notes]
+    after = fixed(song.folder)
+    if any("flow break" in p for p in p0) or after != before:
+        fails.append(f"a dot 2.1 s after the down, then up: check.py {p0}, fix_cubes {'changed it' if after != before else 'left it'}")
+    # a block cut at a Mapping Extensions angle (1045) besides "down, dot, up" (check.py itself stops on it)
+    song = song_of("Angle", [(10.0, 1, 0, 0, 1), (11.0, 1, 0, 0, 8), (12.0, 1, 0, 0, 0), (14.0, 1, 0, 0, 1), (16.0, 1, 0, 0, 0),
+                             (20.0, 0, 0, 0, 1045), (21.0, 0, 0, 0, 1)])
+    try:
+        after = fixed(song.folder)
+        lv = load_song(song.folder).levels[0]
+        if (20.0, 0, 0, 0, 1045) not in after or flow_breaks(lv.notes):
+            fails.append(f"fix_cubes beside an angle: the angle {'kept' if (20.0, 0, 0, 0, 1045) in after else 'changed'}, "
+                         f"{len(flow_breaks(lv.notes))} flow breaks left")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"fix_cubes on a level with a block cut at a Mapping Extensions angle: {e!r}")
+    # pass 11: red up-right and blue down-right in the top row (a torn pose); blue up, left, the pose, a dot,
+    # up-right: turning blue's last over makes "left, dot, down-right" (the dot is cut right)
+    notes = []
+    for b, x, y, c, d in [(19.0, 3, 0, 1, 0), (20.0, 3, 0, 1, 2), (22.0, 1, 2, 0, 5), (22.0, 2, 2, 1, 7), (23.0, 2, 0, 1, 8),
+                          (24.0, 3, 0, 1, 5)]:
+        n = Note(b, x, y, c, d)
+        n.t = b * 0.5
+        notes.append(n)
+    breaks = len(flow_breaks(notes))
+    turned = FC.turn_torn(notes, "Expert", 16.0, "Standard", [], [], [])
+    if FC.torn_poses(notes) or len(flow_breaks(notes)) > breaks:
+        fails.append(f"pass 11 by a blue \"left, dot\": {turned} (turned, sat out), {len(FC.torn_poses(notes))} torn poses left, "
+                     f"flow breaks {breaks} -> {len(flow_breaks(notes))}")
+    print("fixers r1, fix_cubes: \"down, dot, up\" turned (check.py clean), a fresh dot left, an angle stops nothing, "
+          "pass 11 makes no break after a dot" if not fails else "fixers r1, fix_cubes dots: FAILED")
+    return fails
+
+
+def fixers_r1_pair_checks() -> list[str]:
+    """fix_cubes.py pairs two-hand hits as check.py does (bsmap.two_hand_pairs: within MOMENT_S) and parts the
+    hands swinging into each other by check.py's rule (bsmap.hands_clash): a hit 9 ms apart across a 10 ms
+    rounding edge is one, its hands swinging into each other counted and a top-row torn pose found; a block
+    turned into the other hand's swing 10.5 ms from it does not fit; and an official cross (red right of blue,
+    cutting apart) is no clash to part (until 1.9.1 pairs were blocks of one time rounded to 10 ms, and
+    crossed hands cutting apart counted)."""
+    import fix_cubes as FC
+    from bsmap import Note, hands_clash, opposite_cuts, two_hand_pairs
+    fails = []
+
+    def blocks(rows):
+        out = []
+        for t, x, y, c, d in rows:
+            n = Note(t * 2.0, x, y, c, d)
+            n.t = t
+            out.append(n)
+        return out
+    # red cutting right into blue beside it (1.004 s and 1.013 s); a top-row pose cut up and down (3.004, 3.013 s)
+    notes = blocks([(1.004, 1, 0, 0, 3), (1.013, 2, 0, 1, 1), (3.004, 1, 2, 0, 0), (3.013, 2, 2, 1, 1)])
+    pairs = two_hand_pairs(notes)
+    want = (sum(1 for r, b in pairs if hands_clash(r, b)), sum(1 for r, b in pairs if r.y == 2 and b.y == 2 and opposite_cuts(r.d, b.d)))
+    got = (len(FC._clashes(notes)), len(FC.torn_poses(notes)))
+    if got != want or want != (1, 1):
+        fails.append(f"fix_cubes: hits 9 ms apart across a rounding edge: clashes and torn poses {got}, check.py's {want}")
+    # red at 5.0 s turned to cut right into blue beside it 10.5 ms later: no fit
+    notes = blocks([(5.0, 1, 0, 0, 3), (5.0105, 2, 0, 1, 1)])
+    if FC._fits(notes, notes[0], "Expert", 16.0):
+        fails.append("fix_cubes: a block cutting into the other hand's block 10.5 ms from it fits (one hit for check.py)")
+    # an official cross: red right of blue, red cutting right and blue left in one row
+    notes = blocks([(7.0, 2, 0, 0, 3), (7.0, 1, 0, 1, 2)])
+    if FC._clashes(notes):
+        fails.append("fix_cubes: an official cross (red right of blue, cutting apart) counted as hands swinging into each other")
+    print("fixers r1, fix_cubes: two-hand hits paired and judged as check.py pairs and judges them"
+          if not fails else "fixers r1, fix_cubes pairs: FAILED")
+    return fails
+
+
+def fixers_r1_arc_spb_checks(tmp: Path) -> list[str]:
+    """fix_arcs.py --follow-voice judges off-time blocks (voice_arcs.off_count) on the audit's beat, ctx.spb, as
+    voice_arcs.complete does (until 1.9.1 on the tempo at beat 0); voice_arcs stood in for."""
+    import types
+    import fix_arcs as FA
+    import voice_arcs as VA
+    fails = []
+    arc = {"b": 8.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1, "tb": 10.0, "tx": 1, "ty": 0, "tc": 0, "tmu": 1, "m": 0}
+    rows = [(2.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(12)]
+    song = _mini_song(tmp / "fixers-r1" / "Self Test - Arc Beat", {"Expert": ("ExpertStandard.dat", _v3(rows, arcs=[arc]))})
+    seen = []
+
+    def off_count(lv, arcs, music, grid, sec_of, spb=None):
+        seen.append(spb)
+        return (0, 0)
+    item = {"kind": "hook", "c": 0, "t0": 4.0, "end": 5.0}        # (the arc from beat 8: 4 s at 120 BPM)
+    names = ("level_audit", "off_count", "try_span", "no_worse", "complete", "missing", "count")
+    keep = {k: getattr(VA, k) for k in names}
+    VA.level_audit = lambda *a, **k: {"arcs that do not fit the voice": [item]}
+    VA.off_count, VA.try_span, VA.no_worse = off_count, (lambda *a, **k: {}), (lambda *a, **k: True)
+    VA.complete, VA.missing, VA.count = (lambda *a, **k: []), (lambda *a, **k: []), (lambda *a, **k: 0)
+    try:
+        ctx = types.SimpleNamespace(spb=0.4321, voice=types.SimpleNamespace(a=types.SimpleNamespace(onsets=[])))
+        FA.follow_voice(song, song.levels[0], ctx, None, None)
+    finally:
+        for k, v in keep.items():
+            setattr(VA, k, v)
+    if seen != [0.4321, 0.4321]:
+        fails.append(f"fix_arcs --follow-voice: off_count judged on {seen}, not the audit's beat (0.4321 s, twice)")
+    print("fixers r1, fix_arcs: off-time blocks judged on the audit's beat" if not fails else "fixers r1, fix_arcs beat: FAILED")
+    return fails
+
+
 def torn_pose_fix_checks() -> list[str]:
     """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
     cuts with it, rests 2.5 s and comes back on the other swing, so its next six blocks are cut opposite
@@ -14689,6 +14849,9 @@ def main() -> int:
         fails += fixers_r1_wiki_checks(Path(tmp))
         fails += fixers_r1_hand_edit_checks(song, Path(tmp))
         fails += fixers_r1_view_motion_checks(Path(tmp))
+        fails += fixers_r1_flow_dot_checks(Path(tmp))
+        fails += fixers_r1_pair_checks()
+        fails += fixers_r1_arc_spb_checks(Path(tmp))
         fails += one_saber_ladder_checks(song, Path(tmp))
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()
