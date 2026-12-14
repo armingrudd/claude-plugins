@@ -6157,6 +6157,28 @@ def songbuild_r1_cover_tags_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_short_clip_checks(tmp: Path) -> list[str]:
+    """audio.find_beats on a made-up clip of 2 s (a click every half second): no tempo tracks 8 beats there, and
+    it gives its first estimate, tracked. Until 1.9.1 it stopped with a TypeError."""
+    import audio as A
+    fails = []
+    sr = 44100
+    y = np.zeros(2 * sr, dtype=np.float32)
+    burst = (np.random.default_rng(1).uniform(-0.8, 0.8, 400) * np.exp(-np.arange(400) / 80)).astype(np.float32)
+    for t in np.arange(0.1, 2.0, 0.5):
+        y[int(t * sr):int(t * sr) + 400] += burst
+    clip = tmp / "made-up short clip.wav"
+    sf.write(str(clip), y, sr)
+    try:
+        bpm, beats = A.find_beats(A.analyze(clip))
+        if not A.BPM_RANGE[0] <= bpm <= A.BPM_RANGE[1] or len(beats) >= 8:
+            fails.append(f"short clip: find_beats gave {bpm} BPM and {len(beats)} beats")
+    except Exception as e:                                  # noqa: BLE001  (the old reader stopped here)
+        fails.append(f"short clip: find_beats stopped: {e!r}")
+    print("short clip: a tempo found for a clip too short to track 8 beats" if not fails else "short clip: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9506,6 +9528,7 @@ def main() -> int:
         fails += songbuild_r1_voice_record_checks(Path(tmp))
         fails += songbuild_r1_cover_pic_checks(Path(tmp))
         fails += songbuild_r1_cover_tags_checks(Path(tmp))
+        fails += songbuild_r1_short_clip_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
