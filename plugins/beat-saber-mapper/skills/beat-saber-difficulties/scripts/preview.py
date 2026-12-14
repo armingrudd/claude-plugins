@@ -1495,6 +1495,41 @@ def song_blades(song, levels: list) -> dict:
         return {}
 
 
+def tempo_map(song, lvl) -> list[list]:
+    """The level's tempo map as the page converts seconds and beats with it: [seconds, beat, BPM] where
+    each tempo takes over (the first one also before its beat), the same line as Song.beat_to_sec with
+    the level's tempo changes, or the song's v4 / BPMInfo.dat tempo regions; [[0, 0, BPM]] for one
+    tempo. (Until 1.9.1 the page counted beats at Info.dat's one BPM: with a tempo change its beat
+    numbers, `beat=`, seekBeat and problems() were off, and so were the bars of its lights and loop.)"""
+    ch = lvl.bpm_changes
+    regions = getattr(song, "regions", None) or []
+    out = []
+    if not ch and regions:
+        rate = lambda r: 60.0 * (r[3] - r[2]) / (r[1] - r[0])  # noqa: E731   (each region's BPM)
+        at = lambda r, b: r[0] + (b - r[2]) * (r[1] - r[0]) / (r[3] - r[2])  # noqa: E731
+        # (a beat is timed by the first region it is before the end of, past the last by the last region)
+        cur, end = regions[0], regions[0][3]
+        out.append([cur[0], cur[2], rate(cur)])
+        for r in regions[1:]:
+            if r[3] > end:
+                cur = r
+                out.append([at(r, end), end, rate(r)])
+                end = r[3]
+        if regions[-1] is not cur:
+            out.append([at(regions[-1], end), end, rate(regions[-1])])
+    else:
+        sec, last_b, last_bpm = 0.0, 0.0, song.bpm
+        out.append([0.0, 0.0, song.bpm])
+        for cb, cbpm in (ch or []):
+            if cbpm <= 0 or cb < last_b:
+                break                        # (no such tempo, or changes out of order: load_song sorts them)
+            sec += (cb - last_b) * 60.0 / last_bpm
+            last_b, last_bpm = cb, cbpm
+            if [sec, cb, cbpm] != out[-1]:
+                out.append([sec, cb, cbpm])
+    return [[round(t, 6), round(b, 6), round(m, 6)] for t, b, m in out]
+
+
 def njs_events_s(song, lvl) -> list:
     """A v4.1 level's NJS events with their times in seconds: [t, p, e, d] (njs_events.py)."""
     if not lvl.raw or not str(lvl.version).startswith("4"):
@@ -1523,6 +1558,7 @@ def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
         "njs": round(njs, 2),
         "hj": round(hj_s, 4),          # half jump: how long a block is in view before it reaches you (s)
         "njsEv": njs_events_s(song, lvl),   # NJS events (v4.1): [s, p, e, d], the speed set relative to njs
+        "tempo": tempo_map(song, lvl),       # [s, beat, BPM] where each tempo starts: the page's beats
         "notes": [[round(n.t, 4), n.x, n.y, n.c, n.d, n.a] for n in lvl.notes],
         "bombs": [[round(o.t, 4), o.x, o.y] for o in lvl.bombs],
         "walls": [[round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h] for w in lvl.walls if w.d > 0 and w.w and w.h],

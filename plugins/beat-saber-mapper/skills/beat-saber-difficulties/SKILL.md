@@ -852,7 +852,8 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
 you only, not shown to the user (no switch, no key): **hand paths** (each hand's line to its
 next block: long reaches, crossovers, zig-zags), the **contact sheet** (the next 12 hit moments
 in one picture) and the **loop** (play a stretch again and again):
-- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`), `&compare=Expert`, `&strip=12`
+- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`: beats on the level's tempo map, as
+  `seekBeat` and `problems()` count them), `&compare=Expert`, `&strip=12`
   (contact sheet from that moment), `&sabers=0` (sabers off), `&paths=1`, `&loop=60-68` (seconds),
   `&style=0`, `&fx=0` (plain look), `&dodge=0` (a still view). One screenshot of a contact sheet
   with sabers shows 12 hit moments, where both blades are, and any marks.

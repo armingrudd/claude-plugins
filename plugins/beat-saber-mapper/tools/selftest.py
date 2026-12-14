@@ -7090,6 +7090,74 @@ def preview_r1_arc_bomb_checks() -> list[str]:
     return []
 
 
+def preview_r1_tempo_checks() -> list[str]:
+    """1.9.1, the preview's audit: the page counts beats on the level's tempo map (preview.tempo_map: the
+    same line as Song.beat_to_sec with a level's tempo changes or the song's tempo regions), and so do the
+    sabers (how hard a cut on the beat is swung): made-up maps, 120 BPM turning 126 at beat 64."""
+    import re
+    import preview as PV
+    import sabers as SB
+    from bsmap import Level, Song
+    fails = []
+
+    def to_sec(tm, b):                                  # (the page's beatToSec)
+        k = 0
+        while k + 1 < len(tm) and tm[k + 1][1] <= b:
+            k += 1
+        return tm[k][0] + (b - tm[k][1]) * 60.0 / tm[k][2]
+
+    def to_beat(tm, t):                                 # (the page's secToBeat)
+        k = 0
+        while k + 1 < len(tm) and tm[k + 1][0] <= t:
+            k += 1
+        return tm[k][1] + (t - tm[k][0]) * tm[k][2] / 60.0
+
+    song = Song(Path("."), Path("Info.dat"), {}, "4.0.1", "", "", 120.0, "song.egg", 0.0)
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16, 0)
+    maps = [("one tempo", [], None), ("tempo events", [], [(0.0, 120.0), (64.0, 126.0)]),
+            ("tempo regions", [(0.0, 32.0, 0.0, 64.0), (32.0, 62.476190, 64.0, 128.0)], None),
+            ("regions, the last not the longest", [(0.0, 32.0, 0.0, 64.0), (32.0, 62.476190, 64.0, 128.0), (40.0, 50.0, 70.0, 90.0)], None)]
+    for name, regions, changes in maps:
+        song.regions, lv.bpm_changes = regions, changes
+        try:
+            tm = PV.tempo_map(song, lv)
+        except AttributeError:
+            fails.append("preview r1: the page is given no tempo map")
+            break
+        off = max(abs(to_sec(tm, b) - song.beat_to_sec(b, changes)) for b in np.arange(-8.0, 300.0, 0.37))
+        back = max(abs(to_beat(tm, to_sec(tm, b)) - b) for b in np.arange(-8.0, 128.0, 0.37))
+        if off > 1e-5 or (back > 1e-5 and "last" not in name):
+            fails.append(f"preview r1: the page's tempo map ({name}) is not Song.beat_to_sec's: {off:.6f} s, back {back:.6f} beats")
+    # the page's own numbers: every beat on the map, none at Info.dat's one BPM (only the song card shows it)
+    page = PV.TEMPLATE.read_text(encoding="utf-8")
+    if len(re.findall(r"SONG\.bpm", page)) != 2 or "function secToBeat(lv, t)" not in page or "function beatToSec(lv, b)" not in page:
+        fails.append(f"preview r1: the page still counts beats at the song's one BPM ({len(re.findall(r'SONG[.]bpm', page))} places)")
+    # a v3 level with a tempo event: the page gets its map, and the sabers swing a cut on a beat after the change
+    # as one on the beat (one hand, no music, no lights: raw = 0.45 x the beat's weight + 0.15 x the gap's)
+    notes = [(float(b), 1, 0, 0, 1 if b % 2 == 0 else 0) for b in range(56, 97)]
+    raw = _v3(notes)
+    raw["bpmEvents"] = [{"b": 0.0, "m": 120.0}, {"b": 64.0, "m": 126.0}]
+    with tempfile.TemporaryDirectory() as tmp:
+        s2 = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertStandard.generated.dat", raw)})
+        lv2 = s2.levels[0]
+        html, _ = PV.build_page(s2.folder, with_audio=False)
+        data = json.loads(re.search(r"const SONG = (\{.*?\});\n", html).group(1))
+        if data["levels"][0].get("tempo") != [[0.0, 0.0, 120.0], [32.0, 64.0, 126.0]]:
+            fails.append(f"preview r1: the page's tempo map is {data['levels'][0].get('tempo')}")
+        bl = SB.level_blades(s2, lv2)
+    cuts = bl.cuts[0]
+    wrong = []
+    for i, cut in enumerate(cuts):
+        gap = min(1, (cut["t"] - cuts[i - 1]["t"]) / 0.8) if i else 1
+        weight = (cut["raw"] - 0.15 * gap) / 0.45
+        beat = round(s2.sec_to_beat(cut["t"]) if cut["t"] < 32 else 64 + (cut["t"] - 32) * 126 / 60)
+        if abs(weight - (1 if beat % 4 == 0 else 0.65)) > 1e-6:
+            wrong.append(beat)
+    if len(cuts) != len(notes) or wrong:
+        fails.append(f"preview r1: the sabers judge cuts on beats {wrong[:6]} off the beat (a tempo change read at one BPM)")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9289,6 +9357,7 @@ def main() -> int:
         fails += preview_r1_check_rule_checks()
         fails += preview_r1_wall_index_checks()
         fails += preview_r1_arc_bomb_checks()
+        fails += preview_r1_tempo_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

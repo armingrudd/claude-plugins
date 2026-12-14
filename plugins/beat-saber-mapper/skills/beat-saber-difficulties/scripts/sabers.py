@@ -222,11 +222,14 @@ class Blades:
     notes: (t, x, y, colour, direction) in time order; arcs: dicts with t, tt (seconds), c, x, y, d,
     mu, tx, ty, tc, tmu; walls: (t0, t1, x, y, w, h); lights: [t, type, value, ...] in time order;
     bombs: (t, x, y) (only the bomb dodge needs them); onset: page_onset() of the song's audio;
-    duration: the page's (the latest block or wall end of any level, plus 2 s)."""
+    duration: the page's (the latest block or wall end of any level, plus 2 s); tempo: the level's tempo
+    map as the page has it (preview.tempo_map: [seconds, beat, BPM] where each tempo starts), for the
+    beats a cut is on; without it one tempo, `bpm`, from 0 s."""
 
     def __init__(self, notes, *, bpm: float, njs: float, arcs=(), walls=(), lights=(), bombs=(), onset=None,
-                 duration: float | None = None, dodge: bool = True):
+                 duration: float | None = None, dodge: bool = True, tempo=None):
         self.bpm, self.njs = float(bpm), float(njs) if njs and njs > 0.01 else 16.0
+        self.tempo = [tuple(float(v) for v in m) for m in tempo] if tempo else [(0.0, 0.0, self.bpm)]
         self.notes = [tuple(n) for n in notes]
         self.arcs = list(arcs)
         self.walls = [tuple(w) for w in walls]
@@ -295,13 +298,20 @@ class Blades:
         self._punch_t = [p[0] for p in self.punch]
         return cuts
 
+    def _beat(self, t: float) -> float:
+        """The beat at t seconds on the level's tempo map, as the page's secToBeat counts it (until 1.9.1
+        both counted at the song's one BPM: off after a tempo change)."""
+        tm, k = self.tempo, 0
+        while k + 1 < len(tm) and tm[k + 1][0] <= t:
+            k += 1
+        return tm[k][1] + (t - tm[k][0]) * tm[k][2] / 60.0
+
     def _strengths(self, cuts):
-        beat_len = 60.0 / self.bpm
         lst = []
         other_t = [[k["t"] for k in cuts[c]] for c in (0, 1)]
         for c in (0, 1):
             for i, cut in enumerate(cuts[c]):
-                b = cut["t"] / beat_len
+                b = self._beat(cut["t"])
                 fr = b - js_round(b)
                 on = abs(fr) < 0.07
                 metric = 1 if on and js_round(b) % 4 == 0 else 0.65 if on else 0.35 if abs(abs(fr) - 0.5) < 0.07 else 0.15
@@ -857,7 +867,7 @@ def level_blades(song, lvl, onset=None, duration: float | None = None, lights=No
                   walls=[(round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h) for w in lvl.walls if w.d > 0 and w.w and w.h],
                   lights=PV.light_events(song, lvl) if lights is None else lights,
                   bombs=[(round(o.t, 4), o.x, o.y) for o in lvl.bombs], onset=onset,
-                  duration=song_duration(song) if duration is None else duration)
+                  duration=song_duration(song) if duration is None else duration, tempo=PV.tempo_map(song, lvl))
 
 
 def bomb_findings(blades: Blades, bombs, generated: bool) -> list[tuple]:

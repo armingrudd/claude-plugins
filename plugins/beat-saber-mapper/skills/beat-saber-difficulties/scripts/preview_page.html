@@ -318,14 +318,27 @@ for (const lv of SONG.levels) {
   lv.notes.forEach((n, i) => { const c = n[3]; if (last[c] >= 0 && n[0] - lv.notes[last[c]][0] > 0.03) lv.next[last[c]] = i; if (last[c] < 0 || n[0] - lv.notes[last[c]][0] > 0.03) last[c] = i; });
   lv.stats = levelStats(lv);
 }
+// the level's tempo map (preview.tempo_map: [seconds, beat, BPM] where each tempo takes over, the first one
+// also before its beat): its beats and seconds. (Until 1.9.1 every beat was counted at the song's one BPM:
+// after a tempo change the beat shown, beat=, seekBeat, problems(), the loop's bars and the cuts' beats were off.)
+function tempoOf(lv, x, by) {
+  const tm = lv && lv.tempo && lv.tempo.length ? lv.tempo : [[0, 0, SONG.bpm]];
+  let k = 0;
+  while (k + 1 < tm.length && tm[k + 1][by] <= x) k++;
+  return tm[k];
+}
+function secToBeat(lv, t) { const m = tempoOf(lv, t, 0); return m[1] + (t - m[0]) * m[2] / 60; }
+function beatToSec(lv, b) { const m = tempoOf(lv, b, 1); return m[0] + (b - m[1]) * 60 / m[2]; }
 function levelStats(lv) {
-  const ts = lv.notes.map(n => n[0]);
+  const ts = lv.notes.map(n => n[0]), bs = ts.map(t => secToBeat(lv, t));
   const len = ts.length ? ts[ts.length - 1] - ts[0] : 0;
-  const beat = 60 / SONG.bpm;
-  const peak = k => {           // most cubes in any k-beat window, per second
+  const peak = k => {           // most cubes in any k-beat window, per second (the window as long as its beats are there)
     let best = 0, j = 0;
-    for (let i = 0; i < ts.length; i++) { while (ts[i] - ts[j] >= k * beat) j++; best = Math.max(best, i - j + 1); }
-    return best / (k * beat);
+    for (let i = 0; i < ts.length; i++) {
+      while (bs[i] - bs[j] >= k) j++;
+      best = Math.max(best, (i - j + 1) / Math.max(1e-6, ts[i] - beatToSec(lv, bs[i] - k)));
+    }
+    return best;
   };
   let sw = 0;
   for (const c of [0, 1]) { let lt = -9; for (const n of lv.notes) if (n[3] === c) { if (n[0] - lt > 0.06) sw++; lt = n[0]; } }
@@ -991,7 +1004,7 @@ function roleAt(L, k, t) {
 }
 // no lightshow of its own: the rings flash in the colour of the hand that hit, the rest breathes with the bars
 function hitLight(lv, L, k, t) {
-  const i = lowerBound(lv.notes, t + 1e-6) - 1, bar = Math.floor(t * SONG.bpm / 240);
+  const i = lowerBound(lv.notes, t + 1e-6) - 1, bar = Math.floor(secToBeat(lv, t) / 4);
   if (i < 0) return { br: 0.15, col: L.cR };
   const n = lv.notes[i], dt = t - n[0];
   const both = i > 0 && lv.notes[i - 1][0] > n[0] - 0.02 && lv.notes[i - 1][3] !== n[3];
@@ -1525,9 +1538,9 @@ function cutsOf(lv) {
 // the beats over off-beats, both hands at once, a light flashing with it, time to wind up. Ranked
 // within the level, so every level has its few smashes and its soft touches.
 function cutStrengths(lv, cuts) {
-  const beatLen = 60 / SONG.bpm, list = [];
+  const list = [];
   for (const c of [0, 1]) cuts[c].forEach((cut, i) => {
-    const b = cut.t / beatLen, fr = b - Math.round(b), on = Math.abs(fr) < 0.07;
+    const b = secToBeat(lv, cut.t), fr = b - Math.round(b), on = Math.abs(fr) < 0.07;
     const metric = on && ((Math.round(b) % 4) + 4) % 4 === 0 ? 1 : on ? 0.65 : Math.abs(Math.abs(fr) - 0.5) < 0.07 ? 0.35 : 0.15;
     const both = cuts[1 - c].some(o => Math.abs(o.t - cut.t) <= 0.03) ? 1 : 0;
     const gap = i ? Math.min(1, (cut.t - cuts[c][i - 1].t) / 0.8) : 1;
@@ -2075,7 +2088,7 @@ function drawStrip(t) {
   ms.forEach((m, i) => {
     const x = (i % cols) * cw, y = Math.floor(i / cols) * ch;
     const probs = shown(level).filter(p => Math.abs(p.t - m) < 0.005);
-    drawScene(level, m, x, y, cw, ch, `#${i + 1}  ${fmt(m, true)}  beat ${(m * SONG.bpm / 60).toFixed(2)}${probs.map(p => `  ${p.sev === "error" ? "⚠" : "· style:"} ${KIND[p.kind] || p.kind}`).join("")}`);
+    drawScene(level, m, x, y, cw, ch, `#${i + 1}  ${fmt(m, true)}  beat ${secToBeat(level, m).toFixed(2)}${probs.map(p => `  ${p.sev === "error" ? "⚠" : "· style:"} ${KIND[p.kind] || p.kind}`).join("")}`);
     ctx.strokeStyle = "#272d39"; ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
   });
   if (!ms.length) { ctx.fillStyle = "#8b93a3"; ctx.font = "14px system-ui"; ctx.fillText("No blocks after this moment.", 20, 30); }
@@ -2121,7 +2134,7 @@ function frame() {
     $("banner").replaceChildren(...ban.map(([s, sev]) => { const d = document.createElement("div"); d.textContent = s; if (sev === "style") d.className = "style"; return d; }));
   }
 
-  $("tCur").textContent = fmt(t); $("tBeat").textContent = "beat " + (t * SONG.bpm / 60).toFixed(1);
+  $("tCur").textContent = fmt(t); $("tBeat").textContent = "beat " + secToBeat(level, t).toFixed(1);
   if ($("tDur").dataset.d !== String(duration)) { $("tDur").dataset.d = duration; $("tDur").textContent = fmt(duration); }
   drawCursor(t);
 }
@@ -2166,7 +2179,7 @@ function drawCursor(t) {
 track.addEventListener("pointermove", e => {
   const r = track.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), tt = f * duration;
   const near = shown(level).find(p => Math.abs(p.t - tt) / duration * r.width < 5);
-  $("tip").textContent = `${fmt(tt, true)}  ·  beat ${(tt * SONG.bpm / 60).toFixed(1)}` + (near ? `  ·  ${near.sev === "error" ? "⚠" : "·"} ${near.text}` : "");
+  $("tip").textContent = `${fmt(tt, true)}  ·  beat ${secToBeat(level, tt).toFixed(1)}` + (near ? `  ·  ${near.sev === "error" ? "⚠" : "·"} ${near.text}` : "");
   $("tip").style.left = Math.max(60, Math.min(r.width - 60, f * r.width)) + "px";
   $("tip").classList.add("show");
 });
@@ -2188,12 +2201,12 @@ $("tgDodge").onclick = () => setDodge(!dodge);
 function setFx(v) { fx = v; mark("tgFx", v); }
 $("tgFx").onclick = () => setFx(!fx);
 function setStyle(v) { showStyle = v; mark("tgStyle", v); fillPanel(); drawTrack(); }
-// loop [a, b) in seconds; with no range: the 4 bars starting at the bar we are in
+// loop [a, b) in seconds; with no range: the 4 bars starting at the bar we are in (bars of 4 beats on the
+// level's tempo map)
 function setLoop(on, a, b) {
   if (on) {
-    const bar = 4 * 60 / SONG.bpm;
-    if (a == null) a = Math.floor((now() + 1e-3) / bar) * bar;
-    if (b == null || b <= a) b = a + 4 * bar;
+    if (a == null) a = beatToSec(level, Math.floor(secToBeat(level, now() + 1e-3) / 4) * 4);
+    if (b == null || b <= a) b = beatToSec(level, secToBeat(level, a) + 16);
     loop = { a: Math.max(0, a), b: Math.min(duration, b) };
     if (!playing) seek(loop.a);
   } else loop = null;
@@ -2205,8 +2218,10 @@ function setStrip(n) { strip = n; mark("tgStrip", n > 0); if (n > 0) setPlaying(
 function setPanel(v) { $("panel").classList.toggle("hide", !v); mark("tgPanel", v); setTimeout(resize, 0); }
 $("tgPanel").onclick = () => setPanel($("panel").classList.contains("hide"));
 $("play").onclick = () => setPlaying(!playing);
-$("back5").onclick = e => seek(now() - (e.shiftKey ? 60 / SONG.bpm : 5));
-$("fwd5").onclick = e => seek(now() + (e.shiftKey ? 60 / SONG.bpm : 5));
+// (Shift: a beat on the level's tempo map)
+const stepBeats = n => seek(beatToSec(level, secToBeat(level, now()) + n));
+$("back5").onclick = e => e.shiftKey ? stepBeats(-1) : seek(now() - 5);
+$("fwd5").onclick = e => e.shiftKey ? stepBeats(1) : seek(now() + 5);
 // while the song plays and nobody touches anything, the top bar and the dock fade out so the scene
 // has the whole window; any move, click, key or keyboard focus brings them back
 let idleTimer = 0, overBars = false;
@@ -2234,10 +2249,10 @@ $("vol").oninput = e => { audio.volume = parseFloat(e.target.value); };
 view.addEventListener("click", () => { if (strip) setStrip(0); setPlaying(!playing); });
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "SELECT" || (e.target.tagName === "INPUT" && e.target.type !== "checkbox")) return;
-  const beat = 60 / SONG.bpm, k = e.key.toLowerCase();
+  const k = e.key.toLowerCase();
   if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
-  else if (e.code === "ArrowLeft") { e.preventDefault(); seek(now() - (e.shiftKey ? beat : 5)); }
-  else if (e.code === "ArrowRight") { e.preventDefault(); seek(now() + (e.shiftKey ? beat : 5)); }
+  else if (e.code === "ArrowLeft") { e.preventDefault(); e.shiftKey ? stepBeats(-1) : seek(now() - 5); }
+  else if (e.code === "ArrowRight") { e.preventDefault(); e.shiftKey ? stepBeats(1) : seek(now() + 5); }
   else if (k === "n") stepProblem(1);
   else if (k === "b") stepProblem(-1);
   else if (k === "h") setSabers(!showSabers);
@@ -2270,7 +2285,7 @@ function applyHash() {
   if (p.has("level")) { const lv = findLevel(p.get("level")); if (lv) selectLevel(lv); }
   setCompare(p.has("compare") ? findLevel(p.get("compare")) : null);
   if (p.has("t")) seek(parseFloat(p.get("t")) || 0);
-  else if (p.has("beat")) seek((parseFloat(p.get("beat")) || 0) * 60 / SONG.bpm);
+  else if (p.has("beat")) seek(beatToSec(level, parseFloat(p.get("beat")) || 0));
   setStrip(p.has("strip") ? Math.max(1, Math.min(48, parseInt(p.get("strip"), 10) || 12)) : 0);
   setPaths(p.get("paths") === "1");
   setSabers(p.get("sabers") !== "0");
@@ -2320,7 +2335,7 @@ window.preview = {
   level: name => { const lv = findLevel(name); if (!lv) throw new Error("no level " + name); selectLevel(lv); return lv.id; },
   compare: name => { setCompare(name ? findLevel(name) : null); return cmpLevel && cmpLevel.id; },
   seek: t => { seek(t); return time; },
-  seekBeat: b => { seek(b * 60 / SONG.bpm); return time; },
+  seekBeat: b => { seek(beatToSec(level, b)); return time; },
   play: () => setPlaying(true),
   pause: () => setPlaying(false),
   strip: n => { setStrip(n | 0); return strip; },
@@ -2337,11 +2352,11 @@ window.preview = {
   styleNotes: on => { setStyle(!!on); return showStyle; },
   loop: (a, b) => { setLoop(a !== null && a !== false, a == null || a === true ? undefined : a, b); return loop; },
   // every problem of the level, errors and style notes, with its index for gotoProblem
-  problems: () => level.problems.map((p, i) => ({ i, t: p.t, beat: +(p.t * SONG.bpm / 60).toFixed(2), sev: p.sev, kind: p.kind, text: p.text })),
+  problems: () => level.problems.map((p, i) => ({ i, t: p.t, beat: +secToBeat(level, p.t).toFixed(2), sev: p.sev, kind: p.kind, text: p.text })),
   nextProblem: () => { stepProblem(1); return curProblem; },
   gotoProblem: i => { gotoProblem(i); return level.problems[curProblem]; },
   nextHits: n => hitMoments(level, time, n || 8),
-  state: () => ({ level: level.id, compare: cmpLevel && cmpLevel.id, time: +now().toFixed(3), beat: +(now() * SONG.bpm / 60).toFixed(2), playing, duration: +duration.toFixed(3), strip, paths: showPaths, sabers: showSabers, dodge, effects: fx, hits: $("hits").checked, styleNotes: showStyle, loop, audio: SONG.audio, link: stateHash() }),
+  state: () => ({ level: level.id, compare: cmpLevel && cmpLevel.id, time: +now().toFixed(3), beat: +secToBeat(level, now()).toFixed(2), playing, duration: +duration.toFixed(3), strip, paths: showPaths, sabers: showSabers, dodge, effects: fx, hits: $("hits").checked, styleNotes: showStyle, loop, audio: SONG.audio, link: stateHash() }),
 };
 
 if (!SONG.audio) say("No audio in this page: only the hit sounds play.");
