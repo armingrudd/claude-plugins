@@ -668,7 +668,8 @@ flow arc, from a block to that hand's next block cut the
 other way, passes where the voice sings through it or, outside the sung lines, a lead instrument
 holds its note), every held note the level should follow (one that ends where no sound is in time to
 land on gets no arc, by design), and every shouted one-word line (a down double on the shout, also
-when it is sung on from the line before without a breath). For a song made from a recording whose
+when it is sung on from the line before without a breath); a One Saber level, its blocks' timing only
+(the voice's rules are a two-hand level's). For a song made from a recording whose
 start was not changed (no `shift_s` in its `audio_prep`) you may pass the recording with `--source`:
 converting it for the game changes which hits a detector finds a little. Where the prep cut or
 padded the start, the recording is not on the song's timeline, and `--source` is ignored (it says

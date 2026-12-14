@@ -87,9 +87,8 @@ def sung_share(voice, t0: float, t1: float) -> float:
 
 def in_hook_line(t: float, lyr: list, hooks: set) -> bool:
     """t inside a sung line that sings a hook word. The generator finds the hook by its sound;
-    the timed lyrics only place a word by its syllables in the line, which in a long line ("we
-    twirl and we glide all night long, Captain Moonbeam") can be two seconds off, so the line
-    itself is the test."""
+    the timed lyrics only place a word by its syllables in the line, which in a long line ("sa-mo
+    ke-li va-run do-mi ta-le-so, ni-ra-ve") can be two seconds off, so the line itself is the test."""
     return bool(hooks) and any(t0 - 0.5 <= t <= t1 + 0.5 and any(P._is_hook(w, hooks) for w in WORD.findall(text.lower()))
                                for t0, text, t1 in lyr)
 
