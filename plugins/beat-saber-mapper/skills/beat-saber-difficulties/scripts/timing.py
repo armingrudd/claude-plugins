@@ -848,14 +848,24 @@ def human_timed(levels: list) -> set:
 
 
 def arc_tail_times(lvl) -> list[float]:
-    """Times (s) of the blocks arcs land on (matched by beat and colour)."""
+    """Times (s) of the blocks arcs land on (matched by colour and beat, within 2/1000 of a beat as check.py
+    matches an arc's ends; until 1.9.1 by the beat rounded to 3 places: a tail across a rounding edge from
+    its block was not found)."""
+    import bisect
+
     from bsmap import arc_ends
-    by = {(round(n.b, 3), n.c): n.t for n in lvl.notes}
+    by: dict[int, list] = {}
+    for n in lvl.notes:
+        by.setdefault(n.c, []).append((n.b, n.t))
+    for v in by.values():
+        v.sort()
     out = []
     for _, c, tb in arc_ends(lvl.raw) if lvl.raw else []:
-        t = by.get((round(tb, 3), c))
-        if t is not None:
-            out.append(t)
+        rows = by.get(c, [])
+        i = bisect.bisect_left(rows, (tb - 2e-3,))
+        near = [r for r in rows[i:i + 8] if abs(r[0] - tb) < 2e-3]
+        if near:
+            out.append(min(near, key=lambda r: abs(r[0] - tb))[1])
     return out
 
 
@@ -869,4 +879,5 @@ def describe_lag(lag: float) -> str:
 
 
 def mmss(t: float) -> str:
+    t = round(t, 1)                                 # (rounded first: until 1.9.1 59.96 s read "0:60.0")
     return f"{int(t // 60)}:{t % 60:04.1f}"

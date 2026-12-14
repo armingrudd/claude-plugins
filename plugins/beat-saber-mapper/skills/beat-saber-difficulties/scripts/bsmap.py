@@ -6,7 +6,8 @@ Only the standard library is used here.
 
 The formats in short:
   v2  Info.dat: _difficultyBeatmapSets[] (one per mode) with _difficultyBeatmaps[].
-      Level: _notes (type 0/1 block, 3 bomb), _obstacles, _events (lights) in one file.
+      Level: _notes (type 0/1 block, 3 bomb), _obstacles (type 2, v2.6: a wall at its own row and
+      height), _events (lights; type 100: a tempo change, its BPM in _floatValue) in one file.
   v3  Same Info.dat. Level: colorNotes, bombNotes, obstacles, sliders (arcs), burstSliders
       (chains), bpmEvents (tempo changes, per level), basicBeatmapEvents (lights).
   v4  Info.dat: song{}, audio{}, one flat difficultyBeatmaps[] list; every level names its
@@ -26,13 +27,33 @@ The formats in short:
 """
 from __future__ import annotations
 
+import bisect
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
 DIFFS = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
 DIFF_RANK = {"Easy": 1, "Normal": 3, "Hard": 5, "Expert": 7, "ExpertPlus": 9}
 DIFF_SHOWN = {"Easy": "Easy", "Normal": "Normal", "Hard": "Hard", "Expert": "Expert", "ExpertPlus": "Expert+"}  # as the game names them
+
+
+def level_names(text: str) -> list[str]:
+    """A --levels list ("Hard,Expert+") as the files name the difficulties ("Hard", "ExpertPlus"): either
+    name, in any case. ValueError naming a name that is neither (until 1.9.1 check.py and audit.py took
+    "Expert+" for a level of that name and checked nothing)."""
+    known = {k.lower(): k for k in DIFFS} | {v.lower(): k for k, v in DIFF_SHOWN.items()}
+    out = []
+    for name in (x.strip() for x in str(text).split(",")):
+        if not name:
+            continue
+        d = known.get(name.lower().replace(" ", ""))
+        if d is None:
+            raise ValueError(f"no such difficulty: {name!r} (one of {', '.join(DIFFS)}, or Expert+)")
+        out.append(d)
+    return out
+
+
 GENERATED_LABEL = "{} (generated)"     # the label of a level this plugin made: "Expert+ (generated)"
 # --strict (check.py, fix_cubes.py, fix_arcs.py, fix_walls.py, fix_wiki.py): hold every level, a mapper's and an
 # official one too, to the rules this plugin keeps for the levels it makes (Level.strict). Off, a mapper's
@@ -175,12 +196,36 @@ MOMENT_S = 0.011                       # (s) blocks of both hands this close are
 
 
 def swing_clash(rx: int, ry: int, rd: int, bx: int, by: int, bd: int) -> bool:
-    """A two-hand hit whose hands swing into each other (check.py's rule): the left hand's block
-    (rx, ry, cut rd) and the right hand's (bx, by, cut bd) side by side with one cutting towards the
-    other, or both cutting inwards at heights where they meet (one high and one low, two rows
-    apart, pass each other)."""
+    """A two-hand hit whose hands swing into each other: the left hand's block (rx, ry, cut rd) and the
+    right hand's (bx, by, cut bd) side by side with one cutting towards the other, or both cutting
+    inwards at heights where they meet (one high and one low, two rows apart, pass each other). Stricter
+    than check.py's rule (hands_clash): crossed hands cutting apart count too, so a block turned or moved
+    by the generator's passes never makes such a pair (check.py judges it by the crossed-arms rule)."""
     return (ry == by and bx - rx == 1 and (rd in INWARD_CUTS[0] or bd in INWARD_CUTS[1])) or \
         (rd in INWARD_CUTS[0] and bd in INWARD_CUTS[1] and abs(ry - by) < 2)
+
+
+def hands_clash(r, b) -> bool:
+    """check.py's rule, and the preview's: red block r and blue block b of one two-hand hit swing into each
+    other (swing_clash) with red left of blue or in its lane. Crossed hands (red right of blue) cutting apart
+    open the arms (red cutting right and blue left in one row is an official cross: arm_cross); the
+    crossed-arms rule judges those. Until 1.9.1 check.py counted them as swinging into each other too."""
+    return r.x <= b.x and swing_clash(r.x, r.y, r.d, b.x, b.y, b.d)
+
+
+def two_hand_pairs(notes: list, within: float = MOMENT_S) -> list[tuple]:
+    """(red, blue): a red and a blue block at most `within` seconds apart, one two-hand hit (until 1.9.1
+    check.py paired blocks by their times rounded to 10 ms: two blocks 2 ms apart across a rounding edge
+    were no hit)."""
+    blues = sorted((n for n in notes if n.c == 1), key=lambda n: n.t)
+    ts = [n.t for n in blues]
+    out = []
+    for r in (n for n in notes if n.c == 0):
+        i = bisect.bisect_left(ts, r.t - within - 1e-9)
+        while i < len(ts) and ts[i] <= r.t + within + 1e-9:
+            out.append((r, blues[i]))
+            i += 1
+    return out
 
 
 def _into_mates(n, x: int, d: int, mates: list) -> bool:
@@ -317,6 +362,40 @@ def wall_keeps_out(w: Wall, n) -> bool:
         return False
     return (w.y >= 2 and w.w >= 3 and n.y >= 1) or \
         (w.y == 0 and w.w == 1 and ((w.x == 1 and n.x <= 1) or (w.x == 2 and n.x >= 2)))
+
+
+class WallIndex:
+    """A level's walls by time, so a rule need not test every wall against every block (wall art can hold
+    tens of thousands of walls; until 1.9.1 check.py tested them all, block by block). near(t): the walls
+    whose time from `before` seconds ahead of their start to `after` past their end (either way round, for
+    a negative length) holds t, as a list. A rule that can hold only for a block that close to a wall finds
+    with near(t) what it finds with every wall."""
+
+    BIN_S = 1.0          # (s) the index's steps
+    WIDE_S = 600.0       # a wall reaching further than this is kept apart and given for every moment
+
+    def __init__(self, walls, before: float, after: float):
+        self.walls = list(walls)
+        self._bins: dict[int, list] = {}
+        self._wide: list = []
+        for w in self.walls:
+            lo, hi = min(w.t, w.t_end) - before, max(w.t, w.t_end) + after
+            if not (math.isfinite(lo) and math.isfinite(hi)) or hi - lo > self.WIDE_S:
+                self._wide.append(w)
+                continue
+            for k in range(math.floor(lo / self.BIN_S), math.floor(hi / self.BIN_S) + 1):
+                self._bins.setdefault(k, []).append(w)
+
+    def near(self, t: float) -> list:
+        if not math.isfinite(t):
+            return self.walls
+        return self._bins.get(math.floor(t / self.BIN_S), []) + self._wide
+
+
+def wall_index(walls) -> WallIndex:
+    """A WallIndex reaching as far as wall_hides, wall_keeps_out, a block inside a wall and a wall beside a
+    block (elements.wall_entry_blocks) look, with a little to spare."""
+    return WallIndex(walls, WALL_REACH_S + 0.05, max(WALL_HIDE_S, WALL_REACH_S) + 0.05)
 
 
 def mod_positioned(src: dict | None) -> bool:
@@ -460,6 +539,14 @@ def _version_of(d: dict) -> str:
     return "2.0.0"
 
 
+def _positive(v) -> bool:
+    """A number above 0 (a tempo event's tempo)."""
+    try:
+        return float(v) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], int, int, list[tuple[float, float]]]:
     ver = _version_of(data)
     notes: list[Note] = []
@@ -477,9 +564,14 @@ def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], 
                 bombs.append(Bomb(float(n.get("_time", 0)), int(n.get("_lineIndex", 0)), int(n.get("_lineLayer", 0))))
         for o in data.get("_obstacles", []):
             typ = o.get("_type", 0)
-            y, h = (0, 5) if typ == 0 else (2, 3)
+            # (v2.6's free wall, type 2, gives its own row and height; until 1.9.1 it was read as a crouch wall)
+            y, h = (0, 5) if typ == 0 else (int(o.get("_lineLayer", 0)), int(o.get("_height", 5))) if typ == 2 else (2, 3)
             walls.append(Wall(float(o.get("_time", 0)), int(o.get("_lineIndex", 0)), y, float(o.get("_duration", 0)), int(o.get("_width", 1)), h, src=o))
         arcs = len(data.get("_sliders", []))
+        # the level's own tempo changes (an event of type 100, the tempo in _floatValue), as the game reads
+        # them; until 1.9.1 a v2 level was timed at the song's one BPM whatever its events said
+        bpm_events = [(float(e.get("_time", 0)), float(e["_floatValue"])) for e in data.get("_events", [])
+                      if isinstance(e, dict) and e.get("_type") == 100 and _positive(e.get("_floatValue"))]
     elif major == "3":
         # Official files leave out every field whose value is 0, so a missing field means 0
         # (a missing "d" is an UP cut, not a dot).
@@ -504,8 +596,12 @@ def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], 
         od = data.get("obstaclesData", [])
         for o in data.get("obstacles", []):
             m = _row(od, o.get("i", 0))
+            # (its custom data with it, the moment's or its shape's, as a v2 or v3 wall's: mod_positioned sees a
+            # mod's wall art; until 1.9.1 a v4 wall's was left out)
+            cd = o.get("customData") or m.get("customData")
             walls.append(Wall(float(o.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0)), float(m.get("d", 0)), int(m.get("w", 0)), int(m.get("h", 0)),
-                              src={"b": o.get("b", 0), "r": o.get("r", 0), **{k: m.get(k, 0) for k in ("x", "y", "d", "w", "h")}}))
+                              src={"b": o.get("b", 0), "r": o.get("r", 0), **{k: m.get(k, 0) for k in ("x", "y", "d", "w", "h")},
+                                   **({"customData": cd} if cd else {})}))
         arcs = len(data.get("arcs", []))
         chains = len(data.get("chains", []))
     else:
@@ -521,10 +617,21 @@ class _Rows:
         self.rows: list[dict] = list(rows or [])
         self._index: dict = {}
         for i, r in enumerate(self.rows):
-            self._index.setdefault(tuple(sorted(r.items())), i)
+            self._index.setdefault(self._key(r), i)
+
+    @staticmethod
+    def _key(row: dict):
+        """A row's key: its fields, or with one holding a list or a dict (custom data) its JSON (until 1.9.1
+        such a row stopped the table with a TypeError)."""
+        try:
+            key = tuple(sorted(row.items()))
+            hash(key)
+            return key
+        except TypeError:
+            return ("json", json.dumps(row, sort_keys=True, default=str))
 
     def add(self, **row) -> int:
-        key = tuple(sorted(row.items()))
+        key = self._key(row)
         if key not in self._index:
             self._index[key] = len(self.rows)
             self.rows.append(row)
@@ -535,39 +642,49 @@ def v4_to_v3(d: dict) -> dict:
     """A v4 level's objects in the v3 layout (colorNotes, bombNotes, obstacles, sliders, burstSliders),
     for the tools that work on v3 files; v3_to_v4 writes them back. What v3 has no field for (an
     object's rotation lane r, an arc's head and tail rotations and angle offsets) rides along in
-    fields starting with "_". The timing stays the song's (v4 levels have no tempo events of their own)."""
+    fields starting with "_". The timing stays the song's (v4 levels have no tempo events of their own).
+    An object's custom data (a mod's colours or positions) rides along too: its moment's as the v3 object's
+    customData, its shape's as _dcd (an arc's or chain's head and tail blocks' shapes: _hcd, _tcd), and an
+    arc's tail block of another colour than its head as _tcol. Until 1.9.1 every fixer's round trip dropped
+    them, and wrote an arc's tail block in its head's colour."""
     nd = d.get("colorNotesData", [])
     bd, od, ad, cd = (d.get(k, []) for k in ("bombNotesData", "obstaclesData", "arcsData", "chainsData"))
 
     def extra(o: dict, **keys) -> dict:
         return {k: o.get(v, 0) for k, v in keys.items() if o.get(v, 0)}
+
+    def custom(moment: dict, **rows) -> dict:
+        out = {"customData": moment["customData"]} if moment.get("customData") else {}
+        out.update({k: r["customData"] for k, r in rows.items() if r.get("customData")})
+        return out
     notes = []
     for n in d.get("colorNotes", []):
         m = _row(nd, n.get("i", 0))
         notes.append({"b": n.get("b", 0), "x": m.get("x", 0), "y": m.get("y", 0), "c": m.get("c", 0), "d": m.get("d", 0),
-                      "a": m.get("a", 0), **extra(n, _r="r")})
+                      "a": m.get("a", 0), **extra(n, _r="r"), **custom(n, _dcd=m)})
     bombs = []
     for o in d.get("bombNotes", []):
         m = _row(bd, o.get("i", 0))
-        bombs.append({"b": o.get("b", 0), "x": m.get("x", 0), "y": m.get("y", 0), **extra(o, _r="r")})
+        bombs.append({"b": o.get("b", 0), "x": m.get("x", 0), "y": m.get("y", 0), **extra(o, _r="r"), **custom(o, _dcd=m)})
     walls = []
     for o in d.get("obstacles", []):
         m = _row(od, o.get("i", 0))
         walls.append({"b": o.get("b", 0), "x": m.get("x", 0), "y": m.get("y", 0), "d": m.get("d", 0), "w": m.get("w", 0),
-                      "h": m.get("h", 0), **extra(o, _r="r")})
+                      "h": m.get("h", 0), **extra(o, _r="r"), **custom(o, _dcd=m)})
     arcs = []
     for s in d.get("arcs", []):
         h, t, a = _row(nd, s.get("hi", 0)), _row(nd, s.get("ti", 0)), _row(ad, s.get("ai", 0))
         arcs.append({"b": s.get("hb", 0), "c": h.get("c", 0), "x": h.get("x", 0), "y": h.get("y", 0), "d": h.get("d", 0),
                      "mu": a.get("m", 0), "tb": s.get("tb", 0), "tx": t.get("x", 0), "ty": t.get("y", 0), "tc": t.get("d", 0),
                      "tmu": a.get("tm", 0), "m": a.get("a", 0), **extra(s, _hr="hr", _tr="tr"),
-                     **extra(h, _ha="a"), **extra(t, _ta="a")})
+                     **extra(h, _ha="a"), **extra(t, _ta="a"), **custom(s, _dcd=a, _hcd=h, _tcd=t),
+                     **({"_tcol": t.get("c", 0)} if t.get("c", 0) != h.get("c", 0) else {})})
     chains = []
     for s in d.get("chains", []):
         h, c = _row(nd, s.get("i", 0)), _row(cd, s.get("ci", 0))
         chains.append({"b": s.get("hb", 0), "x": h.get("x", 0), "y": h.get("y", 0), "c": h.get("c", 0), "d": h.get("d", 0),
                        "tb": s.get("tb", 0), "tx": c.get("tx", 0), "ty": c.get("ty", 0), "sc": c.get("c", 0), "s": c.get("s", 0),
-                       **extra(s, _hr="hr", _tr="tr"), **extra(h, _ha="a")})
+                       **extra(s, _hr="hr", _tr="tr"), **extra(h, _ha="a"), **custom(s, _dcd=c, _hcd=h)})
     return {"version": "3.3.0", "bpmEvents": [], "rotationEvents": [], "colorNotes": notes, "bombNotes": bombs,
             "obstacles": walls, "sliders": arcs, "burstSliders": chains, "waypoints": [], "basicBeatmapEvents": [],
             "colorBoostBeatmapEvents": [], "lightColorEventBoxGroups": [], "lightRotationEventBoxGroups": [],
@@ -577,24 +694,35 @@ def v4_to_v3(d: dict) -> dict:
 
 def v3_to_v4(d3: dict, like: dict) -> dict:
     """v4_to_v3's v3 layout written back as the v4 level file `like` (its version and everything else it
-    holds, such as NJS events, stay; its objects are replaced)."""
+    holds, such as NJS events, stay; its objects are replaced). The custom data v4_to_v3 carried goes back
+    where it was."""
     nd, bd, od, ad, cd = _Rows(), _Rows(), _Rows(), _Rows(), _Rows()
     out = {k: v for k, v in like.items()}
+
+    def custom(o: dict, key: str = "customData") -> dict:
+        return {"customData": o[key]} if o.get(key) else {}
     out["colorNotes"] = [{"b": o.get("b", 0), "r": o.get("_r", 0),
-                          "i": nd.add(x=o.get("x", 0), y=o.get("y", 0), c=o.get("c", 0), d=o.get("d", 0), a=o.get("a", 0))}
+                          "i": nd.add(x=o.get("x", 0), y=o.get("y", 0), c=o.get("c", 0), d=o.get("d", 0), a=o.get("a", 0),
+                                      **custom(o, "_dcd")), **custom(o)}
                          for o in d3.get("colorNotes", [])]
-    out["bombNotes"] = [{"b": o.get("b", 0), "r": o.get("_r", 0), "i": bd.add(x=o.get("x", 0), y=o.get("y", 0))}
-                        for o in d3.get("bombNotes", [])]
+    out["bombNotes"] = [{"b": o.get("b", 0), "r": o.get("_r", 0), "i": bd.add(x=o.get("x", 0), y=o.get("y", 0), **custom(o, "_dcd")),
+                         **custom(o)} for o in d3.get("bombNotes", [])]
     out["obstacles"] = [{"b": o.get("b", 0), "r": o.get("_r", 0),
-                         "i": od.add(x=o.get("x", 0), y=o.get("y", 0), d=o.get("d", 0), w=o.get("w", 0), h=o.get("h", 0))}
+                         "i": od.add(x=o.get("x", 0), y=o.get("y", 0), d=o.get("d", 0), w=o.get("w", 0), h=o.get("h", 0),
+                                     **custom(o, "_dcd")), **custom(o)}
                         for o in d3.get("obstacles", [])]
     out["arcs"] = [{"hb": s.get("b", 0), "tb": s.get("tb", 0), "hr": s.get("_hr", 0), "tr": s.get("_tr", 0),
-                    "hi": nd.add(x=s.get("x", 0), y=s.get("y", 0), c=s.get("c", 0), d=s.get("d", 0), a=s.get("_ha", 0)),
-                    "ti": nd.add(x=s.get("tx", 0), y=s.get("ty", 0), c=s.get("c", 0), d=s.get("tc", 0), a=s.get("_ta", 0)),
-                    "ai": ad.add(m=s.get("mu", 0), tm=s.get("tmu", 0), a=s.get("m", 0))} for s in d3.get("sliders", [])]
+                    "hi": nd.add(x=s.get("x", 0), y=s.get("y", 0), c=s.get("c", 0), d=s.get("d", 0), a=s.get("_ha", 0),
+                                 **custom(s, "_hcd")),
+                    "ti": nd.add(x=s.get("tx", 0), y=s.get("ty", 0), c=s.get("_tcol", s.get("c", 0)), d=s.get("tc", 0),
+                                 a=s.get("_ta", 0), **custom(s, "_tcd")),
+                    "ai": ad.add(m=s.get("mu", 0), tm=s.get("tmu", 0), a=s.get("m", 0), **custom(s, "_dcd")), **custom(s)}
+                   for s in d3.get("sliders", [])]
     out["chains"] = [{"hb": s.get("b", 0), "tb": s.get("tb", 0), "hr": s.get("_hr", 0), "tr": s.get("_tr", 0),
-                      "i": nd.add(x=s.get("x", 0), y=s.get("y", 0), c=s.get("c", 0), d=s.get("d", 0), a=s.get("_ha", 0)),
-                      "ci": cd.add(tx=s.get("tx", 0), ty=s.get("ty", 0), c=s.get("sc", 0), s=s.get("s", 0))}
+                      "i": nd.add(x=s.get("x", 0), y=s.get("y", 0), c=s.get("c", 0), d=s.get("d", 0), a=s.get("_ha", 0),
+                                  **custom(s, "_hcd")),
+                      "ci": cd.add(tx=s.get("tx", 0), ty=s.get("ty", 0), c=s.get("sc", 0), s=s.get("s", 0), **custom(s, "_dcd")),
+                      **custom(s)}
                      for s in d3.get("burstSliders", [])]
     out.update({"colorNotesData": nd.rows, "bombNotesData": bd.rows, "obstaclesData": od.rows, "arcsData": ad.rows,
                 "chainsData": cd.rows})
@@ -651,8 +779,9 @@ def arc_end_spots(data: dict) -> list[tuple[float, int, float, tuple[int, int], 
 def read_tempo_regions(folder: Path, info: dict) -> list[tuple[float, float, float, float]]:
     """v4: the tempo regions in AudioData.dat as (sec0, sec1, beat0, beat1)."""
     name = info.get("audio", {}).get("audioDataFilename")
-    p = folder / name if name else None
-    if not p or not p.exists():
+    # (a name that names no file, blank or not text, as none: until 1.9.1 a blank one read the song folder)
+    p = folder / name if isinstance(name, str) and name.strip() else None
+    if not p or not p.is_file():
         return []
     ad = read_json(p)
     freq = float(ad.get("songFrequency", 44100)) or 44100.0
@@ -831,8 +960,10 @@ def load_song(folder: str | Path, with_levels: bool = True) -> Song:
     if not with_levels:
         return song
     for ch, diff, fn, njs, off in entries:
-        p = folder / fn
-        if not p.exists():
+        # (an entry naming no file is left out, as a missing file: check.py reports both; until 1.9.1 it
+        # stopped every tool, the song folder read as a level file)
+        p = folder / fn if isinstance(fn, str) and fn.strip() else None
+        if p is None or not p.is_file():
             continue
         raw = read_json(p)
         ver, notes, bombs, walls, arcs, chains, bpm_ev = parse_beatmap(raw)

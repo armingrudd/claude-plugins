@@ -34,6 +34,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -85,7 +86,9 @@ GRID_BELOW = 0.35    # they are, it tries every GRID_STEP_S within SHIFT_SPAN_S 
 MIN_LINE_SCORE = 0.25  # a line the aligner fits worse than this (not sung as written there) is left out
 # where the lyrics' lines start, by the voice (on_voice): of 125 songs whose lyrics came with time tags, 33 had them
 # 0.3-1.2 s off where the aligner was sure of the lines' first words, nearly the same all through a song
-FIRST_SURE = 0.6       # a line's first word aligned this surely is where the line starts ...
+FIRST_SURE = 0.6       # a line's first word aligned this surely is where the line starts by itself (a less sure one
+#                        starts it only by the line's later words aligned this surely: own_bounds, OWN_WORDS_MIN
+#                        below, SURE enough right before them) ...
 OWN_AGREE_S = 0.5      # ... unless it lies this much further from its tag than the lines near it do (a slip)
 NEAR_S = 30.0          # a line with no such word moves as the lines within this far that have one ...
 NEAR_MIN = 3           # ... when at least this many ...
@@ -116,8 +119,8 @@ OWN_AT_SURE = 0.3      # ... and a line outside those starts at its first word w
 # a line started in the middle of its singing whose first word the aligner placed (however unsurely) where the voice
 # comes in after a pause starts there (on_voice, `pauses`): the voice PAUSE_QUIET_DB or more under its sung level in the
 # PAUSE_BEFORE_S before, then rising PAUSE_RISE_DB; the word up to PAUSE_FIRST_S before where the line would start, the
-# line before it over by then. On the library 81 lines had it so (a pickup the aligner is unsure of: "You're" sung 0.7 s
-# before a sure "yes", a first word after silence 0.26 s before where its line was put)
+# line before it over by then. On the library 81 lines had it so (a pickup the aligner is unsure of: "ka" sung 0.7 s
+# before a sure "lo-mi", a first word after silence 0.26 s before where its line was put)
 PAUSE_QUIET_DB = 15.0
 PAUSE_RISE_DB = 12.0
 PAUSE_BEFORE_S = (0.25, 0.03)  # (the stretch before a time it judges: from 0.25 s to 0.03 s before it; after: 0.2 s)
@@ -174,10 +177,18 @@ ROMAN = {
     "υ": "i", "φ": "f", "χ": "ch", "ψ": "ps", "ω": "o",
 }
 ACCENTS = str.maketrans("àáâãäåèéêëìíîïòóôõöùúûüýÿñçß", "aaaaaaeeeeiiiiooooouuuuyyncs")
+_ACCENTED = set("àáâãäåèéêëìíîïòóôõöùúûüýÿñçß")
+# letters neither table has and that are no accented letter, and the typographic apostrophes (the aligner reads
+# "'"); any other letter is read as its base letters (č as c, έ as ε: e). Until 1.9.1 such letters were dropped:
+# a Turkish, Polish, Czech, Nordic or accented Greek word reached the aligner with letters missing
+EXTRA = {"ı": "i", "ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "þ": "th", "ħ": "h",
+         "’": "'", "ʼ": "'"}
 # (in the caches' keys: word times found with another letter table are found again)
 ROMAN_TAG = hashlib.sha1(json.dumps(sorted(ROMAN.items()), ensure_ascii=False).encode("utf-8")).hexdigest()[:8]
 WORDS_TAG = "w2"   # how lines are cut into words (words.py) and counted (k): word times found before 1.9.0
 #                   cut a word at its marks and counted words the aligner cannot read
+READ_TAG = "r1"    # in the keys of lyrics only that 1.9.1 reads otherwise (reads_otherwise): their word times
+#                   are found again, every other song's kept
 
 
 def available() -> bool:
@@ -190,9 +201,32 @@ def available() -> bool:
         return False
 
 
+def _letter(ch: str) -> str:
+    """One lowercase character as the aligner reads it (before only a-z and ' are kept): the tables',
+    else its base letters (NFKD without its marks)."""
+    if ch in ROMAN:
+        return ROMAN[ch]
+    if ch in EXTRA:
+        return EXTRA[ch]
+    if ch.isascii() or ch in _ACCENTED:
+        return ch.translate(ACCENTS)
+    base = "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c))
+    if base == ch:
+        return ch
+    return "".join(ROMAN.get(c) or EXTRA.get(c) or c.translate(ACCENTS) for c in base)
+
+
+def reads_otherwise(lyrics) -> bool:
+    """Whether these lyrics (any text, or lists of it) hold a character 1.9.1 reads and 1.9.0 did not (EXTRA,
+    a letter read by its base letters, a typographic apostrophe, which also no longer cuts a word in two:
+    words.py): their cached word times are of other words (READ_TAG)."""
+    text = lyrics if isinstance(lyrics, str) else json.dumps(lyrics, ensure_ascii=False)
+    return any(not ch.isascii() and ch not in ROMAN and ch not in _ACCENTED and re.search(r"[a-z']", _letter(ch))
+               for ch in set(text.lower()))
+
+
 def romanize(word: str) -> str:
-    w = word.lower().translate(ACCENTS)
-    out = "".join(ROMAN.get(ch, ch) for ch in w)
+    out = "".join(_letter(ch) for ch in word.lower())
     out = re.sub(r"[^a-z']", "", out)
     if out and len(out) > 1 and out[-1] == "e" and word[-1] == "ه" and out[-2] in "aeiou":
         out = out[:-1]                                      # a silent final he
@@ -218,7 +252,7 @@ def _cache_file(voice_path: Path, lyrics: list, tag: str | None = None) -> Path:
         crc = vocals._crc(p)
     except OSError:
         crc = ""
-    key = [p.name, crc, lyrics, ROMAN_TAG, WORDS_TAG] + ([tag] if tag else [])
+    key = [p.name, crc, lyrics, ROMAN_TAG, WORDS_TAG] + ([tag] if tag else []) + ([READ_TAG] if reads_otherwise(lyrics) else [])
     h = hashlib.sha1(json.dumps(key, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
     return vocals.cache_dir() / f"words-{h}.json"
 
@@ -452,11 +486,24 @@ def voice_stops(voice_path: Path, lines: list, words: list | None = None) -> tup
     return out, ended
 
 
+def lrc_tag(t: float) -> str:
+    """An .lrc time tag, [mm:ss.xx], rounded to the hundredth before the minute is split off (until 1.9.1
+    59.996 s was written [00:60.00])."""
+    m, cs = divmod(int(round(t * 100)), 6000)
+    return f"[{m:02d}:{cs // 100:02d}.{cs % 100:02d}]"
+
+
+def mmss(t: float) -> str:
+    """m:ss.xx, rounded first as lrc_tag (until 1.9.1 59.996 s read 0:60.00)."""
+    t = round(t, 2)
+    return f"{int(t // 60)}:{t % 60:05.2f}"
+
+
 def plain_lrc(timed: dict) -> str:
     """timed lines (plain_timed) as an .lrc file: each line at its start, an empty tag at each pause."""
     rows = [(t0, text) for t0, text, _ in timed["lines"]] + [(t, "") for t in timed["pauses"]]
     rows.sort(key=lambda r: (r[0], r[1] == ""))
-    return "".join(f"[{int(t // 60):02d}:{t - 60 * int(t // 60):05.2f}]{text}\n" for t, text in rows)
+    return "".join(f"{lrc_tag(t)}{text}\n" for t, text in rows)
 
 
 def _emission(model, wav, sr: int, dev: str):
@@ -491,8 +538,8 @@ def time_plain(voice_path: Path, lines: list[str]) -> dict | None:
         crc = vocals._crc(Path(voice_path))
     except OSError:
         crc = ""
-    key = hashlib.sha1(json.dumps(["plain", Path(voice_path).name, crc, lines, ROMAN_TAG, WORDS_TAG, PLAIN_CHUNK_S, PLAIN_CONTEXT_S],
-                                  ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    key = hashlib.sha1(json.dumps(["plain", Path(voice_path).name, crc, lines, ROMAN_TAG, WORDS_TAG, PLAIN_CHUNK_S, PLAIN_CONTEXT_S]
+                                  + ([READ_TAG] if reads_otherwise(lines) else []), ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
     cache = vocals.cache_dir() / f"plain-{key}.json"            # (the aligner's word spans: plain_timed runs every time)
     words = None
     if cache.exists():
@@ -1177,7 +1224,7 @@ if __name__ == "__main__":
         label = f"{Path(r['name']).name}: " if len(cands) > 1 else ""
         if not args.summary and len(cands) == 1:
             for w in r["words"]:
-                print(f"{int(w['t'] // 60)}:{w['t'] % 60:05.2f}  line {w['line']:2d}  {w['word']}  ({w['score']:.2f})")
+                print(f"{mmss(w['t'])}  line {w['line']:2d}  {w['word']}  ({w['score']:.2f})")
         if "found" in r:
             print(f"{label}constant shifts the voice's loudness lines them up with: "
                   + (", ".join(f"{s:+.2f} s (score {sc:.2f} of 2)" for s, sc in r["peaks"]) or "none")

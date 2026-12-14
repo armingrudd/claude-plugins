@@ -5,6 +5,7 @@ Usage:
 
 Writes:
     <out>/levels.csv          one row per level (local only; names the songs)
+    <out>/ladders.csv         each easier level against its song's hardest (local only; names the songs)
     <out>/corpus-stats.json   per-difficulty ranges + how human mappers make
                               easier levels from harder ones (no song names)
 """
@@ -225,12 +226,20 @@ def top_idioms(store: dict) -> dict:
             "shapes": [{"n": n, "songs": k, **step(m)} for n, k, m in shapes[:SHAPES_KEPT]]}
 
 
-def main():
+def numeric_keys(rows: list[dict], skip=()) -> list[str]:
+    """The columns of rows that hold numbers (None where a row has none): those given ranges. Until 1.9.1 a
+    text column (a level's characteristic) was taken for one and stopped every run."""
+    keys = sorted({k for r in rows for k in r} - set(skip))
+    return [k for k in keys
+            if all(r.get(k) is None or (isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool)) for r in rows)]
+
+
+def main(argv: list[str] | None = None):
     ap = argparse.ArgumentParser()
     ap.add_argument("levels_dir")
     ap.add_argument("--out", required=True)
     ap.add_argument("--no-audio", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -287,7 +296,7 @@ def main():
         w.writeheader()
         w.writerows(ladders)
 
-    numeric = [k for k in keys if k not in ("song", "difficulty", "version")]
+    numeric = numeric_keys(rows, ("song", "difficulty", "version"))
     per_diff = {}
     for d in DIFFS:
         rs = [r for r in rows if r["difficulty"] == d]
@@ -297,7 +306,7 @@ def main():
     for d in DIFFS:
         rs = [r for r in ladders if r["low"] == d]
         if rs:
-            lk = [k for k in sorted({k for r in rs for k in r}) if k not in ("pair", "low", "top", "song")]
+            lk = numeric_keys(rs, ("pair", "low", "top", "song"))
             per_pair[d] = {k: quantiles([r.get(k) for r in rs]) for k in lk}
     stats = {
         "source": "Hand-made levels: the songs folder given (custom maps, plus any official maps unpacked into it) (aggregate numbers only)",

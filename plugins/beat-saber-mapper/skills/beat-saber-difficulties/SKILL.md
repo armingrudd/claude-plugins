@@ -156,7 +156,7 @@ model separated (Demucs) is separated again by RoFormer once it is installed, an
 follow the voice they were found in. Without a separator, songs are built from the mixed song alone.
 The report's `voice` line says which (and the model); tell the user. Warnings about CUDA 13
 libraries that onnxruntime prints when audio-separator loads are harmless (the voice model runs in
-PyTorch). `python scripts/vocals.py "<song>"` lists what the voice does (held notes, runs). Before
+PyTorch). `python scripts/vocals.py "<song>"` lists what the voice does (sung notes, held notes, runs). Before
 saying a separator is not installed or offering to install it, check with
 `python -m pip show demucs audio-separator torch`: `pip install` often puts them in the user's own
 packages folder, which Python leaves out when started with `-I` or `-s`. The scripts add that folder
@@ -674,7 +674,8 @@ flow arc, from a block to that hand's next block cut the
 other way, passes where the voice sings through it or, outside the sung lines, a lead instrument
 holds its note), every held note the level should follow (one that ends where no sound is in time to
 land on gets no arc, by design), and every shouted one-word line (a down double on the shout, also
-when it is sung on from the line before without a breath). For a song made from a recording whose
+when it is sung on from the line before without a breath); a One Saber level, its blocks' timing only
+(the voice's rules are a two-hand level's). For a song made from a recording whose
 start was not changed (no `shift_s` in its `audio_prep`) you may pass the recording with `--source`:
 converting it for the game changes which hits a detector finds a little. Where the prep cut or
 padded the start, the recording is not on the song's timeline, and `--source` is ignored (it says
