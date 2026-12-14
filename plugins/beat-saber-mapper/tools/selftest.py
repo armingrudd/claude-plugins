@@ -7072,6 +7072,24 @@ def preview_r1_wall_index_checks() -> list[str]:
     return fails
 
 
+def preview_r1_arc_bomb_checks() -> list[str]:
+    """1.9.1, the preview's audit: a bomb on an arc's path is marked on the arc's head block at the bomb's
+    own moment, not on whichever block is nearest the bomb in time (a made-up generated Expert, 120 BPM: a
+    red arc from beat 10 to 14 running at about (1.5, 2.1) at beat 12, a bomb there, a blue block at 11.75)."""
+    import preview as PV
+    raw = _v3([(10.0, 1, 0, 0, 0), (14.0, 2, 2, 0, 1), (11.75, 3, 0, 1, 1), (13.0, 3, 0, 1, 0)], bombs=[(12.0, 2, 2)],
+              arcs=[{"b": 10.0, "c": 0, "x": 1, "y": 0, "d": 0, "mu": 1, "tb": 14.0, "tx": 2, "ty": 2, "tc": 1, "tmu": 1, "m": 0}])
+    with tempfile.TemporaryDirectory() as tmp:
+        song = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertStandard.generated.dat", raw)})
+        lv = song.levels[0]
+        got = [p for p in PV.find_problems(lv) if p["kind"] == "arcbomb"]
+    head = next(i for i, n in enumerate(lv.notes) if n.c == 0 and abs(n.b - 10.0) < 1e-6)
+    if len(got) != 1 or got[0]["notes"][:1] != [head] or abs(got[0]["t"] - 6.0) > 1e-3:
+        return [f"preview r1: a bomb on an arc's path marked {[(p['t'], p['notes']) for p in got]}, "
+                f"meant on the arc's head block (#{head}) at the bomb's 6.0 s"]
+    return []
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9270,6 +9288,7 @@ def main() -> int:
         fails += preview_r1_files_checks()
         fails += preview_r1_check_rule_checks()
         fails += preview_r1_wall_index_checks()
+        fails += preview_r1_arc_bomb_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

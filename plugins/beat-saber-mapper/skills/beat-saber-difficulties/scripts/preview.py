@@ -209,6 +209,14 @@ def crossed_pairs(notes: list, difficulty: str) -> list[tuple]:
     return out
 
 
+def arc_block(notes: list, s: dict, tail: bool = False):
+    """The block an arc (arcs_and_chains) starts on (tail: ends on): its colour's block at that beat on
+    that spot, else its colour's block nearest that beat; None in a level with no block of its colour."""
+    b, spot = (s["tb"], (s["tx"], s["ty"])) if tail else (s["b"], (s["x"], s["y"]))
+    return E.cube_at(notes, b, s["c"], spot=spot) or min((n for n in notes if n.c == s["c"]),
+                                                          key=lambda n: abs(n.b - b), default=None)
+
+
 def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | None = None) -> list[dict]:
     """What a reviewer should look at, each tied to its moment and blocks (indices into
     lvl.notes): the checks of check.py, pinned to the block so the page can mark it. `timing`:
@@ -227,9 +235,10 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     out: list[dict] = []
 
     def add(kind, n, text, others=(), t=None):
+        # (n None: a mark of no block, a wall's or a bomb's, at t)
         sev = "error" if kind in ALWAYS_ERRORS or lvl.strict else "style"
         out.append({"t": round(n.t if t is None else t, 4), "kind": kind, "sev": sev, "text": text,
-                    "notes": [idx[id(n)]] + [idx[id(o)] for o in others if id(o) in idx]})
+                    "notes": [idx[id(m)] for m in (n, *others) if m is not None and id(m) in idx]})
 
     for kind, n, text, others in timing_problems(lvl, timing):
         add(kind, n, text, others)
@@ -312,15 +321,16 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     # a block in an arc's way: on its curve while it runs, or crowding where it lands
     for _, head, tail in E.blocked_arcs(notes, lvl.raw):    # (as check.py judges it)
         add("arc", tail, "A block in an arc's way (on its curve, or crowding where it lands)")
-    # a bomb on an arc's path (the saber follows the arc right through it)
+    # a bomb on an arc's path (the saber follows the arc right through it): marked on the arc's head
+    # block, at the bomb's moment (until 1.9.1 on the block nearest the bomb in time, either hand's, at
+    # that block's moment)
     if lvl.bombs and lvl.raw:
         from elements import arc_path, on_arc_path
-        paths = [arc_path(s, 60.0) for s in arcs_and_chains(lvl.raw)[0]]   # (in beats: 60 BPM = one beat a second)
+        arcs = [(s, arc_path(s, 60.0)) for s in arcs_and_chains(lvl.raw)[0]]   # (in beats: 60 BPM = one beat a second)
         for o in lvl.bombs:
-            if on_arc_path(paths, o.b, o.x, o.y, near=0.9, pad_s=0.1):
-                head = min(notes, key=lambda n: abs(n.b - o.b)) if notes else None
-                if head is not None:
-                    add("arcbomb", head, "A bomb on the path of an arc")
+            s = next((s for s, path in arcs if on_arc_path([path], o.b, o.x, o.y, near=0.9, pad_s=0.1)), None)
+            if s is not None:
+                add("arcbomb", arc_block(notes, s), "A bomb on the path of an arc", t=o.t)
     # a bomb on a saber's path, as the page moves the sabers (sabers.py): in a generated level a bomb
     # a blade's own path comes within 0.4 m of; in a human-made one a bomb the sabers still go
     # through when they dodge (the blade is cutting a block right there)
