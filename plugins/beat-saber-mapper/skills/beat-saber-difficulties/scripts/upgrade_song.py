@@ -243,6 +243,25 @@ def _fit_preview(info: dict, end_s: float) -> bool:
     return True
 
 
+def v4_custom(cd):
+    """A v2 Info.dat's customData (mods' data) under the names an Info.dat v4 has for it: every key without
+    v2's leading underscore ("_difficultyLabel" -> "difficultyLabel", "_requirements", "_colorLeft", the
+    contributors' "_name" ...), inside lists and nested data too; a key in both forms keeps the one without.
+    (Until 1.9.1 Info.dat v4 kept v2's names, which readers of v4 and the plugin's own tools do not know: a
+    level added later beside such a level took over its mapper's label and the mods it asks for.)"""
+    if isinstance(cd, list):
+        return [v4_custom(x) for x in cd]
+    if not isinstance(cd, dict):
+        return cd
+    out = {}
+    for k, v in cd.items():
+        n = k[1:] if isinstance(k, str) and len(k) > 1 and k.startswith("_") else k
+        if n != k and n in cd:
+            continue
+        out[n] = v4_custom(v)
+    return out
+
+
 def info_v4(folder: Path, info: dict, frames: int, sr: int, info_version: str, lufs: float,
             lightshow: str, audio_data: str) -> dict:
     """The v4 Info.dat of a song with Info.dat v2 (2.0.0 or 2.1.0), its level files as they are."""
@@ -271,7 +290,7 @@ def info_v4(folder: Path, info: dict, frames: int, sr: int, info_version: str, l
                  "noteJumpStartBeatOffset": b.get("_noteJumpStartBeatOffset", 0),
                  "beatmapDataFilename": fn, "lightshowDataFilename": lightshow}
             if b.get("_customData"):
-                e["customData"] = b["_customData"]          # (mods' data: labels, colours; the game skips it)
+                e["customData"] = v4_custom(b["_customData"])   # (mods' data: labels, colours; the game skips it)
             entries.append(e)
     out = {"version": info_version,
            "song": {"title": info.get("_songName", ""), "subTitle": info.get("_songSubName", ""),
@@ -284,7 +303,7 @@ def info_v4(folder: Path, info: dict, frames: int, sr: int, info_version: str, l
            "coverImageFilename": info.get("_coverImageFilename", ""),
            "environmentNames": names, "colorSchemes": schemes, "difficultyBeatmaps": entries}
     if info.get("_customData"):
-        out["customData"] = info["_customData"]
+        out["customData"] = v4_custom(info["_customData"])
     return out
 
 
@@ -403,6 +422,14 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
             rep["subtitle"] = [old, new]
         else:
             rep["subtitle"] = "as it was"
+    egg = None
+    if audio_new is not None and audio.suffix.lower() not in (".ogg", ".egg"):
+        # the audio is encoded again as Ogg Vorbis: a .wav/.mp3/.flac song gets a new .egg, Info.dat naming
+        # it, the old file kept in the run's folder (until 1.9.1 the Vorbis went into the old file's name,
+        # which then no longer said what it holds)
+        egg = _free_name(folder, audio.stem + ".egg")
+        _rename_audio(new_info, audio.name, egg, rep)
+        changed_info = True
     cover_new = None                                        # (the cover's file name and its new bytes)
     if cover:
         cname, cbytes, rep["cover"] = fitted_cover(folder, new_info)
@@ -432,8 +459,16 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
             work = tempfile.mkdtemp(prefix="bsmapper-upgrade-")
             tmp_egg = Path(work) / audio.name
             encode_ogg(out, sr, tmp_egg, OGG_COMPRESSION_AGAIN)     # (already lossy: encoded again at a high quality)
-            shutil.copy2(tmp_egg, audio)
-            _carry_caches(bdir / audio.name, audio, float(done.get("gain_db", 0.0)), sr, len(out))
+            dst = folder / egg if egg else audio
+            if egg:
+                manifest["added"].append(egg)
+            shutil.copy2(tmp_egg, dst)
+            if dst != audio:
+                audio.unlink()
+            vr = keep_voice_record(folder, (bdir / audio.name).stat().st_size, dst.stat().st_size)
+            if vr:
+                manifest["voice_record"] = vr
+            _carry_caches(bdir / audio.name, dst, float(done.get("gain_db", 0.0)), sr, len(out))
         for name, content in rewritten.items():
             shutil.copy2(folder / name, bdir / name)
             manifest["changed"].append(name)
@@ -458,9 +493,56 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
     import restore as R
     left = [ip.name] if changed_info else []                # (each file as the run left it: --undo checks them)
     left += ([audio.name] if audio_new is not None else []) + manifest["changed"] + manifest["added"]
+    left = list(dict.fromkeys(left))
     record = {**manifest, "info_changed": changed_info, "left": {n: R.fingerprint(folder / n) for n in left}}
     (bdir / "upgrade.json").write_text(json.dumps({**record, "report": rep}, indent=1, ensure_ascii=False), encoding="utf-8")
     return rep
+
+
+def _rename_audio(info: dict, old: str, new: str, rep: dict) -> None:
+    """The song's audio file named `new` in Info.dat data (v2 or v4; v4's preview file too when it was the
+    same file)."""
+    if str(info.get("version", "")).startswith("4"):
+        au = info.setdefault("audio", {})
+        au["songFilename"] = new
+        if info.get("songPreviewFilename") in (None, "", old):
+            info["songPreviewFilename"] = new
+    else:
+        info["_songFilename"] = new
+    rep["audio_file"] = [old, new]
+
+
+def keep_voice_record(folder: Path, old_size: int, new_size: int) -> dict | None:
+    """The song's build record (audit.py's voice_record.json) kept for audio encoded again with nothing
+    moved in time (its loudness, a shorter end): the size of the audio it was built on is the new file's,
+    so the audit keeps using it (until 1.9.1 it was dropped: every by-design note came back as an item).
+    Only when the record was built on the old audio. Returns {"from", "to"} for --undo, else None."""
+    import audit
+    p = folder / ".bsmapper" / audit.RECORD_FILE
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or d.get("audio_size") != old_size or old_size == new_size:
+        return None
+    d["audio_size"] = new_size
+    p.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    return {"from": old_size, "to": new_size}
+
+
+def _voice_record_back(folder: Path, vr: dict | None) -> None:
+    """keep_voice_record undone: the record's audio size as it was, while it is still the one the run set."""
+    if not vr:
+        return
+    import audit
+    p = folder / ".bsmapper" / audit.RECORD_FILE
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(d, dict) and d.get("audio_size") == vr.get("to"):
+        d["audio_size"] = vr.get("from")
+        p.write_text(json.dumps(d, indent=1), encoding="utf-8")
 
 
 def _carry_caches(old: Path, new: Path, gain_db: float, sr: int, frames: int) -> None:
@@ -513,6 +595,7 @@ def _put_back(folder: Path, bdir: Path, manifest: dict, info: bool = True) -> No
     for name in manifest.get("changed", []):
         if (bdir / name).exists():
             shutil.copy2(bdir / name, folder / name)
+    _voice_record_back(folder, manifest.get("voice_record"))
     if info and (bdir / manifest["info"]).exists():
         shutil.copy2(bdir / manifest["info"], folder / manifest["info"])
 
@@ -536,9 +619,10 @@ def run_changed_info(man: dict, bdir: Path) -> bool:
         return True                                         # (not known: put back, as such runs always were)
 
 
-def undo(folder: Path, force: bool = False) -> dict:
+def undo(folder: Path, force: bool = False, dry_run: bool = False) -> dict:
     """Put back what the latest run changed, when every file it changed is still as it left it; with
-    `force` also over another tool's later change (which is then lost)."""
+    `force` also over another tool's later change (which is then lost). With dry_run: what it would put
+    back, changing nothing (until 1.9.1 --undo --dry-run undid)."""
     import restore as R
     if (folder / ".bsmapper" / "audio-swap-pending").exists():
         return {"song": folder.name, "undo": f"left as it is: {SWAP_WAITING}"}
@@ -556,6 +640,12 @@ def undo(folder: Path, force: bool = False) -> dict:
         return {"song": folder.name, "undo": f"left as it is: changed after the run of {man.get('when')}",
                 "changed_since": since, "kept": f".bsmapper/{last.name}",
                 "next": "undo what changed them first, or --undo --force (that later change is lost)"}
+    if dry_run:
+        return {"song": folder.name, "dry_run": True, "undo": f"would put back as before {man.get('when')}",
+                "would_remove": man.get("added", []), "audio": "would be put back" if man.get("audio") else "unchanged",
+                "info": "would be put back" if info else "unchanged (the run did not change it)",
+                **({"files_put_back": man["changed"]} if man.get("changed") else {}),
+                **({"over_later_changes": since} if since else {})}
     _put_back(folder, last, man, info)
     shutil.rmtree(last)
     return {"song": folder.name, "undo": f"put back as before {man.get('when')}",
@@ -589,7 +679,7 @@ def main(argv=None) -> int:
         sys.exit("Close Beat Saber first.")
     if args.undo:
         for f in folders:
-            print(json.dumps(undo(f, args.force), ensure_ascii=False))
+            print(json.dumps(undo(f, args.force, args.dry_run), ensure_ascii=False))
         return 0
     if args.force:
         sys.exit("--force goes with --undo only.")
