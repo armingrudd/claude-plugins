@@ -471,7 +471,7 @@ speed (NJS): say so rather than filling it with blocks on no sound.
 - `--seed N` gives a different but equally valid variation.
 - `--force` builds again over a song folder this tool made earlier (any other folder of that
   name is refused). The whole folder goes, its `.bsmapper` too: pass the same moves, look and
-  lyrics files again. Ask the user first when they approved that song.
+  lyrics files again (the copies in its `.bsmapper` will do). Ask the user first when they approved that song.
 - Writes the newest format the user's game reads (`--format`: Limits), walls, a lightshow made for the song's
   environment with the lights it has, following the music by the BSMG wiki's lighting guides (the report's
   `lights`: what they follow, the drops with a dark beat before them; a v2 song is put in an older environment,
@@ -836,20 +836,34 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
   option on, hit sounds on, and the page opens on Hard (or the level nearest to it) at the start
   of the song; change these only when the user asks (`--difficulty`, or address settings such as
   `&sabers=0`).
-- Marked: flow breaks (a hand must cut the same way, < 90° apart, within 0.75 s), blocks in
-  walls, two blocks on one spot, bombs on a block, hands swinging into each other, crossed
-  hands, a swing blocked by another block, blocks hidden behind a wall, a wall on the side a
-  block's swing comes from, blocks a wall keeps out of reach, arcs curving through a block; bombs
+- Marked: every problem check.py reports for a level, by check.py's own rules, on its block (or
+  at its moment: a wall's, a bomb's, an NJS event's): blocks in walls, outside the grid or turned
+  off their direction, two blocks on one spot, bombs on a block, hands swinging into each other,
+  crossed hands, a swing blocked by another block, blocks hidden behind a wall, a wall on the side a
+  block's swing comes from, blocks a wall keeps out of reach, a red block in a One Saber level,
+  multi-note hits and sliders against the mapping wiki and the ranking criteria, NJS events against
+  the wiki, arcs curving through a block, ending with no block or swinging the same way, more than
+  five arcs at once, bombs where a hand reaches or stacked on one spot, walls against the format's
+  rules, a hot start, objects outside the song; bombs
   on a saber's path (`sabers.py` moves the sabers exactly as the page does: in a generated level
   a bomb a blade swings within 0.4 m of, winding up, cutting, following through or waiting
   between cuts; in a human one a bomb the sabers cannot get around even dodging, a block cut
   right there); and
   the timing against the song (as check.py: blocks with no sound under them or off the beat on
-  a faint sound in levels made from the audio, a level or stretch early or late in any level).
+  a faint sound in levels made from the audio, and where its blocks sit on the music's beat, a
+  level or stretch early or late in any level). And the page's own: bombs on an arc's path, and
+  flow breaks, a hand cutting the same way, < 90° apart, within 0.75 s (a dot is the swing the flow
+  needs, the other way from the hand's cut before it, as the plugin builds levels and check.py
+  counts the flow; a dot the hand comes in on after a rest of 2 s goes either way). check.py's
+  notes (warnings) are not marked: rates and shares over the whole level, bombs right next to a
+  block, two hands cutting opposite ways in the top row, odd or cluttered hits, towers one after
+  another, the song's end; nor the song's own problems (Info.dat, files, look) and the ladder's:
+  run check.py for those.
   With Dodge on the sabers ease aside around every bomb they can, keeping 0.4 m from its centre
   (its spikes reach 0.3 m). An older generated song with bombs on a saber's path: `fix_cubes.py`
   moves each to a free cell at the same moment, or takes it out.
-  **Severity**: a block in a wall, two blocks on one spot, a bomb on a block and anything out of
+  **Severity**: a block in a wall or outside the grid, two blocks on one spot, a bomb on a block,
+  a red block in One Saber and anything out of
   time are problems in any level; everything else is a problem in a
   generated level (it promises the strict rules) but only a **style note** in a human one,
   where mappers break those rules on purpose (Y hides style notes). Say it that way to
@@ -861,7 +875,8 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
 you only, not shown to the user (no switch, no key): **hand paths** (each hand's line to its
 next block: long reaches, crossovers, zig-zags), the **contact sheet** (the next 12 hit moments
 in one picture) and the **loop** (play a stretch again and again):
-- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`), `&compare=Expert`, `&strip=12`
+- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`: beats on the level's tempo map, as
+  `seekBeat` and `problems()` count them), `&compare=Expert`, `&strip=12`
   (contact sheet from that moment), `&sabers=0` (sabers off), `&paths=1`, `&loop=60-68` (seconds),
   `&style=0`, `&fx=0` (plain look), `&dodge=0` (a still view). One screenshot of a contact sheet
   with sabers shows 12 hit moments, where both blades are, and any marks.
