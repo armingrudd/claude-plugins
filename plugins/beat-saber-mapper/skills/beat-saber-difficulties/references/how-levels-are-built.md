@@ -615,7 +615,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   nearly as busy as the next), the easier one up to three steps calmer while it stays a step over
   the level below it and busier than it. `ladder_evened` gives the steps a level ended with;
   `ladder_uneven` lists a pair neither parts. Levels built `--into` a song are fitted between
-  its own levels instead, and `ladder.py` evens a song's ladder after the fact.
+  its own levels instead (a song with none of its own that stay gets a new song's ladder), and
+  `ladder.py` evens a song's ladder after the fact.
 
 - **The ending's figure, wherever it comes** (built in): the band often plays the figure the
   song ends on earlier too (the end of a chorus, the hits before a drop). The generator finds
@@ -1146,7 +1147,9 @@ quieter and sparser than the song around them), the blocks float in about 12% sl
 over two beats (at least a second) before the first block of the passage is in view, the rise over four
 beats after it. Official levels that use NJS events lower it mostly mid-song for a few seconds to
 twenty, by a median 8%, where blocks are sparser. The report's `njs_events` says so and each level's
-`njs_dips` counts the dips; the preview plays the changed speed and check.py tests the rules.
+`njs_dips` counts the dips; the preview plays the changed speed and check.py tests the rules. A One
+Saber level's blocks are then kept in view at the speed its dips set too (a block hidden behind the one
+before it in a dip moves, as at the base NJS).
 
 ## One Saber levels (`--one-saber`)
 
