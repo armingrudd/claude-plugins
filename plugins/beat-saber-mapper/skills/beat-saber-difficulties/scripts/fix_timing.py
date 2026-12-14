@@ -184,69 +184,85 @@ def retime_raw(raw: dict, song, lvl, whole: float, stretches: list) -> dict:
 def move_cubes(raw: dict, moves: dict, drops: set) -> dict:
     """The level file with the blocks at the beats in `moves` ({beat: new beat}, both rounded to 3)
     moved and those at the beats in `drops` taken out, arcs and chains following their blocks (an arc
-    or chain that starts or ends on a block taken out goes)."""
+    or chain that starts or ends on a block taken out goes). A key may also be (beat, colour): only that
+    hand's blocks there (a slider's trailing dot: until 1.9.3 the other hand's block on its beat moved or
+    went with it)."""
     raw = copy.deepcopy(raw)
     k = lambda b: round(float(b), 3)  # noqa: E731
+
+    def to(b, c, old):
+        kb = k(b)
+        return moves.get((kb, c), moves.get(kb, old))
+
+    def gone(b, c) -> bool:
+        kb = k(b)
+        return kb in drops or (kb, c) in drops
     major = _version_of(raw).split(".")[0]
     if major == "2":
         keep = []
         for o in raw.get("_notes", []):
             if o.get("_type") in (0, 1):
-                b = k(_num(o, "_time"))
-                if b in drops:
+                if gone(_num(o, "_time"), o.get("_type")):
                     continue
-                if b in moves:
-                    o["_time"] = moves[b]
+                o["_time"] = to(_num(o, "_time"), o.get("_type"), o.get("_time", 0.0))
             keep.append(o)
         raw["_notes"] = keep
         out = []
         for s in raw.get("_sliders", []):
-            h, t = k(_num(s, "_headTime")), k(_num(s, "_tailTime"))
-            if h in drops or t in drops:
+            c = s.get("_colorType", 0)
+            if gone(_num(s, "_headTime"), c) or gone(_num(s, "_tailTime"), c):
                 continue
-            s["_headTime"], s["_tailTime"] = moves.get(h, s.get("_headTime", 0.0)), moves.get(t, s.get("_tailTime", 0.0))
+            s["_headTime"] = to(_num(s, "_headTime"), c, s.get("_headTime", 0.0))
+            s["_tailTime"] = to(_num(s, "_tailTime"), c, s.get("_tailTime", 0.0))
             out.append(s)
         if "_sliders" in raw:
             raw["_sliders"] = out
         return raw
     if major == "3":
-        raw["colorNotes"] = [o for o in raw.get("colorNotes", []) if k(_num(o, "b")) not in drops]
+        raw["colorNotes"] = [o for o in raw.get("colorNotes", []) if not gone(_num(o, "b"), o.get("c", 0))]
         for o in raw["colorNotes"]:
-            o["b"] = moves.get(k(_num(o, "b")), o.get("b", 0.0))
+            o["b"] = to(_num(o, "b"), o.get("c", 0), o.get("b", 0.0))
         arcs = []
         for s in raw.get("sliders", []):
-            h, t = k(_num(s, "b")), k(_num(s, "tb"))
-            if h in drops or t in drops:
+            c = s.get("c", 0)
+            if gone(_num(s, "b"), c) or gone(_num(s, "tb"), c):
                 continue
-            s["b"], s["tb"] = moves.get(h, s.get("b", 0.0)), moves.get(t, s.get("tb", 0.0))
+            s["b"], s["tb"] = to(_num(s, "b"), c, s.get("b", 0.0)), to(_num(s, "tb"), c, s.get("tb", 0.0))
             arcs.append(s)
         chains = []
         for s in raw.get("burstSliders", []):
-            h = k(_num(s, "b"))
-            if h in drops:
+            c = s.get("c", 0)
+            if gone(_num(s, "b"), c):
                 continue
-            if h in moves:                                  # (the links keep their length)
-                s["tb"] = round(_num(s, "tb") + moves[h] - _num(s, "b"), 4)
-                s["b"] = moves[h]
+            nb = to(_num(s, "b"), c, None)
+            if nb is not None:                              # (the links keep their length)
+                s["tb"] = round(_num(s, "tb") + nb - _num(s, "b"), 4)
+                s["b"] = nb
             chains.append(s)
         for key, val in (("sliders", arcs), ("burstSliders", chains)):
             if key in raw:
                 raw[key] = val
         return raw
-    raw["colorNotes"] = [o for o in raw.get("colorNotes", []) if k(_num(o, "b")) not in drops]
+    nd = raw.get("colorNotesData", [])
+    colour = lambda i: (nd[i].get("c", 0) if isinstance(i, int) and 0 <= i < len(nd) else 0)  # noqa: E731
+    raw["colorNotes"] = [o for o in raw.get("colorNotes", []) if not gone(_num(o, "b"), colour(o.get("i", 0)))]
     for o in raw["colorNotes"]:
-        o["b"] = moves.get(k(_num(o, "b")), o.get("b", 0.0))
+        o["b"] = to(_num(o, "b"), colour(o.get("i", 0)), o.get("b", 0.0))
     for key in ("arcs", "chains"):
         out = []
         for s in raw.get(key, []):
-            h, t = k(_num(s, "hb")), k(_num(s, "tb"))
-            if h in drops or (key == "arcs" and t in drops):
+            c = colour(s.get("hi" if key == "arcs" else "i", 0))
+            tc = colour(s.get("ti", 0)) if key == "arcs" else c
+            h, t = _num(s, "hb"), _num(s, "tb")
+            if gone(h, c) or (key == "arcs" and gone(t, tc)):
                 continue
-            if key == "chains" and h in moves:
-                s["tb"] = round(_num(s, "tb") + moves[h] - _num(s, "hb"), 4)
+            nh = to(h, c, None)
+            if key == "chains" and nh is not None:
+                s["tb"] = round(t + nh - h, 4)
             elif key == "arcs":
-                s["tb"] = moves.get(t, s.get("tb", 0.0))
-            s["hb"] = moves.get(h, s.get("hb", 0.0))
+                s["tb"] = to(t, tc, s.get("tb", 0.0))
+            if nh is not None:
+                s["hb"] = nh
             out.append(s)
         if key in raw:
             raw[key] = out
@@ -349,25 +365,28 @@ def _apply_plan(song, lv, moves_t: dict, drops_t: set) -> tuple[Level, int, int]
     mv, dp = {}, set()
     from metrics import SWING_MERGE_S
 
-    def trailing(k: float) -> list[float]:
-        """The beats of the blocks the same swing cuts after the moment k (a slider's dots)."""
+    def trailing(k: float) -> list[tuple]:
+        """(beat, colour) of the blocks the same swing cuts after the moment k (a slider's dots): that hand's
+        only (move_cubes; until 1.9.3 by beat, so the other hand's block on a trailing dot's beat moved too)."""
         hands = {n.c for n in lv.notes if abs(n.t - k) <= 0.0015}
         out, last = [], {c: k for c in hands}
         for n in sorted((n for n in lv.notes if n.c in hands and k + 0.0015 < n.t <= k + 4 * SWING_MERGE_S), key=lambda n: n.t):
             if n.t - last[n.c] <= SWING_MERGE_S:
-                out.append(n.b)
+                out.append((n.b, n.c))
                 last[n.c] = n.t
         return out
     for t, nt in moves_t.items():
         k = cube(t)
         if k is not None:
             shift = (nt - k) * bps(beat_of[k])
-            for b in [beat_of[k]] + trailing(k):
-                mv[round(b, 3)] = round(b + shift, 4)
+            mv[round(beat_of[k], 3)] = round(beat_of[k] + shift, 4)
+            for b, c in trailing(k):
+                mv[(round(b, 3), c)] = round(b + shift, 4)
     for t in drops_t:
         k = cube(t)
         if k is not None:
-            dp |= {round(b, 3) for b in [beat_of[k]] + trailing(k)}
+            dp.add(round(beat_of[k], 3))
+            dp |= {(round(b, 3), c) for b, c in trailing(k)}
     if not mv and not dp:
         return lv, 0, 0
     out = level_from(song, lv, move_cubes(lv.raw, mv, dp))

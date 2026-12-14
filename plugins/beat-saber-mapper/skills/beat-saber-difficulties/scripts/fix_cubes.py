@@ -89,8 +89,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import v3_to_v4, v4_to_v3  # noqa: E402
 from bsmap import (CUT_DOWNS, CUT_UPS, DIFF_RANK, DIR_STEP, DIR_VEC, FLIP, STACK_S, opposite_cuts, turned_like, arm_cross, blocked_entry, clear_entry_sides, entry_cells,  # noqa: E402
-                   hands_clash, load_song, mode_entry_window, swing_parity, two_hand_pairs)
-from metrics import DOT_FRESH_S, OPPOSITE, SWING_MERGE_S, flow_breaks, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
+                   bad_crosses, hands_clash, load_song, mode_entry_window, swing_parity, two_hand_pairs, wall_index)
+from metrics import DOT_FRESH_S, DOT_LEAD_S, OPPOSITE, SWING_MERGE_S, dot_ways, flow_breaks, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
 import elements as EL  # noqa: E402
@@ -267,9 +267,13 @@ def _flow_breaks(notes, t0: float = -math.inf, t1: float = math.inf) -> int:
     return sum(1 for _, sw in flow_breaks(notes) if t0 <= sw[0].t <= t1)
 
 
-def _fits(notes, n, diff, njs, mode: str = "Standard") -> bool:
-    """n, where it is now, breaks none of the rules: vision, crossover, one spot, clash, blocked swing."""
+def _fits(notes, n, diff, njs, mode: str = "Standard", walls=None) -> bool:
+    """n, where it is now, breaks none of the rules: vision, crossover, one spot, clash, blocked swing, and a
+    wall on the side its swing comes from (walls: the level's, a bsmap.WallIndex; until 1.9.3 not looked at:
+    a dot was turned to cut left with a wall right of it)."""
     if not _clean_around(notes, [n], diff):
+        return False
+    if walls is not None and EL.wall_entry_blocks([n], walls.near(n.t)):
         return False
     if any(_clash(o, n) if o.c == 0 else _clash(n, o) for o in notes if o.c != n.c and abs(o.t - n.t) <= MOMENT_S + 1e-9):
         return False                                    # (one two-hand hit as check.py pairs it: until 1.9.1 within 10 ms)
@@ -287,7 +291,7 @@ def _spots(n, diff, home):
     return sorted(cells, key=lambda p: (abs(p[0] - home[0]) + abs(p[1] - home[1]), (p[0] > 1) == (n.c == 0)))
 
 
-def rescue(notes, removed, diff, njs, mode: str = "Standard") -> int:
+def rescue(notes, removed, diff, njs, mode: str = "Standard", walls=None) -> int:
     """A block the passes took out goes back on the nearest spot where it breaks no rule and leaves the
     hand's flow no worse than without it (taking a block out of a down-up-down can leave down-down).
     Returns how many came back."""
@@ -298,7 +302,7 @@ def rescue(notes, removed, diff, njs, mode: str = "Standard") -> int:
         notes.sort(key=lambda o: o.t)
         for x, y in _spots(n, diff, home):
             n.x, n.y = x, y
-            if _fits(notes, n, diff, njs, mode) and _flow_breaks(notes) <= without:
+            if _fits(notes, n, diff, njs, mode, walls) and _flow_breaks(notes) <= without:
                 back += 1
                 break
         else:
@@ -309,19 +313,19 @@ def rescue(notes, removed, diff, njs, mode: str = "Standard") -> int:
 PAIR_MOVE_MAX = 3   # (cells) how far a two-hand hit's blocks may move together, both moves added up
 
 
-def _move_one(notes, r, b, diff, njs, mode) -> bool:
+def _move_one(notes, r, b, diff, njs, mode, walls=None) -> bool:
     """One block of the clashing hit to the nearest spot where the hands no longer meet."""
     for n in (b, r):
         home = (n.x, n.y)
         for x, y in (p for p in _spots(n, diff, home) if p != home):
             n.x, n.y = x, y
-            if _fits(notes, n, diff, njs, mode) and not _clash(r, b):
+            if _fits(notes, n, diff, njs, mode, walls) and not _clash(r, b):
                 return True
         n.x, n.y = home
     return False
 
 
-def _move_both(notes, r, b, diff, njs, mode) -> bool:
+def _move_both(notes, r, b, diff, njs, mode, walls=None) -> bool:
     """Both blocks, the smallest moves together that part them: two blocks cutting inwards on the middle
     row need one to go up and the other down (moving either alone leaves them a row apart)."""
     hr, hb = (r.x, r.y), (b.x, b.y)
@@ -331,13 +335,13 @@ def _move_both(notes, r, b, diff, njs, mode) -> bool:
                    key=lambda pq: (dist(pq[0], hr) + dist(pq[1], hb), abs(dist(pq[0], hr) - dist(pq[1], hb))))
     for (rx, ry), (bx, by) in pairs:
         r.x, r.y, b.x, b.y = rx, ry, bx, by
-        if not _clash(r, b) and _fits(notes, r, diff, njs, mode) and _fits(notes, b, diff, njs, mode):
+        if not _clash(r, b) and _fits(notes, r, diff, njs, mode, walls) and _fits(notes, b, diff, njs, mode, walls):
             return True
     (r.x, r.y), (b.x, b.y) = hr, hb
     return False
 
 
-def _turn_one(notes, r, b, diff, njs, mode) -> bool:
+def _turn_one(notes, r, b, diff, njs, mode, walls=None) -> bool:
     """One block turned out of the inward set, where no move parts the hit (Easy and Normal have two
     rows only, so "one high, one low" cannot happen there): of both blocks, the turn that leaves the
     cut closest to the mapper's own, with the hand still flowing (at least 90 degrees from its cut
@@ -365,21 +369,21 @@ def _turn_one(notes, r, b, diff, njs, mode) -> bool:
     for _, _, _, n, d in tries:
         old = n.d
         n.d = d
-        if not _clash(r, b) and _fits(notes, n, diff, njs, mode) and _flow_breaks(notes) <= flow:
+        if not _clash(r, b) and _fits(notes, n, diff, njs, mode, walls) and _flow_breaks(notes) <= flow:
             return True
         n.d = old
     pairs = [(x, y) for x in tries if x[3] is r for y in tries if y[3] is b]
     for (_, _, _, _, dr), (_, _, _, _, db) in sorted(pairs, key=lambda p: p[0][0] + p[1][0]):
         old = (r.d, b.d)
         r.d, b.d = dr, db
-        if not _clash(r, b) and _fits(notes, r, diff, njs, mode) and _fits(notes, b, diff, njs, mode) \
+        if not _clash(r, b) and _fits(notes, r, diff, njs, mode, walls) and _fits(notes, b, diff, njs, mode, walls) \
                 and _flow_breaks(notes) <= flow:
             return True
         r.d, b.d = old
     return False
 
 
-def part_clashes(notes, diff, njs, mode: str = "Standard") -> None:
+def part_clashes(notes, diff, njs, mode: str = "Standard", walls=None) -> None:
     """A two-hand hit left swinging into each other (side by side, a hand cutting towards the other,
     or both cutting inwards at heights where they meet): one of its blocks moves to the nearest spot
     where they no longer do (for both cutting inwards: one high and one low, two rows apart); else
@@ -387,9 +391,9 @@ def part_clashes(notes, diff, njs, mode: str = "Standard") -> None:
     and Normal), one block turns out of the inward set as little as the hand's flow allows (both,
     side by side)."""
     for r, b in _clashes(notes):
-        if hands_clash(r, b) and not _move_one(notes, r, b, diff, njs, mode):
-            if not _move_both(notes, r, b, diff, njs, mode):
-                _turn_one(notes, r, b, diff, njs, mode)
+        if hands_clash(r, b) and not _move_one(notes, r, b, diff, njs, mode, walls):
+            if not _move_both(notes, r, b, diff, njs, mode, walls):
+                _turn_one(notes, r, b, diff, njs, mode, walls)
 
 
 def _along(sw, d: int) -> bool:
@@ -409,7 +413,7 @@ def _dot_way(hand: list, i: int) -> int:
     return way if (i - k) % 2 == 0 else OPPOSITE[way]
 
 
-def turn_dot_breaks(notes, diff, njs, mode: str = "Standard") -> int:
+def turn_dot_breaks(notes, diff, njs, mode: str = "Standard", walls=None) -> int:
     """Flow breaks after a dot, which placement's flow pass leaves as they are (it takes a dot as cut either
     way; check.py's rule, metrics.flow_breaks, takes it as cut back the other way from the hand's cut before it,
     so in "down, dot, up" the hand cuts up twice): the dot becomes an arrow, or the hand's swing after it
@@ -443,7 +447,7 @@ def turn_dot_breaks(notes, diff, njs, mode: str = "Standard") -> int:
             for n in moved:
                 n.d = o
             left = _flow_breaks(notes)
-            if left < before and all(_fits(notes, n, diff, njs, mode) for n in moved):
+            if left < before and all(_fits(notes, n, diff, njs, mode, walls) for n in moved):
                 sharp, rep = sharp_per100(notes, diff), repeats_per100(notes)
                 score = (left, sharp, rep, cost, kind)
                 if sharp <= sharp_limit + 1e-9 and rep <= rep_limit + 1e-9 and (best is None or score < best[0]):
@@ -456,7 +460,26 @@ def turn_dot_breaks(notes, diff, njs, mode: str = "Standard") -> int:
             done += 1
 
 
-def _smooth_turns(notes, diff, njs, mode: str = "Standard") -> None:
+def _off_walls(notes, before: dict, walls) -> None:
+    """A block a pass that does not see the walls (placement's, bsmap's) turned or moved so that a wall stands on
+    the side its swing comes from (check.py's rule) goes back as it was (`before`: {id: (x, y, d)} before the
+    pass), with the rest of its hand's hit. (Until 1.9.3 nothing here looked at the walls.)"""
+    if walls is None:
+        return
+    for n in notes:
+        old = before.get(id(n))
+        if old is None or old == (n.x, n.y, n.d) or not EL.wall_entry_blocks([n], walls.near(n.t)):
+            continue
+        was = copy.copy(n)
+        was.x, was.y, was.d = old
+        if EL.wall_entry_blocks([was], walls.near(n.t)):
+            continue                                    # (it had one already)
+        for m in notes:
+            if m.c == n.c and abs(m.t - n.t) <= SWING_MERGE_S and id(m) in before:
+                m.x, m.y, m.d = before[id(m)]
+
+
+def _smooth_turns(notes, diff, njs, mode: str = "Standard", walls=None) -> None:
     """The build's last flow pass (placement.smooth_turns: no turn under 90 degrees), then the breaks after
     a dot it leaves (turn_dot_breaks). A block cut at a Mapping Extensions angle (none of the nine
     directions) goes through the first as a dot, which it does not judge the flow across (nor does
@@ -464,33 +487,77 @@ def _smooth_turns(notes, diff, njs, mode: str = "Standard") -> None:
     angles = [(n, n.d) for n in notes if n.d not in DIR_VEC and n.d != 8]
     for n, _ in angles:
         n.d = 8
+    before = {id(n): (n.x, n.y, n.d) for n in notes}
     try:
         PL.smooth_turns(notes, diff, njs)
     finally:
         for n, d in angles:
             n.d = d
-    turn_dot_breaks(notes, diff, njs, mode)
+            before[id(n)] = (n.x, n.y, d)
+    _off_walls(notes, before, walls)
+    turn_dot_breaks(notes, diff, njs, mode, walls)
 
 
-def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
+def uncross(notes, diff, njs, mode: str = "Standard", walls=None, wide: bool = True) -> int:
+    """Two-hand hits crossed as official maps cross, but too quickly for the lanes the hands travel or (`wide`:
+    a generated level, which crosses neighbouring lanes only) wider (bsmap.bad_crosses, check.py's rule): the
+    two blocks swap lanes, else go to the nearest spots on their own sides, uncrossed, breaking no rule (_fits:
+    vision, crossover, one spot, the hands swinging into each other, blocked swings, walls). Their cuts stay,
+    so the flow (the 1.9.2 dot rule too) stays as it was. Returns how many were uncrossed. (Until 1.9.3 such
+    crosses stayed: a cross from one edge of the grid to the other a quarter second after the hands' blocks
+    there passed.)"""
+    if diff in ("Easy", "Normal"):
+        return 0
+    done = 0
+    for r, b, _ in bad_crosses(notes, wide):
+        if r.x <= b.x or r not in notes or b not in notes:
+            continue
+        home = (r.x, r.y, b.x, b.y)
+        dist = lambda p, h: abs(p[0] - h[0]) + abs(p[1] - h[1])  # noqa: E731
+        hr, hb = (home[2], home[1]), (home[0], home[3])         # (swapped: each in the other's lane)
+        tries = [(hr, hb)] + sorted(((p, q) for p in _spots(r, diff, hr)[:6] for q in _spots(b, diff, hb)[:6]
+                                     if p[0] < q[0] and (p, q) != (hr, hb)),
+                                    key=lambda pq: dist(pq[0], hr) + dist(pq[1], hb))
+        for (rx, ry), (bx, by) in tries:
+            r.x, r.y, b.x, b.y = rx, ry, bx, by
+            if rx < bx and not hands_clash(r, b) and _fits(notes, r, diff, njs, mode, walls) \
+                    and _fits(notes, b, diff, njs, mode, walls):
+                done += 1
+                break
+        else:
+            r.x, r.y, b.x, b.y = home
+    return done
+
+
+def _cross_count(notes, lvl) -> int:
+    """check.py's crossed hits too quick or (a generated level) too wide (bsmap.bad_crosses), from Hard on."""
+    return 0 if lvl.difficulty in ("Easy", "Normal") else len(bad_crosses(notes, lvl.generated))
+
+
+def fix_notes(notes, diff, njs, mode: str = "Standard", walls=None, wide: bool = True) -> list:
     """Run the build's passes until the four rules hold (or six rounds), then put back what they
-    took out where a spot allows and part two-hand hits that swing into each other. Returns the
-    notes left."""
+    took out where a spot allows and part two-hand hits that swing into each other. No block is turned
+    or moved so that one of the level's walls (`walls`) stands on the side its swing comes from (check.py's
+    rule; until 1.9.3 the walls were not looked at). Returns the notes left."""
     notes = sorted(notes, key=lambda n: n.t)
     home = {id(n): (n, (n.x, n.y)) for n in notes}
+    wi = wall_index(walls) if walls else None
     keep_doubles(notes, diff)
     for _ in range(6):
-        PL.clear_vision(notes, diff)
-        PL.clear_crossings(notes, diff)
-        _fix_doubles(notes, diff)
-        clear_entry_sides(notes, mode_entry_window(mode, njs), diff not in ("Easy", "Normal"))
-        _smooth_turns(notes, diff, njs, mode)              # (the build's last flow pass: no turn under 90 degrees)
+        for step in (lambda: PL.clear_vision(notes, diff), lambda: PL.clear_crossings(notes, diff),
+                     lambda: _fix_doubles(notes, diff),
+                     lambda: clear_entry_sides(notes, mode_entry_window(mode, njs), diff not in ("Easy", "Normal"))):
+            before = {id(n): (n.x, n.y, n.d) for n in notes}
+            step()
+            _off_walls(notes, before, wi)
+        _smooth_turns(notes, diff, njs, mode, wi)          # (the build's last flow pass: no turn under 90 degrees)
         if not any(problems(notes, diff, njs, mode)):
             break
     kept = {id(n) for n in notes}
-    rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs, mode)
-    part_clashes(notes, diff, njs, mode)
-    _smooth_turns(notes, diff, njs, mode)                  # (parting a two-hand hit can turn a block)
+    rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs, mode, wi)
+    part_clashes(notes, diff, njs, mode, wi)
+    uncross(notes, diff, njs, mode, wi, wide)               # (crosses too quick or too wide: bsmap.cross_fault)
+    _smooth_turns(notes, diff, njs, mode, wi)              # (parting a two-hand hit can turn a block)
     return notes
 
 
@@ -700,12 +767,35 @@ class _TornHand:
             gap = self.t0[j] - self.t0[i]
             if e is not None and p == e and gap < PARITY_S:
                 cost += W_SNAP if gap < FLOW_RESET_S else self.scale * (W_SLOW if gap >= PL.RESET_S[self.diff] else W_QUICK)
-        if la is not None:                                # (check.py's sharp turns look past dots)
-            k, ak = la
-            dt = self.t0[j] - self.t1[k]
-            if 0.02 < dt < self.reset_s + 1e-6 and _sharp(self.ext[k][ak], self.ent[j][b], dt):
-                cost += self.scale * W_SHARP
+        if la is not None and self._sharp_after(la, j, b):
+            cost += self.scale * W_SHARP
         return cost, (j, b, p, (j, b))
+
+    def _sharp_after(self, la, j, b) -> bool:
+        """Swing j, done as b says, is a sharp turn as check.py counts it (metrics.sharp_turns) after the hand's
+        last cut that is no dot (la: (swing, action)) and the dots between: each dot read as a swing of its own,
+        back the other way from the cut before it, straight or 45 degrees (dot_ways; any way DOT_FRESH_S after
+        it), or, DOT_LEAD_S or closer to the hand's swing before or after it, a part of that swing; sharp only
+        when every reading is. (Until 1.9.3 the dots were skipped: "down, dot, down" cost a sharp turn here,
+        down after down, which check.py does not count, and a plan could turn it to break the flow instead.)"""
+        k, ak = la
+        w0, d1 = self.ext[k][ak], self.ent[j][b]
+        if w0 not in OPPOSITE or d1 not in DIR_VEC or self.ent[k][ak] not in DIR_VEC:
+            return False
+        reads = [(w0, self.t1[k], w0)]                  # (way, time, the straight line)
+        chain = [m for m in range(k + 1, j) if self.dot[m]]   # (a swing between that is no dot is sat out)
+        times = [self.t1[k]] + [self.t0[m] for m in chain] + [self.t0[j]]
+        for q, m in enumerate(chain):
+            new = []
+            for w, t, line in reads:
+                if self.t0[m] - t >= DOT_FRESH_S:
+                    return False
+                new += [(o, self.t1[m], OPPOSITE[line]) for o in dot_ways(line)]
+            if self.t0[m] - times[q] <= DOT_LEAD_S or times[q + 2] - self.t1[m] <= DOT_LEAD_S:
+                new += reads
+            reads = list(dict.fromkeys(new))
+        judged = [(w, t) for w, t, _ in reads if 0.02 < self.t0[j] - t < self.reset_s + 1e-6]
+        return bool(judged) and len(judged) == len(reads) and all(_sharp(w, d1, self.t0[j] - t) for w, t in judged)
 
     def _leaves(self, i, a, la) -> int | None:
         """The way the hand leaves swing i, done as a says, for the flow rule (metrics.flow_breaks): its last
@@ -909,7 +999,8 @@ def _key(b, c, x, y):
 
 
 def _entries_of(notes, entries: list) -> dict | None:
-    """{id(block): its own entry in the file} for a v3 level's blocks (`entries`: its colorNotes): the entry of
+    """{id(block): its own entry in the file} for a v3 or v2 level's blocks (`entries`: its colorNotes, or its _notes'
+    blocks): the entry of
     the block's beat, colour, spot and cut, and of two such (a block drawn twice) the one in the same place in
     file order (the loader keeps that order among them: it sorts the blocks by beat, colour and spot, and the
     sort is stable). None when a block has no entry of its own. (Until 1.9.1 two blocks of one colour on one
@@ -917,7 +1008,11 @@ def _entries_of(notes, entries: list) -> dict | None:
     sorted blocks: an entry was written with another block's place, a double came out crossed.)"""
     free: dict = {}
     for o in entries:
-        k = (float(o.get("b", 0)), int(o.get("c", 0)), int(o.get("x", 0)), int(o.get("y", 0)), int(o.get("d", 0)))
+        if "_time" in o:                                    # (a v2 entry)
+            k = (float(o.get("_time", 0)), int(o.get("_type", 0)), int(o.get("_lineIndex", 0)), int(o.get("_lineLayer", 0)),
+                 int(o.get("_cutDirection", 0)))
+        else:
+            k = (float(o.get("b", 0)), int(o.get("c", 0)), int(o.get("x", 0)), int(o.get("y", 0)), int(o.get("d", 0)))
         free.setdefault(k, []).append(o)
     out = {}
     for n in notes:
@@ -1027,23 +1122,23 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
         return None, {"skipped": "v2 file with arcs (not handled)"}
     entries = raw.get("_notes", [])
     cubes = [o for o in entries if o.get("_type") in (0, 1)]
-    by_key = {_key(o.get("_time", 0), o.get("_type"), o.get("_lineIndex", 0), o.get("_lineLayer", 0)): o for o in cubes}
-    if len(cubes) != len(lvl.notes) or len(by_key) != len(cubes):
+    # (each block with its own entry, as in a v3 file: until 1.9.3 two blocks of one colour on one spot at one
+    # moment, cut different ways, left the level "skipped" with nothing written)
+    entry_of = _entries_of(lvl.notes, cubes) if len(cubes) == len(lvl.notes) else None
+    if entry_of is None:
         return None, {"skipped": "blocks do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
-            "hidden_in_view", "torn_poses")
+            "hidden_in_view", "bad_crosses", "torn_poses")
     view = _view_of(lvl, bpm)
     before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)),
-                                                                                 _hidden_in_view(lvl.notes, view), _torn_count(lvl))
+                                                                                 _hidden_in_view(lvl.notes, view), _cross_count(lvl.notes, lvl), _torn_count(lvl))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
-    entry_of = {id(n): by_key.get(_key(n.b, n.c, n.x, n.y)) for n in lvl.notes}
-    if any(v is None for v in entry_of.values()):
-        return None, {"skipped": "blocks do not match the file"}
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic, lvl.walls, lvl.generated) if others \
+        else sorted(lvl.notes, key=lambda n: n.t)
     view_moves = VW.clear_view(left, lvl.difficulty, walls=lvl.walls, **view) if view else 0
     turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, [], [], lvl.walls,
                                 sit=torn == "full") if torn != "off" else (0, 0)
@@ -1062,7 +1157,7 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
     raw["_notes"] = sorted(out, key=lambda o: o.get("_time", 0))
     after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (0, len(EL.bombs_in_reach(left, [b for b in lvl.bombs if (round(b.b, 3), b.x, b.y) not in reach])),
                                                                            len(_clashes(left)), _hidden_in_view(left, view),
-                                                                           _torn_count(lvl, left))
+                                                                           _cross_count(left, lvl), _torn_count(lvl, left))
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)]),
                   "cubes_removed": len(lvl.notes) - len(left), "bombs_removed": len(reach)})
@@ -1099,18 +1194,19 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full", njs_ev=None) ->
     if entry_of is None:
         return None, {"skipped": "blocks do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
-            "bombs_on_arcs", "hidden_in_view", "torn_poses")
+            "bombs_on_arcs", "hidden_in_view", "bad_crosses", "torn_poses")
     view = _view_of(lvl, bpm, njs_ev)
     before = problems(lvl.notes, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(lvl.notes, raw.get("sliders", []))),
                                                                                  len(EL.bombs_in_reach(lvl.notes, lvl.bombs)), len(_clashes(lvl.notes)),
                                                                                  len(_arc_bombs(raw.get("sliders", []), lvl.bombs)),
-                                                                                 _hidden_in_view(lvl.notes, view), _torn_count(lvl))
+                                                                                 _hidden_in_view(lvl.notes, view), _cross_count(lvl.notes, lvl), _torn_count(lvl))
     stats = {"before": dict(zip(keys, before))}
     if not any(before):
         return None, stats
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
-    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
+    left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic, lvl.walls, lvl.generated) if others \
+        else sorted(lvl.notes, key=lambda n: n.t)
     view_moves = VW.clear_view(left, lvl.difficulty, walls=lvl.walls, **view) if view else 0
     turned, sat_out = turn_torn(left, lvl.difficulty, lvl.njs, lvl.characteristic, raw.get("sliders", []),
                                 raw.get("burstSliders", []), lvl.walls, sit=torn == "full") if torn != "off" else (0, 0)
@@ -1195,7 +1291,7 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full", njs_ev=None) ->
     after = problems(left, lvl.difficulty, lvl.njs, lvl.characteristic) + (len(EL.same_way_arcs(left, raw.get("sliders", []))),
                                                                             len(EL.bombs_in_reach(left, bombs_left)), len(_clashes(left)),
                                                                             len(_arc_bombs(raw["sliders"], bombs_left)), _hidden_in_view(left, view),
-                                                                            _torn_count(lvl, left))
+                                                                            _cross_count(left, lvl), _torn_count(lvl, left))
     changed = sum(1 for n in left if (n.x, n.y, n.d) != old[id(n)])
     stats.update({"after": dict(zip(keys, after)),
                   "cubes_changed": changed, "cubes_removed": len(lvl.notes) - len(left),

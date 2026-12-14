@@ -30,7 +30,7 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import elements as E  # noqa: E402
 import placement as PL  # noqa: E402
 import timing as TM  # noqa: E402
-from bsmap import (DIFF_RANK, DIFFS, arc_ends, blocked_entry, default_njs, hands_clash, level_names, load_song,  # noqa: E402
+from bsmap import (DIFF_RANK, DIFFS, arc_ends, bad_crosses, blocked_entry, default_njs, hands_clash, level_names, load_song,  # noqa: E402
                    mode_entry_window, opposite_cuts, two_hand_pairs, wall_hides, wall_index, wall_keeps_out)
 from metrics import FLOW_RESET_S, flow_break_info, level_metrics, sharp_turns  # noqa: E402
 
@@ -362,6 +362,16 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if odd_cross:
         strict.append(f"{odd_cross} two-hand hits with crossed hands (red right of blue)"
                       + ("" if d in ("Easy", "Normal") else " in a shape official maps never cross (swinging into each other or twisted)"))
+    # a cross official maps play, but too quick for the lanes the hands travel (or, in a generated level, which
+    # crosses neighbouring lanes only, wider): bsmap.cross_fault (until 1.9.3 not looked at)
+    if d not in ("Easy", "Normal"):
+        bx = bad_crosses(lvl.notes, wide=lvl.generated)
+        if bx:
+            rushed = sum(1 for _, _, why in bx if why == "rushed")
+            strict.append(f"{len(bx)} crossed two-hand hits: " + " and ".join(
+                p for p in ((f"{rushed} too quick for the lanes the hands cross" if rushed else ""),
+                            (f"{len(bx) - rushed} wider than neighbouring lanes" if len(bx) > rushed else "")) if p)
+                          + f" (e.g. at {bx[0][0].t:.1f} s)")
 
     # timing against the music: off-time blocks (levels made from the audio) and drift (any level)
     tf = None

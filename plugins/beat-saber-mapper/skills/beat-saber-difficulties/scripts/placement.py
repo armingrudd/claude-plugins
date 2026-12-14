@@ -39,9 +39,9 @@ import figures as FG
 import music_walls as MW
 import timing as TM
 import words as LW
-from bsmap import (DIR_VEC, FLIP, Level, Note, arm_cross, blocked_entry, clear_entry_sides, entry_cells, entry_window,
+from bsmap import (DIR_VEC, FLIP, Level, Note, arm_cross, cross_fault, blocked_entry, clear_entry_sides, entry_cells, entry_window,
                    offset_for_reaction, opposite_cuts, swing_parity)
-from metrics import SWING_MERGE_S, swings
+from metrics import DOT_FRESH_S, DOT_LEAD_S, FLOW_RESET_S, OPPOSITE, SWING_MERGE_S, dot_ways, swings
 
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
 FORE = {0: {1, 3, 6, 7}, 1: {1, 2, 6, 7}}   # forehand directions per hand (red 0, blue 1)
@@ -467,7 +467,13 @@ def smooth_turns(notes: list[Note], diff: str, njs: float, keep_ids=frozenset(),
     the final hit), and only when that cannot be done the block becomes a dot. Such a hit itself
     (fixed_ids) is never turned: the hand's previous cut turns instead, or becomes a dot (not on
     Easy, nor an arc's start or another such hit), else the turn stays as it is. A quick turn of 90
-    degrees or more with no better way stays."""
+    degrees or more with no better way stays. A dot is cut as check.py's flow rule reads it (metrics.flow_break_info:
+    back the other way from the hand's cut before it, straight or 45 degrees, or within DOT_LEAD_S of an arrow in
+    that arrow's swing): a cut after dots that every reading of them breaks turns to one that flows from a
+    reading (left as it is where none does: fix_cubes.turn_dot_breaks may turn the dot), a two-hand hit's other
+    hand after a dot turns with it only to a way that flows so, and a turn that would break the hand's cut after
+    its next dots is a last choice. (Until 1.9.3 a dot was taken as cut either way here: the pass could turn a
+    cut after a dot into a flow break, "right, dot, left", that fix_cubes had just mended.)"""
     quick_s, win = QUICK_S, reset_window(diff)
     window = entry_window(njs)
     srt = sorted(notes, key=lambda n: n.t)
@@ -519,6 +525,50 @@ def smooth_turns(notes: list[Note], diff: str, njs: float, keep_ids=frozenset(),
         """A swing's direction: its arrows' (a stack's dot is cut whichever way); 8 when all are dots."""
         return next((n.d for n in (reversed(sw) if last else sw) if n.d != 8), 8)
 
+    hands = {c: swings_of(c) for c in (0, 1)}
+
+    def dot_reads(sws, i):
+        """The ways the hand may leave its dots right before swing i, as metrics.flow_break_info reads them:
+        [(way, time)]; None where they come in fresh (any way flows) or there is no arrow before them."""
+        k = i - 1
+        while k >= 0 and cut_of(sws[k]) == 8:
+            k -= 1
+        if k < 0 or k == i - 1:
+            return None
+        w0 = cut_of(sws[k], last=True)
+        if w0 not in OPPOSITE:
+            return None
+        reads = [(w0, sws[k][-1].t, w0)]                    # (way, time, the straight line)
+        for m in range(k + 1, i):
+            sw = sws[m]
+            new = []
+            for w, t, line in reads:
+                if sw[0].t - t >= DOT_FRESH_S:
+                    return None
+                new += [(o, sw[-1].t, OPPOSITE[line]) for o in dot_ways(line)]
+            if sw[0].t - sws[m - 1][-1].t <= DOT_LEAD_S or (m + 1 < len(sws) and sws[m + 1][0].t - sw[-1].t <= DOT_LEAD_S):
+                new += reads
+            reads = list(dict.fromkeys(new))
+        return [(w, t) for w, t, _ in reads]
+
+    def flows_from(reads, o, t) -> bool:
+        """Cutting o at time t flows from one reading of the dots before (check.py's rule: 90 degrees, FLOW_RESET_S)."""
+        return reads is None or any(t - rt >= FLOW_RESET_S or turn_angle(w, o) >= 90 for w, rt in reads)
+
+    def at(n):
+        """(the hand's swings, the index of the swing with block n)."""
+        sws = hands[n.c]
+        return sws, next(j for j, sw in enumerate(sws) if any(m is n for m in sw))
+
+    def breaks_after_dots(sws, i) -> bool:
+        """The hand's first cut after the dots that follow swing i breaks the flow from every reading of them."""
+        j = i + 1
+        while j < len(sws) and cut_of(sws[j]) == 8:
+            j += 1
+        if j == i + 1 or j >= len(sws):
+            return False
+        return not flows_from(dot_reads(sws, j), cut_of(sws[j]), sws[j][0].t)
+
     def along(sw, o) -> bool:
         """A swing of several blocks (a stack, a window, a tower) is cut along their line, or not at all."""
         dx, dy = sw[-1].x - sw[0].x, sw[-1].y - sw[0].y
@@ -565,13 +615,23 @@ def smooth_turns(notes: list[Note], diff: str, njs: float, keep_ids=frozenset(),
         for i in range(1, len(sws)):
             sw, pv = sws[i], sws[i - 1]
             d, pd = cut_of(sw), cut_of(pv, last=True)          # (a stack of an arrow and a dot: the arrow's way)
-            if d == 8 or pd == 8:
+            if d == 8:
                 continue
-            need = turn_needed(sw[0].t - pv[-1].t, quick_s, win)
-            if turn_angle(pd, d) >= need:
-                continue
-            soft = turn_angle(pd, d) >= turn_needed(sw[0].t - pv[-1].t, 0.0, win)   # (only too quick)
+            reads = dot_reads(sws, i) if pd == 8 else None
+            if pd == 8:                                    # (after dots: as check.py's flow rule reads them)
+                if reads is None or flows_from(reads, d, sw[0].t):
+                    continue
+                ok = lambda o: flows_from(reads, o, sw[0].t)  # noqa: E731
+                soft = False
+            else:
+                need = turn_needed(sw[0].t - pv[-1].t, quick_s, win)
+                if turn_angle(pd, d) >= need:
+                    continue
+                ok = lambda o: turn_angle(pd, o) >= need  # noqa: E731
+                soft = turn_angle(pd, d) >= turn_needed(sw[0].t - pv[-1].t, 0.0, win)   # (only too quick)
             nxt = sws[i + 1] if i + 1 < len(sws) else None
+            if pd == 8 and any(id(n) in fixed_ids or id(n) in keep_ids for n in sw):
+                continue                                   # (a kept hit after dots: fix_cubes may turn the dot)
             if any(id(n) in fixed_ids for n in sw):
                 # one of the song's most important hits (a hook's or a shout's powerful double, the final
                 # hit) keeps its cut: the hand's swing before it turns instead; where no way flows, that
@@ -588,13 +648,23 @@ def smooth_turns(notes: list[Note], diff: str, njs: float, keep_ids=frozenset(),
                 continue
 
             def spoils_next(o):
-                if nxt is None or nxt[0].d == 8:
+                if nxt is None:
                     return False
+                if nxt[0].d == 8:                          # (the hand's cut after its next dots breaks)
+                    old = [n.d for n in sw]
+                    for n in sw:
+                        if n.d != 8:
+                            n.d = o
+                    bad = breaks_after_dots(sws, i)
+                    for n, od in zip(sw, old):
+                        n.d = od
+                    return bad
                 return turn_angle(o, nxt[0].d) < turn_needed(nxt[0].t - sw[-1].t, quick_s, win)
             # the other hand's cube(s) hit together with this swing the same way: keep them together
             partner = [m for m in srt if m.c != c and abs(m.t - sw[0].t) < 0.02 and m.d == d]
-            side = FORE[c] if d in FORE[c] else BACK[c]
-            options = [o for o in side if allowed(o) and turn_angle(pd, o) >= need and along(sw, o)]
+            # (after dots any way that flows from them: the dot turned the hand over, d's own side is no guide)
+            side = range(8) if pd == 8 else FORE[c] if d in FORE[c] else BACK[c]
+            options = [o for o in side if allowed(o) and ok(o) and along(sw, o)]
             best = None
             if partner:
                 pdir, pt = prev_dir(partner[0])
@@ -602,8 +672,11 @@ def smooth_turns(notes: list[Note], diff: str, njs: float, keep_ids=frozenset(),
                 # (the other hand turned with it still flows into its own next cut: until 1.9.1 only its cut
                 # before was checked, and a block of the other hand, whose own pass had already run, was left
                 # turning less than 90 degrees into its next cut, a flow break)
+                psws, pj = at(partner[0])
+                preads = dot_reads(psws, pj) if pdir == 8 else None
                 both = [o for o in options if o in pside and fits(sw, o, partner) and fits(partner, o, sw)
-                        and (pdir is None or pdir == 8 or turn_angle(pdir, o) >= turn_needed(partner[0].t - pt, quick_s, win))
+                        and (pdir is None or (pdir == 8 and flows_from(preads, o, partner[0].t))
+                             or (pdir != 8 and turn_angle(pdir, o) >= turn_needed(partner[0].t - pt, quick_s, win)))
                         and flows_around(partner[0], o, prev_dir(partner[0]), next_dir(partner[-1]))]
                 if both:
                     best = min(both, key=lambda o: (spoils_next(o), turn_angle(d, o)))
@@ -615,8 +688,9 @@ def smooth_turns(notes: list[Note], diff: str, njs: float, keep_ids=frozenset(),
                 alone = [o for o in options if fits(sw, o, [])]
                 if alone:
                     best = min(alone, key=lambda o: (spoils_next(o), turn_angle(d, o)))
-                elif soft:
-                    continue                               # (a quick 90-degree turn with no better way)
+                elif soft or pd == 8:
+                    continue                               # (a quick 90-degree turn with no better way; after dots,
+                                                           # none: fix_cubes.turn_dot_breaks may turn the dot)
                 elif diff == "Easy":
                     # (Easy has no dots; a hook's, the finale's or the last hit's block before it is never
                     # turned, the turn stays as it is: until 1.9.1 Easy turned it, a hook's down double up)
@@ -2167,8 +2241,11 @@ def cross_arms(notes: list[Note], diff: str, rank: dict, designed, njs: float, b
     def try_cross(t, r, b) -> bool:
         r.x, b.x = b.x, r.x
         near = [n for n in notes if abs(n.t - t) <= 1.0]
-        if any(o is r or o is b for prs in (crossovers(near, CROSS_S[diff]), vision_blocks(near, VISION_S[diff]),
-                                            blocked_entry(near, window)) for pr in prs for o in pr):
+        if cross_fault(r, b, near) or \
+                any(o is r or o is b for prs in (crossovers(near, CROSS_S[diff]), vision_blocks(near, VISION_S[diff]),
+                                                 blocked_entry(near, window)) for pr in prs for o in pr):
+            # (nor a cross too quick for the lanes the hands travel to it: bsmap.cross_fault, the rule no_clash
+            # and check.py hold it to; until 1.9.3 a figure's cross 0.6 of ARM_CROSS_GAP_S from its blocks was)
             r.x, b.x = b.x, r.x
             return False
         return True
@@ -5899,8 +5976,12 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             bs = [n for n in grp if n.c == 1]
             if len(rs) == 1 and len(bs) == 1:
                 r, b = rs[0], bs[0]
-                if (r.x > b.x and not (diff in ARM_CROSS_SHARE and arm_cross(r, b))) or (r.x, r.y) == (b.x, b.y):
-                    r.x, b.x = min(r.x, b.x, 1), max(r.x, b.x, 2)   # (a cross official maps play stays: cross_arms)
+                # (a cross official maps play stays, cross_arms', where the hands have the time for it and it
+                # spans neighbouring lanes, bsmap.cross_fault; until 1.9.3 any up/up or down/down cross stayed,
+                # one a pass had widened or a mirrored play had made across the whole grid in a quarter second)
+                if (r.x > b.x and not (diff in ARM_CROSS_SHARE and arm_cross(r, b) and not cross_fault(r, b, notes))) \
+                        or (r.x, r.y) == (b.x, b.y):
+                    r.x, b.x = min(r.x, b.x, 1), max(r.x, b.x, 2)
                 if r.y == b.y and b.x - r.x == 1 and not (r.d in TOWARD_OTHER[0] and b.d in TOWARD_OTHER[1]):
                     # side by side, one swinging toward the other: that block steps a lane outward
                     # when the spot is free (its direction, which the flow chose, stays)

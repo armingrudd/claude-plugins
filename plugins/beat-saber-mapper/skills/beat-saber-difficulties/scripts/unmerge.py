@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from merge import game_running  # noqa: E402
+from merge import game_running, record_problem  # noqa: E402
 
 
 def move_back(data: dict, man: dict, merged_id: str, base_id: str, favs_before: set) -> tuple[int, int]:
@@ -80,6 +80,9 @@ def main():
         # (until 1.9.1 an IndexError, after nothing was changed)
         sys.exit("This merge moved no original folders (made with --out, or stopped before it moved any): there is "
                  "nothing to put back. Delete the merged folder if you do not want it.")
+    why = record_problem(folder.resolve().parent, man)
+    if why:                                             # (until 1.9.3 followed: a crafted record moved folders anywhere)
+        sys.exit(f"{folder.name}: {why}; nothing moved.")
     here = str(folder.resolve()).casefold()
     todo = []
     for o in man["originals"]:

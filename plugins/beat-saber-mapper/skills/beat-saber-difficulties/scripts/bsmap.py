@@ -228,6 +228,63 @@ def two_hand_pairs(notes: list, within: float = MOMENT_S) -> list[tuple]:
     return out
 
 
+# A crossed two-hand hit official maps play (arm_cross) is played only when each hand has the time to get
+# there: of the library's human Hard-to-Expert+ levels' 1070 hands in such crosses, those that come from a
+# block 0-1 lanes away had 0.21 s at the least (2nd percentile 0.23 s), 2 lanes 0.23 s at the 2nd percentile,
+# and 3 lanes (across the grid) 0.23 s at the least, 0.30 s at the 5th percentile; their crosses three lanes
+# wide had 0.31 s at the least. The generator crosses neighbouring lanes only (placement.cross_arms).
+CROSS_HAND_S = (0.2, 0.2, 0.22, 0.3)    # (s) by the lanes a hand travels from its own block before
+CROSS_WIDE_S = 0.3                      # (s) a cross three lanes wide: both hands this long at the least
+
+
+def cross_fault(r, b, notes: list, wide: bool = True, hands: dict | None = None) -> str | None:
+    """What is wrong with red block r and blue block b, one two-hand hit crossed as official maps cross
+    (arm_cross: red right of blue): "rushed" when a hand comes from its own block before (STACK_S or more
+    earlier) sooner than CROSS_HAND_S gives for the lanes it travels, or a cross three lanes wide with
+    either hand less than CROSS_WIDE_S from its block before; "wide" (when `wide`: a generated level, which
+    crosses neighbouring lanes only) when its lanes are two or more apart; else None (also for a pair that
+    is no such cross). `hands`: {colour: _hand_times(notes, colour)}, to look the blocks before up
+    faster. (Until 1.9.3 no rule looked at a cross's width or time: a cross from one edge of the grid to the
+    other a quarter second after the hands' blocks there was kept, and passed.)"""
+    if r.x <= b.x or not arm_cross(r, b):
+        return None
+    gaps = []
+    for n in (r, b):
+        h, ts = hands[n.c] if hands is not None else _hand_times(notes, n.c)
+        i = bisect.bisect_left(ts, n.t - STACK_S + 1e-9)
+        if i == 0:
+            continue
+        p = h[i - 1]
+        gap = n.t - p.t
+        gaps.append(gap)
+        if gap < CROSS_HAND_S[min(3, abs(n.x - p.x))]:
+            return "rushed"
+    if r.x - b.x >= 3 and gaps and min(gaps) < CROSS_WIDE_S:
+        return "rushed"
+    if wide and r.x - b.x >= 2:
+        return "wide"
+    return None
+
+
+def _hand_times(notes: list, c: int) -> tuple[list, list]:
+    """(a hand's blocks sorted by time, their times)."""
+    h = sorted((m for m in notes if m.c == c), key=lambda m: m.t)
+    return h, [m.t for m in h]
+
+
+def bad_crosses(notes: list, wide: bool = True) -> list[tuple]:
+    """(red, blue, "rushed" or "wide") for each two-hand hit (two_hand_pairs) crossed as official maps cross
+    but too quickly for the lanes the hands travel, or (`wide`: a generated level) wider than neighbouring
+    lanes (cross_fault): what check.py reports and fix_cubes.py uncrosses."""
+    hands = {c: _hand_times(notes, c) for c in (0, 1)}
+    out = []
+    for r, b in two_hand_pairs(notes):
+        why = cross_fault(r, b, notes, wide, hands) if r.x > b.x else None
+        if why:
+            out.append((r, b, why))
+    return out
+
+
 def _into_mates(n, x: int, d: int, mates: list) -> bool:
     """Whether block n, at lane x cut d, would swing into a block of the other hand hit with it."""
     return any(swing_clash(x, n.y, d, m.x, m.y, m.d) if n.c == 0 else swing_clash(m.x, m.y, m.d, x, n.y, d)
@@ -677,7 +734,9 @@ def parse_beatmap(data: dict) -> tuple[str, list[Note], list[Bomb], list[Wall], 
             m = _row(od, o.get("i", 0))
             # (its custom data with it, the moment's or its shape's, as a v2 or v3 wall's: mod_positioned sees a
             # mod's wall art; until 1.9.1 a v4 wall's was left out)
-            cd = o.get("customData") or m.get("customData")
+            # (both, the moment's over its shape's: until 1.9.3 only one of them, so a Noodle wall's coordinates in
+            # its shape row were not seen when its moment had custom data of its own)
+            cd = {**(m.get("customData") or {}), **(o.get("customData") or {})}
             walls.append(Wall(float(o.get("b", 0)), int(m.get("x", 0)), int(m.get("y", 0)), float(m.get("d", 0)), int(m.get("w", 0)), int(m.get("h", 0)),
                               src={"b": o.get("b", 0), "r": o.get("r", 0), **{k: m.get(k, 0) for k in ("x", "y", "d", "w", "h")},
                                    **({"customData": cd} if cd else {})}))

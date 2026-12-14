@@ -429,6 +429,132 @@ def three_halves(bt, db) -> np.ndarray:
     return np.asarray(out)
 
 
+# Where the model is wrong: a window of PRIOR_WINDOW beats where the beat tracked on its beats stands out on the
+# separated drums less than the beat tracked from the onsets alone does there, PRIOR_CLEAR times or more (on vs half a
+# beat off: standout), and on the kick band (a.flux_low, which carries the bass too) not PRIOR_CLEAR times more: its
+# beats left out of the prior there, the tracker following the onsets. Only where the drums are heard (DRUMS_HEARD of
+# their usual level, and the song's drums at least DRUMS_SONG of its other parts': create_song's tempo map rules), and
+# where the two beats count as many beats (the model's off the music's, not at another tempo: that is the tempo map's
+# question). A model's downbeats half a beat off the kick for a while put the beat there; a model a quarter beat late
+# of the drums for minutes put it there. A model right on the kick where the hi-hats sit on the off-beats stays (the
+# drums part then favours the off-beats, the kick band its beats). Until 1.9.3 the model's beats were followed
+# everywhere.
+PRIOR_WINDOW = 16
+PRIOR_CLEAR = 1.25
+PRIOR_CLOSE = 0.5
+DRUMS_HEARD = 0.3
+DRUMS_SONG = 0.2
+
+
+def standout(env, hop: float, g) -> float | None:
+    """How the beats g stand out of an onset strength env (hop: seconds a frame): the mean of the strongest within 35 ms
+    of each beat over that at the middles between them. None for fewer than 4 beats or no onsets between."""
+    g = np.asarray(g, float)
+    if len(g) < 4:
+        return None
+    env = np.asarray(env, float)
+    w = max(1, int(round(0.035 / hop)))
+
+    def at(ts):
+        i = np.clip(np.round(ts / hop).astype(int), 0, len(env) - 1)
+        return np.asarray([env[max(k - w, 0):k + w + 1].max() for k in i])
+    off = float(np.mean(at(g[:-1] + np.diff(g) / 2)))
+    return float(np.mean(at(g[:-1]))) / off if off > 0 else None
+
+
+def drums_part(a, src):
+    """The song's separated drums (flux, hop, level, usual level) where it has them and they are not drowned by its
+    other parts (DRUMS_SONG): its parts as the build attached them (a.parts) or as the cache keeps them. None else."""
+    parts = getattr(a, "parts", None)
+    if not isinstance(parts, dict) and src is not None:
+        try:
+            import vocals as V
+            parts = V.cached_parts(Path(src))
+        except Exception:
+            parts = None
+    p = (parts or {}).get("drums") if isinstance(parts, dict) else None
+    if p is None or not len(p.flux) or p.hop_s <= 0:
+        return None
+    lev = np.asarray(p.level, float)
+    usual = float(np.percentile(lev, 75))
+    others = max([float(np.percentile(np.asarray(q.level, float), 75)) for k, q in parts.items()
+                  if k in ("bass", "other") and q is not None and len(q.level)] or [0.0])
+    if usual <= 0 or usual < DRUMS_SONG * others:
+        return None
+    return np.asarray(p.flux, float), float(p.hop_s), lev, usual
+
+
+def prior_wrong(a, src, new, grid, counted: bool = True) -> list[tuple[float, float]]:
+    """The windows (from, to) of PRIOR_WINDOW beats of `new` (the beat tracked on the model's beats) where the beat
+    tracked from the onsets alone (`grid`) stands out PRIOR_CLEAR times more on the heard drums and on the kick band
+    not PRIOR_CLEAR times less (standout), the two counting as many beats there: only where the model's beats sit
+    off the music's, not where they count another number of them (a stretch where the band's tempo moves is the tempo
+    map's question; there the tracked beats lost the tempo map's trusted samples from there on, its last region off
+    the music's count). counted False: not asked (a prior filled in at the song's beat, from_downbeats: off it
+    only by its phase; a beat half a beat off can count one more or less there)."""
+    dr = drums_part(a, src)
+    low = getattr(a, "flux_low", None)
+    if dr is None or low is None:
+        return []
+    env, hop, lev, usual = dr
+    new, grid = np.asarray(new, float), np.asarray(grid, float)
+    out = []
+    for i in range(0, len(new) - PRIOR_WINDOW // 2, PRIOR_WINDOW):
+        t0, t1 = float(new[i]), float(new[min(i + PRIOR_WINDOW, len(new) - 1)])
+        lo, hi = int(t0 / hop), int(t1 / hop) + 1
+        if hi <= lo or float(np.mean(lev[lo:hi])) < DRUMS_HEARD * usual:
+            continue
+        h = 0.5 * (t1 - t0) / PRIOR_WINDOW                  # (half a beat each side: a beat moved within it still counts)
+        if counted and np.sum((grid >= t0 - h) & (grid < t1 + h)) != np.sum((new >= t0 - h) & (new < t1 + h)):
+            continue                                        # (they count other beats there: a tempo question)
+        gn = new[(new >= t0 - 1e-6) & (new <= t1 + 1e-6)]
+        gr = grid[(grid >= t0 - 1e-6) & (grid <= t1 + 1e-6)]
+        dn, dg = standout(env, hop, gn), standout(env, hop, gr)
+        kn, kg = standout(low, a.hop_s, gn), standout(low, a.hop_s, gr)
+        if None in (dn, dg, kn, kg):
+            continue
+        if dg >= PRIOR_CLEAR * dn and PRIOR_CLEAR * kg >= kn:
+            out.append((t0, t1))
+    return out
+
+
+def followed_less(a, src, grid, prior, down, track, counted: bool = True):
+    """The beat tracked on the model's beats (prior, down; track(prior, down): (beat, what else it gives)) but not in
+    the windows where they are wrong (prior_wrong, judged on that beat): ((beat, what else), prior, downbeats,
+    [windows left out]). A window is left out only where the beat tracked without the model's beats there comes at
+    least PRIOR_CLOSE of the way from its standout on the drums to `grid`'s, and stands out on the kick band not
+    PRIOR_CLEAR times less than before (the tracker's steadiness can hold the beat where it was, or put it elsewhere:
+    then the model's beats stay)."""
+    got = track(prior, down)
+    new = got[0]
+    wrong = prior_wrong(a, src, new, grid, counted)
+    if not wrong:
+        return got, prior, down, []
+    env, hop = drums_part(a, src)[:2]
+
+    def at(g, t0, t1, kick=False):
+        g = np.asarray(g, float)
+        g = g[(g >= t0 - 1e-6) & (g <= t1 + 1e-6)]
+        return (standout(a.flux_low, a.hop_s, g) if kick else standout(env, hop, g)) or 0.0
+    trial = track(without(prior, wrong), without(down, wrong))
+    keep = [(t0, t1) for t0, t1 in wrong
+            if at(trial[0], t0, t1) - at(new, t0, t1) >= PRIOR_CLOSE * (at(grid, t0, t1) - at(new, t0, t1))
+            and PRIOR_CLEAR * at(trial[0], t0, t1, True) >= at(new, t0, t1, True)]
+    if not keep:
+        return got, prior, down, []
+    prior, down = without(prior, keep), without(down, keep)
+    return (trial if keep == wrong else track(prior, down)), prior, down, keep
+
+
+def without(ts, spans, pad: float = 0.0) -> np.ndarray:
+    """The times ts outside the spans (each widened by pad)."""
+    ts = np.asarray(ts, float)
+    keep = np.ones(len(ts), bool)
+    for t0, t1 in spans:
+        keep &= ~((ts >= t0 - pad) & (ts <= t1 + pad))
+    return ts[keep]
+
+
 def on_beat(a, src, bpm: float, grid, run: bool = True) -> tuple[np.ndarray, dict]:
     """The song's beat `grid` (tracked at bpm by audio.track_beats or find_beats) pulled onto the beats
     the model hears in the recording `src` (beats(); with run=False only when it ran on it already,
@@ -445,7 +571,9 @@ def on_beat(a, src, bpm: float, grid, run: bool = True) -> tuple[np.ndarray, dic
     "failed", "not run" or "another beat", "ratio", "fit", the share of the model's beats on the beat and
     on the half beats before ("on0", "half0") and after ("on1", "half1"), "downbeats"}). A model whose beat fits none of those (it wavers between two levels of
     the song's beat) is still used through its downbeats where they sit off the tracked beats (DOWNBEATS_BETTER;
-    "by": "downbeats", the shares then of its downbeats)."""
+    "by": "downbeats", the shares then of its downbeats). Either way not in a window where the beat tracked on its
+    beats stands out clearly less on the drums, and not clearly more on the kick, than `grid` does (prior_wrong,
+    followed_less: "not_followed"; until 1.9.3 followed there too)."""
     import audio as A
     got = beats(src) if run else cached(src)
     if got is None:
@@ -468,29 +596,38 @@ def on_beat(a, src, bpm: float, grid, run: bool = True) -> tuple[np.ndarray, dic
         d0, dh0 = share_on(grid, db)
         dt0 = share_thirds(grid, db)
         if len(db) >= 8 and d0 < MOVED and max(dh0, dt0) >= MOVED:
-            new = A.track_beats(a, bpm, prior=from_downbeats(db, 60.0 / bpm), down=db)
-            d1, dh1 = share_on(new, db)
-            if d1 >= MOVED and d1 >= d0 + DOWNBEATS_BETTER:
+            # (not where its bars sit off the drums and the kick)
+            (new, _), _, kept, wrong = followed_less(a, src, grid, from_downbeats(db, 60.0 / bpm), db,
+                                                     lambda p, d: (A.track_beats(a, bpm, prior=p, down=d), None),
+                                                     counted=False)
+            d1, dh1 = share_on(new, kept)
+            if len(kept) >= 8 and d1 >= MOVED and d1 >= d0 + DOWNBEATS_BETTER:
                 return new, {"status": "used", "ratio": round(ratio, 3), "fit": None, "by": "downbeats", "on0": d0,
-                             "half0": max(dh0, dt0), "on1": d1, "half1": dh1, "downbeats": db, "tempo_changes": []}
+                             "half0": max(dh0, dt0), "on1": d1, "half1": dh1, "downbeats": db, "tempo_changes": [],
+                             "not_followed": wrong}
         return grid, {"status": "another beat", "ratio": round(ratio, 3)}
-    new = A.track_beats(a, bpm, prior=prior, down=down)
-    # where the song changes tempo, the beat tracked at that tempo there, kept where it lands clearly
-    # better on the song's hits than the one tempo does
-    changes = []
-    if fit == 1.0:
-        cand = [s for s in tempo_stretches(bt, 60.0 / bpm) if not another_level(s, bt, 60.0 / bpm, grid)]
-        if cand:
-            moved = A.track_beats(a, bpm, prior=prior, down=down, stretches=cand)
-            changes = [s for s in cand if onset_fit(a, moved, s[0], s[1]) >= TEMPO_BETTER * onset_fit(a, new, s[0], s[1])]
-            if changes:
-                new = moved if len(changes) == len(cand) else A.track_beats(a, bpm, prior=prior, down=down, stretches=changes)
+    def track(prior, down):
+        new = A.track_beats(a, bpm, prior=prior, down=down)
+        # where the song changes tempo, the beat tracked at that tempo there, kept where it lands clearly
+        # better on the song's hits than the one tempo does
+        changes = []
+        if fit == 1.0:
+            cand = [s for s in tempo_stretches(bt, 60.0 / bpm) if not another_level(s, bt, 60.0 / bpm, grid)]
+            if cand:
+                moved = A.track_beats(a, bpm, prior=prior, down=down, stretches=cand)
+                changes = [s for s in cand if onset_fit(a, moved, s[0], s[1]) >= TEMPO_BETTER * onset_fit(a, new, s[0], s[1])]
+                if changes:
+                    new = moved if len(changes) == len(cand) else A.track_beats(a, bpm, prior=prior, down=down,
+                                                                                 stretches=changes)
+        return new, changes
+    # (not where the model's beats pull it off the drums and the kick)
+    (new, changes), prior, down, wrong = followed_less(a, src, grid, prior, down, track)
     on0, half0 = share_on(grid, prior)
     on1, half1 = share_on(new, prior)
     if on1 < on0:                                           # (no better on the model's beats: as tracked)
-        new, on1, half1, changes, left_out = grid, on0, half0, [], []
+        new, on1, half1, changes, left_out, wrong = grid, on0, half0, [], [], []
     return new, {"status": "used", "ratio": round(ratio, 3), "fit": fit, "on0": on0, "half0": half0, "on1": on1,
-                 "half1": half1, "downbeats": db, "tempo_changes": changes, "left_out": left_out}
+                 "half1": half1, "downbeats": db, "tempo_changes": changes, "left_out": left_out, "not_followed": wrong}
 
 
 def share_thirds(grid, ts, tol: float = 0.08) -> float:

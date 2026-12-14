@@ -605,6 +605,13 @@ TAIL_NEAR = 0.04
 TAIL_BARS = 4
 TAIL_CLEAR = 1.3
 TAIL_GAIN = 0.25
+# The tempo map's tail and inner stretches are judged on the separated drums part (vocals.parts, a.parts) where the
+# song has one and its drums are heard there: louder than DRUMS_HEARD of their usual (their 75th percentile), and that
+# at least DRUMS_SONG of the other parts' (the bass's or the other instruments', whichever is louder); else on the
+# full mix. (A band's own beat stands out on its drums 1.35-1.6 times where the full mix's voice and synths blur it
+# to 0.9-1.25: two songs' stretches that changed tempo were not followed on the mix alone.)
+DRUMS_HEARD = 0.3
+DRUMS_SONG = 0.2
 
 
 def silence_edges(y: np.ndarray, sr: int) -> tuple[float, float] | None:
@@ -1273,25 +1280,54 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     return regions
 
 
-def onset_top(a: A.Audio) -> np.ndarray:
-    """The song's onset strength (a.flux) at each frame as Audio.strength reads it: the strongest within 35 ms."""
-    fl = np.asarray(a.flux, dtype=float)
-    w = max(1, int(round(0.035 / a.hop_s)))
+def onset_top(a: A.Audio, flux=None, hop_s: float | None = None) -> np.ndarray:
+    """The song's onset strength (a.flux, or `flux` at hop_s a frame) at each frame as Audio.strength reads it: the
+    strongest within 35 ms."""
+    fl = np.asarray(a.flux if flux is None else flux, dtype=float)
+    w = max(1, int(round(0.035 / (hop_s or a.hop_s))))
     pad = np.concatenate([np.zeros(w), fl, np.zeros(w)])
     return np.max(np.stack([pad[i:i + len(fl)] for i in range(2 * w + 1)]), axis=0)
 
 
-def onset_standout(a: A.Audio, grid, span: tuple[float, float], top: np.ndarray) -> float | None:
-    """How the song's onsets stand out at a grid's beats: the mean of their strength there (top: onset_top) over
-    its mean over span, the stretch every grid compared is measured over. None for fewer than 4 beats or a
-    silent stretch. (Not against the points half a beat off: a grid half a beat or a tempo off finds quiet
-    places between a band's eighth notes there, and stood out more than the band's own beat.)"""
+def pulse_top(a: A.Audio, span: tuple[float, float]):
+    """What a grid's beats over span are judged on (onset_standout): (onset_top, seconds a frame) of the separated
+    drums part where the song has one and its drums are heard there (DRUMS_HEARD, DRUMS_SONG), else of the full
+    mix. Until 1.9.3 always the full mix."""
+    got = getattr(a, "_pulse_tops", None)
+    parts = getattr(a, "parts", None)
+    if got is None or got[0] is not parts:
+        dr = None
+        p = (parts or {}).get("drums") if isinstance(parts, dict) else None
+        if p is not None and len(p.flux) and p.hop_s > 0:
+            lev = np.asarray(p.level, dtype=float)
+            usual = float(np.percentile(lev, 75))
+            others = max([float(np.percentile(np.asarray(q.level, dtype=float), 75))
+                          for k, q in parts.items() if k in ("bass", "other") and q is not None and len(q.level)] or [0.0])
+            if usual > 0 and usual >= DRUMS_SONG * others:
+                dr = (onset_top(a, p.flux, p.hop_s), float(p.hop_s), lev, usual)
+        got = a._pulse_tops = (parts, onset_top(a), dr)
+    _, mix, dr = got
+    if dr is not None:
+        top, hop, lev, usual = dr
+        lo, hi = int(span[0] / hop), int(span[1] / hop) + 1
+        if hi > lo and float(np.mean(lev[lo:hi])) >= DRUMS_HEARD * usual:
+            return top, hop
+    return mix, float(a.hop_s)
+
+
+def onset_standout(a: A.Audio, grid, span: tuple[float, float], top) -> float | None:
+    """How the song's onsets stand out at a grid's beats: the mean of their strength there (top: onset_top, or
+    pulse_top's (strength, seconds a frame)) over its mean over span, the stretch every grid compared is measured
+    over. None for fewer than 4 beats or a silent stretch. (Not against the points half a beat off: a grid half a
+    beat or a tempo off finds quiet places between a band's eighth notes there, and stood out more than the band's
+    own beat.)"""
+    top, hop = top if isinstance(top, tuple) else (top, a.hop_s)
     g = np.asarray(grid, dtype=float)
-    lo, hi = int(span[0] / a.hop_s), int(span[1] / a.hop_s) + 1
+    lo, hi = int(span[0] / hop), int(span[1] / hop) + 1
     base = float(np.mean(top[lo:hi])) if hi > lo else 0.0
     if len(g) < 4 or base <= 0:
         return None
-    return float(np.mean(top[np.clip(np.round(g / a.hop_s).astype(int), 0, len(top) - 1)]) / base)
+    return float(np.mean(top[np.clip(np.round(g / hop).astype(int), 0, len(top) - 1)]) / base)
 
 
 def followed_tail(regions: list, beats, a: A.Audio, spb: float, m: int, span: tuple[float, float],
@@ -1325,7 +1361,8 @@ def followed_tail(regions: list, beats, a: A.Audio, spb: float, m: int, span: tu
     gaps = gaps[(gaps > lo_b) & (gaps < hi_b)]
     if len(gaps) < TEMPO_MIN_BEATS or t_end - t_b0 < TEMPO_MIN_BEATS * s_run:
         return regions
-    top, tail = onset_top(a), (t_b0, t_end)
+    tail = (t_b0, t_end)
+    top = pulse_top(a, tail)
     run = onset_standout(a, [tm.beat_to_sec(k) for k in range(kb0, int(np.floor(tm.sec_to_beat(t_end))) + 1)],
                          tail, top)
     if run is None:
@@ -1375,8 +1412,8 @@ def inner_samples(bt, kt, K, T, a: A.Audio, spb: float) -> list[tuple[float, flo
             if not lo_b < s_ < hi_b:
                 continue
             ks = np.arange(int(kk[0]), int(kk[-1]) + 1, dtype=float)
-            top = onset_top(a) if top is None else top
             span = (float(w[0]), float(w[-1]))
+            top = pulse_top(a, span)
             got = onset_standout(a, c_ + s_ * ks, span, top)
             run = onset_standout(a, np.interp(ks, K, T), span, top)
             if got is not None and run is not None and got >= max(TAIL_CLEAR, run * (1 + TAIL_GAIN)):
@@ -1627,6 +1664,11 @@ def on_model_beat(a: A.Audio, src, bpm: float, beats, info: dict | None = None):
             lo = [f"{mmss(t0)}-{mmss(t1)}" for t0, t1 in how["left_out"]]
             info["beat_model"]["left_out"] = (f"{', '.join(lo)}: its beat there sat off the beat on both sides of it (it "
                                               "followed another layer of the music): the beat carried across")
+        if how.get("not_followed"):
+            nf = [f"{mmss(t0)}-{mmss(t1)}" for t0, t1 in how["not_followed"]]
+            info["beat_model"]["not_followed"] = (f"{', '.join(nf)}: its beats there pulled the beat off the drums and "
+                                                  "the kick (the beat tracked from the onsets stands out more): the "
+                                                  "beat as tracked there")
         if how.get("tempo_changes"):
             # (the level keeps one BPM in its file: its blocks sit on the music's beat there all the same)
             ch = [f"{mmss(t0)}-{mmss(t1)} at {60.0 / b:.1f} BPM" for t0, t1, b in how["tempo_changes"]]
@@ -2802,7 +2844,10 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
     song's TempoMap, or the song --into builds for, with regions): each object at the beat remap_beats or
     on_tempo_map writes, read back in seconds by the map, and the sabers judge the beats a cut is on by it,
     as the page does (preview.tempo_map). Until 1.9.1 the plain grid was used on a tempo map too, and the
-    lights past MAX_LIGHT_EVENTS were cut off where the page thins them (preview.thin_lights)."""
+    lights past MAX_LIGHT_EVENTS were cut off where the page thins them (preview.thin_lights). A v2 or v3 level
+    --into writes for a song with a tempo map is written on the plain grid first (its blocks' beats, and a v2
+    file's walls, to 4 decimals) and then moved onto the map (on_tempo_map): those beats are rounded twice, as the
+    file has them (until 1.9.3 once, a ten-thousandth of a beat off now and then)."""
     import types
     import preview as PV
     import sabers as SB
@@ -2817,7 +2862,23 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
         fb = lambda b: round(float(b), 4)  # noqa: E731
         fs = sec = lambda b: round(float(b) * 60.0 / float(bpm), 4)  # noqa: E731   (an arc's beats are written as they are)
 
+    fn = fb                                                 # (a block's beat as the file holds it)
+    twice = mapped and fmt in ("v2", "v3") and not isinstance(beat_map, TempoMap)
+    changes = None
+    if twice:
+        fn = lambda b: fb(round(float(b), 4))  # noqa: E731
+        s0_, s1_, b0_, b1_ = beat_map.regions[0]
+        if fmt == "v3" and abs(s0_ - b0_ * (s1_ - s0_) / (b1_ - b0_)) < 1e-3:
+            # (the file's own BPM events, as on_tempo_map writes them: check.py and the page read its beats by those)
+            changes = [(round(r[2], 4), round((r[3] - r[2]) / (r[1] - r[0]) * 60.0, 6)) for r in beat_map.regions]
+            fs = lambda b: round(float(beat_map.beat_to_sec(b, changes)), 4)  # noqa: E731
+            sec = lambda b: fs(fb(b))  # noqa: E731
+
     def wall_s(w):
+        if twice and fmt == "v2":                           # (a v2 wall's beat and length to 4 decimals, then moved)
+            wb, wd = round(w.b, 4), round(w.d, 4)
+            b0 = fb(wb)
+            return fs(b0), fs(b0 + round(fb(wb + wd) - b0, 4))
         b0 = fb(w.b)
         d = round(fb(w.b + w.d) - b0, 4) if mapped else round(max(w.d, 0), 4)
         return fs(b0), fs(b0 + d)
@@ -2827,14 +2888,14 @@ def level_blades(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, walls=(),
               if e["_type"] in PV.LIGHT_TYPES]
     lights.sort(key=lambda e: e[0])
     end = max([n.t for n in lv.notes] + [w.t_end for w in walls] + [0.0]) + 2
-    return SB.Blades([(fs(b), x, y, c, d) for b, c, x, y, d in sorted((fb(n.b), n.c, n.x, n.y, n.d) for n in lv.notes)],
+    return SB.Blades([(fs(b), x, y, c, d) for b, c, x, y, d in sorted((fn(n.b), n.c, n.x, n.y, n.d) for n in lv.notes)],
                      bpm=bpm, njs=round(lv.njs, 2) if lv.njs > 0.01 else 16.0,
                      arcs=[{**s, "t": sec(s["b"]), "tt": sec(s["tb"])} for s in arcs],
                      walls=[(*wall_s(w), w.x, w.y, w.w, w.h)
                             for w in walls if w.d > 0 and w.w and w.h],      # (a wall's beat and length as written: 4 decimals)
                      lights=PV.thin_lights(lights), onset=SB.page_onset(a.path) if getattr(a, "path", None) else None,
                      duration=max(end, float(getattr(a, "duration", 0) or 0)),
-                     tempo=PV.tempo_map(beat_map, types.SimpleNamespace(bpm_changes=None)) if mapped else None)
+                     tempo=PV.tempo_map(beat_map, types.SimpleNamespace(bpm_changes=changes)) if mapped else None)
 
 
 def settle_bombs(lv: Level, a: A.Audio, beats, bpm: float, arcs: list, light_notes=None, env: str | None = None,
