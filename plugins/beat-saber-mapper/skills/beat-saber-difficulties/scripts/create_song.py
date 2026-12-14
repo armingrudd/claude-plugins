@@ -20,11 +20,12 @@ Steps:
 Output folder: "<Artist> - <Title> (generated)"; with --into the new levels are added to
 the song (restore.py undoes it). Nothing else is touched.
 
-File format (--format): v3 by default (Info.dat v2 + v3 level files: every game version since
-1.20 and every tool reads it). v2 for old tools and old game versions (no arcs or chains: the
-format has none). v4 for the newest layout (Info.dat v4, AudioData.dat, one shared lightshow
-file). Levels added with --into follow the song: a v4 song takes v4 levels, an older song
-v3 (or v2 if asked).
+File format (--format): a new song's default is the newest the installed Beat Saber reads (game.py):
+v4 from 1.34.5 (Info.dat v4, AudioData.dat, one shared lightshow file; the song list shows its
+length), v3 from 1.20 (Info.dat v2 + v3 level files: arcs and chains), v2 before (no arcs or
+chains: the format has none). When the game's version cannot be found the script stops with exit
+code 3: ask the user, then pass --format (or --game). Levels added with --into follow the song:
+a v4 song takes v4 levels, an older song v3 (or v2 if asked).
 """
 from __future__ import annotations
 

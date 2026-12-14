@@ -5993,6 +5993,26 @@ def songbuild_r1_into_marks_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_docstring_checks() -> list[str]:
+    """What create_song.py --help says of the format (its module docstring) is what --format does: the newest the
+    game reads, exit code 3 when it is not found (until 1.9.1: "v3 by default"); beat_model.three_halves' docstring
+    says what it returns without downbeats (an empty array; until 1.9.1: None)."""
+    import beat_model as BM
+    import game as G
+    fails = []
+    doc = " ".join((create_song.__doc__ or "").split())
+    if "v3 by default" in doc or "newest the installed Beat Saber reads" not in doc or f"exit code {G.ASK_EXIT}" not in doc:
+        fails.append("create_song.py --help: the format paragraph does not say what --format does (the newest the "
+                     f"game reads, exit code {G.ASK_EXIT} when it is not found)")
+    got = BM.three_halves(np.arange(0.0, 10.0, 0.5), [])
+    hd = " ".join((BM.three_halves.__doc__ or "").split())
+    if not isinstance(got, np.ndarray) or len(got) or "None without downbeats" in hd or "empty array" not in hd:
+        fails.append(f"beat_model.three_halves without downbeats returns {got!r}, its docstring says otherwise")
+    print("docstrings: create_song.py's format and three_halves' return say what they do" if not fails
+          else "docstrings: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9337,6 +9357,7 @@ def main() -> int:
         fails += songbuild_r1_singing_order_checks()
         fails += songbuild_r1_force_given_checks(wav, Path(tmp))
         fails += songbuild_r1_into_marks_checks(Path(tmp))
+        fails += songbuild_r1_docstring_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
