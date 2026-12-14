@@ -20,11 +20,12 @@ Steps:
 Output folder: "<Artist> - <Title> (generated)"; with --into the new levels are added to
 the song (restore.py undoes it). Nothing else is touched.
 
-File format (--format): v3 by default (Info.dat v2 + v3 level files: every game version since
-1.20 and every tool reads it). v2 for old tools and old game versions (no arcs or chains: the
-format has none). v4 for the newest layout (Info.dat v4, AudioData.dat, one shared lightshow
-file). Levels added with --into follow the song: a v4 song takes v4 levels, an older song
-v3 (or v2 if asked).
+File format (--format): a new song's default is the newest the installed Beat Saber reads (game.py):
+v4 from 1.34.5 (Info.dat v4, AudioData.dat, one shared lightshow file; the song list shows its
+length), v3 from 1.20 (Info.dat v2 + v3 level files: arcs and chains), v2 before (no arcs or
+chains: the format has none). When the game's version cannot be found the script stops with exit
+code 3: ask the user, then pass --format (or --game). Levels added with --into follow the song:
+a v4 song takes v4 levels, an older song v3 (or v2 if asked).
 """
 from __future__ import annotations
 
@@ -87,6 +88,23 @@ def save_song_instrumental(folder: Path) -> None:
                                                                 encoding="utf-8")
 
 
+def keep_given_marks(folder: Path, args) -> str:
+    """--into with no level to build (every difficulty exists): the type of music (--music-type) and
+    --instrumental given are kept with the song all the same, as SKILL.md has --into --music-type set it
+    for a song already in the library; what was kept, "" when nothing (or with --dry-run). Until 1.9.1
+    they were kept only with levels built, and such a song kept nothing."""
+    if getattr(args, "dry_run", False):
+        return ""
+    kept = []
+    if getattr(args, "music_type", None) in MUSIC_TYPES:
+        save_song_music_type(folder, args.music_type)
+        kept.append(f"the music type {args.music_type}")
+    if getattr(args, "instrumental", False):
+        save_song_instrumental(folder)
+        kept.append("instrumental")
+    return " and ".join(kept)
+
+
 def save_song_music_type(folder: Path, music_type: str | None) -> None:
     """Keep the type of music the song's levels were built as with the song (set with --music-type,
     or measured), so levels made later (--into, ladder.py, swap_audio.py) are built as the same type,
@@ -140,6 +158,8 @@ def song_moves(folder: Path | None, path: str | None = None) -> dict | None:
     import figures as FG
     try:
         c = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(c, dict):
+            raise ValueError("the file is not an object of figures and sections (or of move_defs)")
         if c.get("figures"):
             # (version 2: figures of poses on counts, and the parts of the song they are danced in)
             found = FG.check_moves(c)
@@ -156,7 +176,9 @@ def song_moves(folder: Path | None, path: str | None = None) -> dict | None:
                     for x, y, d in step.values():
                         assert 0 <= x <= 3 and 0 <= y <= 2 and 0 <= d <= 7, f"move {name!r}: lane 0-3, row 0-2, direction 0-7"
             notes = move_flow_notes(defs)
-    except (KeyError, ValueError, TypeError, AssertionError) as e:
+    except (KeyError, ValueError, TypeError, AttributeError, AssertionError) as e:
+        # (until 1.9.1 a file of the wrong shape, a list for the whole file or an old-style move or step that is
+        # no object, stopped with a Python error)
         sys.exit(f"{p} is not a usable moves file ({e}). See references/song-moves.md for the format.")
     c["file"] = "this song's own moves"
     c["notes"] = notes
@@ -182,28 +204,43 @@ def move_flow_notes(defs: dict) -> list[str]:
 LYRICS_FILE = "lyrics.lrc"
 LYRIC_MOVES_FILE = "lyrics_on_voice.json"   # where the build found the lyrics' lines are sung (align.on_voice)
 # a timed line: its time tags (one or more: "[00:12.00][00:45.50]" is that line sung at both) and its words;
-# a tag is [mm:ss], [mm:ss.xx] or [mm:ss:xx]; an enhanced lrc's word times ("<00:12.40>") inside the line are
-# no words (until 1.9.0 only a line's first tag was read, the others left in its words, and [mm:ss:xx] not at all)
-LRC_LINE = re.compile(r"((?:\[\d+:\d+(?:[.:]\d+)?\]\s*)+)(.*)")
-LRC_TAG = re.compile(r"\[(\d+):(\d+)(?:[.:](\d+))?\]")
-LRC_WORD_TAG = re.compile(r"<(\d+):(\d+)(?:[.:](\d+))?>")
+# a tag is [mm:ss], [mm:ss.xx], [mm:ss:xx] or [h:mm:ss.xx]; an enhanced lrc's word times ("<00:12.40>") inside
+# the line are no words (until 1.9.0 only a line's first tag was read, the others left in its words, and
+# [mm:ss:xx] not at all; until 1.9.1 a line tagged with hours was left out)
+_LRC_TIME = r"(?:(?P<h>\d+):(?=\d+:\d+\.\d))?(?P<m>\d+):(?P<s>\d+)(?:[.:](?P<f>\d+))?"
+LRC_LINE = re.compile(r"((?:\[(?:\d+:(?=\d+:\d+\.\d))?\d+:\d+(?:[.:]\d+)?\]\s*)+)(.*)")
+LRC_TAG = re.compile(r"\[" + _LRC_TIME + r"\]")
+LRC_WORD_TAG = re.compile(r"<" + _LRC_TIME + r">")
+# the file's [offset:+/-ms]: every time in it that many milliseconds earlier (later when below 0)
+LRC_OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$", re.I)
 
 
 def lrc_seconds(m) -> float:
     """A time tag's time (LRC_TAG's or LRC_WORD_TAG's match) in seconds."""
-    frac = m.group(3)
-    return int(m.group(1)) * 60 + int(m.group(2)) + (int(frac) / 10 ** len(frac) if frac else 0.0)
+    h, frac = m.group("h"), m.group("f")
+    return (int(h) * 3600 if h else 0) + int(m.group("m")) * 60 + int(m.group("s")) + (int(frac) / 10 ** len(frac) if frac else 0.0)
+
+
+def lrc_offset(rows: list[str]) -> float:
+    """How much earlier than its tags an lrc file's lines are sung (its [offset:ms] row, in seconds; 0 without)."""
+    for raw in rows:
+        m = LRC_OFFSET.match(raw)
+        if m:
+            return int(m.group(1)) / 1000.0
+    return 0.0
 
 
 def lrc_rows(rows: list[str]) -> list[tuple[float, str]]:
-    """The timed lines of an lrc file's rows: (time s, words), one for each of a line's time tags, its word
-    times taken out (the words as plain_letters reads them)."""
+    """The timed lines of an lrc file's rows: (time s, words), one for each of a line's time tags (its
+    [offset:] taken off them: until 1.9.1 it was left out), its word times taken out (the words as
+    plain_letters reads them)."""
+    off = lrc_offset(rows)
     out = []
     for raw in rows:
         m = LRC_LINE.match(raw.strip())
         if m:
             text = plain_letters(LRC_WORD_TAG.sub("", m.group(2))).strip()
-            out += [(lrc_seconds(tm), text) for tm in LRC_TAG.finditer(m.group(1))]
+            out += [(max(0.0, lrc_seconds(tm) - off), text) for tm in LRC_TAG.finditer(m.group(1))]
     return out
 # letters written as their presentation forms (the shape a letter takes at the start, middle or end
 # of a word, or a ligature, kept as a character of its own by some lyric files) and full-width
@@ -280,14 +317,28 @@ def song_lyrics(folder: Path | None, path: str | None = None, on_voice: bool = F
     if not tags and path:
         plain = plain_lyrics(rows)
         return Lyrics([], [], plain) if plain else None
-    tags.sort()
+    tags.sort(key=lambda x: x[0])                          # (in the file's order at one time)
     labels = [(t, text) for t, text in tags if text and SECTION_LABEL.match(text)]
-    tags = clean_lyrics(tags)
+    tags = one_per_tag(clean_lyrics(tags))
     lines = [(t, text, min(tags[i + 1][0] if i + 1 < len(tags) else t + 10.0, t + 10.0))
              for i, (t, text) in enumerate(tags) if text]
     if lines and on_voice and folder and not path:
         lines = lyric_moves_of(Path(folder), lines)
     return Lyrics(lines, labels) if lines else None
+
+
+def one_per_tag(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
+    """Of the rows an lrc file has at one time, the first that is sung (a bilingual file's line, before its
+    translation under the same tag), else a pause: tags sorted by time, in the file's order at each. Until
+    1.9.1 every one was kept, sorted by its words, and all but the last were lines of no length."""
+    out: list[tuple[float, str]] = []
+    for t, text in tags:
+        if out and abs(out[-1][0] - t) < 1e-6:
+            if text and not out[-1][1]:
+                out[-1] = (t, text)
+            continue
+        out.append((t, text))
+    return out
 
 
 def lyric_moves_of(folder: Path, lines: list) -> list:
@@ -408,16 +459,23 @@ def save_song_lyrics(folder: Path, path: str, shift_s: float = 0.0, a=None) -> N
 
 
 def move_lrc(text: str, f) -> str:
-    """LRC text with every time tag moved to f(its time in seconds) (at 0 at the earliest), written [mm:ss.xx],
-    its word times (<mm:ss.xx>) too; a tag f gives None for goes, and a line whose tags all went goes with it."""
+    """LRC text with every time tag moved to f(the time it is sung at, in seconds: its [offset:] taken off) (at 0
+    at the earliest), written [mm:ss.xx], its word times (<mm:ss.xx>) too, and no [offset:] row (the times are
+    the sung ones now); a tag f gives None for goes, and a line whose tags all went goes with it. (Until 1.9.1
+    the offset was neither taken off nor dropped.)"""
+    rows = text.splitlines()
+    off = lrc_offset(rows)
+
     def at(m, o: str, c: str):
-        t = f(lrc_seconds(m))
+        t = f(lrc_seconds(m) - off)
         if t is None:
             return ""
         t = round(max(0.0, t), 2)
         return f"{o}{int(t // 60):02d}:{t - 60 * int(t // 60):05.2f}{c}"
     out = []
-    for ln in text.splitlines():
+    for ln in rows:
+        if LRC_OFFSET.match(ln):
+            continue
         moved = LRC_WORD_TAG.sub(lambda m: at(m, "<", ">"), LRC_TAG.sub(lambda m: at(m, "[", "]"), ln))
         if not LRC_TAG.search(ln) or LRC_TAG.search(moved):
             out.append(moved)
@@ -437,10 +495,38 @@ def audio_prep_shift(folder: Path) -> float:
 def lyrics_shift(folder: Path, path: str | None) -> float:
     """How far lyrics given with --lyrics move onto a song's audio: they are timed to the recording
     the song was made from (lrclib's timing), so by audio_prep_shift; the song's own saved lyrics are
-    on its audio already."""
+    on its audio already, and another song's saved lyrics on that song's (saved_on_audio)."""
     if not path or Path(path).resolve() == (Path(folder) / ".bsmapper" / LYRICS_FILE).resolve():
         return 0.0
-    return audio_prep_shift(folder)
+    return audio_prep_shift(folder) - saved_on_audio(path)
+
+
+def saved_on_audio(path: str | None) -> float:
+    """How much later than the recording a file given with --moves or --lyrics is timed: a song's saved
+    copy (its folder's .bsmapper, as save_song_moves and save_song_lyrics keep them) is on that song's
+    audio, its audio_prep_shift later; any other file is timed to the recording (0). Until 1.9.1 a song's
+    saved copy given again was moved by the whole shift a second time."""
+    if not path:
+        return 0.0
+    p = Path(path).resolve()
+    if p.parent.name != ".bsmapper" or p.name not in (MOVES_FILE, LYRICS_FILE):
+        return 0.0
+    return audio_prep_shift(p.parent.parent)
+
+
+def keep_given(work: Path, *paths: str | None) -> list[str | None]:
+    """The files given with --moves, --lyrics and --look copied into the work folder as they are now, for
+    the new song to keep: --force replaces the song's folder, its .bsmapper too, before they are kept, and
+    a file given from there is gone by then (until 1.9.1 the build stopped there, or kept none of it)."""
+    out = []
+    for n, path in enumerate(paths):
+        if path and Path(path).is_file():
+            d = Path(work) / "given" / str(n)
+            d.mkdir(parents=True, exist_ok=True)
+            out.append(str(shutil.copy2(path, d / Path(path).name)))
+        else:
+            out.append(path)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -896,19 +982,30 @@ class TempoMap:
         return r[0] + (beat - r[2]) * (r[1] - r[0]) / (r[3] - r[2])
 
 
+BEAT_CLEAR = 0.25        # a gap between two tracked beats this near a whole number of the music's beats is that many
+
+
 def beat_count(beats, spb: float) -> np.ndarray:
     """The music's beat number of each tracked beat (0 at the first): each gap counted in the music's own beats
     there (the median of the gaps near it, 8 each way, that are one beat at a tempo within TEMPO_STEP of the song's;
-    the song's beat where none are), what a gap leaves over carried on (the tracker taking a beat half a beat late,
-    then early again, gains and loses none). Until 1.9.0 the beats were numbered by the music's place against the
-    song's one tempo, unwrapped from window to window: a part 3% or more faster or slower (a 120 -> 124 step, a 96
-    BPM chorus) gained or lost a beat every 16, and its map's grid lines went off the music."""
+    the song's beat where none are), a gap within BEAT_CLEAR of a whole number of them as that many, what any other
+    gap leaves over carried on (the tracker taking a beat half a beat late, then early again, gains and loses none).
+    Until 1.9.0 the beats were numbered by the music's place against the song's one tempo, unwrapped from window to
+    window: a part 3% or more faster or slower (a 120 -> 124 step, a 96 BPM chorus) gained or lost a beat every 16,
+    and its map's grid lines went off the music. Until 1.9.1 what every gap left over was carried on: the tracked
+    beats lie on the analysis's frames (11.6 ms), so a steady beat's gaps are two whole numbers of frames by turns
+    and their median is one of the two, up to a frame off the music's beat; that 0.5-2% of a beat, carried on, made
+    a beat of its own every 50-200 beats (a song at a steady 118.2 BPM lost five), and the tempo map gave each a
+    region that counted 16 beats where the music has 17 (112 BPM in a 118 BPM song), its grid lines up to half a
+    beat off the music until the next region caught up."""
     d = np.diff(np.asarray(beats, dtype=float))
     one = (d > spb / (1 + TEMPO_STEP)) & (d < spb * (1 + TEMPO_STEP))
     out, cum = [0], 0.0
     for k in range(len(d)):
         near = d[max(0, k - 8):k + 9][one[max(0, k - 8):k + 9]]
-        cum += float(d[k]) / (float(np.median(near)) if len(near) else spb)
+        x = float(d[k]) / (float(np.median(near)) if len(near) else spb)
+        whole = round(x)
+        cum += whole if whole >= 1 and abs(x - whole) < BEAT_CLEAR else x
         out.append(int(np.floor(cum + 0.5)))
     return np.asarray(out, dtype=float)
 
@@ -983,11 +1080,14 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     """A tempo map for a new song whose band drifts from its one tempo (recorded without a click): regions
     (sec0, sec1, beat0, beat1), the first from the song's start (beat 0 at 0 s: one tempo from there when it
     keeps the music's first TEMPO_MIN_BEATS, else a lead-in up to the bar line at or before the music's first
-    beat, and from there the tempo the music starts at, the line through its first windows), each a steady tempo that
+    beat, ending on the music's beat there, and from there the tempo the music starts at, the line through its
+    first windows), each a steady tempo that
     keeps the music's beat (music_phase) within TEMPO_TOL_S of its grid, at least TEMPO_MIN_BEATS long and
     changing on a bar line (beat 1 of a bar: the tracked beats whose index is `bar` + 4n), each ending on
     the music: as few as do that (the wiki: BPM changes at downbeats, few and far apart, jumps not ramps;
-    a stretch that one tempo cannot follow keeps the nearest and its blocks off the lines). [] when the
+    a stretch that one tempo cannot follow keeps the nearest and its blocks off the lines). No region counts
+    a beat more or fewer than the music between its first and last windows (counted_regions: merged, else no
+    map). [] when the
     music keeps within TEMPO_DRIFT_S of the one tempo's grid (grid_lead put it there), when the song's own
     sounds keep one place in the beat that close (onset_grid: a studio band; the tracker wanders), and when the map
     would not put TEMPO_GAIN more of the song's sounds (a.onsets, where its blocks go; the tracked beats when
@@ -996,9 +1096,10 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     on a map): none of these, the map is made. The
     map times nothing: every object is written at the map's beat of its moment and read back at that
     moment; it puts the grid's lines on the music, and grid_beats the beats the levels are built on.
-    Where the music's first tempo, carried back, puts a whole beat at the song's start, the map counts
-    its beats from there (the first tempo from 0 s, no lead-in); `first` gets the line of the music's
-    first tempo ("line": seconds a beat, and the moment of beat 0), for grid_lead to put it there.
+    The music's beats are counted from its first beat, the beat its place puts it on at its first tempo
+    from 0 s: where that tempo, carried back, puts a whole beat at the song's start, the map counts its
+    beats from there (the first tempo from 0 s, no lead-in); `first` gets the line of the music's first
+    tempo ("line": seconds a beat, and the moment of beat 0), for grid_lead to put it there.
     Until 1.9.0 such a song's grid drifted off the music, half a beat at times."""
     spb = 60.0 / bpm
     bt = np.sort(np.asarray(beats, dtype=float))
@@ -1009,6 +1110,17 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
         return []
     K = np.array([k for k, _ in samples], dtype=float)
     T = np.array([t for _, t in samples], dtype=float)
+    # (the tracked beats numbered as the samples count them, all from the music's first beat, the beat its place
+    # puts it on at the music's first tempo from 0 s; until 1.9.1 the beats were numbered by the one tempo's grid
+    # where the first window that keeps one tempo lies, or where the line through the first windows, carried back,
+    # put a whole beat at 0 s, and a song whose intro wavers at another tempo for half a minute or more had its
+    # first region count a beat or two more or fewer than the music there)
+    cnt = beat_count(bt, spb)
+    kt = K[0] + cnt - cnt[int(np.argmin(np.abs(bt - T[0])))]
+    d0 = np.diff(bt[:TEMPO_MIN_BEATS + 1])
+    d0 = d0[(d0 > spb / (1 + TEMPO_STEP)) & (d0 < spb * (1 + TEMPO_STEP))]
+    shift = int(round(float(bt[0]) / (float(np.median(d0)) if len(d0) else spb))) - int(kt[0])
+    K, kt = K + shift, kt + shift
     P = T - K * spb
     if not keep and float(P.max() - P.min()) <= TEMPO_DRIFT_S:
         return []
@@ -1045,28 +1157,34 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     line = None
     if reach < TEMPO_MIN_BEATS or first is not None:
         # (the music's first tempo, the line through as many of its first windows as one tempo keeps; one
-        # tempo from 0 s not far enough: where that line puts a whole beat at 0 s, the beats counted from
-        # there, else a lead-in to the bar line at or before the music's first beat, and that tempo from there)
+        # tempo from 0 s not far enough: a lead-in to the bar line at or before the music's first beat, and
+        # that tempo from there)
         for j in range(1, n):
             s_, c_ = np.polyfit(K[:j + 1], T[:j + 1], 1)
             if not lo_b <= s_ <= hi_b or float(np.max(np.abs(T[:j + 1] - (c_ + s_ * K[:j + 1])))) > TEMPO_TOL_S:
                 break
             line = (float(s_), float(c_))
-        if line is not None and reach < TEMPO_MIN_BEATS:
-            n0 = int(round(-line[1] / line[0]))             # (the first tempo's count at 0 s, one tempo's grid's
-            if n0 and abs(line[1] + n0 * line[0]) <= TEMPO_TOL_S:   # beats away: counted from there)
-                K, m = K - n0, (m - n0) % 4
-                P = T - K * spb
-                line = (line[0], line[1] + n0 * line[0])
-                reach = reach_of()
         if first is not None and line is not None:
             first["line"] = line
     if reach < TEMPO_MIN_BEATS:
-        kb = int(round((bt[0] - float(np.interp(bt[0], T, P))) / spb))
+        # (the lead-in ends on the music's own beat: the tracked beat the bar line's number gives, or before the
+        # music's first beat the first tempo carried back from that beat; until 1.9.1 the first tempo's line was
+        # carried back from the first windows that keep one tempo, half a minute and more into a song whose intro
+        # wavers, and the lead-in ended up to a beat off the music, it and the next region each counting most of a
+        # beat the music does not have there)
+        kb = int(kt[0])
         ka = kb - ((kb - m) % 4)
         while ka < 1:
             ka += 4
-        ta = line[1] + line[0] * ka if line is not None else 0.0
+        ku, iu = np.unique(kt, return_index=True)
+        if line is None:
+            ta = 0.0
+        elif ka < kb:
+            ta = float(bt[0]) - (kb - ka) * line[0]
+        elif ka <= ku[-1]:
+            ta = float(np.interp(ka, ku, bt[iu]))
+        else:
+            ta = line[1] + line[0] * ka
         if line is not None and ka < K[0] and 0.0 < ta and spb / 2 <= ta / ka <= 2 * spb:
             regions.append((0.0, float(ta), 0.0, float(ka)))
             k0, t0 = ka, float(ta)
@@ -1116,6 +1234,9 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
         if i >= n:
             regions.append((t0, float(end_s), float(k0), k0 + (float(end_s) - t0) / beta))
             break
+    regions = counted_regions(regions, bt, K, T)
+    if not regions:
+        return []
     regions = [tuple(round(float(v), 6) for v in r) for r in regions]
     tm = TempoMap(regions)
     ons = getattr(a, "onsets", None)
@@ -1126,6 +1247,54 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
             < on_grid_share(pts, lambda t: (t - ph) / spb, spb, parts) + TEMPO_GAIN:
         return []
     return regions
+
+
+def map_count_off(regions, beats, span: tuple[float, float]) -> list[float]:
+    """How many beats each tempo region counts over the music's (below 0: fewer) from span[0] to span[1]: each gap
+    between two tracked beats there taken as the whole number of the map's beats it is near (within BEAT_CLEAR; a
+    gap near none, the tracker off the beat or at another level of it for a while, counts as the map counts it),
+    the map's beats across it less that number, summed in the region the gap's middle is in."""
+    tm = TempoMap(regions)
+    bt = np.sort(np.asarray(beats, dtype=float))
+    bt = bt[(bt >= span[0] - 1e-6) & (bt <= span[1] + 1e-6)]
+    mb = [tm.sec_to_beat(float(t)) for t in bt]
+    off = [0.0] * len(tm.regions)
+    for n in range(len(bt) - 1):
+        x = mb[n + 1] - mb[n]
+        whole = round(x)
+        if whole >= 1 and abs(x - whole) < BEAT_CLEAR:
+            mid = (bt[n] + bt[n + 1]) / 2
+            off[next((j for j, r in enumerate(tm.regions) if mid < r[1]), len(tm.regions) - 1)] += x - whole
+    return off
+
+
+def counted_regions(regions: list, beats, K, T) -> list:
+    """fit_tempo_map's regions with none counting half a beat or more over or under the music between the first
+    and the last of its samples (K, T: the music's beat K at T s; map_count_off): such a region merged with the
+    neighbour that leaves the merged region least off, from the one's start to the other's end (the last region
+    then at the tempo that keeps the music's last sample, on to the song's end); [] when one region is left and
+    it still is off: no map, a song's grid on one tempo rather than a beat lost. Until 1.9.1 nothing checked a
+    region's count, and a map gave a region 16 beats where the music had 17 (beat_count)."""
+    regions = [tuple(float(v) for v in r) for r in sorted(regions)]
+    span = (float(T[0]), float(T[-1]))
+
+    def merged(a_: int) -> list:
+        r, s = regions[a_], regions[a_ + 1]
+        b1 = s[3]
+        if a_ + 2 == len(regions) and r[0] < span[1] and K[-1] > r[2]:
+            b1 = r[2] + (float(K[-1]) - r[2]) * (s[1] - r[0]) / (span[1] - r[0])
+        return regions[:a_] + [(r[0], s[1], r[2], b1)] + regions[a_ + 2:]
+    while True:
+        off = map_count_off(regions, beats, span)
+        bad = [n for n, x in enumerate(off) if abs(x) >= 0.5]
+        if not bad:
+            return regions
+        if len(regions) == 1:
+            return []
+        n = bad[0]
+        tries = [(abs(map_count_off(rs, beats, span)[a_]), a_, rs)
+                 for a_ in (n - 1, n) if 0 <= a_ < len(regions) - 1 for rs in [merged(a_)]]
+        regions = min(tries)[2]
 
 
 def on_grid_share(times, to_beat, spb: float, parts=(4, 3)) -> float:
@@ -1221,12 +1390,14 @@ def save_voice_record(folder: Path, levels, audio: Path) -> None:
     audit.py: .bsmapper/voice_record.json, by "<characteristic>/<difficulty>",
     with the level's file (a mapper's level put in its place later is judged without it) and the size of
     the audio it was built on (after swap_audio.py the song is judged without it). levels: (characteristic,
-    difficulty, file name, Level); the song's other levels keep theirs."""
+    difficulty, file name, Level); the song's other levels keep theirs. A level written with no record of its
+    own (derived from another: --derived) drops the one an earlier build of its place left; until 1.9.1 that
+    was kept, and audit.py listed the new level's singing with no arc as left so by design."""
     import audit
     recs = {f"{ch}/{d}": {"file": fn, **lv.voice_record} for ch, d, fn, lv in levels if getattr(lv, "voice_record", None)}
-    if not recs:
-        return
     p = Path(folder) / ".bsmapper" / audit.RECORD_FILE
+    if not recs and not p.exists():
+        return
     size = Path(audio).stat().st_size
     try:
         old = json.loads(p.read_text(encoding="utf-8"))
@@ -1234,8 +1405,11 @@ def save_voice_record(folder: Path, levels, audio: Path) -> None:
         old = {}
     if old.get("audio_size") != size:
         old = {}                                            # (built on other audio: nothing of it holds)
-    keep = old.get("levels") or {}
+    written = {f"{ch}/{d}" for ch, d, _, _ in levels}
+    keep = {k: v for k, v in (old.get("levels") or {}).items() if k not in written}
     keep.update(recs)
+    if not recs and keep == (old.get("levels") or {}):
+        return
     p.parent.mkdir(exist_ok=True)
     p.write_text(json.dumps({"about": "what each level's build left without an arc on purpose (audit.py lists it "
                                       "by design): held notes past its budget of voice arcs, singing a dance danced on "
@@ -1258,7 +1432,11 @@ def save_song_moves(folder: Path, path: str, shift_s: float = 0.0) -> None:
         if Path(path).resolve() != dst.resolve():
             shutil.copy2(path, dst)
         return
-    dst.write_text(json.dumps(shift_moves(c, shift_s), indent=1, ensure_ascii=False), encoding="utf-8")
+    dropped: list = []
+    dst.write_text(json.dumps(shift_moves(c, shift_s, dropped), indent=1, ensure_ascii=False), encoding="utf-8")
+    if dropped:
+        print(f"moves: {', '.join(dropped)} of {Path(path).name} lie in the audio cut from the song's start: left "
+              f"out of its saved moves", file=sys.stderr)
 
 
 def on_model_beat(a: A.Audio, src, bpm: float, beats, info: dict | None = None):
@@ -1334,35 +1512,72 @@ def moves_bar_lines(choreo: dict | None) -> list[float]:
         return []
 
 
-def shift_moves(c: dict | None, s: float) -> dict | None:
+def shift_moves(c: dict | None, s: float, dropped: list | None = None) -> dict | None:
     """A moves file's sections and bar lines moved s seconds later (prepare_audio's shift): their
-    times are the recording's, as its video plays it, like the lyrics' time tags."""
+    times are the recording's, as its video plays it, like the lyrics' time tags. What the shift puts
+    before the song's start (an intro cut from the audio) is left out and named in `dropped`: a section
+    that ends there (one that only starts there starts at 0:00.00), a words section's place left out
+    there, a bar change there, and the bar line (the first bar change after the cut becomes it, else the
+    build finds the bars). Until 1.9.1 each was set to 0:00.00, a section to 0:00.00-0:00.00, which every
+    later build stopped on (it ends before it starts), and the bar line to a beat 1 the music does not have."""
     if not c or not s or not (c.get("sections") or c.get("bar_line") is not None or c.get("bar_changes")):
         return c
     import figures as FG
 
-    def at(v):
-        t = max(0.0, FG.parse_time(v) + s)
+    def text(t: float) -> str:
+        t = round(max(0.0, t), 2)
         return f"{int(t // 60)}:{t % 60:05.2f}"
+
+    def kept(v) -> bool:                                    # (still in the song once moved)
+        return round(FG.parse_time(v) + s, 2) > 0.0
+
+    def gone(what: str) -> None:
+        if dropped is not None:
+            dropped.append(what)
     out = dict(c)
+
     def moved(sec):
         if not isinstance(sec, dict):
             return sec
         if "from" in sec and "to" in sec:
-            return {**sec, "from": at(sec["from"]), "to": at(sec["to"])}
+            t0, t1 = FG.parse_time(sec["from"]) + s, FG.parse_time(sec["to"]) + s
+            if text(t1) == text(t0) and t1 > t0:
+                gone(f"section {sec['from']}-{sec['to']}")
+                return None
+            return {**sec, "from": text(t0), "to": text(t1)}
         if isinstance(sec.get("except"), list):             # (a words section's places left out)
             try:
-                return {**sec, "except": [at(v) for v in sec["except"]]}
+                ex = [v for v in sec["except"] if kept(v)]
             except (TypeError, ValueError):
                 return sec                                  # (check_moves says what is wrong with them)
+            for v in sec["except"]:
+                if v not in ex:
+                    gone(f"the place {v} a words section leaves out")
+            return {**sec, "except": [text(FG.parse_time(v) + s) for v in ex]}
         return sec
     if c.get("sections"):
-        out["sections"] = [moved(sec) for sec in c["sections"]]
+        out["sections"] = [m for m in (moved(sec) for sec in c["sections"]) if m is not None]
     try:
+        changes = c.get("bar_changes")
+        if isinstance(changes, list):
+            for v in changes:
+                if not kept(v):
+                    gone(f"the bar change {v}")
+            changes = [v for v in changes if kept(v)]
+            out["bar_changes"] = [text(FG.parse_time(v) + s) for v in changes]
         if c.get("bar_line") is not None:
-            out["bar_line"] = at(c["bar_line"])
-        if isinstance(c.get("bar_changes"), list):
-            out["bar_changes"] = [at(v) for v in c["bar_changes"]]
+            if kept(c["bar_line"]):
+                out["bar_line"] = text(FG.parse_time(c["bar_line"]) + s)
+            else:
+                gone(f"the bar line {c['bar_line']}")
+                ch = out.get("bar_changes") if isinstance(changes, list) else None
+                if ch:                                      # (a bar change is a beat 1 of the bars too)
+                    out["bar_line"] = min(ch, key=FG.parse_time)
+                    out["bar_changes"] = [v for v in ch if v != out["bar_line"]]
+                else:
+                    out.pop("bar_line")
+                    if "bar_changes" in out and not out["bar_changes"]:
+                        out.pop("bar_changes")
     except (TypeError, ValueError):
         pass                                                # (check_moves says what is wrong with them)
     return out
@@ -1370,23 +1585,32 @@ def shift_moves(c: dict | None, s: float) -> dict | None:
 
 def moves_shift(folder: Path, path: str | None) -> float:
     """How far the sections of a moves file given with --moves move onto a song's audio (as
-    lyrics_shift: by audio_prep_shift); the song's own saved moves are on its audio already."""
+    lyrics_shift: by audio_prep_shift); the song's own saved moves are on its audio already, and
+    another song's saved moves on that song's (saved_on_audio)."""
     if not path or Path(path).resolve() == (Path(folder) / ".bsmapper" / MOVES_FILE).resolve():
         return 0.0
-    return audio_prep_shift(folder)
+    return audio_prep_shift(folder) - saved_on_audio(path)
 
 
 # ---------------------------------------------------------------------------
 # lights
 # ---------------------------------------------------------------------------
-def light_show(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3", bombs=()):
+def light_show(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3", bombs=(),
+               bar: int | None = None):
     """The song's lights for its environment `env` (lightshow.py): planned from the music (the audio and
     its beats, in seconds), lit from where it comes in to the last cut of `notes` (the final hit, which
     every light flashes and fades out of), a drop's dark beat only dim while one of `bombs` is in view;
-    lightshow's writers put it into the file format.
+    lightshow's writers put it into the file format. Its bars start on the beat `bar` of `beats` (0-3):
+    by default the one the blocks count from (the audio's `bar_starts_on_beat`, as build_levels found
+    it), else the music's own (placement.music_bar: the beat model's downbeats, else the bass drum).
+    (Until 1.9.1 the lights counted their bars from the grid's first beat, whatever the music's.)
     (How hard a cut is swung follows the lights' strikes, which never depend on the bombs: make_lights.)"""
     import lightshow as LS
-    return LS.make(notes, beats, a, bpm, env, fmt, bombs=bombs)
+    if bar is None:
+        bar = getattr(a, "bar_starts_on_beat", None)
+    if bar is None:
+        bar = music_bar(a, beats, (), downbeats=getattr(a, "model_downbeats", None))[0]
+    return LS.make(notes, beats, a, bpm, env, fmt, bombs=bombs, bar=int(bar))
 
 
 def make_lights(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3") -> list[dict]:
@@ -1705,6 +1929,9 @@ def pad_end(src: Path, workdir: Path, seconds: float) -> Path:
 
 
 def tags(src: Path) -> tuple[str, str]:
+    """(title, artist) from the audio file's tags, else from its name ("Artist - Title"), the artist "Unknown"
+    when neither has one. A tag of spaces only is none (until 1.9.1 it was taken: an empty title or artist,
+    and a song folder named "-  (generated)")."""
     title = artist = ""
     try:
         with sf.SoundFile(str(src)) as f:
@@ -1712,14 +1939,14 @@ def tags(src: Path) -> tuple[str, str]:
             title, artist = md.get("title", ""), md.get("artist", "")
     except Exception:  # noqa: BLE001
         pass
+    title, artist = str(title or "").strip(), str(artist or "").strip()
     if not title:
-        stem = src.stem
+        stem = src.stem.strip()
         if " - " in stem:
-            artist2, title = stem.split(" - ", 1)
+            artist2, title = (x.strip() for x in stem.split(" - ", 1))
             artist = artist or artist2
-        else:
-            title = stem
-    return title.strip(), (artist or "Unknown").strip()
+        title = title or stem
+    return title, artist or "Unknown"
 
 
 def preview_start(a: A.Audio) -> float:
@@ -1773,11 +2000,32 @@ def _plain(s: str) -> str:
     return re.sub(r"[\W_]+", "", (s or "").casefold())
 
 
+SAME_RECORDING_S = 0.1    # a song's audio further than this from the length its prep record gives a file: not made from it
+
+
+def other_recording(folder: Path, src: Path, prep: dict) -> bool:
+    """Is the song in `folder` made from another audio file than `src`, though its prep record `prep` names a
+    file of that name (two albums' "01.mp3")? Its song.egg is not as long as `src` comes out the way the
+    record says it was made (its start and end cut, silence added), within SAME_RECORDING_S. False when a
+    length cannot be read (the name then decides)."""
+    try:
+        made = sf.info(str(Path(folder) / "song.egg")).duration
+        given = sf.info(str(src)).duration
+        want = (given - float(prep.get("cut_start_s", 0.0) or 0.0) - float(prep.get("cut_end_s", 0.0) or 0.0)
+                + float(prep.get("pad_s", 0.0) or 0.0) + float(prep.get("tail_added_s", 0.0) or 0.0)
+                + float(prep.get("end_silence_added_s", 0.0) or 0.0))
+    except Exception:  # noqa: BLE001  (no audio, or one that cannot be read)
+        return False
+    return abs(made - want) > SAME_RECORDING_S
+
+
 def built_before(places, src: Path, title: str, subtitle: str, artist: str) -> list[Path]:
     """The song folders this tool made (.bsmapper-created) in `places` that hold this song as built
-    before: the same artist, and the same audio file (named in the folder's .bsmapper/audio_prep.json)
-    or the same title with its subtitle (letter case, spaces and punctuation aside, without a [Custom]
-    mark: a version note an older build kept in the title, "(... Remix)", is in the subtitle now)."""
+    before: the same artist, and the same audio file (named in the folder's .bsmapper/audio_prep.json, and
+    the song's audio not made from another: other_recording) or the same title with its subtitle (letter case, spaces
+    and punctuation aside, without a [Custom] mark: a version note an older build kept in the title,
+    "(... Remix)", is in the subtitle now). Until 1.9.1 a file's name was enough: another song of the artist's
+    whose file had the same name ("01.mp3") was taken for it, its folder's name kept, and --force replaced it."""
     from upgrade_song import unmarked
     want = _plain(title) + _plain(unmarked(subtitle))
     out = []
@@ -1791,10 +2039,11 @@ def built_before(places, src: Path, title: str, subtitle: str, artist: str) -> l
             if names is None or _plain(names[2]) != _plain(artist):
                 continue
             try:
-                source = json.loads((p / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8")).get("source")
+                prep = json.loads((p / ".bsmapper" / "audio_prep.json").read_text(encoding="utf-8"))
+                source = prep.get("source")
             except (OSError, ValueError, AttributeError):
-                source = None
-            if source == src.name or _plain(names[0]) + _plain(unmarked(names[1])) == want:
+                prep, source = {}, None
+            if (source == src.name and not other_recording(p, src, prep)) or _plain(names[0]) + _plain(unmarked(names[1])) == want:
                 out.append(p)
     return out
 
@@ -1931,6 +2180,26 @@ def attach_words(a: A.Audio, info: dict | None = None) -> None:
             if info is not None:
                 info.setdefault("lyrics_timing", []).append(note)
             print("lyrics timing: " + note, file=sys.stderr)
+
+
+def attach_singing(a: A.Audio, src: Path, lyrics, saved_lyrics_move: float = 0.0, instrumental: bool = False,
+                   title: str = "", hook_offset: float = 0.0, info: dict | None = None) -> None:
+    """build_levels' first steps, the singing: the lyric lines as the build sings them (song_lines), the
+    separated voice and parts (attach_voice), plain lyrics timed from the voice (time_plain_lyrics), the hook's
+    words, the lines moved to where the voice sings them (attach_words), and then what is read off the final
+    lines: the voice's syllable attacks and the lines' gaps (voice_lines), a lead instrument's line where nobody
+    sings (attach_lead). Until 1.9.1 the attacks and the lead line were read before plain lyrics were timed and
+    before attach_words moved the lines (plain lyrics had no attacks; a moved line kept those of where it had been)."""
+    song_lines(a, lyrics, src, saved_lyrics_move, info)
+    attach_voice(a, src, info)
+    if getattr(lyrics, "plain", None):
+        a.lyrics = time_plain_lyrics(a, lyrics.plain, info)
+    a.instrumental = bool(instrumental)                     # (no singing: the separated voice is an instrument)
+    a.hook_words = hook_words(title, a.lyrics)
+    a.hook_offset = hook_offset
+    attach_words(a, info)
+    voice_lines(a, info)
+    attach_lead(a, info)
 
 
 DENSITY_CATCH_UP = 3      # at most this many steps busier (each about 10% more hits) ...
@@ -2226,7 +2495,8 @@ def attach_lead(a: A.Audio, info: dict | None = None) -> None:
 def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
     """The song's voice on its own (vocals.py, when the Demucs separator is installed): where
     each sung note starts becomes the generator's "sung note" signal (instead of a guess from the
-    mixed song), and its held notes and runs of re-sung syllables become arcs and chains."""
+    mixed song), and its held notes and runs of re-sung syllables become arcs and chains. Its
+    syllables' attacks inside the lyric lines are read once the lines are final (voice_lines)."""
     if hasattr(a, "voice"):
         return
     a.voice = None
@@ -2268,6 +2538,17 @@ def attach_voice(a: A.Audio, src: Path, info: dict | None = None) -> None:
         v = 0.45 + 0.3 * min(n["strength"], 1.2) if not n["joined"] else min(0.6, 0.45 * n["strength"])
         sing[max(0, f - 2):f + 3] = np.maximum(sing[max(0, f - 2):f + 3], v)
     a.sing_mix, a.sing = getattr(a, "sing", None), sing
+
+
+def voice_lines(a: A.Audio, info: dict | None = None) -> None:
+    """What the separated voice sings inside the lyric lines as the build sings them: its syllables'
+    attacks (a.syll, a.voice_attacks) and where it sings with no line over it (the report's lyrics_gaps).
+    Read once the lines are final: plain lyrics timed from the voice (time_plain_lyrics) and lines moved
+    to where the voice sings them (attach_words). Until 1.9.1 attach_voice read them off the lines as given:
+    plain lyrics, not timed yet, had no attacks at all (no sung tag to end on, no hook entrance, no landing
+    block for an arc), and a line moved onto the voice kept the attacks of where the lyrics had put it."""
+    if getattr(a, "voice", None) is None:
+        return
     # where the voice starts a syllable at all, raspy or shouted ones too (a block between the
     # beats may go on one; nothing else reads this)
     syll = np.zeros_like(a.flux)
@@ -2487,7 +2768,8 @@ OS_LADDER_STEPS = 2       # a One Saber level too close to a neighbour is built 
 
 def build_one_saber_levels(a: A.Audio, beats, bpm: float, wanted: list[str], stats: dict | None = None, seed: int = 1,
                            choreo: dict | None = None, mapper_grid: bool = False, pace: float = 0.0,
-                           with_elements: bool = True, info: dict | None = None, fixed: dict | None = None) -> dict:
+                           with_elements: bool = True, info: dict | None = None, fixed: dict | None = None,
+                           beat_map=None) -> dict:
     """One Saber levels (one_saber.py) on the song as build_levels analysed it (its voice, lyrics
     and beat grid): {difficulty: Level}, with their arcs, chains and walls. A level the song's
     sounds left sparse is built a step or two busier, up to the lighter human maps' density; --pace
@@ -2495,7 +2777,8 @@ def build_one_saber_levels(a: A.Audio, beats, bpm: float, wanted: list[str], sta
     calmer than that floor. Without a pace the levels are then evened out (rated as difficulty.py
     rates One Saber levels): one less than ladder.MIN_STEP above the level below it, or below a
     level of the song's own above it (`fixed`: {difficulty: rating} of the One Saber levels that
-    stay), is built up to OS_LADDER_STEPS steps busier or calmer (the report's ladder_evened)."""
+    stay), is built up to OS_LADDER_STEPS steps busier or calmer (the report's ladder_evened), rated as
+    their files will count their beats (beat_map: the tempo map they go on; metrics_on_map)."""
     import difficulty
     import figures as FG
     import one_saber as OS
@@ -2518,7 +2801,7 @@ def build_one_saber_levels(a: A.Audio, beats, bpm: float, wanted: list[str], sta
         return level_metrics(gsong, lv_).get("sps", 0.0)
 
     def rating(lv_):
-        return difficulty.score(level_metrics(gsong, lv_)) or 0.0
+        return difficulty.score(metrics_on_map(gsong, lv_, beat_map)) or 0.0
 
     out, steps_of = {}, {}
     for d in sorted(wanted, key=lambda x: DIFF_RANK[x]):
@@ -2648,7 +2931,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                  lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0,
                  njs_above: dict | None = None, saved_lyrics_move: float = 0.0, neighbour_sps: dict | None = None,
                  music_type: str | None = None, instrumental: bool = False, finish_ladder: bool = False,
-                 on_grid=False, tempo_map: bool = False):
+                 on_grid=False, tempo_map: bool = False, beat_map=None):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -2673,20 +2956,15 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     reads, so its grid stays the one tempo); a song (bsmap.Song, --into): onto that song's grid (its tempo
     map, or its one tempo).
     saved_lyrics_move: the lyrics are the song's saved ones and its audio was moved this much by
-    its prep: they are moved by it too when the voice says they were left in the recording's timing."""
+    its prep: they are moved by it too when the voice says they were left in the recording's timing.
+    beat_map: the tempo map the levels' files will count their beats by (--into a song with one: the song;
+    a new song's own map, fitted here, and a song given as on_grid are taken without it): every level is
+    rated on it (metrics_on_map), as its report and check.py rate it."""
     stats = stats or load_stats()
     a = a or A.analyze(src)
     a.src = str(src)                                        # (the beat its blocks are judged on: timing.tracked_beat)
     # timed lyrics: where each sung line starts, and which lines carry the hook (the title's words)
-    song_lines(a, lyrics, src, saved_lyrics_move, info)
-    attach_voice(a, src, info)
-    if getattr(lyrics, "plain", None):
-        a.lyrics = time_plain_lyrics(a, lyrics.plain, info)
-    a.instrumental = bool(instrumental)                     # (no singing: the separated voice is an instrument)
-    attach_lead(a, info)
-    a.hook_words = hook_words(title, a.lyrics)
-    a.hook_offset = hook_offset
-    attach_words(a, info)
+    attach_singing(a, src, lyrics, saved_lyrics_move, instrumental, title, hook_offset, info)
     found = beats_override is None and not bpm
     if beats_override is not None:
         beats = np.asarray(beats_override, dtype=float)
@@ -2707,12 +2985,14 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         bar0, _, _ = music_bar(a, beats, moves_bar_lines(choreo), downbeats=getattr(a, "model_downbeats", None))
         regions = fit_tempo_map(beats, bpm, a, a.duration, bar0, keep=True) if tempo_map else []
         beats = grid_beats(beats, bpm, TempoMap(regions) if regions else None)
+        beat_map = TempoMap(regions) if regions else beat_map
         if info is not None:
             info["_tempo_map"] = regions
     elif on_grid and beats_override is None:
         if not getattr(on_grid, "regions", None):
             beats = studio_beats(a, bpm, beats, info)
         beats = grid_beats(beats, bpm, on_grid)             # (a song's own grid: its levels' lines, --into)
+        beat_map = on_grid if getattr(on_grid, "regions", None) else beat_map
     if found and tempo_note(bpm) and info is not None:
         info["tempo_note"] = tempo_note(bpm)
     elif found and info is not None and getattr(a, "model_fit", None) == 0.5 and bpm / 2 < A.BALLAD_BPM:
@@ -2740,6 +3020,9 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 info["moves_on_words"] = words_report(choreo, sections, beats)
     bar, bar_notes, bars_from = music_bar(a, beats, moves_bar_lines(choreo), mapper_grid=beats_override is not None,
                                           downbeats=getattr(a, "model_downbeats", None))
+    # (the lights count their bars from the blocks' bar: light_show; until 1.9.1 only the report had it, and the
+    # lights guessed a bar line of their own)
+    a.bar_starts_on_beat = bar
     if info is not None:
         if music_type:
             info["music_type_measured"] = profile.get("measured_family")
@@ -2757,6 +3040,10 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                      "feel": ("a triplet feel: blocks on the thirds of the beat" if beat_division(a, beats) == 3
                               else "straight: blocks on the sixteenths of the beat")})
     song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", title, artist, bpm, "song.egg", 0.0)
+
+    def rated_metrics(lv_: Level, audio=None) -> dict:
+        """A level's metrics as its file counts its beats (metrics_on_map: on the tempo map it goes on)."""
+        return metrics_on_map(song, lv_, beat_map, audio)
 
     def build(d: str, push: float = 0.0, speed: float | None = None):
         """push > 0: harder than this difficulty's usual targets (denser, faster); < 0: easier.
@@ -2808,7 +3095,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                     tol = max(0.05, (hi - lo) / 4.0)
                 push, best = 0.0, None
                 for _ in range(10):
-                    m = level_metrics(song, lv)
+                    m = rated_metrics(lv)
                     r = difficulty.score(m) or 0.0
                     miss = max(want_lo - r, r - want_hi, 0.0)
                     if miss <= tol and m.get("sps", 0) < built_sps[0] * 1.05 and r + 0.1 < want_hi:
@@ -2845,7 +3132,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                             break
                         lv2, _ = build(d, push + step)
                         song.timeline(lv2)
-                        m2 = level_metrics(song, lv2)
+                        m2 = rated_metrics(lv2)
                         r2, s2 = difficulty.score(m2) or 0.0, m2.get("sps", 0.0)
                         if (s2 - s0) * step <= 0:
                             why[step] = ("a busier build finds no more clear sounds for blocks" if step > 0
@@ -2865,7 +3152,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 def try_speed(k, d=d, push=push):
                     lv2, _ = build(d, push, speed=push + k)
                     song.timeline(lv2)
-                    return lv2, difficulty.score(level_metrics(song, lv2)) or 0.0
+                    return lv2, difficulty.score(rated_metrics(lv2)) or 0.0
                 r_blocks = r
                 moved = by_speed(r, (want_lo, want_hi), tol, (lo, hi), try_speed)
                 if moved:
@@ -2968,7 +3255,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
             for d, nxt in zip(order, order[1:] + [None]):
                 if d not in unpushed or levels[d] is unpushed[d][0]:
                     continue
-                m = level_metrics(song, levels[d])
+                m = rated_metrics(levels[d])
                 too_busy = nxt is not None and m.get("sps", 0.0) >= 0.95 * level_metrics(song, levels[nxt]).get("sps", 0.0)
                 too_hard = d == "Easy" and (difficulty.score(m) or 0.0) > EASY_RATING_MAX
                 if too_busy or too_hard:
@@ -2984,7 +3271,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
             import difficulty
 
             def rate(lv_):
-                return difficulty.score(level_metrics(song, lv_)) or 0.0
+                return difficulty.score(rated_metrics(lv_)) or 0.0
             order = sorted(levels, key=lambda x: DIFF_RANK[x])
             for _round in range(2):                         # (a level made busier can leave the one below it low)
                 changed = False
@@ -2999,7 +3286,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                     for k in range(1, LADDER_EVEN_MAX + 1):
                         lv2, _ = build(d, base + k)
                         song.timeline(lv2)
-                        m2 = level_metrics(song, lv2)
+                        m2 = rated_metrics(lv2)
                         r2 = difficulty.score(m2) or 0.0
                         if m2.get("sps", 0.0) >= 0.95 * hi_sps or r2 >= r_hi - LADDER_STEP:
                             break
@@ -3050,7 +3337,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
             add_elements(lv_, a, beats, bpm, stats, seed, with_elements)
             return song.timeline(lv_)
         def measure(lv_: Level) -> tuple[float, float]:
-            m_ = level_metrics(song, lv_, a)
+            m_ = rated_metrics(lv_, a)
             return difficulty.score(m_) or 0.0, m_.get("sps", 0.0)
         even_finished_ladder(levels, finished, measure, pushes, info)
     return a, bpm, beats, song, levels
@@ -3146,6 +3433,23 @@ def corrected_grid(grid, a: A.Audio):
     return grid + icpt + slope * grid
 
 
+def metrics_on_map(song, lv: Level, beat_map=None, audio=None) -> dict:
+    """level_metrics of a level built on the plain grid (beat = seconds * bpm / 60, `song` the generator's)
+    as its file will count its beats: on `beat_map` (a tempo map the levels go on: a new song's, TempoMap, or
+    that of the song --into adds them to, its regions), its blocks' beats moved there on a copy; on the plain
+    grid without one. What the build rates its levels by (the ladder, the catch-up, the tuning between the
+    song's own levels) is then what its report, check.py and ladder.py rate. Until 1.9.1 the build rated
+    them on the plain grid, where a drifting band's blocks fall off every subdivision."""
+    if beat_map is None or not getattr(beat_map, "regions", None):
+        return level_metrics(song, lv, audio)
+    import copy
+    lv2 = copy.copy(lv)
+    lv2.notes = [copy.copy(n) for n in lv.notes]
+    for n in lv2.notes:
+        n.b = round(beat_map.sec_to_beat(n.b * 60.0 / song.bpm), 4)
+    return level_metrics(song, lv2, audio)
+
+
 def remap_beats(lv: Level, song, bpm: float) -> None:
     """Levels are built on a plain grid (beat = seconds * bpm / 60). A v4 song counts beats by
     the tempo regions in its AudioData.dat instead: move every object to those beat numbers."""
@@ -3231,7 +3535,7 @@ def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = 
                                                 neighbours=None if args.derived else stay,
                                                 neighbour_sps=None if args.derived else stay_sps,
                                                 njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted},
-                                                on_grid=own_grid)
+                                                on_grid=own_grid, beat_map=song if song.regions else None)
     return a, bpm, beats, gsong, levels, info, lyr_shift
 
 
@@ -3361,6 +3665,19 @@ def lightshow_for_entry(song, folder: Path, fn: str, new_files: list[str], need_
                                                       if need_lights else [GENERATOR])
 
 
+def refuse_time_offset(song) -> None:
+    """create_song.py --into stops on a song with a time offset (a v2 Info.dat's _songTimeOffset): the game plays
+    its levels that much off its audio, as this plugin's tools read them (metrics, swap_audio.py, merge.py), and
+    levels built from the audio would be off its own levels by as much. Until 1.9.1 they were written so, and
+    neither the report's on_sounds nor check.py (which leave the offset out) showed it. (Checked before add_into,
+    not in it: ladder.py calls add_into after it has moved levels aside.)"""
+    off = float(getattr(song, "song_offset", 0.0) or 0.0)
+    if abs(off) > 1e-6:
+        sys.exit(f"{Path(song.folder).name}: the song has a time offset (_songTimeOffset {off:+.3f} s): levels built from "
+                 f"its audio would be {abs(off):.3f} s off its own levels in the game, so none are added. swap_audio.py "
+                 "works the offset into every level and sets it to 0 when it moves a song onto audio (ask the user).")
+
+
 def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     """Add audio-based levels to an existing song (its own audio and BPM), with the
     same backup/manifest as generate.py, so restore.py undoes it."""
@@ -3377,7 +3694,8 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     if clash:
         sys.exit(f"{', '.join(clash)} already exist in this song; leave them or remove them first.")
     if not wanted:
-        print("Nothing to do: every difficulty exists.")
+        kept = keep_given_marks(folder, args)
+        print("Nothing to do: every difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
@@ -3500,7 +3818,8 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     if clash:
         sys.exit(f"One Saber {', '.join(clash)} already exist in this song; leave them or remove them first.")
     if not wanted:
-        print("Nothing to do: every One Saber difficulty exists.")
+        kept = keep_given_marks(folder, args)
+        print("Nothing to do: every One Saber difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
@@ -3525,7 +3844,7 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
              if lv.characteristic == "OneSaber" and lv.notes and lv.difficulty not in wanted}
     one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=choreo, mapper_grid=grid is not None,
                                  pace=getattr(args, "pace", 0.0), with_elements=not args.no_elements, info=info,
-                                 fixed=fixed)
+                                 fixed=fixed, beat_map=song if song.regions else None)
     if fmt == "v2":
         drop_v2_extras(one)
     human = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and not lv.generated),
@@ -3684,6 +4003,8 @@ def main(argv=None):
         if (Path(args.into) / ".bsmapper" / "audio-swap-pending").exists():   # (swap_audio.py --remake builds in it itself)
             sys.exit(f"{Path(args.into).name}: an audio swap or lead-in is waiting (swap_audio.py): check it, then "
                      "--finish it (or --undo it) before building levels on it.")
+        from bsmap import load_song
+        refuse_time_offset(load_song(Path(args.into)))
         if args.one_saber:
             return add_one_saber_into(Path(args.into), args, wanted)
         return add_into(Path(args.into), args, wanted)
@@ -3707,6 +4028,10 @@ def main(argv=None):
     import tempfile
     work = Path(tempfile.mkdtemp(prefix="bsmapper-"))
     atexit.register(shutil.rmtree, work, True)
+    # (a song's saved moves or lyrics given again are on its audio: moved onto the new one by what is left of
+    # the shift; the given files kept as they are now, for --force replaces that folder before they are kept)
+    moves_back, lyrics_back = saved_on_audio(args.moves), saved_on_audio(args.lyrics)
+    kept_moves, kept_lyrics, kept_look = keep_given(work, args.moves, args.lyrics, args.look)
     play, prep = prepare_audio(src, work)
     play, loud = level_audio(play, work)                    # (at the game's loudness: the voice is separated from it)
     # ... and the levels are built on song.egg itself, encoded once here: check.py, audit.py and the
@@ -3718,7 +4043,7 @@ def main(argv=None):
     # (its beats onto the levels' whole beats: a little more lead-in, and the audio made and heard again;
     # a band that drifts, its tempo map's first tempo onto them, in a format that keeps a map)
     plan: dict = {}
-    lead = grid_lead(a0, egg, args.bpm, moves_bar_lines(shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0))),
+    lead = grid_lead(a0, egg, args.bpm, moves_bar_lines(shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0) - moves_back)),
                      tempo_map=chosen["format"] != "v2", plan=plan)
     if lead:
         play, prep = prepare_audio(src, work, extra=lead)
@@ -3728,15 +4053,16 @@ def main(argv=None):
     encoded["loudness"] = loud
     a, bpm, beats, song, levels = build_levels(play, wanted, a=a0, bpm=args.bpm, seed=args.seed, title=title, artist=artist,
                                                independent=not args.derived, with_elements=not args.no_elements,
-                                               style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)), info=binfo,
-                                               lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0)),
+                                               style=args.style, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0) - moves_back), info=binfo,
+                                               lyrics=shift_lyrics(song_lyrics(None, args.lyrics), prep.get("shift_s", 0.0) - lyrics_back),
                                                pace=args.pace, hook_offset=args.hook_offset, music_type=args.music_type,
                                                instrumental=args.instrumental, finish_ladder=True, on_grid=True,
                                                tempo_map=plan["tempo_map"])
     regions = binfo.pop("_tempo_map", None) or []
     binfo["audio_prep"] = prep
-    one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0)),
-                                 pace=args.pace, with_elements=not args.no_elements, info=binfo) if args.one_saber else {}
+    one = build_one_saber_levels(a, beats, bpm, wanted, seed=args.seed, choreo=shift_moves(song_moves(None, args.moves), prep.get("shift_s", 0.0) - moves_back),
+                                 pace=args.pace, with_elements=not args.no_elements, info=binfo,
+                                 beat_map=TempoMap(regions) if regions else None) if args.one_saber else {}
     # the song ends more than 2 s after its last thing to hit or dodge (the ranking criteria): where a level's
     # last object comes closer to its end (a song that stops on its last hit), silence after the music, and
     # song.egg encoded again (nothing before it moves; the voice separated from `play` is still the song's)
@@ -3863,12 +4189,12 @@ def main(argv=None):
         (folder / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": src.name, **prep}, indent=1),
                                                               encoding="utf-8")
     if args.moves:
-        save_song_moves(folder, args.moves, prep.get("shift_s", 0.0))
+        save_song_moves(folder, kept_moves, prep.get("shift_s", 0.0) - moves_back)
     if args.lyrics:
-        save_song_lyrics(folder, args.lyrics, prep.get("shift_s", 0.0), a)
+        save_song_lyrics(folder, kept_lyrics, prep.get("shift_s", 0.0) - lyrics_back, a)
     save_lyric_moves(folder, a)
     if args.look:
-        LK.save_look(folder, args.look, lk)
+        LK.save_look(folder, kept_look, lk)
     save_song_music_type(folder, args.music_type or binfo.get("music_type"))
     if args.instrumental:
         save_song_instrumental(folder)

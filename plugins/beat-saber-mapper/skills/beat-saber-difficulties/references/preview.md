@@ -19,7 +19,9 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   brightest, so one lit laser of sixteen still shows. Turning light groups swing the lasers and turn
   the structure. A level with no lightshow gets lights that pulse with the hits; in a level lit by
   light groups, a light its show leaves dark takes the brightest of the others, dimmer (the scene's
-  shapes are not the environment's own). Walls are clear boxes with white-hot edges glowing in the
+  shapes are not the environment's own). A show of more than 30,000 basic events plays coarser in time
+  all through (each light's last event in each short step), and the report says so. Walls are clear
+  boxes with white-hot edges glowing in the
   wall colour and crackling lines of light across their faces, as in the game (a very dark wall colour
   is lifted to a readable one, its hue kept, and the review panel says "walls too dark" when it is
   darker than any of the game's own schemes: the game all but hides such walls); bombs are dark glossy
@@ -37,8 +39,11 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   · count of style notes; a review panel with stats (blocks per second, busiest 16/8/4 beats, swings
   per second, speed, reaction time, cut turns: degrees a cut turns from swinging straight back, part
   of the rating; saber travel: lanes and rows the hands move a second, for comparison) and the
-  **problems list** (click one to jump there); problem blocks pulse yellow and are marked on the
-  timeline. Besides the playing rules the review measures each level's timing against the song
+  **problems list** (click one to jump there): every problem check.py reports for the level, by its
+  own rules, and the page's own flow breaks (SKILL.md section F lists them, and check.py's notes it
+  leaves out); problem blocks pulse yellow and are marked on the
+  timeline (a wall's, a bomb's or an NJS event's problem has no block: its moment is marked). Besides
+  the playing rules the review measures each level's timing against the song
   (`timing.py`, as check.py does): blocks with no sound under them and blocks off the beat on a faint
   sound (in levels made from the audio), and a level or a stretch of it that comes early or late (in
   any level: both an error); the first page of a song takes a few seconds longer while its audio is
@@ -55,7 +60,10 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   the game's own sounds). The view options (effects, sabers, dodge, style notes, review panel) are
   switches in the View dropdown at the top right. **Defaults:** every view option on, hit sounds on,
   and the page opens paused on Hard (or the level nearest to it) at the start of the song; change
-  these only when the user asks (`--difficulty`, or address settings such as `&sabers=0`). A page
+  these only when the user asks (`--difficulty`, or address settings such as `&sabers=0`).
+  `--difficulty` takes a level's name as the address's `level=` does (`Expert+`, `expertplus`,
+  `OneSaber-Expert`, `One Saber Expert`); a name the song has no level for opens the default, and the
+  report says so and lists the levels. A page
   that another song's server takes over starts afresh like that too. Every control shows its key
   beside it (Space, ←/→, 1-9 and 0 for the first ten levels, N/B next/previous problem, −/+ speed,
   E, H, D, Y, S, T, F); the bottom bar uses icons for speed, hit sounds and volume. The 3D view

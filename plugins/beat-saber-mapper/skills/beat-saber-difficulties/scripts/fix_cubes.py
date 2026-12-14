@@ -809,6 +809,26 @@ def _key(b, c, x, y):
     return (round(b, 3), c, x, y)
 
 
+def _entries_of(notes, entries: list) -> dict | None:
+    """{id(block): its own entry in the file} for a v3 level's blocks (`entries`: its colorNotes): the entry of
+    the block's beat, colour, spot and cut, and of two such (a block drawn twice) the one in the same place in
+    file order (the loader keeps that order among them: it sorts the blocks by beat, colour and spot, and the
+    sort is stable). None when a block has no entry of its own. (Until 1.9.1 two blocks of one colour on one
+    spot at one moment, cut different ways, sent the level to a pairing in file order with the loader's
+    sorted blocks: an entry was written with another block's place, a double came out crossed.)"""
+    free: dict = {}
+    for o in entries:
+        k = (float(o.get("b", 0)), int(o.get("c", 0)), int(o.get("x", 0)), int(o.get("y", 0)), int(o.get("d", 0)))
+        free.setdefault(k, []).append(o)
+    out = {}
+    for n in notes:
+        q = free.get((n.b, n.c, n.x, n.y, n.d))
+        if not q:
+            return None
+        out[id(n)] = q.pop(0)
+    return out
+
+
 def _chain_turned(s: dict, od: int, nd: int) -> bool:
     """A chain whose head block turned from od to nd: its links go the way the head now cuts (the tail
     turned about the head as the head did). False when the tail would leave the grid."""
@@ -945,6 +965,8 @@ def _fix_level_v2(lvl, bpm: float | None = None, torn: str = "full") -> tuple[di
         stats.update({"torn_turned": turned, "torn_sat_out": sat_out})
     if view:
         stats["view_moves"] = view_moves
+    if not (stats["cubes_changed"] or stats["cubes_removed"] or reach):    # (nothing changed: until 1.9.1 rewritten all the same)
+        return None, stats
     return raw, stats
 
 
@@ -967,10 +989,9 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
     src = raw.get("colorNotes", [])
     if len(src) != len(lvl.notes):
         return None, {"skipped": "block count does not match the file"}
-    # (pair each block with its file entry by time, colour and spot: the loader sorts the blocks)
-    by_key = {_key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0)): o for o in src}
-    if len(by_key) == len(src) and all(_key(n.b, n.c, n.x, n.y) in by_key for n in lvl.notes):
-        src = [by_key[_key(n.b, n.c, n.x, n.y)] for n in lvl.notes]
+    entry_of = _entries_of(lvl.notes, src)                  # (each block with its own entry: the loader sorts the blocks)
+    if entry_of is None:
+        return None, {"skipped": "blocks do not match the file"}
     keys = ("vision", "crossovers", "blocked", "doubles", "flow_breaks", "same_way_arcs", "bombs_in_reach", "clashes",
             "bombs_on_arcs", "hidden_in_view", "torn_poses")
     view = _view_of(lvl, bpm)
@@ -982,7 +1003,6 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
     if not any(before):
         return None, stats
     old = {id(n): (n.x, n.y, n.d) for n in lvl.notes}
-    entry_of = {id(n): o for n, o in zip(lvl.notes, src)}
     others = any(before[:-1])                               # (a level with only torn poses gets only pass 11)
     left = fix_notes(list(lvl.notes), lvl.difficulty, lvl.njs, lvl.characteristic) if others else sorted(lvl.notes, key=lambda n: n.t)
     view_moves = VW.clear_view(left, lvl.difficulty, *view, walls=lvl.walls) if view else 0
@@ -1080,6 +1100,11 @@ def fix_level(lvl, bpm: float | None = None, torn: str = "full") -> tuple[dict |
         stats.update({"torn_turned": turned, "torn_sat_out": sat_out})
     if view:
         stats["view_moves"] = view_moves
+    # (until 1.9.1 a level whose problems no pass could mend came back as changed: rewritten and recorded on
+    # every run with nothing in it changed, its "last" change stamped again)
+    if not (changed or len(left) < len(lvl.notes) or arcs_moved or arcs_dropped or arcs_removed or chains_moved
+            or chains_dropped or reach or on_arcs):
+        return None, stats
     return raw, stats
 
 
@@ -1173,7 +1198,9 @@ def _ladder_step(gap: float | None) -> str | None:
 def _ladder_news(song, lvl, r0: float | None, r1: float | None, ratings: dict) -> list[str]:
     """check.py's ladder notes (each mode's levels a step apart, as rated) that the level's rating going
     from r0 to r1 would bring with the nearest level below or above it in its mode. `ratings`: (mode,
-    difficulty) -> each level's rating as it is now, filled in from the song's levels where missing."""
+    difficulty) -> each level's rating as it is now, or the level as this run changed it (rated here when
+    needed), filled in from the song's levels where missing."""
+    from bsmap import Level
     if r0 is None or r1 is None:
         return []
     rank = lambda lv: DIFF_RANK.get(lv.difficulty, 0)  # noqa: E731
@@ -1184,9 +1211,9 @@ def _ladder_news(song, lvl, r0: float | None, r1: float | None, ratings: dict) -
         if other is None:
             continue
         key = (other.characteristic, other.difficulty)
-        if key not in ratings:
-            ratings[key] = _rating(_check_level(song, other))
-        ro = ratings[key]
+        ro = ratings.get(key, other)
+        if isinstance(ro, Level):
+            ro = ratings[key] = _rating(_check_level(song, ro))
         if ro is None:
             continue
         note = _ladder_step(r1 - ro if up else ro - r1)
@@ -1203,10 +1230,16 @@ def fix_level_checked(song, lvl, bpm: float | None = None, ratings: dict | None 
     range loses no more than THIN_LOSS of it: else the level is fixed again with no block sat out, and if
     that reports something new too, without pass 11 (the report's torn_check: what check.py would have
     reported). `ratings`: (mode, difficulty) -> the rating of each of the song's levels as it is now
-    (pass the same dict for all of a song's levels: this level's goes in it). `lvl` is left as it is
-    (each try works on a fresh copy)."""
+    (pass the same dict for all of a song's levels: this level's goes in it, or the level as changed, to be
+    rated when a later level's ladder check needs it). `lvl` is left as it is (each try works on a fresh
+    copy)."""
     if not _torn_count(lvl):
-        return fix_level(lvl, bpm)
+        # (on a fresh copy too: until 1.9.1 the passes moved and turned the song's own blocks here, and a later
+        # level's ladder check rated this one as the passes had left them, the blocks they took out still in it)
+        data, stats = fix_level(_reparsed(song, lvl, lvl.raw), bpm)
+        if ratings is not None:
+            ratings[(lvl.characteristic, lvl.difficulty)] = lvl if data is None else _reparsed(song, lvl, data)
+        return data, stats
     ratings = {} if ratings is None else ratings
     before, dens0, r0 = _check_messages(song, lvl)
     data, stats, why, r_new = None, {}, [], None

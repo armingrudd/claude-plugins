@@ -190,7 +190,9 @@ def serve_checks(song) -> list[str]:
         if '"three": "/vendor/three/build/three.module.js"' not in page or "from 'three/core'" not in get("vendor/three/build/three.module.js").read().decode("utf-8"):
             fails.append("serve: three.js is not served for the 3D view")
         try:
-            get("vendor/three/../preview.py")
+            # (a .js file that is there, outside the vendor folder: until 1.9.1 the test asked for one that
+            # is not there, and passed with the server's check taken out too)
+            get("vendor/three/../../preview_gl.js")
             fails.append("serve: a path outside the vendor folder was served")
         except urllib.error.HTTPError:
             pass
@@ -273,8 +275,9 @@ def look_checks(song, wav: Path, tmp: Path) -> list[str]:
 
 def swap_checks(song, tmp: Path) -> list[str]:
     """swap_audio.py: the same song as a longer recording that starts 1.5 s later (an album
-    version of a radio edit): every level moves 1.5 s, the new end is filled on the beat, no
-    problems; --undo puts every file back byte for byte, --finish deletes the old audio."""
+    version of a radio edit): every level moves 1.5 s, the song's moves too, the new end is filled on
+    the beat, no problems; --undo puts every file back byte for byte (.bsmapper too), --finish deletes
+    the old audio."""
     import shutil
     import swap_audio
     fails = []
@@ -288,7 +291,9 @@ def swap_checks(song, tmp: Path) -> list[str]:
     for mode in ("finish", "undo"):
         f = tmp / f"swap-{mode}" / song.folder.name
         shutil.copytree(song.folder, f)
-        before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+        if mode == "undo":                                  # (the song's own moves, timed: they move with the levels)
+            (f / ".bsmapper" / "moves.json").write_text(json.dumps({**SELFTEST_MOVES, "bar_line": "0:02.00"}), encoding="utf-8")
+        before = _er1_tree(f)
         old = load_song(f)
         import io
         import contextlib
@@ -318,14 +323,21 @@ def swap_checks(song, tmp: Path) -> list[str]:
             if left != ["song.egg"] or (f / ".bsmapper" / swap_audio.PENDING).exists():
                 fails.append(f"swap --finish: left {left} and the pending folder")
         else:
+            import figures as FG
+            mv = json.loads((f / ".bsmapper" / "moves.json").read_text(encoding="utf-8"))
+            got = [FG.parse_time(mv["sections"][0]["to"]), FG.parse_time(mv.get("bar_line") or "0:00")]
+            if abs(got[0] - 31.5) > 0.05 or abs(got[1] - 3.5) > 0.05:      # (until 1.9.1 left on the old recording)
+                fails.append(f"swap: the song's moves did not move 1.5 s with the levels: {mv['sections'][0]}, "
+                             f"bar line {mv.get('bar_line')}")
             swap_audio.undo(f)
-            after = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+            after = _er1_tree(f)
             if after != before:
-                fails.append("swap --undo: the song's files are not back as they were")
+                fails.append(f"swap --undo: the song's files are not back as they were: "
+                             f"{sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))}")
     # --remake: the Standard levels made again from the new recording, undone byte for byte
     f = tmp / "remake" / song.folder.name
     shutil.copytree(song.folder, f)
-    before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+    before = _er1_tree(f)
     with contextlib.redirect_stdout(io.StringIO()):
         r = swap_audio.remake(f, wav2)
     lv = r.get("levels", {})
@@ -333,8 +345,10 @@ def swap_checks(song, tmp: Path) -> list[str]:
             b["rated"] <= a["rated"] for a, b in zip([lv[d] for d in DIFFS], [lv[d] for d in DIFFS][1:])):
         fails.append(f"swap --remake: levels missing, out of order or with problems: {lv}")
     swap_audio.undo(f)
-    if {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()} != before:
-        fails.append("swap --remake --undo: the song's files are not back as they were")
+    after = _er1_tree(f)
+    if after != before:
+        fails.append(f"swap --remake --undo: the song's files are not back as they were: "
+                     f"{sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))}")
     print("swap: lined up, moved, filled, finished, undone and remade" if not fails else "swap: FAILED")
     return fails
 
@@ -416,7 +430,8 @@ def idle_wall_checks(song, tmp: Path) -> list[str]:
 
 def ladder_checks(song, tmp: Path) -> list[str]:
     """ladder.py: a song whose (human) Normal is a copy of its Expert+ (it plays far harder than
-    a Normal) gets an even ladder again, and --undo puts it back."""
+    a Normal) gets an even ladder again, and --undo puts it back, .bsmapper too; while an audio swap
+    waits, --undo stops with a message and changes nothing."""
     import shutil
     import ladder
     fails = []
@@ -434,7 +449,7 @@ def ladder_checks(song, tmp: Path) -> list[str]:
                 e["_beatmapFilename"] = "NormalStandard.dat"
                 e["_noteJumpMovementSpeed"], e["_noteJumpStartBeatOffset"] = ex.njs, ex.offset
     s.info_path.write_text(json.dumps(info), encoding="utf-8")
-    before = {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()}
+    before = _er1_tree(f)
     p = ladder.plan(load_song(f))
     if "Normal" not in p["set_aside"] and "Normal" not in p["relabel"]:
         fails.append(f"ladder: a Normal that plays like Expert+ was not caught ({p})")
@@ -471,16 +486,23 @@ def ladder_checks(song, tmp: Path) -> list[str]:
         fails.append(f"ladder --undo of an older ladder: files as it left them seen as changed: {ladder.changed_since(f, led, old)}")
     pend = f / ".bsmapper" / "audio-swap-pending"
     pend.mkdir()
+    waiting = _er1_tree(f)
     try:
-        ladder.main([str(f), "--undo"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ladder.main([str(f), "--undo"])
         fails.append("ladder --undo ran while an audio swap was waiting")
-    except SystemExit:
-        pass
+    except SystemExit as e:
+        # (until 1.9.1 any exit passed: one that put back half the files and then stopped on another error too)
+        if "audio swap or lead-in is waiting" not in str(e.code) or _er1_tree(f) != waiting:
+            fails.append(f"ladder --undo while an audio swap waits: stopped with {e.code!r}"
+                         f"{'' if _er1_tree(f) == waiting else ', the song changed'}")
     pend.rmdir()
     with contextlib.redirect_stdout(io.StringIO()):
         ladder.main([str(f), "--undo"])
-    if {x.name: x.read_bytes() for x in f.iterdir() if x.is_file()} != before:
-        fails.append("ladder --undo: the song is not back as it was")
+    after = _er1_tree(f)
+    if after != before:
+        fails.append(f"ladder --undo: the song is not back as it was: "
+                     f"{sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))}")
     print("ladder: " + ", ".join(f"{d} {v:.2f}" for d, v in r["now"].items()) if not fails else "ladder: FAILED")
     return fails
 
@@ -492,35 +514,50 @@ def _copy_song(song, tmp: Path, name: str) -> Path:
     return dst
 
 
+def _files_of(folder: Path) -> dict:
+    """The song folder's files and their bytes (its .bsmapper records left out)."""
+    return {p.name: p.read_bytes() for p in Path(folder).iterdir() if p.is_file()}
+
+
 def timing_checks(song, tmp: Path) -> list[str]:
     """timing.py through check.py and fix_timing.py: blocks put where nothing sounds are found and
-    put right, a stretch of a human-made level moved 50 ms late is found and re-timed, and --undo
-    puts each file back byte for byte."""
+    put right (moved or taken out), a stretch of a human-made level moved 50 ms late is found and
+    re-timed, and --undo puts each file back byte for byte."""
     import fix_timing
     fails = []
     stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
-    # 1. two blocks off the grid where nothing sounds (the quiet stretch: kicks on every other beat only)
+    # 1. two blocks off the grid where nothing sounds (the quiet stretch: kicks on every other beat only),
+    # each where no red block is within a beat. Until 1.9.1 the part passed with none put in, testing nothing.
     f = _copy_song(song, tmp, "offtime")
     fn = next(lv.filename for lv in song.levels if lv.difficulty == "Hard")
     raw = json.loads((f / fn).read_text(encoding="utf-8"))
-    added = 0
+    planted: list[float] = []
     for b in (65.26, 69.26):
         if not any(abs(float(o.get("b", 0)) - b) < 1.0 and o.get("c", 0) == 0 for o in raw["colorNotes"]):
-            raw["colorNotes"].append({"b": b, "x": 1, "y": 0, "c": 0, "d": 1 if added == 0 else 0, "a": 0})
-            added += 1
+            raw["colorNotes"].append({"b": b, "x": 1, "y": 0, "c": 0, "d": 1 if not planted else 0, "a": 0})
+            planted.append(b)
+    if not planted:
+        fails.append("timing: no room for a block where nothing sounds in the Hard level (a red block within a beat "
+                     "of 65.26 and of 69.26): the off-time part tests nothing")
     raw["colorNotes"].sort(key=lambda o: o.get("b", 0))
     (f / fn).write_text(json.dumps(raw), encoding="utf-8")
-    before_bytes = (f / fn).read_bytes()
-    p0 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p]
-    if added and not p0:
+    before_off = _files_of(f)
+    off0 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p]
+    if planted and not off0:
         fails.append("timing: blocks put where nothing sounds are not found by check.py")
     fix_timing.main([str(f)])
-    p1 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p or "off the beat" in p]
-    if p1:
-        fails.append(f"fix_timing: blocks with no sound left after it: {p1}")
+    off1 = [p for p in _check(load_song(f), "Hard", stats) if "no sound under them" in p or "off the beat" in p]
+    if off1:
+        fails.append(f"fix_timing: blocks with no sound left after it: {off1}")
+    now = json.loads((f / fn).read_text(encoding="utf-8"))
+    stayed = [b for b in planted if any(abs(float(o.get("b", 0)) - b) < 1e-3 and o.get("c", 0) == 0
+                                        for o in now["colorNotes"])]
+    if stayed:
+        fails.append(f"fix_timing: the blocks put where nothing sounds neither moved nor taken out: {stayed}")
     fix_timing.main([str(f), "--undo"])
-    if (f / fn).read_bytes() != before_bytes:
-        fails.append("fix_timing --undo: the level file is not back as it was")
+    off_back = [n for n, b in before_off.items() if not (f / n).is_file() or (f / n).read_bytes() != b]
+    if off_back:
+        fails.append(f"fix_timing --undo: not back as it was: {off_back}")
     # 2. a human-made level whose blocks from 20 to 45 s come 50 ms late (0.1 beat at 120 BPM)
     f = _copy_song(song, tmp, "drift")
     src = next(lv for lv in song.levels if lv.difficulty == "Expert")
@@ -539,13 +576,21 @@ def timing_checks(song, tmp: Path) -> list[str]:
             if e["_beatmapFilename"] == src.filename:
                 e["_beatmapFilename"] = human
     (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
-    p0 = [p for p in _check(load_song(f), "Expert", stats) if "late from" in p]
-    if not p0:
+    before_late = _files_of(f)
+    late0 = [p for p in _check(load_song(f), "Expert", stats) if "late from" in p]
+    if not late0:
         fails.append("timing: a stretch of a level 50 ms late is not found by check.py")
     fix_timing.main([str(f)])
-    p1 = [p for p in _check(load_song(f), "Expert", stats) if " late " in p or " early " in p]
-    if p1:
-        fails.append(f"fix_timing: the late stretch is still there after it: {p1}")
+    late1 = [p for p in _check(load_song(f), "Expert", stats) if " late " in p or " early " in p]
+    if late1:
+        fails.append(f"fix_timing: the late stretch is still there after it: {late1}")
+    if (f / human).read_bytes() == before_late[human]:
+        fails.append("fix_timing: the late stretch's level file was not re-timed")
+    # (until 1.9.1 the re-timing was never undone here, while this part's docstring said it was)
+    fix_timing.main([str(f), "--undo"])
+    late_back = [n for n, b in before_late.items() if not (f / n).is_file() or (f / n).read_bytes() != b]
+    if late_back:
+        fails.append(f"fix_timing --undo: the re-timed level is not back byte for byte: {late_back}")
     # a level whose blocks sit as a whole on the half beats (or the thirds) of the music's beat: built on a beat
     # that far off; not one on the beat with eighths among them, nor on a grid not trusted or at twice the tempo
     import types
@@ -561,8 +606,10 @@ def timing_checks(song, tmp: Path) -> list[str]:
             or TM.off_place(half_t, types.SimpleNamespace(trusted=True, mult=2, beats=g.beats)) is not None:
         fails.append(f"timing: a level built half a beat (a third) off the music's beat not found, or one on it "
                      f"flagged: {got}")
-    print(f"timing: off-time blocks found {len(p0) > 0 and added}, drift found {p0[:1]}, fixed: {not p1}, a level "
-          f"built off the beat found: {bool(got['half'] and got['third'])}")
+    # (until 1.9.1 this line read the drift part's results for the off-time part's too)
+    print(f"timing: off-time blocks found {bool(planted and off0)}, put right {bool(planted) and not off1 and not stayed}"
+          f", drift found {late0[:1]}, fixed: {bool(late0) and not late1}, undone byte for byte: "
+          f"{not off_back and not late_back}, a level built off the beat found: {bool(got['half'] and got['third'])}")
     return fails
 
 
@@ -3702,11 +3749,12 @@ def version_checks(tmp: Path) -> list[str]:
 
 def restore_checks(tmp: Path) -> list[str]:
     """restore.py and the fixers' --undo keep the order of the changes. Fixers run in turns
-    (fix_cubes, fix_arcs, fix_cubes again) are put back to the original by restore.py, which keeps
-    the song's own records (moves, look, lyrics, audio prep, sounds, a merge record); a tool's --undo
-    leaves a file as it is when another tool changed it later (another fixer, an evened ladder still
-    waiting) or while a swapped recording waits; a level built again with --replace loses its fix
-    records; a fix_walls record from before 1.4.5 still undoes. Made-up files: no level is built."""
+    (fix_cubes, fix_arcs, fix_cubes again) keep a record of each change: fix_cubes --undo puts back its
+    latest; restore.py puts back the original and keeps the song's own records (moves, look, lyrics,
+    audio prep, sounds, a merge record); a tool's --undo leaves a file as it is when another tool
+    changed it later (another fixer, an evened ladder still waiting) or while a swapped recording waits;
+    a level built again with --replace loses its fix records; a fix_walls record from before 1.4.5
+    still undoes. Made-up files: no level is built."""
     import shutil
     from datetime import datetime, timedelta
     from types import SimpleNamespace
@@ -3729,17 +3777,21 @@ def restore_checks(tmp: Path) -> list[str]:
     def cur(f, name="Hard.dat"):
         return (f / name).read_text(encoding="utf-8")
 
-    # fixers in turns: neither --undo goes over the other's later change; restore.py puts back the original
+    # fixers in turns: each change its own record (until 1.9.1 the first record took the third change
+    # over, and each --undo waited for the other's); no --undo goes over another tool's later change,
+    # fix_cubes --undo puts back its latest; restore.py puts back the original
     f = song("turns")
     change(f, "fix_cubes", "B")
     change(f, "fix_arcs", "C")
     change(f, "fix_cubes", "D")
-    if len(R.load_manifest(f)["edited"]) != 2:
-        fails.append("restore: a fixer run twice on a file left two records of it")
-    for tool in ("fix_cubes", "fix_arcs"):
-        out = R.undo_edits(f, tool)
-        if cur(f) != "D" or "left as it is" not in out[0]:
-            fails.append(f"restore: {tool} --undo over another tool's later change: {out}")
+    if len(R.load_manifest(f)["edited"]) != 3:
+        fails.append(f"restore: fixers in turns left {len(R.load_manifest(f)['edited'])} records, not one for each change")
+    out = R.undo_edits(f, "fix_arcs")
+    if cur(f) != "D" or "left as it is" not in out[0]:
+        fails.append(f"restore: fix_arcs --undo over another tool's later change: {out}")
+    out = R.undo_edits(f, "fix_cubes")
+    if cur(f) != "C" or "latest change" not in out[0]:
+        fails.append(f"restore: fix_cubes --undo after fixers in turns: {out}")
     own = ["audio_prep.json", "look.json", "lyrics.lrc", "merge.json", "moves.json", "sounds.json"]
     for name in own:
         (f / ".bsmapper" / name).write_text("{}", encoding="utf-8")
@@ -3944,6 +3996,434 @@ SELFTEST_MOVES = {
     "sections": [{"from": "0:00", "to": "0:30", "figures": ["stretch", "off_step"], "about": "first part"},
                  {"from": "0:30", "to": "1:10", "figures": ["drop_and_rise", "stretch"], "about": "second part"}],
 }
+
+
+def looks_r1_light_bar_checks() -> list[str]:
+    """lightshow.py: the show's bars start on the music's bar line, the beat the blocks count their bars
+    from (0-3 into the grid), so a drop on the music's beat 1 flashes there, the beat before it dark;
+    create_song.light_show gives the show the build's bar line (the audio's bar_starts_on_beat, else
+    placement.music_bar). Until 1.9.1 the bars started on the grid's first beat: a drop 1-3 beats into
+    them came at the next bar line."""
+    from types import SimpleNamespace
+    import lightshow as LS
+    fails = []
+    spb = 0.5
+    beats = [k * spb for k in range(240)]
+    notes = [SimpleNamespace(t=float(t)) for t in np.arange(2.0, 110.0, 0.5)]
+    for bar in range(4):
+        drop = (64 + bar) * spb                 # (the music turns loud on a beat 1, `bar` beats into the grid's bars)
+
+        def loudness(t0, t1, d=drop):
+            return 0.1 if t1 <= t0 else 0.1 + 0.9 * max(0.0, t1 - max(t0, d)) / (t1 - t0)
+        try:
+            plan = LS._plan(notes, beats, SimpleNamespace(duration=120.0, loudness=loudness), 120.0, bar=bar)
+        except TypeError as e:
+            fails.append(f"lights: the show takes no bar line ({e})")
+            break
+        got = [round(t / spb, 2) for t, _ in plan.drops]
+        if got != [64 + bar]:
+            fails.append(f"lights: a drop on the music's beat 1 (beat {64 + bar}, the bars from beat {bar}) lit at "
+                         f"beats {got}")
+    seen = []
+    make, music_bar = LS.make, create_song.music_bar
+    LS.make = lambda *args, **kw: seen.append(kw.get("bar"))
+    create_song.music_bar = lambda *args, **kw: (2, [], "a stand-in")
+    try:
+        create_song.light_show([], beats, SimpleNamespace(bar_starts_on_beat=3, duration=120.0), 120.0)
+        create_song.light_show([], beats, SimpleNamespace(duration=120.0), 120.0)
+    finally:
+        LS.make, create_song.music_bar = make, music_bar
+    if seen != [3, 2]:
+        fails.append(f"lights: light_show did not give the show the build's bar line ({seen}, not [3, 2])")
+    print("lights: the bars from the music's bar line, a drop on its beat 1 whichever beat of the grid that is"
+          if not fails else "lights (bar line): FAILED")
+    return fails
+
+
+def looks_r1_light_field_checks() -> list[str]:
+    """lightshow.v3_parts writes every field of the light groups' v3 events, defaults too, as v4_lightshow
+    does (the wiki's "write every field": some mods on Quest read omitted ones wrongly). Until 1.9.1 the
+    defaults were left out."""
+    import lightshow as LS
+    show = LS.Show("WeaveEnvironment", cues=[LS.Cue(1.0, 0, "color", [(0.0, "on", 0, 1.0), (1.0, "to", 1, 0.5)]),
+                                            LS.Cue(2.0, 1, "rotation", [(0.0, 3, 45.0, 0)], axis=1)])
+    got = LS.v3_parts(show, LS.plain_beats(120.0))
+    cbox, rbox = got["lightColorEventBoxGroups"][0]["e"][0], got["lightRotationEventBoxGroups"][0]["e"][0]
+    want = {"filter": set("fptrcnsld"), "colour box": {"f", "w", "d", "r", "t", "b", "i", "e"},
+            "colour event": {"b", "i", "c", "s", "f", "sb", "sf"},
+            "rotation box": {"f", "w", "d", "s", "t", "b", "i", "a", "r", "l"},
+            "rotation event": {"b", "p", "e", "l", "r", "o"}}
+    have = {"filter": set(cbox["f"]) & set(rbox["f"]), "colour box": set(cbox),
+            "colour event": set.intersection(*(set(e) for e in cbox["e"])), "rotation box": set(rbox),
+            "rotation event": set.intersection(*(set(e) for e in rbox["l"]))}
+    fails = [f"lights: a v3 {k} leaves out {sorted(want[k] - have[k])}" for k in want if want[k] - have[k]]
+    print("lights: every field of the v3 light groups' events written" if not fails else "lights (v3 fields): FAILED")
+    return fails
+
+
+def looks_r1_figure_length_checks() -> list[str]:
+    """figures.figure_from_spec: a figure with poses at their own beats lasts the whole bars its poses are in
+    (a pose at beat 3.5 ends in the first bar). Until 1.9.1 a whole count was added after the last pose: one
+    after beat 3 made the figure two bars long, its second bar danced nothing."""
+    import figures as FG
+    fails = []
+    for at, want in (([0, 1.5, 2, 3.5], 4.0), ([0, 3.75], 4.0), ([0, 1.5, 2, 3], 4.0), ([0, 4], 8.0), ([0.5, 7.5], 8.0)):
+        poses = [[b, ("....|....|.d..", "....|.u..|....")[i % 2]] for i, b in enumerate(at)]
+        got = FG.figure_from_spec("made_up", {"poses": poses}).length
+        if got != want:
+            fails.append(f"figures: poses at beats {at} make a figure {got} beats long, not {want}")
+    print("figures: poses at their own beats fill the bars they are in" if not fails else "figures (length): FAILED")
+    return fails
+
+
+LOOKS_R1_PHRASE = [{"L": [1, 0, 1], "R": [2, 0, 1]}, {"L": [1, 1, 0], "R": [2, 1, 0]}] * 2
+
+
+def _looks_r1_moves_folder(tmp: Path, name: str) -> tuple[Path, dict]:
+    """A made-up song folder with a moves file of figures (one named by a section)."""
+    folder = tmp / name
+    (folder / ".bsmapper").mkdir(parents=True)
+    moves = {"version": 2, "figures": {"rise": {"poses": ["....|....|.d..", "....|.u..|....", "....|....|.d..", "....|.u..|...."]},
+                                       "fall": {"poses": ["....|....|..D.", "....|..U.|....", "....|....|..D.", "....|..U.|...."]}},
+             "sections": [{"from": "0:10", "to": "0:30", "figures": ["rise"]}]}
+    (folder / ".bsmapper" / "moves.json").write_text(json.dumps(moves), encoding="utf-8")
+    return folder, moves
+
+
+def looks_r1_mapper_figure_checks(tmp: Path) -> list[str]:
+    """mapper_moves.add_to_song: a human mapper's phrases added to a moves file with figures are danced
+    (as figures danced hit by hit, named by no section: where no section is), and the file stays usable.
+    Until 1.9.1 they went into move_defs, which a file with figures never dances."""
+    import random
+    import figures as FG
+    import mapper_moves as MM
+    folder, _ = _looks_r1_moves_folder(tmp, "looks-r1-mapper-figures")
+    m = MM.add_to_song(folder, {"mapper_1": {"about": "a made-up phrase", "steps": LOOKS_R1_PHRASE}}, "made up")
+    found = FG.check_moves(m)
+    figs, secs = FG.song_figures(m, None, None)
+    plan = FG.plan_bars({k: 2.0 * k for k in range(60)}, {}, figs, secs, random.Random(1))
+    danced = sum(1 for v in plan.values() if v["fig"] == "mapper_1")
+    fails = []
+    if [e for e in found if not FG.is_note(e)] or not danced:
+        fails.append(f"mapper moves: a mapper's phrase added to a file with figures is danced in {danced} of 60 bars "
+                     f"({[e for e in found if not FG.is_note(e)]})")
+    print(f"mapper moves: a phrase added to a file with figures danced in {danced} of 60 bars" if not fails
+          else "mapper moves (figures): FAILED")
+    return fails
+
+
+def looks_r1_mapper_backup_checks(tmp: Path) -> list[str]:
+    """mapper_moves.add_to_song keeps the moves file as it was before its first mapper_* moves: a later run
+    leaves that backup alone. Until 1.9.1 each run copied the file over it, the earlier run's moves and all."""
+    import mapper_moves as MM
+    folder, moves = _looks_r1_moves_folder(tmp, "looks-r1-mapper-backup")
+    for _ in range(2):
+        MM.add_to_song(folder, {"mapper_1": {"about": "a made-up phrase", "steps": LOOKS_R1_PHRASE}}, "made up")
+    back = json.loads((folder / ".bsmapper" / "moves.before-mapper.json").read_text(encoding="utf-8"))
+    fails = [] if back == moves else ["mapper moves: a second run copied its moves over the backup of the file as it was"]
+    print("mapper moves: the backup kept as the file was before its first mapper moves" if not fails
+          else "mapper moves (backup): FAILED")
+    return fails
+
+
+def looks_r1_mapper_grid_checks() -> list[str]:
+    """mapper_moves.mapper_moves learns no phrase off the grid (a level of Mapping Extensions puts blocks at
+    lanes of 1000 and more), which no moves file takes. Until 1.9.1 it learnt them, and the song's moves
+    file could no longer be read."""
+    from types import SimpleNamespace
+    import mapper_moves as MM
+    notes, t = [], 1.0
+    for lanes in ((1, 2), (1500, 2500)):                   # the grid's lanes, then Mapping Extensions'
+        for _ in range(6):
+            for y, d in ((0, 1), (1, 0), (0, 1), (1, 0)):
+                notes += [SimpleNamespace(t=t, c=0, x=lanes[0], y=y, d=d), SimpleNamespace(t=t, c=1, x=lanes[1], y=y, d=d)]
+                t += 0.5
+        t += 4.0
+    song = SimpleNamespace(levels=[SimpleNamespace(characteristic="Standard", difficulty="Expert", notes=notes, generated=False)])
+    got = MM.mapper_moves(song)
+    off = [k for k, v in got.items() if any(not (0 <= x <= 3 and 0 <= y <= 2 and 0 <= d <= 7)
+                                            for st in v["steps"] for x, y, d in st.values())]
+    fails = []
+    if off or not got:
+        fails.append(f"mapper moves: phrases learnt off the grid {off} (of {sorted(got)})")
+    print("mapper moves: no phrase learnt off the grid" if not fails else "mapper moves (grid): FAILED")
+    return fails
+
+
+def looks_r1_game_scheme_checks() -> list[str]:
+    """look.tidy_colors keeps every colour scheme the game ships as it is, all seven colours, with no note
+    (song-look.md: walls the colour of a hand stay). Until 1.9.1 walls near a hand's colour were made a
+    shade darker or lighter, which changed 13 of the game's own schemes."""
+    import look as LK
+    keys = {"left": "saberA", "right": "saberB", "lightsLeft": "env0", "lightsRight": "env1",
+            "boostLeft": "env0Boost", "boostRight": "env1Boost", "walls": "walls"}
+    hx = lambda c: LK.to_hex(tuple(round(float(v) * 255) for v in c[:3]))  # noqa: E731
+    changed = []
+    for env, e in LK.environments().items():
+        cols = {k: hx(e[n]) for k, n in keys.items() if e.get(n)}
+        if "left" not in cols or "right" not in cols:
+            continue
+        got, notes = LK.tidy_colors(cols)
+        if notes or any(LK.to_rgb(got[k]) != LK.to_rgb(v) for k, v in cols.items()):
+            changed.append(env)
+    fails = [f"colours: the game's own schemes changed by tidy_colors: {changed}"] if changed else []
+    print("colours: every scheme the game ships kept as it is, walls and all" if not fails
+          else "colours (game schemes): FAILED")
+    return fails
+
+
+def looks_r1_unknown_key_checks(tmp: Path) -> list[str]:
+    """A key a moves file or a look file does not know (misspelt, or one of the other kind of section's) is
+    named in a note (check_moves; load_look's look_notes and color_notes): it is left out. Until 1.9.1 such
+    keys were left out without a word."""
+    import figures as FG
+    import look as LK
+    fails = []
+    pose = ["....|....|.dD.", ".uU.|....|...."]
+    moves = {"figures": {"sway": {"poses": pose, "lenght": 8}, "dip": {"poses": pose}, "nod": {"poses": pose}},
+             "sections": [{"from": "0:00", "to": "0:20", "figures": ["sway", "dip"], "repeats": 1, "bars": 2},
+                          {"words": "vo ra", "figures": ["nod"], "bar": 2}],
+             "bar_change": ["0:10"]}
+    found = FG.check_moves(moves)
+    for key in ("lenght", "repeats", "bars", "bar", "bar_change"):
+        said = [e for e in found if repr(key) in e]
+        if not said or not all(FG.is_note(e) for e in said):
+            fails.append(f"moves: the unknown key {key!r} not named in a note ({found})")
+    lf = tmp / "looks-r1-keys.json"
+    lf.write_text(json.dumps({"environment": "NiceEnvironment", "environmentName": "NiceEnvironment",
+                              "colors": {"left": "#c81e1e", "right": "#1e50c8", "wall": "#404040"}}), encoding="utf-8")
+    lk = LK.load_look(None, str(lf))
+    if not any("'wall'" in n for n in lk.get("color_notes") or []) \
+            or not any("'environmentName'" in n for n in lk.get("look_notes") or []):
+        fails.append(f"look: unknown keys not named ({lk.get('look_notes')}, {lk.get('color_notes')})")
+    print("moves and looks: unknown keys named in a note" if not fails else "moves and looks (unknown keys): FAILED")
+    return fails
+
+
+def looks_r1_shape_checks(tmp: Path) -> list[str]:
+    """A moves file or a look file of the wrong shape (a list for an object, a number for a colour) is a
+    mistake said in words: check_moves lists it, load_look stops with "cannot be used". Until 1.9.1 such
+    files stopped the build with a Python error, and a section's figures given as one name were taken."""
+    import figures as FG
+    import look as LK
+    fails = []
+    pose = {"poses": ["....|....|.dD.", ".uU.|....|...."]}
+    for label, bad in (("a list for the file", [{"figures": {"a": pose}}]), ("a list of figures", {"figures": [pose]}),
+                       ("a figure as a list", {"figures": {"a": ["....|....|.d.."]}}),
+                       ("an object of sections", {"figures": {"a": pose}, "sections": {"from": "0:00", "to": "0:10"}}),
+                       ("a section's figures as one name",
+                        {"figures": {"a": pose}, "sections": [{"from": "0:00", "to": "0:10", "figures": "a"}]})):
+        try:
+            said = [e for e in FG.check_moves(bad) if not FG.is_note(e)]
+        except Exception as e:                              # noqa: BLE001 (any Python error is the fault)
+            said = [f"{type(e).__name__}: {e}"]
+            fails.append(f"moves: {label} stops with a Python error ({said[0]})")
+            continue
+        if not said:
+            fails.append(f"moves: {label} not named as a mistake")
+    for label, bad in (("a list for the file", [{"environment": "NiceEnvironment"}]),
+                       ("colours as a list", {"environment": "NiceEnvironment", "colors": ["#c81e1e", "#1e50c8"]}),
+                       ("a colour as a number", {"environment": "NiceEnvironment", "colors": {"left": 5, "right": "#1e50c8"}})):
+        lf = tmp / f"looks-r1-shape-{label.replace(' ', '-')}.json"
+        lf.write_text(json.dumps(bad), encoding="utf-8")
+        try:
+            LK.load_look(None, str(lf))
+            fails.append(f"look: {label} taken")
+        except SystemExit as e:
+            if "cannot be used" not in str(e):
+                fails.append(f"look: {label} stops without saying why ({e})")
+        except Exception as e:                              # noqa: BLE001
+            fails.append(f"look: {label} stops with a Python error ({type(e).__name__}: {e})")
+    print("moves and looks: files of the wrong shape named as mistakes" if not fails else "moves and looks (shapes): FAILED")
+    return fails
+
+
+def looks_r1_time_checks() -> list[str]:
+    """figures.parse_time keeps the sign of a time before the song ("-0:05") and takes 0-59.99 seconds after
+    the minutes; a bar line before the song is a mistake. Until 1.9.1 "-0:05" read as +5 s, "-1:05" as -55 s
+    and "0:75" as 75 s."""
+    import figures as FG
+    fails = []
+    for s, want in (("-0:05", -5.0), ("-1:05", -65.0), ("1:09.5", 69.5), ("0:59.99", 59.99), (" 2:00 ", 120.0)):
+        try:
+            got = FG.parse_time(s)
+        except ValueError as e:
+            got = str(e)
+        if got != want:
+            fails.append(f"figures: the time {s!r} read as {got!r}, not {want}")
+    for s in ("0:75", "1:60"):
+        try:
+            fails.append(f"figures: the time {s!r} read as {FG.parse_time(s)}")
+        except ValueError:
+            pass
+    found = FG.check_moves({"figures": {"a": {"poses": ["....|....|.dD.", ".uU.|....|...."]}},
+                            "sections": [{"from": "0:00", "to": "0:10", "figures": ["a"]}], "bar_line": "-0:05"})
+    if not any("bar" in e and not FG.is_note(e) for e in found):
+        fails.append(f"figures: a bar line at -0:05 not a mistake ({found})")
+    print("figures: times before the song and seconds over 59 read right" if not fails else "figures (times): FAILED")
+    return fails
+
+
+def looks_r1_save_look_checks(tmp: Path) -> list[str]:
+    """look.save_look keeps the look file as it was given: an environment lit by light groups that a v2
+    build played in an older one stays the file's, for a later v4 build; only Glass Desert is kept as
+    Origins. Until 1.9.1 a v2 build kept the older environment, and a later v4 build lost the chosen one."""
+    import lightshow as LS
+    import look as LK
+    fails = []
+    src = tmp / "looks-r1-look.json"
+    src.write_text(json.dumps({"environment": "WeaveEnvironment", "why": "made up",
+                               "colors": {"left": "#c81e1e", "right": "#1e50c8"}}), encoding="utf-8")
+    song = tmp / "looks-r1-look-song"
+    song.mkdir()
+    used = LK.for_format(LK.load_look(None, str(src)), "v2", {"music_type": "pop", "valence": 0.5})
+    LK.save_look(song, str(src), used)
+    later = LK.for_format(LK.load_look(song), "v4")
+    if LS.has_groups(used["environment"]) or later["environment"] != "WeaveEnvironment":
+        fails.append(f"look: a v2 build played {used['environment']}, a later v4 build {later['environment']} "
+                     f"(the file's: WeaveEnvironment)")
+    glass, song2 = tmp / "looks-r1-glass.json", tmp / "looks-r1-glass-song"
+    glass.write_text(json.dumps({"environment": "GlassDesertEnvironment"}), encoding="utf-8")
+    song2.mkdir()
+    LK.save_look(song2, str(glass), LK.load_look(None, str(glass)))
+    kept = json.loads((song2 / ".bsmapper" / "look.json").read_text(encoding="utf-8"))["environment"]
+    if kept != "OriginsEnvironment":
+        fails.append(f"look: a look file naming Glass Desert kept as {kept}")
+    print("look: the song keeps its look file as given (Glass Desert as Origins)" if not fails else "look (saved): FAILED")
+    return fails
+
+
+def looks_r1_colour_number_checks() -> list[str]:
+    """look.to_rgb reads a colour of numbers as 0-1 where none is over 1 or one has a fraction (a light's
+    0-1 colour can go over 1), whole numbers over 1 as 0-255. Until 1.9.1 the largest number alone decided:
+    [1.2, 0.5, 0.5] was read as 0-255, nearly black."""
+    import look as LK
+    fails = []
+    for c, want in (([1.2, 0.5, 0.5], (255, 128, 128)), ({"r": 2, "g": 0.2, "b": 0.2}, (255, 51, 51)),
+                    ([0.91, 0.16, 0.23], (232, 41, 59)), ([1, 0, 0], (255, 0, 0)), ([232, 41, 59], (232, 41, 59)),
+                    ([255.0, 128.0, 0.0], (255, 128, 0)), ("#e8293b", (232, 41, 59))):
+        got = LK.to_rgb(c)
+        if tuple(got) != want:
+            fails.append(f"colours: {c} read as {tuple(got)}, not {want}")
+    print("colours: colours of numbers read as 0-1 or 0-255 by their numbers" if not fails else "colours (numbers): FAILED")
+    return fails
+
+
+def looks_r1_njs_opening_checks() -> list[str]:
+    """njs_events.faults: a level that opens on a calm passage starts at its lower NJS, which is no sudden
+    change in play (a sudden change later still is). Until 1.9.1 check.py called the plugin's own dip at
+    0.00 s sudden."""
+    from types import SimpleNamespace
+    import njs_events as NE
+    calm = (0.0, 20.0)
+    a = SimpleNamespace(loudness=lambda t0, t1: 0.5 if calm[0] <= (t0 + t1) / 2 <= calm[1] else 1.0)
+    times, t = [], 0.5
+    while t < 90.0:
+        times.append(round(t, 3))
+        t += 1.0 if calm[0] <= t <= calm[1] else 0.25
+    ev = [(x["t"], x["p"], x["e"], x["d"]) for x in NE.plan(SimpleNamespace(difficulty="Expert", njs=16.0), a, 120.0, 0.6, times)]
+    said = NE.faults(ev, 16.0, 0.6, times)
+    sudden = NE.faults([(0.0, 0, -1, 0.0), (10.0, 0, -1, -2.0)], 16.0, 0.6, times)
+    fails = []
+    if not ev or ev[0][0] != 0.0 or ev[0][3] >= 0 or any("sudden" in f for f in said) or not any("sudden" in f for f in sudden):
+        fails.append(f"NJS: a level opening on a calm passage ({ev[:2]}): {said}; a sudden change later: {sudden}")
+    print("NJS: a level opening on its calm passage is no sudden change" if not fails else "NJS (opening): FAILED")
+    return fails
+
+
+def looks_r1_danced_twice_checks() -> list[str]:
+    """figures.danced_twice says what plan_bars dances: a long part named with one figure mixes in the song's
+    other figures (not danced twice in a row; check_moves judges the joins with them), and where every
+    figure is named, a stretch between two sections dances them in turn, a one-bar figure twice. Until
+    1.9.1 it left out both, and only a section's own figures were joined."""
+    import random
+    import figures as FG
+    fails = []
+    one_bar = {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.dD."]}
+    other = {"poses": [".uU.|....|....", "....|....|.dD."]}
+    two_bar = {"poses": ["....|....|.dD.", ".uU.|....|...."] * 4}
+    for label, c, bars in (
+            ("a long part with one figure", {"figures": {"slow": two_bar, "quick": other},
+                                             "sections": [{"from": "0:00", "to": "1:20", "figures": ["slow"]}]}, 60),
+            ("a stretch between two sections", {"figures": {"tick": one_bar, "tock": other},
+                                                "sections": [{"from": "0:00", "to": "0:16", "figures": ["tick", "tock"], "repeat": 1},
+                                                             {"from": "0:24", "to": "0:40", "figures": ["tick", "tock"], "repeat": 1}]}, 20),
+            ("two sections back to back", {"figures": {"tick": one_bar, "tock": other},
+                                           "sections": [{"from": "0:00", "to": "0:16", "figures": ["tick", "tock"], "repeat": 1},
+                                                        {"from": "0:16", "to": "0:40", "figures": ["tick", "tock"], "repeat": 1}]}, 20)):
+        figs, secs = FG.song_figures(c, None, None)
+        plan = FG.plan_bars({k: 2.0 * k for k in range(bars)}, {}, figs, secs, random.Random(1))
+        starts = [plan[k]["fig"] for k in sorted(plan) if plan[k]["phase"] == 0.0]
+        twice = {x for x, y in zip(starts, starts[1:]) if x == y}
+        said = {n for n in figs if FG.danced_twice(c, n, figs[n].length)}
+        if said != twice:
+            fails.append(f"figures: {label}: danced twice in a row by the plan {sorted(twice)}, by danced_twice {sorted(said)}")
+        if label == "a long part with one figure" and not any("slow then quick" in e for e in FG.check_moves(c)):
+            fails.append(f"figures: {label}: the joins with the figures mixed in not judged ({FG.check_moves(c)})")
+    print("figures: danced_twice as the bars' plan dances (long parts mixed, stretches between sections)"
+          if not fails else "figures (danced twice): FAILED")
+    return fails
+
+
+def looks_r1_doc_count_checks() -> list[str]:
+    """song-look.md counts the environments of its table as the table lists them. Until 1.9.1 it said 51
+    of a table of 50."""
+    import re
+    doc = (SCRIPTS.parent / "references" / "song-look.md").read_text(encoding="utf-8")
+    said = re.search(r"the (\d+) in\s+the table below", doc)
+    table = {n for line in doc.splitlines() if line.startswith("| ") for n in re.findall(r"`(\w+Environment)`", line)}
+    fails = [] if said and int(said.group(1)) == len(table) else \
+        [f"song-look.md: the table counted as {said.group(1) if said else '?'}, it lists {len(table)}"]
+    print(f"song-look.md: the table's {len(table)} environments counted right" if not fails else "song-look.md (count): FAILED")
+    return fails
+
+
+def looks_r1_doc_example_checks() -> list[str]:
+    """song-moves.md's example moves file passes the checks it teaches: no mistake and no note. Until 1.9.1
+    its figures joined the same way twice (a redesign note when built)."""
+    import re
+    import figures as FG
+    doc = (SCRIPTS.parent / "references" / "song-moves.md").read_text(encoding="utf-8")
+    block = re.search(r"## 6\. The file\s*```json\n(.*?)```", doc, re.S)
+    found = FG.check_moves(json.loads(block.group(1))) if block else ["no example file found"]
+    fails = [f"song-moves.md: the example moves file gets {found}"] if found else []
+    print("song-moves.md: the example moves file passes its own checks" if not fails else "song-moves.md (example): FAILED")
+    return fails
+
+
+def looks_r1_apply_into_checks() -> list[str]:
+    """look.apply_look on levels added to a song keeps what the song's own levels play: their environment
+    where a 2.1.0 Info.dat has no environment list (its _environmentName), their colours where the song
+    has no colour scheme (-1: the environment's own). Until 1.9.1 the look's environment and scheme took
+    the index 0 those levels point at."""
+    import copy
+    from types import SimpleNamespace
+    import look as LK
+    import preview
+    look = {"environment": "NiceEnvironment", "colors": LK.tidy_colors({"left": "#c81e1e", "right": "#1e50c8"})[0]}
+
+    def seen(info, diff):
+        song = SimpleNamespace(info=info, info_version=str(info.get("version") or info.get("_version")))
+        lv = SimpleNamespace(characteristic="Standard", difficulty=diff)
+        return preview.environment_of(song, lv), tuple(preview.level_colors(song, lv)["left"])
+    v21 = {"_version": "2.1.0", "_environmentName": "BigMirrorEnvironment",
+           "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+               {"_difficulty": "ExpertPlus", "_beatmapFilename": "ExpertPlus.dat", "_environmentNameIdx": 0,
+                "_beatmapColorSchemeIdx": 0},
+               {"_difficulty": "Hard", "_beatmapFilename": "Hard.dat"}]}]}
+    v4 = {"version": "4.0.1", "environmentNames": ["BigMirrorEnvironment"], "colorSchemes": [],
+          "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": d, "beatmapDataFilename": f"{d}.dat",
+                                  "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0} for d in ("ExpertPlus", "Hard")]}
+    fails = []
+    for label, info in (("a 2.1.0 Info.dat with no environment list", v21), ("a v4 song with no colour scheme", v4)):
+        info = copy.deepcopy(info)
+        before = seen(info, "ExpertPlus")
+        LK.apply_look(info, look, ["Hard.dat"])
+        after, added = seen(info, "ExpertPlus"), seen(info, "Hard")
+        if after != before or added != ("NiceEnvironment", LK.to_rgb(look["colors"]["left"])):
+            fails.append(f"look: levels added to {label}: the song's own level {before} -> {after}, the added one {added}")
+    print("look: levels added with a look leave the song's own levels as they were" if not fails else "look (added levels): FAILED")
+    return fails
 
 
 def figure_checks() -> list[str]:
@@ -5667,6 +6147,388 @@ def fix_cubes_more_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def fixers_r1_cube_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py on made-up levels: in a level with a block drawn twice (red twice on one spot at one
+    moment, cut two ways) a double written blue first keeps each block in its own entry (until 1.9.1 the
+    level went to a pairing in file order and the double came out crossed); a level whose problem no pass
+    mends is no new file (until 1.9.1 it was rewritten and recorded on every run); and fix_level_checked
+    leaves the song's own level as it was read (until 1.9.1 the passes moved its blocks in place)."""
+    import fix_cubes as FC
+    fails = []
+    rows = [(2.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(60)
+            if 2.0 + k not in (10.0, 11.0, 20.0, 21.0, 30.0, 31.0)]
+    rows += [(10.0, 2, 0, 1, 1), (10.0, 1, 0, 0, 1),          # (a double, written blue first)
+             (20.0, 1, 0, 0, 1), (20.5, 1, 0, 1, 1),          # (blue right behind red: something to mend)
+             (30.0, 0, 0, 0, 1), (30.0, 0, 0, 0, 0)]          # (red drawn twice on one spot, cut two ways)
+    rows.sort(key=lambda r: r[0])                             # (by beat only, as editors write them)
+    song = _mini_song(tmp / "fixers-r1" / "Self Test - Entries", {"Expert": ("ExpertStandard.generated.dat", _v3(rows))})
+    data, _ = FC.fix_level(song.levels[0], song.bpm)
+    at10 = {o["c"]: o["x"] for o in (data or {}).get("colorNotes", []) if abs(float(o["b"]) - 10.0) < 1e-6}
+    if data is None or not at10.get(0, 9) < at10.get(1, -1):
+        fails.append(f"fix_cubes: a double written blue first, in a level with a block drawn twice, came out crossed "
+                     f"or was not written (red's lane {at10.get(0)}, blue's {at10.get(1)})")
+    # a level whose problem (blue right behind red) no pass mends: the passes stood in for by one that changes nothing
+    rows = [(2.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(20) if 2.0 + k not in (10.0, 11.0)]
+    rows += [(10.0, 1, 0, 0, 1), (10.5, 1, 0, 1, 1)]
+    arc = {"b": 4.0, "c": 0, "x": 1, "y": 0, "d": 1, "tb": 6.0, "tx": 1, "ty": 0, "tc": 1}   # (fields left out, as editors do)
+    f = tmp / "fixers-r1" / "Self Test - Unmended"
+    song = _mini_song(f, {"Expert": ("ExpertStandard.generated.dat", _v3(sorted(rows), arcs=[arc]))})
+    keep = FC.fix_notes
+    FC.fix_notes = lambda notes, *a, **k: notes
+    try:
+        data, _ = FC.fix_level(song.levels[0], song.bpm)
+    finally:
+        FC.fix_notes = keep
+    if data is not None:
+        fails.append("fix_cubes: a level no pass changed came back as a new file (rewritten and recorded on every run)")
+    # fix_level_checked works on a copy: the song's own level stays as it was read
+    song = load_song(f)
+    lvl = song.levels[0]
+    before = [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes]
+    data, _ = FC.fix_level_checked(song, lvl, song.bpm)
+    if data is None:
+        fails.append("fix_cubes: fix_level_checked mended nothing in a level with blue right behind red")
+    elif [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes] != before:
+        fails.append("fix_cubes: fix_level_checked moved or turned the song's own blocks in place")
+    print("fixers r1, fix_cubes: each block its own entry, no new file with no change, the song's level left as read"
+          if not fails else "fixers r1, fix_cubes: FAILED")
+    return fails
+
+
+def fixers_r1_arc_checks(tmp: Path) -> list[str]:
+    """fix_arcs.py on made-up levels: an arc ending in the air in a level whose tempo halves is judged on the
+    level's own clock (no block added where the other hand's block comes 0.1 s later on that very spot; until
+    1.9.1 the end was read at the song's one BPM); an arc's end snaps onto a block a hair off on another spot
+    only with the way there clear (until 1.9.1 onto any); two entries alike (a block drawn twice) each keep
+    their own (until 1.9.1 both took the last); and --follow-voice leaves the caller's blocks as they were
+    (voice_arcs.py stood in for; until 1.9.1 its turned and stepped blocks stayed in the caller's level)."""
+    import types
+    import fix_arcs as FA
+    import voice_arcs as VA
+    from bsmap import Note
+    fails = []
+    # 120 BPM, 60 from beat 8: red's arc from beat 18 ends in the air at beat 20 (16 s) in lane 2, middle row,
+    # where a blue block comes at beat 20.1 (16.1 s)
+    rows = [(2.0, 1, 0, 0, 1), (3.0, 2, 0, 1, 1), (4.0, 1, 0, 0, 0), (5.0, 2, 0, 1, 0), (18.0, 1, 0, 0, 1),
+            (20.1, 2, 1, 1, 1), (23.0, 1, 0, 0, 1), (24.0, 2, 0, 1, 0)]
+    arc = {"b": 18.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1, "tb": 20.0, "tx": 2, "ty": 1, "tc": 0, "tmu": 1, "m": 0}
+    raw = {**_v3(rows, arcs=[arc]), "bpmEvents": [{"b": 0, "m": 120}, {"b": 8, "m": 60}]}
+    song = _mini_song(tmp / "fixers-r1" / "Self Test - Arc Tempo", {"Expert": ("ExpertStandard.dat", raw)})
+    acts = [act for _, act, _ in FA.plan(song.levels[0], song)]
+    if acts != ["drop"]:
+        fails.append(f"fix_arcs: an arc ending in the air 0.1 s before the other hand's block on that spot, after the "
+                     f"tempo halved: {acts}, not taken out")
+    # the arc's end onto a block 0.03 beats off on another spot: with red crowding there, not; the way clear, or
+    # the block on the arc's own spot, yes
+    got = []
+    for i, (spot, crowd) in enumerate((((2, 2), True), ((2, 2), False), ((1, 0), True))):
+        rows = [(2.0 + 2 * k, 0, 0, 0, 1 if k % 2 == 0 else 0) for k in range(12)]        # (red keeps time in lane 0)
+        rows += [(8.0, 1, 0, 1, 1), (10.03, *spot, 1, 0), (14.0, 2, 0, 1, 1)] + ([(10.1, 2, 1, 0, 0)] if crowd else [])
+        arc = {"b": 8.0, "c": 1, "x": 1, "y": 0, "d": 1, "mu": 1, "tb": 10.0, "tx": 1, "ty": 0, "tc": 0, "tmu": 1, "m": 0}
+        s = _mini_song(tmp / "fixers-r1" / f"Self Test - Snap {i}", {"Expert": ("ExpertStandard.dat", _v3(sorted(rows), arcs=[arc]))})
+        got.append([act for _, act, _ in FA.plan(s.levels[0], s)])
+    if "snap" in got[0] or got[1] != ["snap"] or got[2] != ["snap"]:
+        fails.append(f"fix_arcs: an arc's end onto a block a hair off on another spot, red crowding there / the way clear "
+                     f"/ on its own spot: {got} (expected no snap, snap, snap)")
+    # two entries alike (a block drawn twice): each block its own
+    entries = [{"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1, "a": 0}, {"b": 4.0, "x": 1, "y": 0, "c": 0, "d": 1, "a": 15}]
+    out = FA.cube_entries(entries, [Note(4.0, 1, 0, 0, 1), Note(4.0, 1, 0, 0, 1)])
+    if sorted(o.get("a") for o in out) != [0, 15]:
+        fails.append(f"fix_arcs: a block drawn twice written back with one entry twice ({[o.get('a') for o in out]})")
+    # --follow-voice: voice_arcs turns a first block and steps a block aside in place, in a span it does not keep
+    lvl = song.levels[0]
+    before = [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes]
+
+    def complete(lv, arcs, chains, *a):
+        lv.notes[0].d, lv.notes[1].x = 8, 3
+        return []
+    keep = {k: getattr(VA, k) for k in ("level_audit", "off_count", "complete", "missing", "count")}
+    VA.level_audit, VA.off_count, VA.complete = (lambda *a, **k: {}), (lambda *a, **k: 0), complete
+    VA.missing, VA.count = (lambda *a, **k: []), (lambda *a, **k: 0)
+    try:
+        ctx = types.SimpleNamespace(voice=types.SimpleNamespace(a=types.SimpleNamespace(onsets=[])))
+        FA.follow_voice(song, lvl, ctx, None, None)
+    finally:
+        for k, v in keep.items():
+            setattr(VA, k, v)
+    if [(n.b, n.x, n.y, n.c, n.d) for n in lvl.notes] != before:
+        fails.append("fix_arcs --follow-voice: the caller's level kept the blocks voice_arcs turned and stepped aside")
+    print("fixers r1, fix_arcs: the level's own clock, snaps with the way clear, entries alike, the caller's blocks kept"
+          if not fails else "fixers r1, fix_arcs: FAILED")
+    return fails
+
+
+def fixers_r1_retime_checks(tmp: Path) -> list[str]:
+    """fix_timing.py's re-timing on made-up levels: a chain moves whole with its first block in v3 and v4
+    files (until 1.9.1 its end moved by the correction at its own moment: at a stretch's edge it came out
+    squashed or ran backwards); a wall a mapper gave a negative length keeps it (until 1.9.1 it became 0
+    long); an object no correction reaches keeps its beat exactly, in a v4 level on two tempo regions (until
+    1.9.1 every beat was rounded on the way); and a level thinned from another takes every round of that
+    level's correction (the measures stood in for; until 1.9.1 only the first)."""
+    import contextlib
+    import io
+    import types
+    import fix_timing as FT
+    import timing as TM
+    from bsmap import Level, Song, parse_beatmap
+    fails = []
+
+    def level(song, raw):
+        ver, notes, bombs, walls, arcs, chains, _ = parse_beatmap(raw)
+        lv = Level("Expert", "Standard", "ExpertStandard.dat", ver, 16.0, 0.0, notes, bombs, walls, arcs, chains, raw, None)
+        song.timeline(lv)
+        return lv
+
+    plain = Song(tmp, tmp / "Info.dat", {}, "2.1.0", "Self Test", "Self Test", 120.0, "song.egg", 0.0)
+    # a stretch from 5 to 10 s ends on red's block at beat 20 (10 s), where a chain a quarter beat long starts;
+    # a wall of negative length (a fake wall) at beat 14
+    rows = [(10.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(11)] + [(24.0, 1, 0, 0, 1)]
+    raw3 = {**_v3(rows, walls=[(14.0, 0, 0, -1.0, 1, 5)]),
+            "burstSliders": [{"b": 20.0, "x": 1, "y": 0, "c": 0, "d": 1, "tb": 20.25, "tx": 1, "ty": 0, "sc": 4, "s": 1}]}
+    raw4 = {"version": "4.0.0", "colorNotes": [{"b": r[0], "r": 0, "i": 0} for r in rows],
+            "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1, "a": 0}], "bombNotes": [], "bombNotesData": [],
+            "obstacles": [{"b": 14.0, "r": 0, "i": 0}], "obstaclesData": [{"x": 0, "y": 0, "d": -1.0, "w": 1, "h": 5}],
+            "arcs": [], "arcsData": [], "chains": [{"hb": 20.0, "tb": 20.25, "hr": 0, "tr": 0, "i": 0, "ci": 0}],
+            "chainsData": [{"tx": 1, "ty": 0, "c": 4, "s": 1}], "spawnRotations": [], "spawnRotationsData": []}
+    lv3 = level(plain, raw3)
+    bad = []
+    for lag in (0.06, 0.12):
+        st_ = [{"t0": 5.0, "t1": 10.0, "lag": lag}]
+        o3, o4 = FT.retime_raw(raw3, plain, lv3, 0.0, st_), FT.retime_raw(raw4, plain, lv3, 0.0, st_)
+        ch3, ch4 = o3["burstSliders"][0], o4["chains"][0]
+        head = next(o["b"] for o in o3["colorNotes"] if o["c"] == 0 and abs(o["b"] - 20.0) < 0.5)
+        w4 = o4["obstaclesData"][o4["obstacles"][0]["i"]]["d"]
+        if abs(ch3["tb"] - ch3["b"] - 0.25) > 1e-3 or abs(ch4["tb"] - ch4["hb"] - 0.25) > 1e-3 or abs(ch3["b"] - head) > 1e-3:
+            bad.append(f"lag {lag}: chain v3 {ch3['b']}-{ch3['tb']}, v4 {ch4['hb']}-{ch4['tb']}, its block at {head}")
+        if o3["obstacles"][0]["d"] != -1.0 or w4 != -1.0:
+            bad.append(f"lag {lag}: the fake wall's length {o3['obstacles'][0]['d']} (v3), {w4} (v4)")
+    if bad:
+        fails.append(f"fix_timing: a re-timed stretch's chain or fake wall: {bad}")
+    # a v4 level on two tempo regions (120 BPM to 10 s, 120 BPM on twice the beats after): a stretch from 12 to 18 s
+    regions = Song(tmp, tmp / "Info.dat", {}, "4.0.1", "Self Test", "Self Test", 120.0, "song.egg", 0.0,
+                   regions=[(0.0, 10.0, 0.0, 20.0), (10.0, 40.0, 20.0, 80.0)])
+    rawc = {"version": "4.0.0", "colorNotes": [{"b": 2.123456 + 1.5 * k, "r": 0, "i": k % 2} for k in range(40)],
+            "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1, "a": 0}, {"x": 2, "y": 0, "c": 1, "d": 1, "a": 0}],
+            "bombNotes": [{"b": 33.333333, "r": 0, "i": 0}], "bombNotesData": [{"x": 0, "y": 2}],
+            "obstacles": [{"b": 5.555555, "r": 0, "i": 0}, {"b": 40.777777, "r": 0, "i": 0}],
+            "obstaclesData": [{"x": 0, "y": 0, "d": 1.234567, "w": 1, "h": 5}],
+            "arcs": [], "arcsData": [], "chains": [], "chainsData": []}
+    outc = FT.retime_raw(rawc, regions, level(regions, rawc), 0.0, [{"t0": 12.0, "t1": 18.0, "lag": 0.04}])
+    objs = list(zip(rawc["colorNotes"] + rawc["bombNotes"] + rawc["obstacles"],
+                    outc["colorNotes"] + outc["bombNotes"] + outc["obstacles"]))
+    inside = [(a["b"], o["b"]) for a, o in objs if 11.9 <= regions.beat_to_sec(a["b"]) <= 18.1]
+    outside = [(a["b"], o["b"]) for a, o in objs if not 11.8 <= regions.beat_to_sec(a["b"]) <= 18.2]
+    if any(a == o for a, o in inside) or any(a != o for a, o in outside) or outc["obstaclesData"] != rawc["obstaclesData"]:
+        fails.append(f"fix_timing: in a v4 level on two tempo regions, objects outside the re-timed stretch changed "
+                     f"({[x for x in outside if x[0] != x[1]][:3]}) or ones inside it did not move")
+    # a level thinned from another (every other pair of its blocks) when the denser one is re-timed in two rounds
+    f = tmp / "fixers-r1" / "Self Test - Rounds"
+    rows = [(4.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(48)]
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", _v3(rows)),
+                   "Hard": ("HardStandard.dat", _v3([r for k, r in enumerate(rows) if k % 4 < 2]))})
+    (f / "song.egg").write_bytes(b"\0")
+    first = {"whole": None, "stretches": [{"t0": 5.0, "t1": 10.0, "lag": -0.04}], "measured": True}
+    second = {"whole": None, "stretches": [{"t0": 6.0, "t1": 8.0, "lag": -0.02}], "measured": True}
+    none = {"whole": None, "stretches": [], "measured": True}
+    seen: dict = {}
+    later = [second]
+
+    def findings(song, lv, music, grid, audio_timed):
+        seen[lv.filename] = seen.get(lv.filename, 0) + 1
+        return {"off_time": [], "drift": first if seen[lv.filename] == 1 else none}
+    keep = (check.timing_findings, TM.music_of, TM.grid_of, TM.drift, FT.ladder)
+    check.timing_findings, FT.ladder = findings, (lambda *a, **k: [1.0, 2.0])
+    TM.music_of, TM.grid_of = (lambda *a, **k: types.SimpleNamespace()), (lambda *a, **k: types.SimpleNamespace(trusted=True, mult=1))
+    TM.drift = lambda *a, **k: later.pop(0) if later else none
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            rep = FT.fix_song(f, None, True)
+    finally:
+        check.timing_findings, TM.music_of, TM.grid_of, TM.drift, FT.ladder = keep
+    got = {r["level"]: (sum(c.startswith("re-timed") for c in r.get("changes", [])), r.get("kept")) for r in rep}
+    if got.get("Expert") != (2, True) or got.get("Hard") != (2, True):
+        fails.append(f"fix_timing: a level thinned from one re-timed in two rounds: (rounds, kept) {got}, both (2, True) expected")
+    print("fixers r1, fix_timing: chains whole, fake walls kept, untouched beats exact, every round for a thinned level"
+          if not fails else "fixers r1, fix_timing: FAILED")
+    return fails
+
+
+def fixers_r1_one_saber_timing_checks(song, tmp: Path) -> list[str]:
+    """fix_timing.py on a made-up One Saber level made from the audio (on the self-test's song): blue cuts on
+    the kicks, and an arc lands 40 ms after a beat where nothing sounds (check.py: off the beat). fix_timing
+    moves the block, and the arc's end with it, onto the beat, and check.py finds the level in time (until
+    1.9.1 it left One Saber levels as they were, while check.py sent the user to it for them)."""
+    import contextlib
+    import io
+    import fix_timing as FT
+    import timing as TM
+    fails = []
+    f = _copy_song(song, tmp, "fixers-r1-one-saber")
+    fn = "HardOneSaber.audio.generated.dat"
+    beats = sorted([float(b) for b in range(4, 133, 2)] + [67.08])
+    rows = [(b, 2, 0, 1, 1 if k % 2 == 0 else 0) for k, b in enumerate(beats)]
+    d = {b: r[4] for b, r in zip(beats, rows)}
+    arc = {"b": 66.0, "c": 1, "x": 2, "y": 0, "d": d[66.0], "mu": 1, "tb": 67.08, "tx": 2, "ty": 0, "tc": d[67.08],
+           "tmu": 1, "m": 0}
+    (f / fn).write_text(json.dumps(_v3(rows, arcs=[arc])), encoding="utf-8")
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    info["_difficultyBeatmapSets"].append({"_beatmapCharacteristicName": "OneSaber", "_difficultyBeatmaps": [
+        {"_difficulty": "Hard", "_difficultyRank": 5, "_beatmapFilename": fn, "_noteJumpMovementSpeed": 10.0,
+         "_noteJumpStartBeatOffset": 0.0}]})
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+
+    def judged():
+        s = load_song(f)
+        lv = next(x for x in s.levels if x.characteristic == "OneSaber")
+        music = TM.music_of(f / s.song_file)
+        grid = TM.grid_of(music, s.bpm)
+        ht = TM.human_timed(s.levels)
+        return lv, check.timing_findings(s, lv, music, grid, lv.generated and id(lv) not in ht)["off_time"]
+    lv, off0 = judged()
+    land = next(n.t for n in lv.notes if abs(n.b - 67.08) < 1e-6)
+    if not any(abs(o["t"] - land) < 0.01 for o in off0):
+        fails.append(f"one saber timing: the arc's end 40 ms after the beat is not found off time ({off0}): the case tests nothing")
+    with contextlib.redirect_stdout(io.StringIO()):
+        FT.main([str(f), "--levels", "Hard"])
+    lv, off1 = judged()
+    there = [n.b for n in lv.notes if 66.5 < n.b < 67.5]
+    tails = [float(s_["tb"]) for s_ in lv.raw.get("sliders", [])]
+    if off1 or len(there) != 1 or abs(there[0] - 67.0) > 0.02 or not any(abs(t - there[0]) < 1e-3 for t in tails):
+        fails.append(f"one saber timing: fix_timing left the arc's end off the beat (block at {there}, arc ends {tails}, "
+                     f"off time {off1})")
+    print("fixers r1, fix_timing on One Saber: the arc's end moved onto the beat" if not fails
+          else "fixers r1, fix_timing on One Saber: FAILED")
+    return fails
+
+
+def _r1_v4_song(folder: Path, regions: list, level: dict) -> Path:
+    """A made-up v4 song folder (Info.dat, AudioData.dat with these tempo regions (sec0, sec1, beat0, beat1),
+    an empty lightshow) with one Standard Expert level, Expert.dat; no audio."""
+    folder.mkdir(parents=True)
+    fs = 44100
+    info = {"version": "4.0.1", "song": {"title": folder.name, "subTitle": "", "author": "Self Test"},
+            "audio": {"songFilename": "song.egg", "songDuration": regions[-1][1], "audioDataFilename": "AudioData.dat",
+                      "bpm": 120.0, "lufs": 0, "previewStartTime": 0, "previewDuration": 10},
+            "songPreviewFilename": "song.egg", "coverImageFilename": "", "environmentNames": ["DefaultEnvironment"],
+            "colorSchemes": [], "difficultyBeatmaps": [
+                {"characteristic": "Standard", "difficulty": "Expert", "beatmapAuthors": {"mappers": [], "lighters": []},
+                 "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0, "noteJumpMovementSpeed": 16,
+                 "noteJumpStartBeatOffset": 0, "lightshowDataFilename": "Lightshow.dat", "beatmapDataFilename": "Expert.dat"}]}
+    audio_data = {"version": "4.0.0", "songChecksum": "", "songSampleCount": int(regions[-1][1] * fs), "songFrequency": fs,
+                  "bpmData": [{"si": int(s0 * fs), "ei": int(s1 * fs), "sb": b0, "eb": b1} for s0, s1, b0, b1 in regions],
+                  "lufsData": []}
+    for name, data in (("Info.dat", info), ("AudioData.dat", audio_data), ("Expert.dat", level),
+                       ("Lightshow.dat", {"version": "4.0.0", "basicEvents": [], "basicEventsData": []})):
+        (folder / name).write_text(json.dumps(data), encoding="utf-8")
+    return folder
+
+
+def fixers_r1_wall_checks(tmp: Path) -> list[str]:
+    """fix_walls.py on made-up v4 songs: a wall over a block where the song's tempo map runs twice as fast is
+    cut by the seconds around the block on the level's own clock (until 1.9.1 by the level's own tempo
+    changes only: on a tempo map the piece before ended half a second too close); and a v4 wall's custom
+    data, in its moment and its shape row, stays with the pieces cut from it (until 1.9.1 it was lost)."""
+    import contextlib
+    import io
+    import fix_walls as FW
+    fails = []
+
+    def level(walls):
+        return {"version": "4.0.0",
+                "colorNotes": [{"b": 8.0, "r": 0, "i": 0}, {"b": 50.0, "r": 0, "i": 1}, {"b": 52.0, "r": 0, "i": 2}],
+                "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1, "a": 0}, {"x": 0, "y": 0, "c": 0, "d": 1, "a": 0},
+                                   {"x": 3, "y": 0, "c": 1, "d": 1, "a": 0}],
+                "bombNotes": [], "bombNotesData": [], "arcs": [], "arcsData": [], "chains": [], "chainsData": [],
+                "spawnRotations": [], "spawnRotationsData": [], **walls}
+    # 120 BPM, twice as fast from 10 s (beat 20): red's block at beat 50 (17.5 s) in lane 0, under a wall there
+    # from beat 40 (15 s) to 60 (20 s)
+    f = _r1_v4_song(tmp / "fixers-r1" / "Self Test - Wall Regions", [(0.0, 10.0, 0.0, 20.0), (10.0, 30.0, 20.0, 100.0)],
+                    level({"obstacles": [{"b": 40.0, "r": 0, "i": 0}],
+                           "obstaclesData": [{"x": 0, "y": 0, "d": 20.0, "w": 1, "h": 5}]}))
+    with contextlib.redirect_stdout(io.StringIO()):
+        FW.main([str(f)])
+    lv = load_song(f).levels[0]
+    t = next(n.t for n in lv.notes if n.b == 50.0)
+    lane0 = [(round(w.t, 3), round(w.t_end, 3)) for w in lv.walls if w.x == 0]
+    over = [p for p in lane0 if p[0] < t + FW.GAP_S - 1e-3 and p[1] > t - (FW.HIDE_S + FW.HIDE_PAD_S) + 1e-3]
+    if not lane0 or over:
+        fails.append(f"fix_walls: on a tempo map, the wall over a block at {t:.2f} s cut to {lane0} (a piece within "
+                     f"{FW.HIDE_S + FW.HIDE_PAD_S:.2f} s before it or {FW.GAP_S:.2f} s after)")
+    # 120 BPM all through: the same wall and block, the wall with custom data in its moment and in its shape row
+    f = _r1_v4_song(tmp / "fixers-r1" / "Self Test - Wall Data", [(0.0, 30.0, 0.0, 60.0)],
+                    level({"obstacles": [{"b": 40.0, "r": 0, "i": 0, "customData": {"track": "wallA"}}],
+                           "obstaclesData": [{"x": 0, "y": 0, "d": 20.0, "w": 1, "h": 5,
+                                              "customData": {"color": [0.2, 0.4, 0.6, 1.0]}}]}))
+    with contextlib.redirect_stdout(io.StringIO()):
+        FW.main([str(f)])
+    raw = json.loads((f / "Expert.dat").read_text(encoding="utf-8"))
+    rows = raw.get("obstaclesData", [])
+    pieces = [(o.get("customData"), rows[o["i"]].get("customData") if 0 <= o.get("i", -1) < len(rows) else None)
+              for o in raw.get("obstacles", [])]
+    if len(pieces) < 2 or any(p != ({"track": "wallA"}, {"color": [0.2, 0.4, 0.6, 1.0]}) for p in pieces):
+        fails.append(f"fix_walls: a v4 wall's custom data not kept by the pieces cut from it: {pieces}")
+    print("fixers r1, fix_walls: cut by the level's own clock on a tempo map, a v4 wall's custom data kept"
+          if not fails else "fixers r1, fix_walls: FAILED")
+    return fails
+
+
+def fixers_r1_idle_wall_checks(tmp: Path) -> list[str]:
+    """idle_walls.py on a made-up level whose first block comes at 12 s, in a song whose audio is 3 s ahead of
+    its levels (a time offset of 3 s): no wall in the level's first seconds (LEAD_S; until 1.9.1 the lead-in
+    was measured on the audio's clock and walls came at once), and a bar is heard where it sounds: with the
+    audio silent until 9 s, the bar from 6 s (the audio's 9 s) gets walls and the one from 4 s none (until
+    1.9.1 each bar was heard 3 s early)."""
+    import types
+    import idle_walls as IW
+    fails = []
+    f = tmp / "fixers-r1" / "Self Test - Idle Offset"
+    _mini_song(f, {"Expert": ("ExpertStandard.dat", _v3([(24.0 + k, 1 + k % 2, 0, k % 2, 1) for k in range(16)]))})
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    info["_songTimeOffset"] = 3.0
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    song = load_song(f)
+    lvl = song.levels[0]
+    walls, _ = IW.plan(song, lvl, None, 8.0)
+    early = sorted(round(w["b"] * 0.5, 2) for w in walls if w["b"] * 0.5 < IW.LEAD_S)
+    if not walls or early:
+        fails.append(f"idle_walls: with a time offset, walls in the level's first {IW.LEAD_S} s: {early} s")
+    asked = []
+
+    def loudness(t0, t1):
+        asked.append((round(t0, 3), round(t1, 3)))
+        return 1.0 if t1 - t0 > 20 or t0 >= 9.0 else 0.0
+    walls, _ = IW.plan(song, lvl, types.SimpleNamespace(duration=60.0, loudness=loudness), 8.0)
+    bars = {b0: [w for w in walls if b0 <= w["b"] < b0 + 4] for b0 in (8.0, 12.0)}
+    heard = [w for w in asked if w[1] - w[0] <= 20]          # (each bar's 2 s, at the audio's time: the level's + 3 s)
+    if bars[8.0] or not bars[12.0] or heard != [(7.0, 9.0), (9.0, 11.0), (11.0, 13.0), (13.0, 15.0)]:
+        fails.append(f"idle_walls: with a time offset, the bars not heard at the audio's time ({heard}): walls in the "
+                     f"bar from 4 s {len(bars[8.0])} (silent), from 6 s {len(bars[12.0])} (sounding)")
+    print("fixers r1, idle_walls: lead-in on the level's clock, bars heard at the audio's"
+          if not fails else "fixers r1, idle_walls: FAILED")
+    return fails
+
+
+def fixers_r1_wiki_checks(tmp: Path) -> list[str]:
+    """fix_wiki.py on a made-up generated level: red's two-block hit at beat 20 (a down cut below an up cut,
+    a chain going up from the upper one) between red's up cuts: what the fix does with the stack leaves the
+    chain's first block cut along its chain (until 1.9.1 the stack was turned down, the chain still going up)."""
+    import fix_wiki as FWK
+    fails = []
+    rows = [(4.0 + k, 2, 0, 1, 1 if k % 2 == 0 else 0) for k in range(30)]               # (blue keeps time in lane 2)
+    rows += [(18.0, 1, 0, 0, 1), (19.0, 1, 0, 0, 0), (20.0, 1, 0, 0, 1), (20.0, 1, 1, 0, 0), (21.0, 1, 0, 0, 0),
+             (22.0, 1, 0, 0, 1)]
+    raw = {**_v3(sorted(rows)),
+           "burstSliders": [{"b": 20.0, "x": 1, "y": 1, "c": 0, "d": 0, "tb": 20.25, "tx": 1, "ty": 2, "sc": 3, "s": 1}]}
+    song = _mini_song(tmp / "fixers-r1" / "Self Test - Wiki Chain", {"Expert": ("ExpertStandard.generated.dat", raw)})
+    data, _, log = FWK.fix_level(song, song.levels[0])
+    out = data or raw
+    head = [o["d"] for o in out["colorNotes"] if o["b"] == 20.0 and o["c"] == 0 and (o["x"], o["y"]) == (1, 1)]
+    if head != [out["burstSliders"][0]["d"]]:
+        fails.append(f"fix_wiki: a chain's first block turned away from its chain ({head}, the chain {out['burstSliders'][0]['d']}; {log})")
+    print("fixers r1, fix_wiki: a chain's first block keeps its cut" if not fails else "fixers r1, fix_wiki: FAILED")
+    return fails
+
+
 def torn_pose_fix_checks() -> list[str]:
     """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
     cuts with it, rests 2.5 s and comes back on the other swing, so its next six blocks are cut opposite
@@ -6580,6 +7442,629 @@ def grid_alignment_checks(tmp: Path) -> list[str]:
         fails.append("tempo map: a tracker wandering around a studio band's steady sounds made one")
     print("grid: the beats' sounds on the grid's beats (lead added or cut), beats onto the grid, tempo maps for a "
           "drifting band only" if not fails else "grid: FAILED")
+    return fails
+
+
+def songbuild_r1_tempo_count_checks() -> list[str]:
+    """A tempo map counts every beat of the music (create_song.fit_tempo_map): a steady click track at 118.2 BPM
+    whose tracked beats lie on the analysis's frames (11.6 ms, a beat 43.7 frames long, so its gaps are 43 and 44
+    frames by turns) gets no region that counts 16 beats where the music has 17 (1.9.0's dips to 112 BPM: the
+    count carried what each gap left over against their median, a whole frame off); where the count goes wrong
+    anyway (that carry put back for the test) no map rather than a lost beat; and an intro that wavers at
+    another tempo for 24 s, before the first window that keeps one, is counted beat for beat from the lead-in's
+    end, at every place of the bar line."""
+    import types
+    CS = create_song
+    fails = []
+    hop = 512 / 44100
+
+    def song(times):
+        end = float(times[-1]) + 2.0
+        a = types.SimpleNamespace(hop_s=hop, flux_low=np.zeros(int((end + 2.0) / hop)), duration=end,
+                                  onsets=np.asarray(times, float))
+        for t in times:
+            a.flux_low[int(round(t / hop))] = 1.0
+        return a
+
+    def stray(regions, music, start=0.0):
+        """The most a music beat at or after `start` lies off its own number on the map (the numbers lined up on
+        the middle third of the song)."""
+        tm = CS.TempoMap(regions)
+        mb = np.array([tm.sec_to_beat(float(t)) for t in music])
+        n = np.arange(len(music), dtype=float)
+        mid = slice(len(music) // 3, 2 * len(music) // 3)
+        d = mb - (n + float(np.round(np.median(mb[mid] - n[mid]))))
+        return float(np.max(np.abs(d[np.asarray(music) >= start])))
+    music = 1.0 + np.arange(600) * 60.0 / 118.2
+    tracked = np.round(music / hop) * hop
+    a = song(music)
+    regs = CS.fit_tempo_map(tracked, 118.59, a, a.duration, 0, keep=True)
+    if not regs or stray(regs, music) > 0.25:
+        fails.append(f"tempo map: a steady 118.2 BPM click track tracked on the frames counted off the music: "
+                     f"{[round((r[3] - r[2]) / (r[1] - r[0]) * 60, 1) for r in regs]} BPM, a click up to "
+                     f"{stray(regs, music) if regs else 0:.2f} beats off its number")
+
+    def carried(beats, spb):
+        d = np.diff(np.asarray(beats, dtype=float))
+        one = (d > spb / (1 + CS.TEMPO_STEP)) & (d < spb * (1 + CS.TEMPO_STEP))
+        out, cum = [0], 0.0
+        for k in range(len(d)):
+            near = d[max(0, k - 8):k + 9][one[max(0, k - 8):k + 9]]
+            cum += float(d[k]) / (float(np.median(near)) if len(near) else spb)
+            out.append(int(np.floor(cum + 0.5)))
+        return np.asarray(out, dtype=float)
+    own = CS.beat_count
+    CS.beat_count = carried
+    try:
+        regs_c = CS.fit_tempo_map(tracked, 118.59, a, a.duration, 0, keep=True)
+    finally:
+        CS.beat_count = own
+    if regs_c and stray(regs_c, music) >= 0.5:
+        fails.append(f"tempo map: a count that lost beats made a map that loses them "
+                     f"({stray(regs_c, music):.2f} beats off) instead of none")
+    rng = np.random.default_rng(3)
+    intro = 0.42 + np.arange(50) * 0.48 + rng.uniform(-0.04, 0.04, 50)
+    music2 = np.concatenate([intro, intro[-1] + 0.48 + np.arange(200) * 0.5])
+    a2 = song(music2)
+    for bar in range(4):
+        regs2 = CS.fit_tempo_map(np.round(music2 / hop) * hop, 121.0, a2, a2.duration, bar, keep=True)
+        start = regs2[1][0] if len(regs2) > 1 and regs2[0][3] <= 8 else 0.0    # (beats in a lead-in squeezed)
+        if not regs2 or stray(regs2, music2, start) >= 0.5:
+            fails.append(f"tempo map: an intro wavering at 125 BPM before a steady 120 counted off the music (bar "
+                         f"line at {bar}): a beat up to {stray(regs2, music2, start) if regs2 else 0:.2f} beats off its number")
+    print("tempo map: every beat counted (a click track on the frames, a wavering intro), no map rather than a lost "
+          "beat" if not fails else "tempo map: FAILED")
+    return fails
+
+
+def songbuild_r1_singing_order_checks() -> list[str]:
+    """build_levels reads the voice's syllable attacks and the lead line off the lyric lines as it sings them
+    (a made-up voice and aligner, the build stopped where it tracks the beats): plain lyrics once the voice has
+    timed them, a line given 1.5 s late once moved to where the voice sings it. Until 1.9.1 plain lyrics gave no
+    attacks at all and a moved line kept those of where it had been."""
+    import types
+    import align
+    import vocals
+    CS = create_song
+    hop = 0.01
+    fails = []
+
+    class Stop(Exception):
+        pass
+
+    def voice_of(onsets):
+        t_ = np.arange(3000) * hop                       # (it sings from its first attack to its last)
+        va = types.SimpleNamespace(hop_s=hop, onsets=np.asarray(onsets, dtype=float),
+                                   rms=np.where((t_ >= onsets[0]) & (t_ <= onsets[-1] + 0.25), 0.5, 0.0))
+        return types.SimpleNamespace(a=va, notes=[{"t": float(t), "strength": 1.0, "joined": False} for t in onsets],
+                                     holds=[], runs=[], split_holds=lambda onsets_: None)
+
+    def run(lyrics, voice, placed, moved_to):
+        """a's lyric lines, attacks and the lines attach_lead saw, after build_levels' singing steps."""
+        a = types.SimpleNamespace(hop_s=hop, flux=np.zeros(3000), onsets=np.arange(0.0, 30.0, 0.5), duration=30.0,
+                                  frame=lambda t: int(max(0, min(2999, round(t / hop)))))
+        seen = {}
+        real = (vocals.available, vocals.voice, vocals.cached_stem, vocals.stem_model, vocals.parts, vocals.stem_path,
+                align.time_plain, align.voice_words, align.sung_after_pause, CS.A.track_beats, CS.attach_lead)
+
+        def words(path, lines):
+            got = moved_to or list(lines)
+            return ([{"t": t0 + 0.1, "end": t0 + 0.4, "score": 0.9, "line": i, "word": "x"}
+                     for i, (t0, _, _) in enumerate(got)], got, [bool(moved_to)] * len(got),
+                    {"own": len(got) if moved_to else 0, "median": -1.5 if moved_to else 0.0, "stopped": []})
+
+        def stop(*args_, **kw_):
+            raise Stop()
+
+        def lead(a_, info_=None):
+            seen["lead_lines"] = [round(x[0], 2) for x in a_.lyrics]
+            a_.lead = None
+        try:
+            vocals.available, vocals.voice = (lambda: True), (lambda p: voice)
+            vocals.cached_stem, vocals.stem_model = (lambda p: None), (lambda p: "made-up")
+            vocals.parts, vocals.stem_path = (lambda p, pitch=False: None), (lambda p, folder=None: Path("voice.flac"))
+            align.time_plain = lambda path, plain: {"lines": list(placed), "left_out": []}
+            align.voice_words, align.sung_after_pause = words, (lambda given, w: [])
+            CS.A.track_beats, CS.attach_lead = stop, lead
+            try:
+                CS.build_levels(Path("made-up song.ogg"), [], bpm=120.0, a=a, lyrics=lyrics, title="Made Up", info={})
+            except Stop:
+                pass
+        finally:
+            (vocals.available, vocals.voice, vocals.cached_stem, vocals.stem_model, vocals.parts, vocals.stem_path,
+             align.time_plain, align.voice_words, align.sung_after_pause, CS.A.track_beats, CS.attach_lead) = real
+        return a, seen
+
+    lines = [(10.0, "Mira tolu vani", 14.8), (15.0, "Vela hoka suna", 19.8)]
+    a, _ = run(CS.Lyrics([], plain=[t for _, t, _ in lines]), voice_of(np.arange(10.0, 20.0, 0.5)), lines, None)
+    att = len(getattr(a, "voice_attacks", []))
+    if [x[0] for x in a.lyrics] != [10.0, 15.0] or att != 20 or int(np.sum(getattr(a, "syll", 0))) != 20:
+        fails.append(f"singing: plain lyrics timed from the voice give {att} of its 20 syllable attacks")
+    late = [(11.5, "Mira tolu vani", 15.5)]
+    a, seen = run(CS.Lyrics(late), voice_of(np.arange(10.0, 14.0, 0.25)), [], [(10.0, "Mira tolu vani", 14.0)])
+    va = sorted(float(x) for x in getattr(a, "voice_attacks", []))
+    if len(va) != 16 or (va and va[0] != 10.0) or seen.get("lead_lines") != [10.0]:
+        fails.append(f"singing: a line moved 1.5 s earlier onto the voice keeps {len(va)} of its 16 attacks "
+                     f"(first {va[0] if va else None}), the lead line read off the lines at {seen.get('lead_lines')}")
+    print("singing: the voice's attacks and the lead line read off the lines as sung (plain lyrics timed, lines "
+          "moved onto the voice)" if not fails else "singing: FAILED")
+    return fails
+
+
+def songbuild_r1_force_given_checks(wav: Path, tmp: Path) -> list[str]:
+    """create_song.py --force over a song it made, given the moves, lyrics and look that song keeps in its own
+    .bsmapper (SKILL.md: pass the same files again): the new song keeps all three, the moves and lyrics where the
+    first build put them (on the song's audio already: not moved by its lead-in a second time). Until 1.9.1 they
+    were gone with the old folder before they were kept (the build stopped, or kept none) and were moved twice."""
+    import contextlib
+    import io
+    fails = []
+    out = tmp / "force-given"
+    out.mkdir()
+    mf, lf, kf = tmp / "force-moves.json", tmp / "force-lyrics.lrc", tmp / "force-look.json"
+    mf.write_text(json.dumps(SELFTEST_MOVES), encoding="utf-8")
+    lf.write_text("[00:08.00]Tavi mora lun\n[00:12.00]Sena kilo dava\n[00:16.00]\n", encoding="utf-8")
+    kf.write_text(json.dumps({"environment": "TheWeekndEnvironment",
+                              "colors": {"left": "#e8293b", "right": "#2f7bff", "walls": "#a0182a"}}), encoding="utf-8")
+    base = [str(wav), "--out", str(out), "--seed", "1", "--format", "v3", "--difficulties", "Normal"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        create_song.main(base + ["--moves", str(mf), "--lyrics", str(lf), "--look", str(kf)])
+    keep = next(out.iterdir()) / ".bsmapper"
+    names = ("moves.json", "lyrics.lrc", "look.json")
+    first = {n: (keep / n).read_text(encoding="utf-8") for n in names}
+    err = None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main(base + ["--force", "--moves", str(keep / names[0]), "--lyrics", str(keep / names[1]),
+                                     "--look", str(keep / names[2])])
+    except (Exception, SystemExit) as e:                    # noqa: BLE001  (the old build stopped here)
+        err = e
+    again = {n: (keep / n).read_text(encoding="utf-8") if (keep / n).exists() else None for n in names}
+    moved = [n for n in names if again[n] is not None and again[n] != first[n]]
+    if err is not None or None in again.values() or moved:
+        fails.append(f"--force given the song's own moves, lyrics and look: {err!r}; kept "
+                     f"{[n for n in names if again[n] is not None]}, moved again {moved}")
+    # (--into a song with a 2 s lead-in, given another song's saved files, 1.5 s on that song's audio: 0.5 s on)
+    into, other = tmp / "force-into", tmp / "force-other"
+    for f_, sh in ((into, 2.0), (other, 1.5)):
+        (f_ / ".bsmapper").mkdir(parents=True)
+        (f_ / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"shift_s": sh}), encoding="utf-8")
+    sm = create_song.moves_shift(into, str(other / ".bsmapper" / "moves.json"))
+    sl = create_song.lyrics_shift(into, str(other / ".bsmapper" / "lyrics.lrc"))
+    if abs(sm - 0.5) > 1e-9 or abs(sl - 0.5) > 1e-9:
+        fails.append(f"--into given another song's saved moves and lyrics: moved {sm:+.2f} s and {sl:+.2f} s, not "
+                     "+0.50 s (they are on that song's audio)")
+    print("--force: the song's own moves, lyrics and look given again are kept where they were" if not fails
+          else "--force: FAILED")
+    return fails
+
+
+def songbuild_r1_into_marks_checks(tmp: Path) -> list[str]:
+    """create_song.py --into a made-up song that has every Standard level, given --music-type and --instrumental
+    (SKILL.md: that sets the type for a song already in the library): nothing is built, both are kept with the
+    song and said; with --dry-run nothing is written. Until 1.9.1 such a song kept neither."""
+    import contextlib
+    import io
+    fails = []
+    diffs = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
+    level = {"_version": "2.0.0", "_notes": [{"_time": 4, "_lineIndex": 1, "_lineLayer": 0, "_type": 0,
+                                              "_cutDirection": 1}], "_obstacles": [], "_events": []}
+    info = {"_version": "2.0.0", "_songName": "Made Up Tune", "_songAuthorName": "Nobody", "_beatsPerMinute": 120,
+            "_songTimeOffset": 0, "_songFilename": "song.egg", "_coverImageFilename": "cover.png",
+            "_environmentName": "DefaultEnvironment",
+            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+                {"_difficulty": d, "_difficultyRank": r, "_beatmapFilename": f"{d}Standard.dat",
+                 "_noteJumpMovementSpeed": 10, "_noteJumpStartBeatOffset": 0} for d, r in zip(diffs, (1, 3, 5, 7, 9))]}]}
+    got = {}
+    for name, extra in (("dry", ["--dry-run"]), ("kept", [])):
+        f = tmp / f"into-marks-{name}"
+        f.mkdir()
+        for d in diffs:
+            (f / f"{d}Standard.dat").write_text(json.dumps(level), encoding="utf-8")
+        (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            create_song.main(["--into", str(f), "--music-type", "rock", "--instrumental"] + extra)
+        got[name] = (create_song.song_music_type(f), create_song.song_instrumental(f), said.getvalue())
+    if got["kept"][:2] != ("rock", True) or "rock" not in got["kept"][2] or got["dry"][:2] != (None, False):
+        fails.append(f"--into --music-type on a song with every level: kept {got['kept'][:2]} ({got['kept'][2]!r}), "
+                     f"with --dry-run {got['dry'][:2]}")
+    print("--into --music-type and --instrumental kept on a song with every level" if not fails
+          else "--into marks: FAILED")
+    return fails
+
+
+def songbuild_r1_docstring_checks() -> list[str]:
+    """What create_song.py --help says of the format (its module docstring) is what --format does: the newest the
+    game reads, exit code 3 when it is not found (until 1.9.1: "v3 by default"); beat_model.three_halves' docstring
+    says what it returns without downbeats (an empty array; until 1.9.1: None)."""
+    import beat_model as BM
+    import game as G
+    fails = []
+    doc = " ".join((create_song.__doc__ or "").split())
+    if "v3 by default" in doc or "newest the installed Beat Saber reads" not in doc or f"exit code {G.ASK_EXIT}" not in doc:
+        fails.append("create_song.py --help: the format paragraph does not say what --format does (the newest the "
+                     f"game reads, exit code {G.ASK_EXIT} when it is not found)")
+    got = BM.three_halves(np.arange(0.0, 10.0, 0.5), [])
+    hd = " ".join((BM.three_halves.__doc__ or "").split())
+    if not isinstance(got, np.ndarray) or len(got) or "None without downbeats" in hd or "empty array" not in hd:
+        fails.append(f"beat_model.three_halves without downbeats returns {got!r}, its docstring says otherwise")
+    print("docstrings: create_song.py's format and three_halves' return say what they do" if not fails
+          else "docstrings: FAILED")
+    return fails
+
+
+def songbuild_r1_ladder_on_map_checks(wav: Path, tmp: Path) -> list[str]:
+    """A new song on a tempo map (made up: 120 BPM, then 123 from 30 s while the drums keep 120): the build evens
+    its ladder on the ratings its levels get as written, their beats counted on the map as the report, check.py
+    and ladder.py count them. Until 1.9.1 it rated them on the plain grid, where the blocks after 30 s fall off
+    every subdivision: the ladder was evened on other ratings than the report's."""
+    import contextlib
+    import copy
+    import io
+    import difficulty
+    from metrics import level_metrics
+    fails = []
+    real_fit, real_even, seen = create_song.fit_tempo_map, create_song.even_finished_ladder, []
+
+    def made_up(beats, bpm, a, end_s, bar=0, first=None, keep=False):
+        return [(0.0, 30.0, 0.0, 60.0), (30.0, float(end_s), 60.0, round(60.0 + (float(end_s) - 30.0) * 123.0 / 60.0, 6))]
+
+    def even(levels, finished, measure, pushes, info=None):
+        seen.extend((d, measure(lv)[0], copy.deepcopy(lv)) for d, lv in levels.items())
+        return real_even(levels, finished, measure, pushes, info)
+    out = tmp / "ladder-on-map"
+    out.mkdir()
+    try:
+        create_song.fit_tempo_map, create_song.even_finished_ladder = made_up, even
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main([str(wav), "--out", str(out), "--seed", "1", "--format", "v3", "--difficulties", "Normal,Hard"])
+    finally:
+        create_song.fit_tempo_map, create_song.even_finished_ladder = real_fit, real_even
+    song_ = load_song(next(out.iterdir()))
+    off = []
+    for d, r, lv in seen:
+        for n in lv.notes:
+            n.b = song_.sec_to_beat(n.t)                    # (its blocks' beats as the written song counts them)
+        written = difficulty.score(level_metrics(song_, lv)) or 0.0
+        if abs(r - written) > 0.005:
+            off.append(f"{d} {r:.3f}, as written {written:.3f}")
+    if len(seen) != 2 or not song_.regions or off:
+        fails.append(f"ladder on a tempo map: the build rated {len(seen)} levels other than as written ({'; '.join(off)}; "
+                     f"map {len(song_.regions)} regions)")
+    print("ladder on a tempo map: the build rates its levels as their files count their beats" if not fails
+          else "ladder on a tempo map: FAILED")
+    return fails
+
+
+def songbuild_r1_voice_record_checks(tmp: Path) -> list[str]:
+    """create_song.save_voice_record when a level is written again with no record of its own (--into --replace
+    --derived: derived from Expert+, as a made-up song's Hard is here): the record an earlier build of its place
+    left is dropped, the song's other levels keep theirs. Until 1.9.1 the old one was kept, and audit.py listed
+    the new level's singing with no arc as left so by design."""
+    import types
+    import audit
+    fails = []
+    f = tmp / "voice-record"
+    f.mkdir()
+    egg = f / "song.egg"
+    egg.write_bytes(b"\x00" * 1000)
+    rec = types.SimpleNamespace(voice_record={"held": [[12.0, 13.5]], "hooks": []})
+    create_song.save_voice_record(f, [("Standard", "Hard", "HardStandard.audio.generated.dat", rec),
+                                      ("Standard", "Expert", "ExpertStandard.audio.generated.dat", rec)], egg)
+    create_song.save_voice_record(f, [("Standard", "Hard", "HardStandard.audio.generated.dat", types.SimpleNamespace())], egg)
+    got = json.loads((f / ".bsmapper" / audit.RECORD_FILE).read_text(encoding="utf-8")).get("levels") or {}
+    if sorted(got) != ["Standard/Expert"]:
+        fails.append(f"voice record: a level written again with no record of its own keeps the old one: {sorted(got)}")
+    print("voice record: a level written again without one drops its old record" if not fails
+          else "voice record: FAILED")
+    return fails
+
+
+def _made_up_jpeg(fill: int) -> bytes:
+    """A few bytes a reader takes for a JPEG (its start, an 0xFF 0xE0 marker, its end), told apart by `fill`."""
+    return b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + bytes([fill]) * 40 + b"\xff\xd9"
+
+
+def _id3_tag(ver: int, frames: bytes, flags: int = 0) -> bytes:
+    n = len(frames)
+    return b"ID3" + bytes([ver, 0, flags]) + bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) + frames
+
+
+def songbuild_r1_cover_pic_checks(tmp: Path) -> list[str]:
+    """cover_art reads a v2.2 tag's PIC frame (encoding, a 3-letter format, the picture type, then the
+    description): one of type 0 ("other") and one with a UTF-16 description are found. Until 1.9.1 the
+    description was read from the picture type's byte, and neither was found (the song got a gradient)."""
+    import cover_art as CA
+    fails = []
+    img = _made_up_jpeg(7)
+    for name, enc, ptype, desc in (("type 0", 0, 0, b"\x00"), ("utf-16", 1, 3, b"\xff\xfeA\x00\x00\x00")):
+        body = bytes([enc]) + b"JPG" + bytes([ptype]) + desc + img
+        f = tmp / f"made-up pic {name.replace(' ', '-')}.mp3"
+        f.write_bytes(_id3_tag(2, b"PIC" + len(body).to_bytes(3, "big") + body) + b"\xff\xfb" + b"\x00" * 64)
+        got = CA.embedded_cover(f)
+        if not got or got[0] != img:
+            fails.append(f"cover: a v2.2 PIC picture ({name}) not found")
+    print("cover: v2.2 PIC pictures of type 0 and with a UTF-16 description found" if not fails else "cover pic: FAILED")
+    return fails
+
+
+def songbuild_r1_cover_tags_checks(tmp: Path) -> list[str]:
+    """cover_art takes the front cover (picture type 3) over a back cover stored before it (ID3 and FLAC), and
+    reads an unsynchronised v2.3 tag and a v2.4 frame with a data length and its own unsynchronisation. Until 1.9.1
+    the first picture was taken whatever it showed, and the stored extra bytes stayed in the picture (it broke)."""
+    import cover_art as CA
+    fails = []
+    back, front = _made_up_jpeg(4), _made_up_jpeg(3)
+
+    def unsync(b: bytes) -> bytes:
+        out = bytearray()
+        for k, x in enumerate(b):
+            out.append(x)
+            if x == 0xFF and (k + 1 == len(b) or b[k + 1] >= 0xE0 or b[k + 1] == 0):
+                out.append(0)
+        return bytes(out)
+
+    def apic(ver: int, ptype: int, img: bytes, fmt_flags: int = 0) -> bytes:
+        body = b"\x00image/jpeg\x00" + bytes([ptype]) + b"\x00" + img
+        if fmt_flags & 0x02:
+            body = unsync(body)
+        if fmt_flags & 0x01:
+            n = len(b"\x00image/jpeg\x00" + bytes([ptype]) + b"\x00" + img)
+            body = bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) + body
+        n = len(body)
+        size = (bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) if ver == 4 else n.to_bytes(4, "big"))
+        return b"APIC" + size + bytes([0, fmt_flags]) + body
+
+    def flac_picture(ptype: int, img: bytes, last: bool) -> bytes:
+        b = (ptype.to_bytes(4, "big") + len(b"image/jpeg").to_bytes(4, "big") + b"image/jpeg" + (0).to_bytes(4, "big")
+             + bytes(16) + len(img).to_bytes(4, "big") + img)
+        return bytes([(0x80 if last else 0) | 6]) + len(b).to_bytes(3, "big") + b
+    cases = {
+        "an ID3 back cover before the front": (".mp3", _id3_tag(3, apic(3, 4, back) + apic(3, 3, front))),
+        "an unsynchronised v2.3 tag": (".mp3", _id3_tag(3, unsync(apic(3, 3, front)), flags=0x80)),
+        "a v2.4 frame with a data length, unsynchronised": (".mp3", _id3_tag(4, apic(4, 3, front, fmt_flags=0x03))),
+        "a FLAC back cover before the front": (".flac", b"fLaC" + bytes([0]) + (34).to_bytes(3, "big") + bytes(34)
+                                               + flac_picture(4, back, False) + flac_picture(3, front, True)),
+    }
+    for n, (name, (ext, data)) in enumerate(cases.items()):
+        f = tmp / f"made-up cover {n}{ext}"
+        f.write_bytes(data + (b"\xff\xfb" + b"\x00" * 64 if ext == ".mp3" else b""))
+        got = CA.embedded_cover(f)
+        if not got or got[0] != front:
+            fails.append(f"cover: {name}: {'the back cover' if got and got[0] == back else 'no or a broken picture'}")
+    print("cover: the front cover first (ID3, FLAC), unsynchronised tags and v2.4 frame data read" if not fails
+          else "cover tags: FAILED")
+    return fails
+
+
+def songbuild_r1_short_clip_checks(tmp: Path) -> list[str]:
+    """audio.find_beats on a made-up clip of 2 s (a click every half second): no tempo tracks 8 beats there, and
+    it gives its first estimate, tracked. Until 1.9.1 it stopped with a TypeError."""
+    import audio as A
+    fails = []
+    sr = 44100
+    y = np.zeros(2 * sr, dtype=np.float32)
+    burst = (np.random.default_rng(1).uniform(-0.8, 0.8, 400) * np.exp(-np.arange(400) / 80)).astype(np.float32)
+    for t in np.arange(0.1, 2.0, 0.5):
+        y[int(t * sr):int(t * sr) + 400] += burst
+    clip = tmp / "made-up short clip.wav"
+    sf.write(str(clip), y, sr)
+    try:
+        bpm, beats = A.find_beats(A.analyze(clip))
+        if not A.BPM_RANGE[0] <= bpm <= A.BPM_RANGE[1] or len(beats) >= 8:
+            fails.append(f"short clip: find_beats gave {bpm} BPM and {len(beats)} beats")
+    except Exception as e:                                  # noqa: BLE001  (the old reader stopped here)
+        fails.append(f"short clip: find_beats stopped: {e!r}")
+    print("short clip: a tempo found for a clip too short to track 8 beats" if not fails else "short clip: FAILED")
+    return fails
+
+
+def songbuild_r1_blank_tags_checks(tmp: Path) -> list[str]:
+    """create_song.tags on made-up files whose title and artist tags are spaces only: taken as none, so the
+    title and artist come from the file's name ("Artist - Title"), the artist "Unknown" without one. Until
+    1.9.1 they were taken: an empty title and artist, and a song folder named "-  (generated)"."""
+    fails = []
+    for name, want in (("Vela Suni - Mira Tolu", ("Mira Tolu", "Vela Suni")), ("Kesu Lemi", ("Kesu Lemi", "Unknown"))):
+        f = tmp / f"{name}.flac"
+        with sf.SoundFile(str(f), "w", 44100, 1, format="FLAC") as w:
+            w.title, w.artist = "   ", "   "
+            w.write(np.zeros(4410, dtype=np.float32))
+        got = create_song.tags(f)
+        if got != want:
+            fails.append(f"tags: a file {name!r} with tags of spaces only read as {got}, not {want}")
+    print("tags: a title or artist of spaces only is none" if not fails else "tags: FAILED")
+    return fails
+
+
+def songbuild_r1_built_before_checks(tmp: Path) -> list[str]:
+    """create_song.built_before with two made-up albums of one artist ripped as "01.wav" (10 s and 12 s): a song
+    this tool built from the first (0.5 s of lead-in added) is found again for that file under another title,
+    not for the other album's. Until 1.9.1 the file's name was enough: the other song took its folder's name, and
+    --force replaced it."""
+    fails = []
+    sr = 8000
+    place = tmp / "built-before"
+    song = place / "Vela Suni - Mira Tolu (generated)"
+    (song / ".bsmapper").mkdir(parents=True)
+    (song / ".bsmapper-created").write_text("made by beat-saber-mapper create_song.py\n", encoding="utf-8")
+    (song / "Info.dat").write_text(json.dumps({"_version": "2.0.0", "_songName": "Mira Tolu", "_songSubName": "",
+                                               "_songAuthorName": "Vela Suni"}), encoding="utf-8")
+    (song / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": "01.wav", "pad_s": 0.5, "cut_start_s": 0.0,
+                                                                    "cut_end_s": 0.0, "shift_s": 0.5}), encoding="utf-8")
+    sf.write(str(song / "song.egg"), np.zeros(int(10.5 * sr), dtype=np.float32), sr, format="WAV")
+    found = {}
+    for album, secs, title in (("album one", 10.0, "Mira Tolu (Edit)"), ("album two", 12.0, "Kesu Lemi")):
+        src = tmp / album / "01.wav"
+        src.parent.mkdir()
+        sf.write(str(src), np.zeros(int(secs * sr), dtype=np.float32), sr)
+        found[album] = [p.name for p in create_song.built_before([place], src, title, "", "Vela Suni")]
+    if found != {"album one": [song.name], "album two": []}:
+        fails.append(f"built before: the song built from one album's 01.wav found for {found}")
+    print("built before: a song's own recording found again, another of the same file name not" if not fails
+          else "built before: FAILED")
+    return fails
+
+
+def songbuild_r1_time_offset_checks(song, tmp: Path) -> list[str]:
+    """create_song.py --into a copy of the self-test's song given a time offset (_songTimeOffset 0.35 s) and no
+    Easy: it stops and says why (levels built from the audio would be 0.35 s off the song's own in the game),
+    with nothing written. Until 1.9.1 it built them on the audio's seconds, the offset left out."""
+    import contextlib
+    import io
+    import shutil
+    fails = []
+    f = tmp / "time-offset"
+    shutil.copytree(song.folder, f)
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    if "_songTimeOffset" not in info:
+        return [f"time offset: the self-test's song has no v2 Info.dat to give one ({info.get('version')})"]
+    info["_songTimeOffset"] = 0.35
+    for st in info["_difficultyBeatmapSets"]:
+        st["_difficultyBeatmaps"] = [e for e in st["_difficultyBeatmaps"] if e["_difficulty"] != "Easy"]
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    said, code = io.StringIO(), None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
+            code = create_song.main(["--into", str(f), "--difficulties", "Easy", "--dry-run"])
+    except SystemExit as e:
+        code = e.code
+    after = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    if "time offset" not in str(code) or after != before:
+        fails.append(f"time offset: --into a song with _songTimeOffset 0.35 s not stopped ({str(code)[:80]!r}), "
+                     f"or it wrote files")
+    print("time offset: --into stops on a song whose levels the game plays off its audio" if not fails
+          else "time offset: FAILED")
+    return fails
+
+
+def songbuild_r1_lrc_reader_checks(tmp: Path) -> list[str]:
+    """create_song's lrc reader on made-up files: an [offset:+500] is taken off every line (half a second earlier)
+    and move_lrc writes the times it gives (no [offset:] row left to take off again); of a bilingual file's two
+    lines under one tag the first is the line (no line of no length); a line tagged with hours is read. Until
+    1.9.1 the offset was left out, each same-tag pair gave a line of no length, and an hour tag's line was gone."""
+    fails = []
+    files = {"offset": "[ar:Nobody]\n[offset:+500]\n[00:10.00]Mira tolu\n[00:14.00]Vela hoka\n",
+             "bilingual": "[00:10.00]Mira tolu\n[00:10.00](Kesu lemi dava)\n[00:14.00]Vela hoka\n[00:14.00]Sena kilo\n",
+             "hours": "[01:02:03.45]Mira tolu\n[00:10.00]Vela hoka\n"}
+    want = {"offset": [(9.5, "Mira tolu", 13.5), (13.5, "Vela hoka", 23.5)],
+            "bilingual": [(10.0, "Mira tolu", 14.0), (14.0, "Vela hoka", 24.0)],
+            "hours": [(10.0, "Vela hoka", 20.0), (3723.45, "Mira tolu", 3733.45)]}
+    for name, text in files.items():
+        f = tmp / f"made-up {name}.lrc"
+        f.write_text(text, encoding="utf-8")
+        got = [(round(a, 3), t, round(b, 3)) for a, t, b in (create_song.song_lyrics(None, str(f)) or [])]
+        if got != want[name]:
+            fails.append(f"lrc ({name}): read as {got}, not {want[name]}")
+    moved = create_song.move_lrc(files["offset"], lambda t: t + 1.0)
+    if "[offset:" in moved or "[00:10.50]Mira tolu" not in moved:
+        fails.append(f"lrc: an lrc with an [offset:] moved 1 s later written as {moved!r}")
+    print("lrc: [offset:] taken off, one line per tag of a bilingual file, hour tags read" if not fails
+          else "lrc: FAILED")
+    return fails
+
+
+def songbuild_r1_bar_for_lights_checks(wav: Path) -> list[str]:
+    """build_levels keeps the bar its blocks are built on with the analysis (a.bar_starts_on_beat), where the
+    lights read it (light_show): a made-up moves file's bar line on a beat the music's own guess does not take
+    sets it, as it sets the blocks' bar. Until 1.9.1 only the report had it, and the lights guessed their own."""
+    import contextlib
+    import io
+    import audio
+    from placement import bar_phase
+    fails = []
+    a = audio.analyze(wav)
+    beats = audio.track_beats(a, BPM)
+    k = next(i for i in range(20, 40) if i % 4 == (bar_phase(a, beats) + 1) % 4)
+    moves = {**DANCE_WORDS_MOVES, "bar_line": f"0:{float(beats[k]):05.2f}",
+             "sections": [{"from": "0:00", "to": "1:10", "figures": ["open"], "about": "made-up part"}]}
+    used, real = [], create_song.music_bar
+
+    def blocks_bar(*args_, **kw_):
+        got = real(*args_, **kw_)
+        if "mapper_grid" in kw_:                                # (the call whose bar the blocks are built on)
+            used.append(got[0])
+        return got
+    create_song.music_bar = blocks_bar
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            create_song.build_levels(wav, ["Normal"], bpm=BPM, seed=1, title="Made Up Tune", artist="Nobody", a=a,
+                                     choreo=moves, info={})
+    finally:
+        create_song.music_bar = real
+    got = getattr(a, "bar_starts_on_beat", None)
+    if not used or got != used[-1] or got != k % 4:
+        fails.append(f"bar for the lights: the analysis keeps bar {got}, the blocks were built on {used[-1:]} "
+                     f"(the moves file's bar line on beat {k % 4})")
+    print("bar for the lights: the blocks' bar kept with the analysis" if not fails else "bar for the lights: FAILED")
+    return fails
+
+
+def songbuild_r1_moves_shape_checks(tmp: Path) -> list[str]:
+    """song_moves on made-up moves files of the wrong shape (a list for the whole file; an old-style move, and a
+    step, that are lists, not objects): each stops with "is not a usable moves file", no Python error. Until 1.9.1
+    each stopped with AttributeError."""
+    fails = []
+    cases = {"a list for the file": [{"figures": {}, "sections": []}],
+             "a move that is a list": {"move_defs": {"wave": [{"L": [1, 0, 1]}]}},
+             "a step that is a list": {"move_defs": {"wave": {"steps": [["L", "R"]]}}}}
+    for name, body in cases.items():
+        f = tmp / f"made-up moves ({name}).json"
+        f.write_text(json.dumps(body), encoding="utf-8")
+        try:
+            create_song.song_moves(None, str(f))
+            said = "read as moves"
+        except SystemExit as e:
+            said = str(e.code)
+        except Exception as e:                                  # (what the old code stopped with)
+            said = f"{e.__class__.__name__}: {e}"
+        if "is not a usable moves file" not in said:
+            fails.append(f"moves file of {name}: {said[:120]}")
+    print("moves files of the wrong shape: said so" if not fails else "moves files of the wrong shape: FAILED")
+    return fails
+
+
+def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
+    """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
+    save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
+    0:00.00, a words section's place in the cut and a bar change there are left out, the bar line there gives way
+    to the first bar change after the cut, and the saved file reads with no error (until 1.9.1 the section was
+    saved as 0:00.00-0:00.00 and every later build stopped on it: it ends before it starts)."""
+    import figures as FG
+    CS = create_song
+    fails = []
+    c = {"figures": {"wave": {"poses": ["....|...E|....", "....|....|z..."]},
+                     "twirl": {"poses": ["....|q...|....", "....|....|...C"]}},
+         "bar_line": "0:01.00", "bar_changes": ["0:02.50", "0:21.00"],
+         "sections": [{"from": "0:00", "to": "0:03", "figures": ["wave"], "about": "opening sway"},
+                      {"from": "0:03", "to": "0:40", "figures": ["twirl"], "about": "middle twirl"},
+                      {"words": "dombo kela", "figures": ["wave"], "except": ["0:03.50", "0:30.00"]}]}
+    got = CS.shift_moves(c, -4.0)
+    errs = [e for e in FG.check_moves(got) if not FG.is_note(e)]
+    spans = [(x.get("from"), x.get("to")) for x in got["sections"] if "from" in x]
+    words = next((x for x in got["sections"] if "words" in x), {})
+    if errs or spans != [("0:00.00", "0:36.00")] or words.get("except") != ["0:26.00"] \
+            or got.get("bar_line") != "0:17.00" or got.get("bar_changes"):
+        fails.append(f"moves: a moves file moved onto audio cut by 4 s at the start: sections {spans}, except "
+                     f"{words.get('except')}, bar line {got.get('bar_line')}, bar changes {got.get('bar_changes')}, "
+                     f"errors {errs}")
+    src = tmp / "made-up moves.json"
+    src.write_text(json.dumps(c), encoding="utf-8")
+    song = tmp / "Made Up Song"
+    song.mkdir()
+    import contextlib
+    import io
+    said = io.StringIO()
+    with contextlib.redirect_stderr(said):
+        CS.save_song_moves(song, str(src), -4.0)
+    saved = json.loads((song / ".bsmapper" / CS.MOVES_FILE).read_text(encoding="utf-8"))
+    if [e for e in FG.check_moves(saved) if not FG.is_note(e)] or not all(
+            x in said.getvalue() for x in ("0:00-0:03", "0:03.50", "0:02.50", "0:01.00")):
+        fails.append(f"moves: the saved moves of a song whose start was cut do not read, or what was left out is "
+                     f"not said: {[e for e in FG.check_moves(saved) if not FG.is_note(e)]}, said {said.getvalue()!r}")
+    print("moves: what lies in the audio cut from the start left out of the moved moves file" if not fails
+          else "moves: FAILED")
     return fails
 
 
@@ -7690,6 +9175,625 @@ def ladder_room_checks() -> list[str]:
     return fails
 
 
+def preview_r1_files_checks() -> list[str]:
+    """1.9.1, the preview's audit: a file Info.dat names is read only in the song's own folder (an audio
+    or cover named with "../" or an absolute path is missing: not packed into the page, not served, not
+    read for the sabers; a lightshow file the same), the page's data and title never break the page (a
+    name holding "<!--<script", a title holding a placeholder), and --difficulty is read as the page reads
+    a level's name."""
+    import base64
+    import re
+    import threading
+    import urllib.error
+    import urllib.request
+    import preview as PV
+    import sabers as SB
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        out = root / "elsewhere"
+        out.mkdir()
+        sf.write(str(out / "zq.egg"), np.full((6 * 8000, 1), 0.01, dtype="float32"), 8000, format="OGG", subtype="VORBIS")
+        pic = b"\x89PNG\r\n\x1a\n" + b"zq-made-up-picture" * 8
+        (out / "zq.png").write_bytes(pic)
+        notes = [(float(b), 1 + b % 2, 0, b % 2, 1) for b in range(2, 6)]
+        song = _mini_song(root / "Zq Song", {"Hard": ("Hard.dat", _v3(notes)), "ExpertPlus": ("ExpertPlus.dat", _v3(notes))})
+        info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+        for audio, cover in (("../elsewhere/zq.egg", "../elsewhere/zq.png"), (str(out / "zq.egg"), str(out / "zq.png"))):
+            info.update({"_songFilename": audio, "_coverImageFilename": cover})
+            (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+            s2 = load_song(song.folder)
+            if PV.song_audio(s2) or PV.song_cover(s2):
+                fails.append(f"preview files: an audio or cover file outside the song's folder is read ({audio})")
+            html, rep = PV.build_page(song.folder)
+            if rep.get("audio") or rep.get("note") != "no audio file found" or "zq-made-up-picture" in html \
+                    or base64.b64encode(pic).decode()[:40] in html:
+                fails.append(f"preview files: a file outside the song's folder is packed into the page ({audio})")
+            if abs(SB.song_duration(s2) - 4.5) > 0.01 or SB.song_onset(s2) is not None:
+                fails.append(f"preview files: the sabers read an audio file outside the song's folder ({audio})")
+        httpd, url = PV.make_server(song.folder, port=0)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            for path in ("audio", "cover", "vendor/three/../../preview_gl.js"):
+                try:
+                    urllib.request.urlopen(url + path, timeout=30)
+                    fails.append(f"preview files: --serve sends a file outside its folders (/{path})")
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:
+                        fails.append(f"preview files: /{path} outside its folder got {e.code}, not 404")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        # a v4 level's lightshow file named outside the song: not read (and read when it is in the folder)
+        v4 = root / "Zq Four"
+        v4.mkdir()
+        show = {"version": "4.0.0", "basicEvents": [{"b": 2, "i": 0}], "basicEventsData": [{"t": 0, "i": 1, "f": 1}],
+                "eventBoxGroups": [{"b": 1, "g": 0, "t": 0}]}
+        (out / "Show.dat").write_text(json.dumps(show), encoding="utf-8")
+        (v4 / "Show.dat").write_text(json.dumps(show), encoding="utf-8")
+        (v4 / "Hard.dat").write_text(json.dumps({"version": "4.0.0", "colorNotes": [{"b": 2, "i": 0}], "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1}]}),
+                                     encoding="utf-8")
+        for name, lit in (("../elsewhere/Show.dat", False), ("Show.dat", True)):
+            (v4 / "Info.dat").write_text(json.dumps({"version": "4.0.1", "song": {"title": "Zq Four", "author": "Self Test"},
+                                                     "audio": {"songFilename": "song.egg", "bpm": 120.0},
+                                                     "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
+                                                                             "beatmapDataFilename": "Hard.dat", "lightshowDataFilename": name,
+                                                                             "noteJumpMovementSpeed": 16, "noteJumpStartBeatOffset": 0}]}),
+                                         encoding="utf-8")
+            s4 = load_song(v4)
+            lv = s4.levels[0]
+            got = (bool(PV.light_events(s4, lv)), PV.group_lit(s4, lv), bool(PV._lightshow(s4, lv)))
+            if got != (lit, lit, lit):
+                fails.append(f"preview files: the lightshow file {name!r} read {got}, meant {lit}")
+        # the page's data never ends or breaks its script; a title holding a placeholder stays the title
+        info.update({"_songFilename": "song.egg", "_coverImageFilename": "", "_levelAuthorName": "<!--<script>Zq & Qz",
+                     "_songName": "Zq __IMPORTMAP__ /*__DATA__*/null __AUDIO__ /*__GL__*/"})
+        (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        html, rep = PV.build_page(song.folder, with_audio=False)
+        m = re.search(r"const SONG = (\{.*?\});\n", html)
+        data = json.loads(m.group(1)) if m else {}
+        if not m or any(ch in m.group(1) for ch in "<>&") or data.get("mapper") != "<!--<script>Zq & Qz":
+            fails.append("preview files: the page's data holds a raw <, > or & (a name with \"<!--<script\" breaks the page)")
+        if '<script type="importmap">{"imports"' not in html or "Zq __IMPORTMAP__ /*__DATA__*/null __AUDIO__ /*__GL__*/ - level preview" not in html \
+                or data.get("title") != info["_songName"]:
+            fails.append("preview files: a title holding a placeholder takes the place of what fills it")
+        # --difficulty as the page reads a level's name ("Expert+" opened Hard until 1.9.1)
+        for asked, meant in (("Expert+", "ExpertPlus"), ("expert plus", "ExpertPlus"), ("hard", "Hard"), ("Medium", "Hard")):
+            rep = PV.build_page(song.folder, asked, with_audio=False)[1]
+            if rep["start"] != meant or (asked == "Medium") != ("difficulty" in rep):
+                fails.append(f"preview files: --difficulty {asked!r} opens {rep['start']}, meant {meant}")
+    return fails
+
+
+def preview_r1_check_rule_checks() -> list[str]:
+    """1.9.1, the preview's audit: the marks for crossed hands, two blocks on one spot and a block in a wall
+    follow check.py's own rules (made-up generated levels, 120 BPM): crossed hands in any rows (from Hard on
+    the shapes official maps never cross) paired within 20 ms, blocks on one spot less than 20 ms apart, a
+    block in a wall only while the wall passes (not 20 ms before it, and view.py's moves the same)."""
+    import preview as PV
+    import view as VW
+    from bsmap import Note
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    fails = []
+
+    def marks(diff, notes, walls=(), version="3.3.0", human=False):
+        fn = f"{diff}Standard.dat" if human else f"{diff}Standard.generated.dat"
+        raw = _v3(notes, walls=walls) if version.startswith("3") else {
+            "_version": version, "_notes": [{"_time": b, "_lineIndex": x, "_lineLayer": y, "_type": c, "_cutDirection": d} for b, x, y, c, d in notes],
+            "_obstacles": [{"_time": b, "_lineIndex": x, "_type": 0 if h >= 3 else 1, "_duration": dd, "_width": w} for b, x, y, dd, w, h in walls]}
+        with tempfile.TemporaryDirectory() as tmp:
+            song = _mini_song(Path(tmp) / "Zq", {diff: (fn, raw)})
+            lv = song.levels[0]
+            got = PV.find_problems(lv, bpm=song.bpm)
+            r = check.check_level(song, lv, stats, None)
+        return got, r["problems"] + r["warnings"], lv
+
+    flow = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(8, 24)]   # (the blue hand alone: no cross)
+    # crossed hands: in other rows (Easy any; Hard a shape official maps never cross), and 1 ms apart across a
+    # hundredth of a second (12.0045 / 12.0055 s); none where official maps cross (Hard, both cutting down)
+    for diff, pair, crossed in (("Easy", [(24.0, 2, 0, 0, 1), (24.0, 1, 1, 1, 1)], True),
+                                ("Hard", [(24.0, 2, 0, 0, 0), (24.0, 1, 1, 1, 1)], True),
+                                ("Hard", [(24.0, 2, 0, 0, 1), (24.0, 1, 1, 1, 1)], False),
+                                ("Easy", [(24.009, 2, 0, 0, 1), (24.011, 1, 0, 1, 1)], True)):
+        got, said, _ = marks(diff, flow + pair)
+        mark = any(p["kind"] in ("crossed", "clash") and abs(p["t"] - 12.0) < 0.01 for p in got)
+        told = any("crossed hands" in x for x in said)
+        if mark != crossed or told != crossed:
+            fails.append(f"preview r1: crossed hands {pair} on {diff}: marked {mark}, check.py {told}, meant {crossed}")
+    # two blocks on one spot 4 ms apart across a hundredth (10.004 / 10.006 s) and 15 ms apart: marked, as
+    # check.py; a copy of a block named a copy
+    for pair, kind in (([(20.008, 0, 2, 0, 1), (20.012, 0, 2, 1, 1)], "Two blocks on the same spot"),
+                       ([(20.0, 0, 2, 0, 1), (20.03, 0, 2, 1, 1)], "Two blocks on the same spot"),
+                       ([(20.0, 0, 2, 0, 1), (20.0, 0, 2, 0, 1)], "The same block twice")):
+        got, said, _ = marks("Expert", flow + pair)
+        spot = [p for p in got if p["kind"] == "spot"]
+        if len(spot) != 1 or not spot[0]["text"].startswith(kind) or len(spot[0]["notes"]) != 2 \
+                or not any("same spot" in x or "drawn twice" in x for x in said):
+            fails.append(f"preview r1: blocks on one spot {pair}: marked {[p['text'] for p in spot]}, check.py {said}")
+    # a block 10 ms before a wall in its lane (a human v2 Easy): no block in a wall, as check.py; one while the
+    # wall passes: in it; view.py's moves count a wall as the marks do
+    for wall_b, inside in ((60.02, False), (59.9, True)):
+        got, said, lv = marks("Easy", [(float(b), 3, 0, 1, 8) for b in (8, 10, 12, 14)] + [(60.0, 0, 0, 0, 8)],
+                              walls=[(wall_b, 0, 0, 2.0, 1, 5)], version="2.6.0", human=True)
+        mark = any(p["kind"] == "wall" for p in got)
+        told = any("inside walls" in x for x in said)
+        ok_view = VW._walls_ok(lv.notes[-1], lv.walls)
+        if mark != inside or told != inside or ok_view == inside:
+            fails.append(f"preview r1: a block and a wall from beat {wall_b}: marked {mark}, check.py {told}, "
+                         f"view.py's moves take the spot {ok_view}; meant in the wall {inside}")
+    return fails
+
+
+def preview_r1_wall_index_checks() -> list[str]:
+    """1.9.1, the preview's audit: find_problems tests a block only against the walls near it in time (a
+    level with thousands of walls took tens of seconds), with the same marks as testing every wall
+    (made-up blocks and walls)."""
+    import random
+    import elements as E
+    import preview as PV
+    from bsmap import Level, wall_hides, wall_keeps_out
+    rng = random.Random(7)
+    notes = sorted((_cube(round(rng.uniform(2, 120), 3), rng.randrange(4), rng.randrange(3), rng.randrange(2), rng.randrange(9))
+                    for _ in range(300)), key=lambda n: n.t)
+    walls = []
+    for _ in range(600):
+        t0 = round(rng.uniform(1, 121), 3)
+        walls.append(_wall(t0, t0 + rng.choice([0.0, 0.05, 0.4, 1.5, 6.0]), rng.randrange(4), rng.choice([0, 0, 1, 2]),
+                           rng.choice([1, 1, 2, 3, 4]), rng.choice([1, 2, 3, 5])))
+    walls.sort(key=lambda w: w.t)
+    walls.append(_wall(0.5, 140.0, 0, 0, 1, 1))          # (one long wall over everything)
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16, 0, notes, [], walls)
+    calls = [0]
+    keep = PV.wall_hides, PV.wall_keeps_out
+
+    def counted(f):
+        def g(w, n):
+            calls[0] += 1
+            return f(w, n)
+        return g
+    PV.wall_hides, PV.wall_keeps_out = counted(wall_hides), counted(wall_keeps_out)
+    try:
+        got = PV.find_problems(lv)
+    finally:
+        PV.wall_hides, PV.wall_keeps_out = keep
+    every = 2 * len(notes) * len(walls)
+    if calls[0] > every / 10:
+        fails = [f"preview r1: find_problems tested {calls[0]} block-wall pairs of {every} (every block against every wall)"]
+    else:
+        fails = []
+    # the same marks as every wall tested
+    meant = {("wall", i) for i, n in enumerate(notes) if any(w.t <= n.t <= w.t_end and PV.wall_covers(w, n.x, n.y) for w in walls)}
+    meant |= {("hidden", i) for i, n in enumerate(notes) if any(wall_hides(w, n) for w in walls)}
+    meant |= {("reach", i) for i, n in enumerate(notes) if any(wall_keeps_out(w, n) for w in walls)}
+    ids = {id(n): i for i, n in enumerate(notes)}
+    meant |= {("wallside", ids[id(n)]) for n, _ in E.wall_entry_blocks(notes, walls)}
+    have = {(p["kind"], p["notes"][0]) for p in got if p["kind"] in ("wall", "hidden", "reach", "wallside")}
+    if have != meant or len(meant) < 20:
+        fails.append(f"preview r1: the walls near a block in time mark other blocks than every wall does "
+                     f"({len(have - meant)} more, {len(meant - have)} fewer, of {len(meant)})")
+    return fails
+
+
+def preview_r1_arc_bomb_checks() -> list[str]:
+    """1.9.1, the preview's audit: a bomb on an arc's path is marked on the arc's head block at the bomb's
+    own moment, not on whichever block is nearest the bomb in time (a made-up generated Expert, 120 BPM: a
+    red arc from beat 10 to 14 running at about (1.5, 2.1) at beat 12, a bomb there, a blue block at 11.75)."""
+    import preview as PV
+    raw = _v3([(10.0, 1, 0, 0, 0), (14.0, 2, 2, 0, 1), (11.75, 3, 0, 1, 1), (13.0, 3, 0, 1, 0)], bombs=[(12.0, 2, 2)],
+              arcs=[{"b": 10.0, "c": 0, "x": 1, "y": 0, "d": 0, "mu": 1, "tb": 14.0, "tx": 2, "ty": 2, "tc": 1, "tmu": 1, "m": 0}])
+    with tempfile.TemporaryDirectory() as tmp:
+        song = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertStandard.generated.dat", raw)})
+        lv = song.levels[0]
+        got = [p for p in PV.find_problems(lv) if p["kind"] == "arcbomb"]
+    head = next(i for i, n in enumerate(lv.notes) if n.c == 0 and abs(n.b - 10.0) < 1e-6)
+    if len(got) != 1 or got[0]["notes"][:1] != [head] or abs(got[0]["t"] - 6.0) > 1e-3:
+        return [f"preview r1: a bomb on an arc's path marked {[(p['t'], p['notes']) for p in got]}, "
+                f"meant on the arc's head block (#{head}) at the bomb's 6.0 s"]
+    return []
+
+
+def preview_r1_tempo_checks() -> list[str]:
+    """1.9.1, the preview's audit: the page counts beats on the level's tempo map (preview.tempo_map: the
+    same line as Song.beat_to_sec with a level's tempo changes or the song's tempo regions), and so do the
+    sabers (how hard a cut on the beat is swung): made-up maps, 120 BPM turning 126 at beat 64."""
+    import re
+    import preview as PV
+    import sabers as SB
+    from bsmap import Level, Song
+    fails = []
+
+    def to_sec(tm, b):                                  # (the page's beatToSec)
+        k = 0
+        while k + 1 < len(tm) and tm[k + 1][1] <= b:
+            k += 1
+        return tm[k][0] + (b - tm[k][1]) * 60.0 / tm[k][2]
+
+    def to_beat(tm, t):                                 # (the page's secToBeat)
+        k = 0
+        while k + 1 < len(tm) and tm[k + 1][0] <= t:
+            k += 1
+        return tm[k][1] + (t - tm[k][0]) * tm[k][2] / 60.0
+
+    song = Song(Path("."), Path("Info.dat"), {}, "4.0.1", "", "", 120.0, "song.egg", 0.0)
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16, 0)
+    maps = [("one tempo", [], None), ("tempo events", [], [(0.0, 120.0), (64.0, 126.0)]),
+            ("tempo regions", [(0.0, 32.0, 0.0, 64.0), (32.0, 62.476190, 64.0, 128.0)], None),
+            ("regions, the last not the longest", [(0.0, 32.0, 0.0, 64.0), (32.0, 62.476190, 64.0, 128.0), (40.0, 50.0, 70.0, 90.0)], None)]
+    for name, regions, changes in maps:
+        song.regions, lv.bpm_changes = regions, changes
+        try:
+            tm = PV.tempo_map(song, lv)
+        except AttributeError:
+            fails.append("preview r1: the page is given no tempo map")
+            break
+        off = max(abs(to_sec(tm, b) - song.beat_to_sec(b, changes)) for b in np.arange(-8.0, 300.0, 0.37))
+        back = max(abs(to_beat(tm, to_sec(tm, b)) - b) for b in np.arange(-8.0, 128.0, 0.37))
+        if off > 1e-5 or (back > 1e-5 and "last" not in name):
+            fails.append(f"preview r1: the page's tempo map ({name}) is not Song.beat_to_sec's: {off:.6f} s, back {back:.6f} beats")
+    # the page's own numbers: every beat on the map, none at Info.dat's one BPM (only the song card shows it)
+    page = PV.TEMPLATE.read_text(encoding="utf-8")
+    if len(re.findall(r"SONG\.bpm", page)) != 2 or "function secToBeat(lv, t)" not in page or "function beatToSec(lv, b)" not in page:
+        fails.append(f"preview r1: the page still counts beats at the song's one BPM ({len(re.findall(r'SONG[.]bpm', page))} places)")
+    # a v3 level with a tempo event: the page gets its map, and the sabers swing a cut on a beat after the change
+    # as one on the beat (one hand, no music, no lights: raw = 0.45 x the beat's weight + 0.15 x the gap's)
+    notes = [(float(b), 1, 0, 0, 1 if b % 2 == 0 else 0) for b in range(56, 97)]
+    raw = _v3(notes)
+    raw["bpmEvents"] = [{"b": 0.0, "m": 120.0}, {"b": 64.0, "m": 126.0}]
+    with tempfile.TemporaryDirectory() as tmp:
+        s2 = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertStandard.generated.dat", raw)})
+        lv2 = s2.levels[0]
+        html, _ = PV.build_page(s2.folder, with_audio=False)
+        data = json.loads(re.search(r"const SONG = (\{.*?\});\n", html).group(1))
+        if data["levels"][0].get("tempo") != [[0.0, 0.0, 120.0], [32.0, 64.0, 126.0]]:
+            fails.append(f"preview r1: the page's tempo map is {data['levels'][0].get('tempo')}")
+        bl = SB.level_blades(s2, lv2)
+    cuts = bl.cuts[0]
+    wrong = []
+    for i, cut in enumerate(cuts):
+        gap = min(1, (cut["t"] - cuts[i - 1]["t"]) / 0.8) if i else 1
+        weight = (cut["raw"] - 0.15 * gap) / 0.45
+        beat = round(s2.sec_to_beat(cut["t"]) if cut["t"] < 32 else 64 + (cut["t"] - 32) * 126 / 60)
+        if abs(weight - (1 if beat % 4 == 0 else 0.65)) > 1e-6:
+            wrong.append(beat)
+    if len(cuts) != len(notes) or wrong:
+        fails.append(f"preview r1: the sabers judge cuts on beats {wrong[:6]} off the beat (a tempo change read at one BPM)")
+    return fails
+
+
+def preview_r1_check_mark_checks() -> list[str]:
+    """1.9.1, the preview's audit: every problem check.py reports for a level is marked on the page too, on
+    its block or at its moment (made-up generated levels, 120 BPM: a block outside the grid, a red block in
+    One Saber, a turned block, hits across their cut and on Easy, a slider with an arrow after a dot, NJS
+    events past the wiki's limit, an arc ending with no block, an arc between two down cuts, six arcs at once,
+    a bomb where a hand reaches, bombs stacked on one spot, a wall with a negative width, a hot start, a block
+    before the song; and blocks built off the music's beat, from the timing findings)."""
+    import preview as PV
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    fails = []
+    flow = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(8, 40)]   # (the blue hand alone, flowing)
+
+    def arc(b, x, y, d, tb, tx, ty, tc, c=0):
+        return {"b": b, "c": c, "x": x, "y": y, "d": d, "mu": 1, "tb": tb, "tx": tx, "ty": ty, "tc": tc, "tmu": 1, "m": 0}
+    cases = [
+        ("grid", "Expert", flow + [(20.5, 4, 0, 0, 1)], {}, "outside the grid"),
+        ("red", "Expert", flow + [(20.5, 0, 0, 0, 1)], {"mode": "OneSaber"}, "red blocks in a One Saber level"),
+        ("turned", "Expert", flow + [(17.0, 0, 0, 0, 1, 10)], {}, "turned off their direction"),
+        ("hit", "Expert", flow + [(20.5, 0, 1, 0, 1), (20.5, 1, 1, 0, 1)], {}, "side by side across their cut"),
+        ("hit", "Easy", flow + [(20.5, 0, 0, 0, 1), (20.5, 0, 1, 0, 1)], {}, "multi-note hits or sliders on Easy"),
+        ("slider", "Expert", flow + [(20.5, 0, 2, 0, 8), (20.5625, 0, 1, 0, 1), (20.625, 0, 0, 0, 8)], {}, "an arrow after a dot"),
+        ("njs", "Expert", flow, {"v4": True, "njs": {"njsEvents": [{"b": 16.0, "i": 0}], "njsEventData": [{"p": 0, "e": 1, "d": 6.0}]}},
+         "NJS events: the NJS is"),
+        ("arcend", "Expert", flow + [(20.0, 0, 0, 0, 1)], {"arcs": [arc(20.0, 0, 0, 1, 22.0, 1, 2, 0)]}, "arcs that end with no block"),
+        ("arcway", "Expert", flow + [(20.0, 0, 0, 0, 1), (22.0, 0, 0, 0, 1)], {"arcs": [arc(20.0, 0, 0, 1, 22.0, 0, 0, 1)]},
+         "arcs whose two blocks swing the same way"),
+        ("arcs", "Expert", flow + [(20.0 + k / 4, 0, 0, 0, 1 if k % 2 == 0 else 0) for k in range(6)] + [(30.0, 0, 0, 0, 1)],
+         {"arcs": [arc(20.0 + k / 4, 0, 0, 1 if k % 2 == 0 else 0, 30.0, 0, 0, 1) for k in range(6)]}, "arcs going at once for the left hand"),
+        ("bombreach", "Expert", flow + [(21.0, 0, 1, 0, 1)], {"bombs": [(20.0, 1, 1)]}, "bombs where a hand reaches"),
+        ("bombstack", "Expert", flow, {"bombs": [(20.5, 0, 0), (20.51, 0, 0)]}, "bombs less than 20 ms after another"),
+        ("badwall", "Expert", flow, {"walls": [(20.0, 0, 0, 1.0, -1, 1)]}, "walls with a negative length, width or height"),
+        ("hotstart", "Expert", [(2.0, 3, 0, 1, 0)] + flow, {}, "hot start"),
+        ("outside", "Expert", [(-1.0, 3, 0, 1, 0)] + flow, {}, "before the song starts"),
+        ("outside", "Expert", flow + [(130.0, 0, 0, 0, 1)], {}, "after its audio ends"),
+    ]
+    for kind, diff, notes, extra, said_part in cases:
+        mode = extra.get("mode", "Standard")
+        if extra.get("v4"):
+            from bsmap import v3_to_v4
+            raw = v3_to_v4(_v3(notes), {"version": "4.1.0", **extra["njs"]})
+        else:
+            raw = _v3([n[:5] for n in notes], bombs=extra.get("bombs", ()), walls=extra.get("walls", ()), arcs=extra.get("arcs", ()))
+            for o, n in zip(raw["colorNotes"], notes):
+                if len(n) > 5:
+                    o["a"] = n[5]
+        with tempfile.TemporaryDirectory() as tmp:
+            song = _mini_song(Path(tmp) / "Zq", {diff: (f"{diff}{mode}.generated.dat", raw)})
+            if mode != "Standard":
+                info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+                info["_difficultyBeatmapSets"][0]["_beatmapCharacteristicName"] = mode
+                (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+                song = load_song(song.folder)
+            lv = song.levels[0]
+            kw = {"duration": 60.0} if "duration" in PV.find_problems.__code__.co_varnames else {}
+            got = PV.find_problems(lv, bpm=song.bpm, song=song, **kw) if kw else PV.find_problems(lv, bpm=song.bpm)
+            got_clock = PV.find_problems(lv, bpm=song.bpm, **kw)      # (no song: the level's own clock)
+            r = check.check_level(song, lv, stats, None, duration=60.0)
+        told = any(said_part in x for x in r["problems"])
+        marked = [p for p in got if p["kind"] == kind and p["sev"] == "error"]
+        marked_clock = [p for p in got_clock if p["kind"] == kind]
+        if not told or not marked or len(marked_clock) != len(marked):
+            fails.append(f"preview r1: {kind} ({diff} {mode}): check.py {'reports' if told else 'does not report'} it "
+                         f"({said_part!r}), the preview marks it {len(marked)} times ({len(marked_clock)} on the level's clock)")
+    # objects after the song's audio, on the page: build_page measures the audio's length as check.py does
+    import re
+    import numpy as np
+    import soundfile as sf
+    with tempfile.TemporaryDirectory() as tmp:
+        rows = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(4, 11)] + [(14.0, 0, 0, 0, 1)]
+        song = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertStandard.generated.dat", _v3(rows))})
+        sf.write(str(song.folder / "song.egg"), np.full((6 * 8000, 1), 0.01, dtype="float32"), 8000, format="OGG", subtype="VORBIS")
+        html, _ = PV.build_page(song.folder, with_audio=False)
+        data = json.loads(re.search(r"const SONG = (\{.*?\});\n", html).group(1))
+        got = [p["t"] for lv in data["levels"] for p in lv["problems"] if p["kind"] == "outside"]
+        if got != [7.0]:
+            fails.append(f"preview r1: the page marks objects after a 6 s song's audio at {got}, meant [7.0]")
+    # blocks built off the music's beat (timing.off_place, from the timing findings check.py's main adds)
+    from bsmap import Level
+    lv = Level("Expert", "Standard", "ExpertStandard.generated.dat", "3.3.0", 16, 0, [_cube(5.0, 1, 0, 0, 1)], [], [])
+    got = PV.timing_problems(lv, {"off_time": [], "drift": {}, "off_place": "its blocks sit on the half beats of the music's beat"})
+    if [k for k, *_ in got] != ["offplace"] or "offplace" not in PV.ALWAYS_ERRORS:
+        fails.append(f"preview r1: blocks built off the music's beat are not marked ({got})")
+    return fails
+
+
+def preview_r1_flow_dot_checks() -> list[str]:
+    """1.9.1, the preview's audit: the flow mark takes a dot as the swing the flow needs, as the plugin's docs
+    and check.py count the flow (the cut after it swings the other way from it), and a dot the hand comes in
+    on after a rest of 2 s as a fresh swing (made-up generated Expert, 120 BPM: the red hand alone)."""
+    import preview as PV
+    from bsmap import Level
+    fails = []
+    for name, cuts, flagged in (("down, dot, up", [(8.0, 1), (9.0, 8), (10.0, 0)], True),
+                                ("down, dot, down", [(8.0, 1), (9.0, 8), (10.0, 1)], False),
+                                ("down, dot 1 s later, up right after it", [(8.0, 1), (10.0, 8), (10.5, 0)], True),
+                                ("down, a rest, dot, up", [(8.0, 1), (14.0, 8), (15.0, 0)], False),
+                                ("down, dot, dot, down", [(8.0, 1), (9.0, 8), (10.0, 8), (11.0, 1)], True),
+                                ("down, up", [(8.0, 1), (9.0, 0)], False)):
+        notes = [_cube(b / 2, 1, 0, 0, d) for b, d in cuts]
+        lv = Level("Expert", "Standard", "ExpertStandard.generated.dat", "3.3.0", 16, 0, notes, [], [])
+        got = [p for p in PV.find_problems(lv, bpm=120.0) if p["kind"] == "flow"]
+        if bool(got) != flagged:
+            fails.append(f"preview r1: flow {name}: marked {[p['text'] for p in got]}, meant {'a flow break' if flagged else 'none'}")
+    return fails
+
+
+def preview_r1_light_f_checks() -> list[str]:
+    """1.9.1, the preview's audit: a v3 or v4 basic light event with no brightness has brightness 0 (official
+    files leave out every field whose value is 0, as bsmap reads a v4 lightshow), a v2 event with none full
+    brightness (made-up songs: an event on at full, then one fading to brightness 0 with its field left out)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        v3 = {"version": "3.3.0", "colorNotes": [{"b": 2, "x": 1, "y": 0, "c": 0, "d": 1}],
+              "basicBeatmapEvents": [{"b": 4, "et": 1, "i": 1, "f": 1.0}, {"b": 6, "et": 4, "i": 4}]}
+        v2 = {"_version": "2.6.0", "_notes": [{"_time": 2, "_lineIndex": 1, "_lineLayer": 0, "_type": 0, "_cutDirection": 1}],
+              "_events": [{"_time": 4, "_type": 1, "_value": 1}]}
+        for name, raw, meant in (("v3", v3, [1.0, 0.0]), ("v2", v2, [1.0])):
+            song = _mini_song(root / f"Zq {name}", {"Hard": ("HardStandard.dat", raw)})
+            lv = song.levels[0]
+            got = [e[3] for e in PV.light_events(song, lv)], [e[3] for e in PV._basic_and_boost(song, lv)[0]]
+            if got != (meant, meant):
+                fails.append(f"preview r1: {name} light brightness read {got}, meant {meant} (a left-out v3 brightness is 0)")
+        v4 = root / "Zq Four"
+        v4.mkdir()
+        show = {"version": "4.0.0", "basicEvents": [{"b": 4, "i": 0}, {"b": 6, "i": 1}],
+                "basicEventsData": [{"t": 1, "i": 1, "f": 1.0}, {"t": 1, "i": 4}]}
+        (v4 / "Show.dat").write_text(json.dumps(show), encoding="utf-8")
+        (v4 / "Hard.dat").write_text(json.dumps({"version": "4.0.0", "colorNotes": [{"b": 2, "i": 0}],
+                                                 "colorNotesData": [{"x": 1, "y": 0, "c": 0, "d": 1}]}), encoding="utf-8")
+        (v4 / "Info.dat").write_text(json.dumps({"version": "4.0.1", "song": {"title": "Zq Four", "author": "Self Test"},
+                                                 "audio": {"songFilename": "song.egg", "bpm": 120.0},
+                                                 "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Hard",
+                                                                         "beatmapDataFilename": "Hard.dat", "lightshowDataFilename": "Show.dat",
+                                                                         "noteJumpMovementSpeed": 16, "noteJumpStartBeatOffset": 0}]}),
+                                     encoding="utf-8")
+        from bsmap import lights_v4_to_v3
+        s4 = load_song(v4)
+        lv = s4.levels[0]
+        got = [e[3] for e in PV.light_events(s4, lv)], [e[3] for e in PV._basic_and_boost(s4, lv)[0]]
+        bs = [float(e["f"]) for e in lights_v4_to_v3(show)[0]]
+        if got != ([1.0, 0.0], [1.0, 0.0]) or bs != [1.0, 0.0]:
+            fails.append(f"preview r1: v4 light brightness read {got} (bsmap {bs}), meant [1.0, 0.0]")
+    return fails
+
+
+def preview_r1_view_motion_checks() -> list[str]:
+    """1.9.1, the preview's audit: view.py judges One Saber blocks moving as the page moves them, at the speed
+    the level's NJS events set (made-up One Saber Expert, v4.1, 120 BPM, NJS 16, eased 12% lower by 2 s: a
+    middle-row block, then a bottom-row block in its lane 0.45 s later is hidden half its time on screen in
+    the dip, 0.40 s later is not, the other way round at the base speed); check.py and the page agree."""
+    import preview as PV
+    import view as VW
+    from bsmap import v3_to_v4
+    fails = []
+    hj, far = VW.jump(120.0, 16.0, 0.0)
+    if not hasattr(VW, "Motion"):
+        fails.append("preview r1: view.py has no Motion (it moves every block at the base NJS)")
+    else:
+        mo = VW.Motion(16.0, far, [(2.0, 0, 3, -1.92)], 20.0)
+        if abs(mo.pos(5.0) - 72.32) > 0.01 or abs(mo.appears(10.0, hj) - (10.0 - far / 14.08)) > 0.002:
+            fails.append(f"preview r1: Motion pos(5) {mo.pos(5.0):.3f} (meant 72.32), appears {mo.appears(10.0, hj):.4f}")
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    flow = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(4, 16)]
+    for gap_b, hidden in ((0.9, True), (0.8, False)):
+        rows = flow + [(20.0, 1, 1, 1, 1), (20.0 + gap_b, 1, 0, 1, 0)] + [(float(b), 3, 0, 1, b % 2) for b in range(24, 34)]
+        raw = v3_to_v4(_v3(rows), {"version": "4.1.0", "njsEvents": [{"b": 4.0, "i": 0}],
+                                   "njsEventData": [{"p": 0, "e": 3, "d": -1.92}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            song = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertOneSaber.generated.dat", raw)})
+            info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+            info["_difficultyBeatmapSets"][0]["_beatmapCharacteristicName"] = "OneSaber"
+            (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+            song = load_song(song.folder)
+            lv = song.levels[0]
+            got = [round(m.t, 2) for m, _, _ in VW.level_hidden(lv, song.bpm)]
+            marks = [p["t"] for p in PV.find_problems(lv, bpm=song.bpm, song=song) if p["kind"] == "view"] \
+                if "song" in PV.find_problems.__code__.co_varnames else \
+                [p["t"] for p in PV.find_problems(lv, bpm=song.bpm) if p["kind"] == "view"]
+            told = any("hidden behind a nearer block" in x for x in check.check_level(song, lv, stats, None)["problems"])
+        meant = [round((20.0 + gap_b) / 2, 2)] if hidden else []
+        if got != meant or marks != meant or told != hidden:
+            fails.append(f"preview r1: One Saber blocks {gap_b / 2:.2f} s apart in an NJS dip: view.py hides {got}, the page "
+                         f"marks {marks}, check.py {'reports' if told else 'does not report'} it; meant {meant}")
+    return fails
+
+
+def preview_r1_light_thin_checks() -> list[str]:
+    """1.9.1, the preview's audit: a lightshow busier than the page takes (MAX_LIGHT_EVENTS) reads coarser in
+    time all through, each light ending as the show leaves it, and the report says so (until then the events
+    past the cap were cut off: the lights froze on their last state). Made-up song, 120 BPM: 40,000 events
+    switching five lights on and off, each switched off at the end."""
+    import re
+    import preview as PV
+    fails = []
+    ev = [{"b": 4 + i * 0.01, "et": i % 5, "i": 1 + i % 3, "f": 1.0} for i in range(40000)]
+    ev += [{"b": 410.0, "et": k, "i": 0, "f": 0.0} for k in range(5)]
+    raw = {"version": "3.3.0", "colorNotes": [{"b": 8, "x": 1, "y": 0, "c": 0, "d": 1}], "basicBeatmapEvents": ev}
+    with tempfile.TemporaryDirectory() as tmp:
+        song = _mini_song(Path(tmp) / "Zq", {"Hard": ("HardStandard.dat", raw)})
+        lv = song.levels[0]
+        got = PV.light_events(song, lv)
+        end = {}
+        for e in got:
+            end[e[1]] = e[2]
+        if len(got) > PV.MAX_LIGHT_EVENTS or not got or abs(got[-1][0] - 205.0) > 1e-6 or end != {k: 0 for k in range(5)} \
+                or got[len(got) // 2][0] < 60.0:
+            fails.append(f"preview r1: a busy lightshow read as {len(got)} events, the last at {got[-1][0] if got else None} s, "
+                         f"the lights ending {end} (meant at most {PV.MAX_LIGHT_EVENTS}, spread to 205 s, every light off)")
+        html, report = PV.build_page(song.folder, with_audio=False)
+        data = json.loads(re.search(r"const SONG = (\{.*?\});\n", html).group(1))
+        sh = next(iter(data["shows"].values()))
+        if len(sh["ev"]) > PV.MAX_LIGHT_EVENTS or abs(sh["ev"][-1][0] - 205.0) > 1e-6 or "thinned" not in str(report.get("lights")) \
+                or "lightsAll" in data["levels"][0] or "evAll" in sh:
+            fails.append(f"preview r1: the page's lightshow has {len(sh['ev'])} events to {sh['ev'][-1][0]} s, the report says "
+                         f"{report.get('lights')!r}")
+    return fails
+
+
+def preview_r1_scene_code_checks() -> list[str]:
+    """1.9.1, the preview's audit, the page's code: the 3D tunnel's end glow is in the scene (it sat inside a
+    comment); the 3D view's pools grow with a busy stretch (bombs past 64, walls past 48, cubes past 320 and
+    chain links past 200 of a colour on screen were left out); a chain of one slice has no links (one was
+    drawn at its tail)."""
+    import re
+    import preview as PV
+    gl = PV.GL_CODE.read_text(encoding="utf-8")
+    page = PV.TEMPLATE.read_text(encoding="utf-8")
+    fails = []
+    if not re.search(r"^\s*scene\.add\(endGlow\);", gl, re.M):
+        fails.append("preview r1: the 3D tunnel's end glow is never added to the scene")
+    caps = [c for c in ("nb < 64", "nw >= MAXW", "cnt[cc] >= MAXN", "ln[cc] >= 200") if c in gl]
+    grown = [m for m in ("cubes[cc] = room(cubes[cc]", "arrows = room(arrows", "dots = room(dots", "bombs = room(bombs",
+                         "spikes = room(spikes", "walls = room(walls", "edges = room(edges", "glows = room(glows",
+                         "links[cc] = room(links[cc]") if m not in gl]
+    if caps or grown or "function room(mesh, i)" not in gl:
+        fails.append(f"preview r1: the 3D view's pools have fixed caps {caps} (not grown: {grown})")
+    body = re.search(r"function chainLinks\(ch\) \{(.*?)\n\}", page, re.S)
+    if not body or "Math.max(2" in body.group(1) or "n = ch.n | 0" not in body.group(1):
+        fails.append("preview r1: a chain of one slice is drawn with a link")
+    return fails
+
+
+def preview_r1_color_checks() -> list[str]:
+    """1.9.1, the preview's audit (the looks area's finding): Info.dat colours are read by look.to_rgb's rule,
+    0-1 where no number is over 1 or one has a fraction (a light's colour over 1 too), whole numbers over 1
+    0-255; one that is no colour is left out, not an error (made-up colours, and a made-up song's level
+    with a light colour over 1 in its custom data)."""
+    import preview as PV
+    fails = []
+    cases = [({"r": 2, "g": 0.2, "b": 0.2}, [255, 51, 51]), ({"r": 1.2, "g": 0.5, "b": 0.5}, [255, 128, 128]),
+             ({"r": 0.5, "g": 0.25, "b": 1.0}, [128, 64, 255]), ({"r": 2, "g": 1, "b": 0}, [2, 1, 0]),
+             ({"r": 200, "g": 100.5, "b": 0}, [200, 100, 0]), ("#ff8000", [255, 128, 0]), (" #a1b2c3 ", [161, 178, 195]),
+             ("#+10203", None), ({"r": "zq", "g": 0, "b": 0}, None), ({"r": 1, "g": 0}, None)]
+    for c, meant in cases:
+        try:
+            got = PV._rgb(c)
+        except (TypeError, ValueError) as e:
+            got = f"an error ({e})"
+        if got != meant:
+            fails.append(f"preview r1: colour {c!r} read as {got}, meant {meant}")
+    with tempfile.TemporaryDirectory() as tmp:
+        song = _mini_song(Path(tmp) / "Zq Colour", {"Hard": ("Hard.dat", _v3([(2.0, 1, 0, 0, 1)]))})
+        info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+        info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"][0]["_customData"] = {"_envColorLeft": {"r": 2, "g": 0.2, "b": 0.2}}
+        (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        song = load_song(song.folder)
+        got = PV.level_colors(song, song.levels[0])["envLeft"]
+        if got != [255, 51, 51]:
+            fails.append(f"preview r1: a level's left light colour {{r: 2, g: 0.2, b: 0.2}} shown as {got}, meant [255, 51, 51]")
+    return fails
+
+
+def preview_r1_clash_pair_checks() -> list[str]:
+    """1.9.1, the preview's audit (check.py's pairing from 1.9.1, the checkers area's): a red and a blue block
+    at most 11 ms apart are one two-hand hit for the "swing into each other" mark, across a 10 ms rounding
+    edge too (made-up Hard, 120 BPM: red cutting right beside a blue down cut, 2 ms apart at 1.004 and 1.006 s;
+    at one moment; 15 ms apart: no hit)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for k, (tr, tb, meant) in enumerate(((1.004, 1.006, 1), (1.5, 1.5, 1), (1.000, 1.015, 0))):
+            notes = [(tr / 0.5, 1, 0, 0, 3), (tb / 0.5, 2, 0, 1, 1)]
+            song = _mini_song(Path(tmp) / f"Zq Pair {k}", {"Hard": ("Hard.dat", _v3(notes))})
+            got = sum(1 for p in PV.find_problems(song.levels[0]) if p["kind"] == "clash")
+            if got != meant:
+                fails.append(f"preview r1: red at {tr} s and blue at {tb} s side by side, swinging into each other: "
+                             f"{got} marks, meant {meant} (one two-hand hit within 11 ms)")
+    return fails
+
+
+def preview_r1_njs_zero_checks() -> list[str]:
+    """1.9.1, the preview's audit (the checkers area's NJS 0 finding): an Expert+ level whose NJS is 0 plays at its
+    difficulty's default speed (16), so a block is in the way of another's swing over that speed's window
+    (0.15 s), not the slow levels' 0.2 s (made-up Expert+, 120 BPM: a blue block where a red down cut's swing
+    comes in from, 0.17 s after it at NJS 0 and at NJS 16: no mark; 0.12 s after it: a mark)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for k, (njs, gap, meant) in enumerate(((0.0, 0.17, 0), (16.0, 0.17, 0), (0.0, 0.12, 1))):
+            notes = [(4.0, 1, 0, 0, 1), (4.0 + gap / 0.5, 1, 1, 1, 1)]
+            song = _mini_song(Path(tmp) / f"Zq Speed {k}", {"ExpertPlus": ("ExpertPlus.dat", _v3(notes))})
+            info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+            info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"][0]["_noteJumpMovementSpeed"] = njs
+            (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+            song = load_song(song.folder)
+            got = sum(1 for p in PV.find_problems(song.levels[0]) if p["kind"] == "blocked")
+            if got != meant:
+                fails.append(f"preview r1: Expert+ at NJS {njs:g}, a block in a swing's way {gap} s after it: {got} marks, "
+                             f"meant {meant} (NJS 0 is the default 16: a 0.15 s window)")
+    return fails
+
+
+def preview_r1_odd_cut_checks() -> list[str]:
+    """1.9.1, the preview's audit (found on the way): a block cut a way that is none of the game's nine (as a
+    Mapping Extensions angle, or a broken file) no longer stops the preview: the flow is not judged across it
+    and a multi-note hit of it has no shape (made-up Hard, 120 BPM: such a block before a dot, between two cuts,
+    stacked on another)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for k, notes in enumerate(([(2.0, 1, 0, 0, 9), (2.5, 1, 0, 0, 8)], [(2.0, 1, 0, 0, 1), (2.5, 1, 0, 0, 9), (3.0, 1, 0, 0, 1)],
+                                   [(2.0, 1, 0, 0, -1), (2.5, 1, 0, 0, 8), (3.0, 1, 0, 0, 0)],
+                                   [(2.0, 1, 0, 0, 1005), (2.0, 1, 1, 0, 1005), (2.5, 2, 0, 1, 1200)])):
+            song = _mini_song(Path(tmp) / f"Zq Odd {k}", {"Hard": ("Hard.dat", _v3(notes))})
+            try:
+                PV.find_problems(song.levels[0])
+                PV.build_page(song.folder, with_audio=False)
+            except Exception as e:  # noqa: BLE001
+                fails.append(f"preview r1: blocks cut {[n[4] for n in notes]} stop the preview ({type(e).__name__}: {e})")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -8354,7 +10458,8 @@ def _ls_colours() -> list[str]:
     if rgb(reds["left"]) != (0xd0, 0x18, 0x18) or LK.colour_gap(rgb(reds["left"]), rgb(reds["right"])) < lim["pair_gap"] - 0.5:
         fails.append(f"colours: two red hands not parted as far as the game's closest pair ({reds['left']}, {reds['right']})")
     # walls show: none darker than the game's own darkest walls (a near-black wall is lifted, its hue
-    # kept), and none that look like a block (a shade darker, or lighter where darker would not show)
+    # kept); walls the colour of a hand stay, as three of the game's own schemes have them (until 1.9.1
+    # they were made a shade darker, or lighter where darker would not show)
     for w in ("#0a0a0a", "#2a0f3a", "#140604"):
         got = rgb(LK.tidy_colors({"left": "#d01818", "right": "#2060ff", "walls": w})[0]["walls"])
         h0, h1 = LK._hls(rgb(w))[0], LK._hls(got)[0]
@@ -8362,9 +10467,8 @@ def _ls_colours() -> list[str]:
             fails.append(f"colours: dark walls {w} not made as bright as the game's darkest walls, hue kept ({LK.to_hex(got)})")
     for hands, w in ((("#d01818", "#2060ff"), "#d41a1a"), (("#6e1010", "#2060ff"), "#701212")):
         got = rgb(LK.tidy_colors({"left": hands[0], "right": hands[1], "walls": w})[0]["walls"])
-        lh = LK._hls(rgb(hands[0]))[1]
-        if abs(LK._hls(got)[1] - lh) < 0.08 or LK._hls(got)[1] < lim["walls_darkest"] - 0.005:
-            fails.append(f"colours: walls the colour of a hand ({w} by {hands[0]}) not parted from it where they show ({LK.to_hex(got)})")
+        if got != rgb(w):
+            fails.append(f"colours: walls the colour of a hand ({w} by {hands[0]}) changed ({LK.to_hex(got)})")
     return fails
 
 
@@ -8502,6 +10606,842 @@ def _ls_end_silence() -> list[str]:
         y, sr_ = sf.read(str(create_song.pad_end(w, Path(td), 0.5)), dtype="float32", always_2d=True)
         if len(y) != SR + SR // 2 or float(np.abs(y[SR:]).max()) != 0.0 or float(y[:SR].min()) < 0.099:
             fails.append(f"end silence: a song padded by 0.5 s came out {len(y) / sr_:.3f} s long or changed before its end")
+    return fails
+
+
+def _er1_tree(folder: Path) -> dict:
+    """Every file under folder (its .bsmapper too), by its path inside it: a song as a whole."""
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(Path(folder).rglob("*")) if p.is_file()}
+
+
+class _er1_patch:
+    """Module attributes set for a while and put back afterwards: [(module, name, value)]."""
+
+    def __init__(self, pairs):
+        self.pairs, self.old = pairs, []
+
+    def __enter__(self):
+        for obj, name, value in self.pairs:
+            self.old.append((obj, name, getattr(obj, name)))
+            setattr(obj, name, value)
+        return self
+
+    def __exit__(self, *exc):
+        for obj, name, value in reversed(self.old):
+            setattr(obj, name, value)
+        return False
+
+
+def _er1_v2_song(folder: Path, sets: dict, bpm: float = 120.0, audio: str = "song.egg", **info_extra) -> Path:
+    """A song folder with an Info.dat v2: sets = {characteristic: {difficulty: (file name, level data, njs)}}."""
+    from bsmap import DIFF_RANK
+    folder.mkdir(parents=True)
+    info = {"_version": "2.1.0", "_songName": "Self Test", "_songSubName": "", "_songAuthorName": "Self Test",
+            "_levelAuthorName": "Self Test", "_beatsPerMinute": bpm, "_songTimeOffset": 0, "_songFilename": audio,
+            "_previewStartTime": 1.0, "_previewDuration": 5.0, **info_extra, "_difficultyBeatmapSets": []}
+    for ch, levels in sets.items():
+        ents = []
+        for d, (fn, raw, njs) in sorted(levels.items(), key=lambda kv: DIFF_RANK[kv[0]]):
+            ents.append({"_difficulty": d, "_difficultyRank": DIFF_RANK[d], "_beatmapFilename": fn,
+                         "_noteJumpMovementSpeed": njs, "_noteJumpStartBeatOffset": 0.0})
+            (folder / fn).write_text(json.dumps(raw), encoding="utf-8")
+        info["_difficultyBeatmapSets"].append({"_beatmapCharacteristicName": ch, "_difficultyBeatmaps": ents})
+    (folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    return folder
+
+
+def _er1_clicks(path: Path, seconds: float, start: float = 0.0, gain: float = 0.3, fmt: str | None = None) -> np.ndarray:
+    """Made-up music: a click and a short low tone on every beat (BPM) from `start` s, silence before it."""
+    sr = 22050
+    y = np.zeros(int(seconds * sr), np.float32)
+    n = np.arange(int(0.12 * sr))
+    hit = (np.sin(2 * np.pi * 110 * n / sr) * np.exp(-n / (0.03 * sr))).astype(np.float32)
+    t = start
+    while t < seconds - 0.2:
+        i = int(t * sr)
+        y[i:i + len(hit)] += gain * hit[:len(y) - i]
+        t += 60.0 / BPM
+    y = np.stack([y, y], axis=1)
+    if fmt == "vorbis":
+        create_song.encode_ogg(y, sr, path)
+    else:
+        sf.write(str(path), y, sr, format="WAV")
+    return y
+
+
+def _er1_rows(step: float, first: float = 4.0, last: float = 40.0) -> list[tuple]:
+    """Both hands in turn every `step` beats (red in lane 1, blue in lane 2, bottom row), each cutting down and up."""
+    out, b, i = [], first, 0
+    while b < last:
+        out.append((b, 1 + i % 2, 0, i % 2, 1 if (i // 2) % 2 == 0 else 0))
+        b += step
+        i += 1
+    return out
+
+
+def editors_r1_restore_checks(tmp: Path) -> list[str]:
+    """restore.py's records of files changed in place: two fixers run in turns (A, B, A) can both be undone,
+    latest first, back to the original (until 1.9.1 the first record took the third change over, and each
+    --undo waited for the other's); a change made by hand within the same second as a fixer's, seen by the
+    fingerprint the fixer kept (record_left), is never put back over without --force. Made-up files."""
+    import restore as R
+    fails = []
+    left = getattr(R, "record_left", lambda *a, **k: None)     # (a fixer keeps the file's fingerprint after its write)
+    f = tmp / "er1-restore" / "turns"
+    (f / ".bsmapper").mkdir(parents=True)
+    (f / "Info.dat").write_text("{}", encoding="utf-8")
+    (f / "Hard.dat").write_text("A", encoding="utf-8")
+
+    def change(tool, new):
+        R.record_edit(f, "Hard.dat", tool, f".before-{tool}", {"n": 1})
+        (f / "Hard.dat").write_text(new, encoding="utf-8")
+        left(f, "Hard.dat", tool)
+
+    def cur():
+        return (f / "Hard.dat").read_text(encoding="utf-8")
+    try:
+        change("fix_cubes", "B")
+        change("fix_arcs", "C")
+        change("fix_cubes", "D")
+        got = []
+        for tool in ("fix_cubes", "fix_arcs", "fix_cubes"):
+            R.undo_edits(f, tool)
+            got.append(cur())
+        if got != ["C", "B", "A"] or R.load_manifest(f).get("edited") or len(list((f / ".bsmapper").iterdir())) != 1:
+            fails.append(f"F6: fixers run in turns (A, B, A) not undone latest first: {got}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"F6: fixers run in turns: {e.__class__.__name__}: {e}")
+    g = tmp / "er1-restore" / "by-hand"
+    (g / ".bsmapper").mkdir(parents=True)
+    (g / "Hard.dat").write_text("A", encoding="utf-8")
+    try:
+        R.record_edit(g, "Hard.dat", "fix_walls", ".before-fix_walls", {"n": 1})
+        (g / "Hard.dat").write_text("B", encoding="utf-8")
+        left(g, "Hard.dat", "fix_walls")
+        (g / "Hard.dat").write_text("H", encoding="utf-8")        # (a hand edit, the same second)
+        out = R.undo_edits(g, "fix_walls")
+        if (g / "Hard.dat").read_text(encoding="utf-8") != "H" or "left as it is" not in out[0]:
+            fails.append(f"F7: a change by hand after a fixer put back over without a word: {out}")
+        R.undo_edits(g, "fix_walls", force=True)
+        if (g / "Hard.dat").read_text(encoding="utf-8") != "A":
+            fails.append("F7: --undo --force did not put back the file as it was before the fixer")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"F7: a change by hand after a fixer: {e.__class__.__name__}: {e}")
+    print("restore (round 1): fixers in turns undone, a hand edit kept" if not fails else "restore (round 1): FAILED")
+    return fails
+
+
+def _er1_moves_times(f: Path) -> list[float]:
+    import figures as FG
+    c = json.loads((f / ".bsmapper" / "moves.json").read_text(encoding="utf-8"))
+    return [FG.parse_time(s[k]) for s in c["sections"] for k in ("from", "to")] + [FG.parse_time(c["bar_line"])]
+
+
+def editors_r1_lead_in_checks(tmp: Path) -> list[str]:
+    """swap_audio.py --lead-in on a made-up song with a time offset (0.5 s), its audio in song.ogg, its own
+    moves, type of music and instrumental mark: a write that fails half way leaves no half-written song.egg
+    (E25); every block keeps its moment on the new audio (E3: until 1.9.1 the offset was counted twice); the
+    moves move with the audio (E1), the type and mark stay, through --finish too (E2); --undo --dry-run and
+    --finish --dry-run change nothing (E9); --undo puts back the whole song, .bsmapper too. A cut
+    start drops the lights and lyrics before it instead of piling them up at 0, and the levels' span counts an
+    arc's tail (E24). Made from another copy of the recording, the voice cache moves by the two files'
+    loudness, not by the copy's (E27)."""
+    import contextlib
+    import io
+    import loudness
+    import vocals
+    import swap_audio as SA
+    from bsmap import load_song
+    fails = []
+    lv = _v3(_beat_rows(2, 11))
+    f = _er1_v2_song(tmp / "er1-lead-in" / "Self Test - Lead", {"Standard": {"Expert": ("ExpertStandard.dat", lv, 16.0)}},
+                     audio="song.ogg", _songTimeOffset=0.5)
+    y = _er1_clicks(f / "song.ogg", 14.0, fmt="vorbis")
+    bs = f / ".bsmapper"
+    bs.mkdir()
+    (bs / "moves.json").write_text(json.dumps({"bar_line": "0:04.00", "figures": {},
+                                               "sections": [{"from": "0:02.00", "to": "0:08.00", "figures": []}]}),
+                                   encoding="utf-8")
+    (bs / "music_type.txt").write_text("rock\n", encoding="utf-8")
+    (bs / "instrumental").write_text("no singing\n", encoding="utf-8")
+    before = _er1_tree(f)
+    t0 = sorted(n.t + load_song(f).song_offset for n in load_song(f).levels[0].notes)
+    m0 = _er1_moves_times(f)
+
+    def broken(src_, dst_, *a, **k):
+        Path(dst_).write_bytes(b"half")
+        raise OSError("in use")
+    try:
+        with _er1_patch([(create_song, "write_audio", broken)]):
+            SA.lead_in(f, fill=False)
+        fails.append("E25: a lead-in whose audio write failed did not stop")
+    except OSError:
+        if _er1_tree(f) != before:
+            fails.append("E25: a write that failed half way left the song changed (a half-written song.egg)")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E25: {e.__class__.__name__}: {e}")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = SA.lead_in(f, fill=False)
+        shift = r.get("lead_in_s") or 0.0
+        new = load_song(f)
+        t1 = sorted(n.t + new.song_offset for n in new.levels[0].notes)
+        if not shift or len(t1) != len(t0) or any(abs(a + shift - b) > 2e-3 for a, b in zip(t0, t1)):
+            fails.append(f"E3: blocks of a song with a time offset not moved by the lead-in's {shift} s: "
+                         f"{[round(b - a, 3) for a, b in zip(t0, t1)][:3]}")
+        if any(abs(a + shift - b) > 0.011 for a, b in zip(m0, _er1_moves_times(f))):
+            fails.append(f"E1: the song's moves did not move with the audio ({m0} -> {_er1_moves_times(f)})")
+        if not (bs / "music_type.txt").is_file() or not (bs / "instrumental").is_file():
+            fails.append("E2: the song's type of music or instrumental mark set aside by a lead-in")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"lead-in (round 1): {e.__class__.__name__}: {e}")
+    waiting = _er1_tree(f)
+    for what, run in (("E9: --undo --dry-run", lambda: SA.undo(f, dry_run=True)),
+                      ("E9: --finish --dry-run", lambda: SA.finish(f, dry_run=True))):
+        try:
+            run()
+            if _er1_tree(f) != waiting:
+                fails.append(f"{what} changed the song")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"{what}: {e.__class__.__name__}: {e}")
+    try:
+        if SA.pending_dir(f).exists():
+            SA.undo(f)
+        if _er1_tree(f) != before:
+            fails.append("lead-in --undo did not put back the whole song (.bsmapper included)")
+        with contextlib.redirect_stdout(io.StringIO()):
+            SA.lead_in(f, fill=False)
+        SA.finish(f)
+        if not all((bs / n).is_file() for n in ("music_type.txt", "instrumental", "moves.json")):
+            fails.append(f"E2: after --finish the song's own records are {sorted(p.name for p in bs.iterdir())}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"lead-in (round 1): {e.__class__.__name__}: {e}")
+    # a cut start: what falls before the new start goes (lights, lyric lines); an arc's tail ends the levels' span
+    lv2 = _v3([(b, 1, 0, 0, 1) for b in (14.0, 16.0, 18.0)], arcs=[{"b": 18.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1.0,
+                                                                   "tb": 26.0, "tx": 2, "ty": 0, "tc": 0, "tmu": 1.0, "m": 0}])
+    lv2["basicBeatmapEvents"] = [{"b": 2.0, "et": 1, "i": 3, "f": 1}, {"b": 14.0, "et": 1, "i": 3, "f": 1}]
+    g = _er1_v2_song(tmp / "er1-lead-in" / "Self Test - Late", {"Standard": {"Expert": ("ExpertStandard.dat", lv2, 16.0)}})
+    _er1_clicks(g / "song.egg", 20.0, start=6.0, fmt="vorbis")
+    (g / ".bsmapper").mkdir()
+    (g / ".bsmapper" / "lyrics.lrc").write_text("[00:01.00]zo ka\n[00:07.50]mi lo\n", encoding="utf-8")
+    try:
+        span = SA.object_span(load_song(g), {})
+        if span is None or abs(span[1] - 13.0) > 0.01:
+            fails.append(f"E24: the levels' span leaves out an arc's tail ({span}, the tail ends at 13.0 s)")
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = SA.lead_in(g, fill=False)
+        if not (r.get("lead_in_s") or 0) < 0:
+            fails.append(f"E24: no cut start ({r.get('lead_in_s')})")
+        else:
+            ev = json.loads((g / "ExpertStandard.dat").read_text(encoding="utf-8"))["basicBeatmapEvents"]
+            lrc = (g / ".bsmapper" / "lyrics.lrc").read_text(encoding="utf-8")
+            if len(ev) != 1 or "zo ka" in lrc:
+                fails.append(f"E24: a cut start kept what was before it at 0: lights {ev}, lyrics {lrc!r}")
+        SA.undo(g)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E24: {e.__class__.__name__}: {e}")
+    # another copy of the recording, 6 dB louder: the voice cache moves by the two audio files' difference
+    c = _er1_v2_song(tmp / "er1-lead-in" / "Self Test - Copy", {"Standard": {"Expert": ("ExpertStandard.dat", lv, 16.0)}},
+                     audio="song.ogg")
+    _er1_clicks(c / "song.ogg", 14.0, fmt="vorbis")
+    copy_ = tmp / "er1-lead-in" / "louder copy.wav"
+    sf.write(str(copy_), 2.0 * y, 22050)
+    got = []
+    try:
+        with _er1_patch([(vocals, "carry_over", lambda old, new, shift, dur, gain=0.0, *a: got.append(gain) or False)]):
+            with contextlib.redirect_stdout(io.StringIO()):
+                SA.lead_in(c, fill=False, src=copy_)
+        old_egg = SA.pending_dir(c) / "files" / "song.ogg"
+        lo = [loudness.integrated(*sf.read(str(p), dtype="float32", always_2d=True)) for p in (old_egg, c / "song.egg")]
+        if not got or abs(got[0] - (lo[1] - lo[0])) > 0.5:
+            fails.append(f"E27: the voice cache of a lead-in from a copy moved by {got} dB; the audio got "
+                         f"{lo[1] - lo[0]:.1f} dB louder")
+        SA.undo(c)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E27: {e.__class__.__name__}: {e}")
+    print("lead-in (round 1): offset, moves, records, dry runs, cut start, copy's loudness" if not fails
+          else "lead-in (round 1): FAILED")
+    return fails
+
+
+def editors_r1_retempo_checks(tmp: Path) -> list[str]:
+    """swap_audio.py --retempo on a made-up song (a mapper's level and a generated one, no restore point):
+    --dry-run changes nothing (E9); the levels keep their moments at the new BPM; restore.py puts back the
+    whole song (E4: until 1.9.1 it put back the BPM and left the levels scaled), and so does --retempo --undo
+    (E4: until 1.9.1 there was none)."""
+    import shutil
+    import swap_audio as SA
+    import restore as R
+    from bsmap import load_song
+    fails = []
+    lv = _v3(_beat_rows(2, 30))
+    f = _er1_v2_song(tmp / "er1-retempo" / "Self Test - Tempo",
+                     {"Standard": {"Hard": ("HardStandard.audio.generated.dat", lv, 10.0), "Expert": ("ExpertStandard.dat", lv, 16.0)}})
+    _er1_clicks(f / "song.egg", 20.0, fmt="vorbis")
+    before = _er1_tree(f)
+    t0 = {x.filename: [n.t for n in x.notes] for x in load_song(f).levels}
+    try:
+        SA.retempo(f, 121.0, dry_run=True)
+        if _er1_tree(f) != before:
+            fails.append("E9: --retempo --dry-run changed the song")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E9: --retempo --dry-run: {e.__class__.__name__}: {e}")
+    for how in ("restore.py", "--retempo --undo"):
+        try:
+            g = tmp / "er1-retempo" / how.strip("-").replace(" ", "-")
+            shutil.copytree(f, g)
+            SA.retempo(g, 121.0)
+            s = load_song(g)
+            if abs(s.bpm - 121.0) > 1e-6 or any(abs(a - b) > 2e-3 for x in s.levels for a, b in zip(t0[x.filename], (n.t for n in x.notes))):
+                fails.append("retempo: the levels did not keep their moments at the new BPM")
+            if how == "restore.py":
+                R.restore(g)
+            else:
+                SA.undo_tool(g, SA.RETEMPO)
+            if _er1_tree(g) != before:
+                fails.append(f"E4: {how} after --retempo did not put back the whole song: "
+                             f"{sorted(k for k in set(before) | set(_er1_tree(g)) if before.get(k) != _er1_tree(g).get(k))}")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E4: {how} after --retempo: {e.__class__.__name__}: {e}")
+    print("retempo (round 1): dry run, restore.py and --undo" if not fails else "retempo (round 1): FAILED")
+    return fails
+
+
+def editors_r1_refill_checks(tmp: Path) -> list[str]:
+    """swap_audio.py --refill (the generator stubbed: nothing filled, the parts only taken out): refused while
+    a swap that stopped half way waits (E28); after one, each file it changes is recorded, so --refill --undo
+    puts back the whole song (until 1.9.1 a copy was kept with no record, the first one for good)."""
+    import shutil
+    import swap_audio as SA
+    fails = []
+    lv = _v3(_beat_rows(2, 30))
+    f = _er1_v2_song(tmp / "er1-refill" / "Self Test - Refill", {"Standard": {"Expert": ("ExpertStandard.audio.generated.dat", lv, 16.0)}})
+    _er1_clicks(f / "song.egg", 20.0, fmt="vorbis")
+    before = _er1_tree(f)
+    with _er1_patch([(SA, "fill_parts", lambda *a, **k: {}), (SA, "timing_check", lambda *a, **k: {})]):
+        pend = SA.pending_dir(f)
+        pend.mkdir(parents=True)
+        try:
+            SA.refill(f, [(4.0, 8.0)])
+            fails.append("E28: --refill ran while a swap with no record waited")
+        except SystemExit:
+            pass
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E28: --refill while a swap waits: {e.__class__.__name__}: {e}")
+        shutil.rmtree(pend)
+        if _er1_tree(f) != before:
+            fails.append("E28: --refill while a swap waited changed the song")
+            shutil.rmtree(pend.parent)
+            for k, v in before.items():
+                (f / k).write_bytes(v)
+        try:
+            SA.refill(f, [(4.0, 8.0)])
+            import restore as R
+            if not any(e.get("what") == SA.REFILL for e in R.load_manifest(f).get("edited", [])):
+                fails.append("E28: --refill kept no record of the files it changed")
+            SA.undo_tool(f, SA.REFILL)
+            if _er1_tree(f) != before:
+                fails.append("E28: --refill --undo did not put back the whole song")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E28: {e.__class__.__name__}: {e}")
+    print("refill (round 1): refused while a swap waits, recorded, undone" if not fails else "refill (round 1): FAILED")
+    return fails
+
+
+def editors_r1_remake_checks(tmp: Path) -> list[str]:
+    """swap_audio.py --remake on a made-up song with a mapper's Standard and One Saber level and its moves, no
+    restore point (the analysis and the build stubbed; the build writes the records the real one writes):
+    the One Saber level is set aside and the report says so (E7); --undo puts back the whole song, .bsmapper
+    too (E5: until 1.9.1 the restore point and records stayed as the build left them); audio given from inside
+    the song folder works and is undone (E8: until 1.9.1 a FileNotFoundError); a build that fails puts the
+    song back (E8)."""
+    import contextlib
+    import io
+    import shutil
+    from types import SimpleNamespace
+    import difficulty
+    import mapper_moves
+    import metrics
+    import preview
+    import swap_audio as SA
+    from bsmap import load_song, set_level_entry
+    fails = []
+    lv = _v3(_beat_rows(2, 10))
+
+    def make(name):
+        f = _er1_v2_song(tmp / "er1-remake" / name, {"Standard": {"Expert": ("ExpertStandard.dat", lv, 16.0)},
+                                                       "OneSaber": {"Expert": ("ExpertOneSaber.dat", lv, 16.0)}})
+        _er1_clicks(f / "song.egg", 10.0)
+        (f / ".bsmapper").mkdir()
+        (f / ".bsmapper" / "moves.json").write_text(json.dumps({"figures": {}, "sections": [
+            {"from": "0:01.00", "to": "0:05.00", "figures": []}]}), encoding="utf-8")
+        return f
+
+    def fake_add_into(folder, args, wanted):
+        from generate import backup, write_manifest
+        song = load_song(folder)
+        bdir = backup(song)
+        fn = "ExpertStandard.audio.generated.dat"
+        (folder / fn).write_text(json.dumps(lv), encoding="utf-8")
+        set_level_entry(song, "Expert", fn, 16, 0, "Expert (generated)", None)
+        song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
+        create_song.save_song_music_type(folder, "pop")
+        write_manifest(bdir, song, [fn], {})
+        return 0
+
+    def failing_add_into(folder, args, wanted):
+        (folder / "ExpertStandard.audio.generated.dat").write_text("{", encoding="utf-8")
+        raise RuntimeError("the build failed")
+    new_audio = tmp / "er1-remake" / "new.wav"
+    stubs = [(create_song, "write_audio", lambda src, dst, *a, **k: (shutil.copy2(src, dst), {})[1]),
+             (create_song, "preview_start", lambda a: 1.0), (create_song, "add_into", fake_add_into),
+             (SA.A, "analyze", lambda p: SimpleNamespace(duration=12.0)), (SA, "fitted_bpm", lambda a: 128.0),
+             (mapper_moves, "mapper_moves", lambda song: {}), (difficulty, "score", lambda m: 1.0),
+             (metrics, "level_metrics", lambda *a, **k: {}), (preview, "find_problems", lambda *a, **k: [])]
+    (tmp / "er1-remake").mkdir(parents=True, exist_ok=True)
+    _er1_clicks(new_audio, 12.0)
+    with _er1_patch(stubs), contextlib.redirect_stdout(io.StringIO()):
+        f = make("Self Test - Remake")
+        before = _er1_tree(f)
+        try:
+            r = SA.remake(f, new_audio)
+            if (f / "ExpertOneSaber.dat").exists() or "OneSaber" not in json.dumps(r):
+                fails.append(f"E7: --remake left the One Saber level in place or did not say it was set aside ({r})")
+            SA.undo(f)
+            if _er1_tree(f) != before:
+                fails.append("E5: --remake --undo did not put back the whole song")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E5: --remake: {e.__class__.__name__}: {e}")
+        g = make("Self Test - Inside")
+        shutil.copy2(new_audio, g / "bought.wav")
+        before = _er1_tree(g)
+        try:
+            SA.remake(g, g / "bought.wav")
+            SA.undo(g)
+            if _er1_tree(g) != before:
+                fails.append("E8: --remake with audio from the song folder, then --undo, did not put the song back")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E8: --remake with audio from the song folder: {e.__class__.__name__}: {e}")
+        h = make("Self Test - Broken")
+        before = _er1_tree(h)
+        try:
+            with _er1_patch([(create_song, "add_into", failing_add_into)]):
+                SA.remake(h, new_audio)
+            fails.append("E8: a --remake whose build failed did not stop")
+        except RuntimeError:
+            if _er1_tree(h) != before:
+                fails.append("E8: a --remake whose build failed left the song changed")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E8: a --remake whose build failed: {e.__class__.__name__}: {e}")
+    print("remake (round 1): other modes, exact --undo, audio inside, failed build" if not fails else "remake (round 1): FAILED")
+    return fails
+
+
+def editors_r1_ladder_checks(tmp: Path) -> list[str]:
+    """ladder.py on made-up songs (ratings and the builds stubbed; the builds write the records the real ones
+    write): plan() with a kept AI level, in any order of the levels (E19: until 1.9.1 a KeyError); a build that
+    fails puts the song back, and --undo then has nothing to do (E10); the restore point is the Info.dat from
+    before the ladder, and --undo puts back the whole song, a lightshow the build wrote over and the song's
+    records too (E6); a One Saber level made again under a new name leaves no old file in the song, --undo
+    puts it back, and the result says why it gained little (the coordinator's 1.9.0 rebuild finding)."""
+    from types import SimpleNamespace as NS
+    import ladder
+    import preview
+    import restore as R
+    from bsmap import load_song, set_level_entry
+    fails = []
+    gen, hum = NS(generated=True), NS(generated=False)
+    for order in (["Hard", "Expert", "ExpertPlus"], ["Expert", "Hard", "ExpertPlus"]):
+        spec = {"Hard": (3.6, gen), "Expert": (3.7, gen), "ExpertPlus": (4.6, hum)}
+        try:
+            with _er1_patch([(ladder, "ratings", lambda song, mode="Standard": {d: spec[d] for d in order} if mode == "Standard" else {})]):
+                p = ladder.plan(NS(levels=[]), keep={"Hard"})
+            if "Expert" not in p["remake"] or "Hard" in p["remake"]:
+                fails.append(f"E19: plan with a kept AI level ({order}): {p['remake']}")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E19: plan with a kept AI level ({order}): {e.__class__.__name__}: {e}")
+    lv = _v3(_beat_rows(2, 20))
+
+    def fake_add_into(folder, args, wanted):
+        from generate import backup, write_manifest
+        song = load_song(folder)
+        bdir = backup(song)
+        files = []
+        for d in wanted:
+            fn = f"{d}Standard.audio.generated.dat"
+            (folder / fn).write_text(json.dumps(lv), encoding="utf-8")
+            set_level_entry(song, d, fn, 10, 0, f"{d} (generated)", None)
+            files.append(fn)
+        if (folder / "Lightshow.generated.dat").exists():
+            (folder / "Lightshow.generated.dat").write_text('{"new": 1}', encoding="utf-8")
+        song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
+        create_song.save_song_music_type(folder, "pop")
+        write_manifest(bdir, song, files, {})
+        return 0
+
+    def failing_add_into(folder, args, wanted):
+        (folder / "HardStandard.audio.generated.dat").write_text("{", encoding="utf-8")
+        raise RuntimeError("the build failed")
+    rate = {"Standard": {}, "OneSaber": {}}
+
+    def ratings(song, mode="Standard"):
+        return {x.difficulty: (rate[mode].get(x.filename, 2.0), x) for x in song.levels if x.characteristic == mode and x.notes}
+    with _er1_patch([(create_song, "add_into", fake_add_into), (preview, "find_problems", lambda *a, **k: []),
+                     (ladder, "ratings", ratings)]):
+        # a build that fails half way
+        f = _er1_v2_song(tmp / "er1-ladder" / "Self Test - Fails", {"Standard": {
+            "Hard": ("HardStandard.audio.generated.dat", lv, 10.0), "Expert": ("ExpertStandard.dat", lv, 16.0)}})
+        before = _er1_tree(f)
+        try:
+            with _er1_patch([(create_song, "add_into", failing_add_into)]):
+                ladder.apply(f, {"set_aside": [], "displaced": [], "remake": ["Hard"], "relabel": {}, "keep": []})
+            fails.append("E10: a ladder whose build failed did not stop")
+        except RuntimeError:
+            if _er1_tree(f) != before or "nothing" not in str(ladder.undo(f).get("undo")):
+                fails.append("E10: a ladder whose build failed left the song changed (or a ladder to undo)")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E10: {e.__class__.__name__}: {e}")
+        # a song with mappers' levels only, no restore point, a lightshow the build writes over
+        g = _er1_v2_song(tmp / "er1-ladder" / "Self Test - Records", {"Standard": {
+            "Easy": ("EasyStandard.dat", lv, 10.0), "Normal": ("NormalStandard.dat", lv, 10.0), "Expert": ("ExpertStandard.dat", lv, 16.0)}})
+        (g / "Lightshow.generated.dat").write_text('{"old": 1}', encoding="utf-8")
+        info0 = (g / "Info.dat").read_bytes()
+        before = _er1_tree(g)
+        try:
+            ladder.apply(g, {"set_aside": ["Normal"], "displaced": [], "remake": ["Normal"], "relabel": {}, "keep": []})
+            if (g / ".bsmapper" / "Info.dat.original").read_bytes() != info0:
+                fails.append("E6: the restore point a ladder made is not the Info.dat from before it")
+            ladder.undo(g)
+            if _er1_tree(g) != before:
+                fails.append(f"E6: ladder --undo did not put back the whole song: "
+                             f"{sorted(k for k in set(before) | set(_er1_tree(g)) if before.get(k) != _er1_tree(g).get(k))}")
+            if "nothing" not in R.restore(g):
+                fails.append("E6: restore.py found something to restore after the ladder was undone")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E6: {e.__class__.__name__}: {e}")
+        # a One Saber level made again under another name than its old file's
+        old_name = "ExpertOneSaber.generated.dat"
+        h = _er1_v2_song(tmp / "er1-ladder" / "Self Test - One", {
+            "Standard": {"Expert": ("ExpertStandard.dat", lv, 16.0)},
+            "OneSaber": {"Normal": ("NormalOneSaber.audio.generated.dat", lv, 10.0), "Expert": (old_name, lv, 12.0)}})
+        rate["OneSaber"].update({"NormalOneSaber.audio.generated.dat": 3.40, old_name: 3.72,
+                                 "ExpertOneSaber.audio.generated.dat": 3.76})
+
+        def fake_one_saber(folder, args, wanted):
+            from generate import backup, write_manifest
+            song = load_song(folder)
+            bdir = backup(song)
+            files = []
+            for d in wanted:
+                fn = f"{d}OneSaber.audio.generated.dat"
+                (folder / fn).write_text(json.dumps(_v3(_beat_rows(2, 22))), encoding="utf-8")
+                set_level_entry(song, d, fn, 12, 0, f"{d} (generated)", None, characteristic="OneSaber")
+                files.append(fn)
+            song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
+            write_manifest(bdir, song, files, {}, replaced=True)
+            return 0
+        before = _er1_tree(h)
+        try:
+            p = ladder.plan(load_song(h))
+            if (p.get("one_saber") or {}).get("remake") != ["Expert"]:
+                fails.append(f"one saber ladder (round 1): plan {(p.get('one_saber') or {})}")
+            with _er1_patch([(create_song, "add_one_saber_into", fake_one_saber)]):
+                r = ladder.apply(h, {**p, "remake": [], "set_aside": [], "displaced": [], "relabel": {}})
+            named = {x.filename for x in load_song(h).levels} | {"Info.dat"}
+            stray = sorted(x.name for x in h.iterdir() if x.is_file() and x.suffix == ".dat" and x.name not in named)
+            if stray:
+                fails.append(f"one saber ladder (round 1): a level file no Info.dat entry names stayed: {stray}")
+            if not any("Expert" in n and "no more sounds" in n for n in r.get("one_saber_notes", [])):
+                fails.append(f"one saber ladder (round 1): no note that the Expert made again gained little ({r.get('one_saber_notes')})")
+            led = sorted((h / ".bsmapper").glob("ladder-*"))[-1]
+            man = json.loads((led / "ladder.json").read_text(encoding="utf-8"))
+            if ladder.changed_since(h, led, man) or old_name in man.get("left", {}):
+                fails.append(f"one saber ladder (round 1): files as the ladder left them seen as changed "
+                             f"({ladder.changed_since(h, led, man)}), or the old file among them ({sorted(man.get('left', {}))})")
+            ladder.undo(h)
+            if _er1_tree(h) != before:
+                fails.append("one saber ladder (round 1): --undo did not put back the whole song")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"one saber ladder (round 1): {e.__class__.__name__}: {e}")
+        # made again under its old name: the build (--replace) drops the fixes' record of the old level and its
+        # copy; --undo brings them back with the level (until 1.9.1 they were lost)
+        same = "ExpertOneSaber.audio.generated.dat"
+        h2 = _er1_v2_song(tmp / "er1-ladder" / "Self Test - Same", {
+            "Standard": {"Expert": ("ExpertStandard.dat", lv, 16.0)},
+            "OneSaber": {"Normal": ("NormalOneSaber.audio.generated.dat", lv, 10.0), "Expert": (same, lv, 12.0)}})
+        R.record_edit(h2, same, "fix_cubes", ".before-fix_cubes", {"n": 1})
+        (h2 / same).write_text(json.dumps(_v3(_beat_rows(2, 21))), encoding="utf-8")
+        rate["OneSaber"][same] = 3.72
+        before = _er1_tree(h2)
+        try:
+            p2 = ladder.plan(load_song(h2))
+            with _er1_patch([(create_song, "add_one_saber_into", fake_one_saber)]):
+                ladder.apply(h2, {**p2, "remake": [], "set_aside": [], "displaced": [], "relabel": {}})
+            if R.load_manifest(h2).get("edited"):
+                fails.append("one saber ladder (round 1): the fixes' record of a level made again under its name stayed")
+            ladder.undo(h2)
+            if _er1_tree(h2) != before:
+                fails.append("one saber ladder (round 1): --undo did not bring back the fixes' record of the level made "
+                             "again under its name")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"one saber ladder (round 1), the same name: {e.__class__.__name__}: {e}")
+    print("ladder (round 1): plan, failed build, restore point, records, One Saber file" if not fails else "ladder (round 1): FAILED")
+    return fails
+
+
+def editors_r1_upgrade_checks(tmp: Path) -> list[str]:
+    """upgrade_song.py --loudness --length on a made-up v2 song whose audio is a .wav file, with mods' data
+    in its Info.dat and a build record: the new audio is an .egg that Info.dat names (E26: until 1.9.1 Ogg
+    Vorbis went into song.wav); Info.dat v4 names the mods' data its own way (E16); the build record keeps
+    up with the new file's size (readers-checkers 14); --undo --dry-run changes nothing, also while the game
+    runs (E13); --undo puts back the whole song."""
+    import game as G
+    import upgrade_song as U
+    fails = []
+    lv = _v3(_beat_rows(2, 20))
+    f = _er1_v2_song(tmp / "er1-upgrade" / "Self Test - Upgrade", {"Standard": {"Expert": ("ExpertStandard.dat", lv, 16.0)}},
+                     audio="song.wav", _customData={"_contributors": [{"_role": "Kavo", "_name": "Lumi Tor"}]})
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"][0]["_customData"] = {"_difficultyLabel": "Zarn (Pelo)",
+                                                                                  "_requirements": ["Kizmo"]}
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    _er1_clicks(f / "song.wav", 10.0, gain=0.05)
+    (f / ".bsmapper").mkdir()
+    (f / ".bsmapper" / "voice_record.json").write_text(json.dumps({"audio_size": (f / "song.wav").stat().st_size,
+                                                                   "levels": {}}), encoding="utf-8")
+    before = _er1_tree(f)
+    gf = {"format": "v4", "version": "1.40.0", "info_version": "4.0.1"}
+    try:
+        U.upgrade(f, True, True, None, gf, False)
+        new = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+        name = (new.get("audio") or {}).get("songFilename", "")
+        if not name.endswith(".egg") or (f / "song.wav").exists() or sf.info(str(f / name)).format != "OGG":
+            fails.append(f"E26: a .wav song's audio encoded again: Info.dat names {name!r}, song.wav "
+                         f"{'still there' if (f / 'song.wav').exists() else 'gone'}")
+        e = new["difficultyBeatmaps"][0].get("customData", {})
+        if e.get("difficultyLabel") != "Zarn (Pelo)" or e.get("requirements") != ["Kizmo"] or "_difficultyLabel" in e \
+                or (new.get("customData") or {}).get("contributors") != [{"role": "Kavo", "name": "Lumi Tor"}]:
+            fails.append(f"E16: Info.dat v4 keeps v2's names for the mods' data: {e}, {new.get('customData')}")
+        size = json.loads((f / ".bsmapper" / "voice_record.json").read_text(encoding="utf-8"))["audio_size"]
+        if not name or not (f / name).exists() or size != (f / name).stat().st_size:
+            fails.append("readers-checkers 14: the build record does not name the size of the audio encoded again")
+        done = _er1_tree(f)
+        import contextlib
+        import io
+        with _er1_patch([(G, "running", lambda: True)]), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                U.main([str(f), "--undo", "--dry-run"])
+            except SystemExit:
+                pass
+        if _er1_tree(f) != done:
+            fails.append("E13: --undo --dry-run changed the song (while the game ran)")
+        U.undo(f)
+        if _er1_tree(f) != before:
+            fails.append("upgrade (round 1): --undo did not put back the whole song")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"upgrade (round 1): {e.__class__.__name__}: {e}")
+    print("upgrade (round 1): audio name, v4 mods' data, build record, undo dry run" if not fails else "upgrade (round 1): FAILED")
+    return fails
+
+
+def editors_r1_merge_checks(tmp: Path) -> list[str]:
+    """merge.py and unmerge.py on made-up versions of a song: --find tells titles in other scripts apart
+    (E14); the merged song never takes a version's own folder and id, keeps the base's records, writes a note
+    speed of 0 out as the speed it played at, and unmerge.py puts everything back (E11, E17, E22); a merge
+    that fails half way puts back the originals and PlayerData, and leaves no half-made song (E12); v4 labels
+    under the v4 key (E15); the time moves drop v2 tempo events and arcs before 0, move v3 fake objects, and
+    fills land on the base's time offset (E21); unmerge.py on a merge with no originals stops with a message
+    (E20), and puts back a merge made in an original's folder (E11)."""
+    import contextlib
+    import io
+    import shutil
+    import merge
+    import unmerge
+    from bsmap import load_song
+    from types import SimpleNamespace as NS
+    fails = []
+    root = tmp / "er1-merge"
+    cl = root / "CustomLevels"
+    cl.mkdir(parents=True)
+    # --find
+    for i, t in enumerate(("Бзыр", "Ζαλτ", "خوزم", "!!!", "???")):
+        _er1_v2_song(cl / f"title {i}", {"Standard": {"Easy": ("EasyStandard.dat", _v3(_beat_rows(2, 4)), 10.0)}}, _songName=t)
+    try:
+        if [len(g) for g in merge.find_groups(cl)] or len({merge.norm_title(t) for t in ("Бзыр", "Ζαλτ", "خوزم")}) != 3:
+            fails.append(f"E14: --find groups titles in other scripts (or of signs only): {merge.find_groups(cl)}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E14: {e.__class__.__name__}: {e}")
+    for p in cl.iterdir():
+        shutil.rmtree(p)
+    lv1, lv2, lv3 = _v3(_er1_rows(0.5)), _v3(_er1_rows(0.25)), _v3(_er1_rows(1.0))   # (Normal, Expert; Easy)
+
+    def versions():
+        a = _er1_v2_song(cl / "Kavo - Lirun (Mapa)", {"Standard": {"Hard": ("HardStandard.dat", lv1, 10.0),
+                                                                    "Expert": ("ExpertStandard.dat", lv2, 16.0)}},
+                         _songName="Lirun", _songAuthorName="Kavo", _levelAuthorName="Mapa")
+        b = _er1_v2_song(cl / "Kavo - Lirun (Mapo)", {"Standard": {"Expert": ("ExpertStandard.audio.generated.dat", lv3, 0.0)}},
+                         _songName="Lirun", _songAuthorName="Kavo", _levelAuthorName="Mapo")
+        for d in (a, b):
+            shutil.copy2(root / "song.egg", d / "song.egg")
+        (a / ".bsmapper").mkdir()
+        (a / ".bsmapper" / "music_type.txt").write_text("rock\n", encoding="utf-8")
+        return a, b
+    _er1_clicks(root / "song.egg", 24.0, fmt="vorbis")
+    pd = root / "PlayerData.dat"
+    stat = lambda lid, d, hs: {"levelId": lid, "difficulty": d, "beatmapCharacteristicName": "Standard",  # noqa: E731
+                               "highScore": hs, "playCount": 1}
+    pd_text = json.dumps({"version": "2.0.26", "localPlayers": [{"playerId": "1", "playerName": "p", "levelsStatsData": [
+        stat("custom_level_Kavo - Lirun (Mapa)", 2, 500), stat("custom_level_Kavo - Lirun (Mapo)", 3, 700)],
+        "favoritesLevelIds": []}]})
+    pd.write_text(pd_text, encoding="utf-8")
+    a, b = versions()
+    before = {**{f"a/{k}": v for k, v in _er1_tree(a).items()}, **{f"b/{k}": v for k, v in _er1_tree(b).items()}}
+    args = [str(a), str(b), "--base", str(a), "--no-fill", "--playerdata", str(pd), "--archive", str(root / "archive")]
+    with _er1_patch([(merge, "game_running", lambda: False), (unmerge, "game_running", lambda: False)]):
+        try:
+            with _er1_patch([(merge, "migrate_playerdata", lambda *a_, **k_: (_ for _ in ()).throw(OSError("held open")))]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                merge.main(args)
+            fails.append("E12: a merge whose PlayerData step failed did not stop")
+        except OSError:
+            left = sorted(p.name for p in cl.iterdir()) + sorted(p.name for p in (root / "archive").iterdir())
+            if left != ["Kavo - Lirun (Mapa)", "Kavo - Lirun (Mapo)"] or pd.read_text(encoding="utf-8") != pd_text:
+                fails.append(f"E12: a merge that failed half way left {left} (or PlayerData changed)")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E12: {e.__class__.__name__}: {e}")
+        for p in list(cl.iterdir()) + list((root / "archive").iterdir()):
+            shutil.rmtree(p)
+        pd.write_text(pd_text, encoding="utf-8")
+        a, b = versions()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                merge.main(args)
+            merged = [p for p in cl.iterdir()]
+            if len(merged) != 1 or merged[0].name in ("Kavo - Lirun (Mapa)", "Kavo - Lirun (Mapo)"):
+                fails.append(f"E11: the merged song took a version's own folder: {[p.name for p in merged]}")
+            m = merged[0]
+            if not (m / ".bsmapper" / "music_type.txt").is_file():
+                fails.append("E17: the merged song lost the base's records")
+            low = [x for x in load_song(m).levels if ".Mapo." in x.filename]
+            if not low or low[0].difficulty == "Expert" or abs(low[0].njs - 12.0) > 1e-6:
+                fails.append(f"E22: an Expert with note speed 0 under another label flies at "
+                             f"{[(x.difficulty, x.njs) for x in low]}, not the 12 it played at")
+            with _er1_patch([(sys, "argv", ["unmerge.py", str(m)])]), contextlib.redirect_stdout(io.StringIO()):
+                unmerge.main()
+            after = {**{f"a/{k}": v for k, v in _er1_tree(a).items()}, **{f"b/{k}": v for k, v in _er1_tree(b).items()}}
+            scores = json.loads(pd.read_text(encoding="utf-8"))["localPlayers"][0]["levelsStatsData"]
+            if after != before or sorted((s["levelId"], s["difficulty"]) for s in scores) != \
+                    [("custom_level_Kavo - Lirun (Mapa)", 2), ("custom_level_Kavo - Lirun (Mapo)", 3)]:
+                fails.append("E11: unmerge.py did not put back the versions and their scores")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E11: {e.__class__.__name__}: {e}")
+        # a merge made in an original's folder (merge.py until 1.9.0), and one with no originals
+        for p in list(cl.iterdir()):
+            shutil.rmtree(p)
+        arc = root / "archive2"
+        a, b = versions()
+        arc.mkdir()
+        for d in (a, b):
+            shutil.move(str(d), str(arc / d.name))
+        shutil.copytree(arc / a.name, a)
+        (a / ".bsmapper" / "merge.json").write_text(json.dumps({"merged": "x", "report": {"base": a.name}, "score_moves": [],
+                                                               "originals": [{"from": str(d), "archived_to": str(arc / d.name)}
+                                                                             for d in (a, b)]}), encoding="utf-8")
+        try:
+            with _er1_patch([(sys, "argv", ["unmerge.py", str(a)])]), contextlib.redirect_stdout(io.StringIO()):
+                unmerge.main()
+            if sorted(p.name for p in cl.iterdir()) != [a.name, b.name] or (a / ".bsmapper" / "merge.json").exists():
+                fails.append("E11: unmerge.py of a merge made in an original's folder did not put the originals back")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E11: unmerge.py of a merge made in an original's folder: {e.__class__.__name__}: {e}")
+        o = root / "out" / "Kavo - Lirun (merged)"
+        (o / ".bsmapper").mkdir(parents=True)
+        (o / ".bsmapper" / "merge.json").write_text(json.dumps({"merged": "x", "originals": [], "score_moves": []}), encoding="utf-8")
+        try:
+            with _er1_patch([(sys, "argv", ["unmerge.py", str(o)])]):
+                unmerge.main()
+            fails.append("E20: unmerge.py of a merge with no originals did not stop")
+        except SystemExit as e:
+            if "nothing to put back" not in str(e.code):
+                fails.append(f"E20: unmerge.py of a merge with no originals: {e.code}")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            fails.append(f"E20: unmerge.py of a merge with no originals: {e.__class__.__name__}: {e}")
+    # a v4 label; the time moves; fills on the base's time offset
+    try:
+        base_v4 = {"version": "4.0.1", "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": "Expert",
+                                                                "beatmapDataFilename": "E.dat", "lightshowDataFilename": "L.dat",
+                                                                "customData": {"difficultyLabel": "Expert (Pelo)"}}]}
+        (root / "v4").mkdir()
+        (root / "v4" / "L.dat").write_text("{}", encoding="utf-8")
+        ent = {"_difficulty": "ExpertPlus", "_beatmapFilename": "E.dat", "_customData": {"difficultyLabel": "Expert (Pelo)",
+                                                                                         "_difficultyLabel": "ExpertPlus (Pelo)"},
+               "_v4": base_v4["difficultyBeatmaps"][0]}
+        cd = merge.v4_info(base_v4, root / "v4", [ent])["difficultyBeatmaps"][0].get("customData", {})
+        if cd != {"difficultyLabel": "ExpertPlus (Pelo)"}:
+            fails.append(f"E15: a v4 level's label after the merge: {cd}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E15: {e.__class__.__name__}: {e}")
+    try:
+        v2 = {"_version": "2.6.0", "_notes": [{"_time": 4, "_lineIndex": 1, "_lineLayer": 0, "_type": 0, "_cutDirection": 1}],
+              "_events": [{"_time": 4, "_type": 100, "_value": 0, "_floatValue": 90}, {"_time": 4, "_type": 1, "_value": 1}],
+              "_obstacles": [], "_sliders": [{"_colorType": 0, "_headTime": 1, "_headLineIndex": 1, "_headLineLayer": 0,
+                                               "_headCutDirection": 1, "_headControlPointLengthMultiplier": 1.0,
+                                               "_tailTime": 6, "_tailLineIndex": 1, "_tailLineLayer": 0, "_tailCutDirection": 0,
+                                               "_tailControlPointLengthMultiplier": 1.0, "_sliderMidAnchorMode": 0}]}
+        v3 = {**_v3([(4.0, 1, 0, 0, 1)], arcs=[{"b": 1.0, "c": 0, "x": 1, "y": 0, "d": 1, "mu": 1.0, "tb": 6.0, "tx": 1,
+                                               "ty": 0, "tc": 0, "tmu": 1.0, "m": 0}]),
+              "customData": {"fakeColorNotes": [{"b": 8.0, "x": 1, "y": 0, "c": 0, "d": 1}]}}
+        own = _er1_v2_song(root / "own", {"Standard": {"Easy": ("EasyStandard.dat", v2, 10.0), "Hard": ("HardStandard.dat", v3, 10.0)}})
+        s = load_song(own)
+        moved = {x.filename: merge.convert_raw(x, s, lambda t: t - 1.0, 120.0, 0.0)[0] for x in s.levels}
+        e2, e3 = moved["EasyStandard.dat"], moved["HardStandard.dat"]
+        if any(o.get("_type") == 100 for o in e2["_events"]) or e2["_sliders"] or e3["sliders"] \
+                or e3["customData"]["fakeColorNotes"][0]["b"] != 6.0:
+            fails.append(f"E21: the time moves: v2 tempo events {e2['_events']}, arcs before 0 {e2['_sliders']}, "
+                         f"{e3['sliders']}, a v3 fake block at {e3['customData']['fakeColorNotes']}")
+        from bsmap import Note
+        gen = NS(notes=[Note(12.0, 1, 0, 0, 1, t=6.0)])
+        raw = {"version": "3.3.0", "colorNotes": [], "obstacles": []}
+        merge.fill_notes(raw, "3.3.0", gen, [(4.0, 10.0)], 120.0, 0.1, 0.5)
+        if [o["b"] for o in raw["colorNotes"]] != [11.0]:
+            fails.append(f"E21: a fill at 6.0 s in a song with a 0.5 s time offset at beat {[o['b'] for o in raw['colorNotes']]}, not 11")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E21: {e.__class__.__name__}: {e}")
+    print("merge (round 1): titles, own folder, records, NJS 0, failed step, v4 label, time moves, unmerge"
+          if not fails else "merge (round 1): FAILED")
+    return fails
+
+
+def editors_r1_generate_checks(tmp: Path) -> list[str]:
+    """generate.py: --source naming a level with no blocks stops with a message (E23: until 1.9.1 a traceback);
+    --out with --dry-run makes no copy and leaves an earlier one as it is (E23)."""
+    import contextlib
+    import io
+    import generate
+    fails = []
+    f = _er1_v2_song(tmp / "er1-generate" / "Self Test - Gen", {"Standard": {
+        "Hard": ("HardStandard.dat", _v3(_beat_rows(2, 60)), 10.0), "Expert": ("ExpertStandard.dat", _v3([]), 16.0)}})
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            generate.main([str(f), "--source", "Expert", "--no-audio"])
+        fails.append("E23: --source naming a level with no blocks did not stop")
+    except SystemExit as e:
+        if "no blocks" not in str(e.code):
+            fails.append(f"E23: --source naming a level with no blocks: {e.code}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E23: --source naming a level with no blocks: {e.__class__.__name__}: {e}")
+    out = tmp / "er1-generate" / "out"
+    (out / f.name).mkdir(parents=True)
+    (out / f.name / generate.COPY_MARK).write_text("an earlier copy\n", encoding="utf-8")
+    (out / f.name / "kept.txt").write_text("x", encoding="utf-8")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            generate.main([str(f), "--out", str(out), "--dry-run", "--no-audio", "--targets", "Easy"])
+        if not (out / f.name / "kept.txt").exists() or (out / f.name / "Info.dat").exists():
+            fails.append("E23: --out with --dry-run made the copy again")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"E23: --out with --dry-run: {e.__class__.__name__}: {e}")
+    print("generate (round 1): empty source, dry run with --out" if not fails else "generate (round 1): FAILED")
     return fails
 
 
@@ -9841,6 +12781,23 @@ def main() -> int:
         fails += merge_score_checks(Path(tmp))
         fails += footprint_checks(Path(tmp))
         fails += figure_checks()
+        fails += looks_r1_light_bar_checks()
+        fails += looks_r1_light_field_checks()
+        fails += looks_r1_figure_length_checks()
+        fails += looks_r1_mapper_figure_checks(Path(tmp))
+        fails += looks_r1_mapper_backup_checks(Path(tmp))
+        fails += looks_r1_mapper_grid_checks()
+        fails += looks_r1_game_scheme_checks()
+        fails += looks_r1_unknown_key_checks(Path(tmp))
+        fails += looks_r1_shape_checks(Path(tmp))
+        fails += looks_r1_time_checks()
+        fails += looks_r1_save_look_checks(Path(tmp))
+        fails += looks_r1_colour_number_checks()
+        fails += looks_r1_njs_opening_checks()
+        fails += looks_r1_danced_twice_checks()
+        fails += looks_r1_doc_count_checks()
+        fails += looks_r1_doc_example_checks()
+        fails += looks_r1_apply_into_checks()
         fails += hole_checks()
         fails += music_wall_checks()
         fails += sung_line_checks(Path(tmp))
@@ -9864,6 +12821,13 @@ def main() -> int:
         fails += wiki_look_checks(song, Path(tmp))
         fails += fix_cubes_more_checks(Path(tmp))
         fails += torn_pose_fix_checks()
+        fails += fixers_r1_cube_checks(Path(tmp))
+        fails += fixers_r1_arc_checks(Path(tmp))
+        fails += fixers_r1_retime_checks(Path(tmp))
+        fails += fixers_r1_one_saber_timing_checks(song, Path(tmp))
+        fails += fixers_r1_wall_checks(Path(tmp))
+        fails += fixers_r1_idle_wall_checks(Path(tmp))
+        fails += fixers_r1_wiki_checks(Path(tmp))
         fails += one_saber_ladder_checks(song, Path(tmp))
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()
@@ -9879,12 +12843,44 @@ def main() -> int:
         fails += music_phase_checks()
         fails += grid_alignment_checks(Path(tmp))
         fails += studio_grid_checks()
+        fails += songbuild_r1_tempo_count_checks()
+        fails += songbuild_r1_shift_moves_checks(Path(tmp))
+        fails += songbuild_r1_singing_order_checks()
+        fails += songbuild_r1_force_given_checks(wav, Path(tmp))
+        fails += songbuild_r1_into_marks_checks(Path(tmp))
+        fails += songbuild_r1_docstring_checks()
+        fails += songbuild_r1_ladder_on_map_checks(wav, Path(tmp))
+        fails += songbuild_r1_voice_record_checks(Path(tmp))
+        fails += songbuild_r1_cover_pic_checks(Path(tmp))
+        fails += songbuild_r1_cover_tags_checks(Path(tmp))
+        fails += songbuild_r1_short_clip_checks(Path(tmp))
+        fails += songbuild_r1_blank_tags_checks(Path(tmp))
+        fails += songbuild_r1_built_before_checks(Path(tmp))
+        fails += songbuild_r1_time_offset_checks(song, Path(tmp))
+        fails += songbuild_r1_lrc_reader_checks(Path(tmp))
+        fails += songbuild_r1_bar_for_lights_checks(wav)
+        fails += songbuild_r1_moves_shape_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
         fails += light_checks()
         fails += lightshow_wiki_checks()
         fails += preview_light_checks()
+        fails += preview_r1_files_checks()
+        fails += preview_r1_check_rule_checks()
+        fails += preview_r1_wall_index_checks()
+        fails += preview_r1_arc_bomb_checks()
+        fails += preview_r1_tempo_checks()
+        fails += preview_r1_check_mark_checks()
+        fails += preview_r1_flow_dot_checks()
+        fails += preview_r1_light_f_checks()
+        fails += preview_r1_view_motion_checks()
+        fails += preview_r1_light_thin_checks()
+        fails += preview_r1_scene_code_checks()
+        fails += preview_r1_color_checks()
+        fails += preview_r1_clash_pair_checks()
+        fails += preview_r1_njs_zero_checks()
+        fails += preview_r1_odd_cut_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()
@@ -9916,6 +12912,15 @@ def main() -> int:
         fails += ladder_room_checks()
         fails += quiet_tail_checks(song, Path(tmp))
         fails += lesson_rule_checks()
+        fails += editors_r1_restore_checks(Path(tmp))
+        fails += editors_r1_lead_in_checks(Path(tmp))
+        fails += editors_r1_retempo_checks(Path(tmp))
+        fails += editors_r1_refill_checks(Path(tmp))
+        fails += editors_r1_remake_checks(Path(tmp))
+        fails += editors_r1_ladder_checks(Path(tmp))
+        fails += editors_r1_upgrade_checks(Path(tmp))
+        fails += editors_r1_merge_checks(Path(tmp))
+        fails += editors_r1_generate_checks(Path(tmp))
         fails += lesson_tool_checks(Path(tmp))
         fails += rebuild_lesson_checks(Path(tmp))
         fails += big_lesson_checks(Path(tmp))

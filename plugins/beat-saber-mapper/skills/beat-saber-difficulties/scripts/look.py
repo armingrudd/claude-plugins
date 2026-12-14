@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import colorsys
 import json
+import math
 import shutil
+import string
 import sys
 from pathlib import Path
 
@@ -25,6 +27,8 @@ import numpy as np
 LOOK_FILE = "look.json"
 ENV_PATH = Path(__file__).resolve().parent.parent / "references" / "environment-colors.json"
 COLOR_KEYS = ("left", "right", "lightsLeft", "lightsRight", "boostLeft", "boostRight", "walls")
+LOOK_KEYS = ("environment", "colors", "song", "source", "observed", "why")   # a look file's (song-look.md)
+FLOAT_MAX = 8.0   # numbers of a colour with a fraction, none over this, are a 0-1 colour (a light's goes over 1)
 
 _ENVS: dict | None = None
 
@@ -51,17 +55,26 @@ def env_name(name: str) -> str | None:
 # colours
 # ---------------------------------------------------------------------------
 def to_rgb(c) -> tuple[int, int, int]:
-    """"#rrggbb", [r, g, b] (0-255 or 0-1) or {r, g, b} as 0-255 ints."""
+    """A colour as 0-255 ints: "#rrggbb" (or "#rrggbbaa"), or [r, g, b] or {r, g, b} numbers. The numbers
+    are 0-1, as the game keeps colours, where none is over 1 or one has a fraction (none over FLOAT_MAX: a
+    light's 0-1 colour can go over 1, brighter; held at full here); whole numbers over 1 are 0-255.
+    Anything else is a ValueError. (Until 1.9.1 the largest number alone decided: [1.2, 0.5, 0.5], a 0-1
+    colour over 1, was read as 0-255, nearly black; and a colour of the wrong kind stopped with a Python
+    error.)"""
     if isinstance(c, str):
         h = c.strip().lstrip("#")
-        if len(h) not in (6, 8):
+        if len(h) not in (6, 8) or any(ch not in string.hexdigits for ch in h):
             raise ValueError(f"colour {c!r}: use #rrggbb")
         return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-    if isinstance(c, dict):
-        c = [c.get("r", 0), c.get("g", 0), c.get("b", 0)]
-    v = [float(x) for x in c]
-    scale = 255.0 if max(v) <= 1.0 else 1.0
-    return tuple(max(0, min(255, round(x * scale))) for x in v[:3])
+    nums = [c.get("r", 0), c.get("g", 0), c.get("b", 0)] if isinstance(c, dict) else c
+    try:
+        v = [float(x) for x in nums][:3]
+    except (TypeError, ValueError):
+        v = []
+    if len(v) < 3 or not all(math.isfinite(x) for x in v):
+        raise ValueError(f"colour {c!r}: use #rrggbb")
+    unit = max(v) <= 1.0 or (any(x != int(x) for x in v) and max(v) <= FLOAT_MAX)
+    return tuple(max(0, min(255, round(x * (255.0 if unit else 1.0)))) for x in v)
 
 
 def to_hex(rgb) -> str:
@@ -161,10 +174,13 @@ def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
     the game ships passes as it is: each hand's blocks no lighter than the game's lightest block colour
     (darkened in proportion: a white becomes a silver, a tint keeps its tint) and no darker than its
     darkest, the two hands at least as unlike as the game's own closest pair (else the right hand changed
-    the least that parts them: _part_hands), the walls not the colour of a hand. Missing light and boost
-    colours are made from the hands'. Returns the colours (as #rrggbb) and what changed."""
+    the least that parts them: _part_hands), the walls no darker than the game's darkest walls. Missing
+    light and boost colours are made from the hands'. Returns the colours (as #rrggbb) and what changed (a
+    key that is not one of the colours, misspelt, is left out with a note: until 1.9.1 without a word)."""
+    if not isinstance(colors, dict):
+        raise ValueError(f"\"colors\" is an object of colours by name ({', '.join(COLOR_KEYS)}), not {_kind(colors)}")
     out = {k: to_rgb(v) for k, v in colors.items() if k in COLOR_KEYS and v is not None}
-    notes = []
+    notes = [f"{k!r} is not one of the colours ({', '.join(COLOR_KEYS)}): it is left out" for k in colors if k not in COLOR_KEYS]
     lightest, darkest = game_limits()["lightest"], game_limits()["darkest"]
     for k in ("left", "right"):
         if k not in out:
@@ -200,15 +216,9 @@ def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
         was, out["walls"] = out["walls"], _from_hls(h, floor, s)
         notes.append(f"walls made brighter so they show in the game (no darker than the game's darkest walls, "
                      f"{floor:.2f}), their hue kept: {to_hex(was)} -> {to_hex(out['walls'])}")
-    hw = _hls(out["walls"])[0]
-    for hand in ("left", "right"):
-        if _hue_gap(hw, _hls(out[hand])[0]) < 12 and abs(_hls(out["walls"])[1] - _hls(out[hand])[1]) < 0.08:
-            h, l, s = _hls(out["walls"])                   # a wall must not look like a block: a shade
-            lh = _hls(out[hand])[1]                        # darker, or lighter where darker would hide it
-            darker = lh - 0.1 >= floor
-            out["walls"] = _from_hls(h, lh - 0.1 if darker else lh + 0.1, s)
-            notes.append(f"walls made {'darker' if darker else 'lighter'} so they do not look like the {hand} hand's blocks")
-            break
+    # (walls the colour of a hand stay: the game's own schemes have them, EDM's and Interscope's the right
+    # hand's colour, Timbaland's the left's. Until 1.9.1 walls within 12 degrees of hue and 0.08 of lightness
+    # of a hand were made a shade darker or lighter, which changed 13 of the game's own schemes)
     return {k: to_hex(v) for k, v in out.items()}, notes
 
 
@@ -220,10 +230,27 @@ def tidy_colors(colors: dict) -> tuple[dict, list[str]]:
 ROTATING_ONLY = {"GlassDesertEnvironment": "OriginsEnvironment"}
 
 
+def _kind(v) -> str:
+    """What a JSON value is, for a message."""
+    return {dict: "an object", list: "a list", str: "text", bool: "true or false", type(None): "null"}.get(
+        type(v), "a number" if isinstance(v, (int, float)) else type(v).__name__)
+
+
+def not_rotating(env: str, why: str) -> tuple[str, str]:
+    """The environment the levels are played in for `env` (ROTATING_ONLY), and `why` saying so."""
+    if env not in ROTATING_ONLY:
+        return env, why
+    return ROTATING_ONLY[env], (why + "; " if why else "") + (
+        f"{env} is the 360° environment, for 360° and 90° levels only (mapping wiki): {ROTATING_ONLY[env]} "
+        f"instead, with nearly its colours")
+
+
 def load_look(folder: Path | None, path: str | None = None) -> dict | None:
     """The song's look: the file given with --look, else the one saved with the song. None = pick
     it from the audio. The environment must be one of the game's (Glass Desert becomes Origins:
-    ROTATING_ONLY); colours are optional (without them the environment's own palette is used)."""
+    ROTATING_ONLY); colours are optional (without them the environment's own palette is used). A key
+    the file does not know (misspelt) is left out, with a note (`look_notes`; until 1.9.1 without a
+    word); a file of the wrong shape stops with what is wrong (until 1.9.1 some with a Python error)."""
     p = Path(path) if path else (Path(folder) / ".bsmapper" / LOOK_FILE if folder else None)
     if p is None or not p.exists():
         if path:
@@ -231,29 +258,34 @@ def load_look(folder: Path | None, path: str | None = None) -> dict | None:
         return None
     try:
         lk = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(lk, dict):
+            raise ValueError(f"a look file is an object with its \"environment\" (song-look.md), not {_kind(lk)}")
         env = env_name(lk.get("environment", ""))
         assert env, f"unknown environment {lk.get('environment')!r} (the names are in references/environment-colors.json)"
-        why = lk.get("why", "")
-        if env in ROTATING_ONLY:
-            why = (why + "; " if why else "") + (f"{env} is the 360° environment, for 360° and 90° levels only "
-                                                 f"(mapping wiki): {ROTATING_ONLY[env]} instead, with nearly its colours")
-            env = ROTATING_ONLY[env]
+        env, why = not_rotating(env, str(lk.get("why") or ""))
         out = {"environment": env, "from": "this song's look file", "file": str(p),
                "source": lk.get("source", ""), "why": why}
         if lk.get("colors"):
             out["colors"], out["color_notes"] = tidy_colors(lk["colors"])
+        notes = [f"{k!r} is not a key of a look file ({', '.join(LOOK_KEYS)}): it is left out" for k in lk if k not in LOOK_KEYS]
+        if notes:
+            out["look_notes"] = notes
         return out
-    except (ValueError, KeyError, AssertionError, json.JSONDecodeError) as e:
+    except (ValueError, TypeError, KeyError, AssertionError, json.JSONDecodeError) as e:
         sys.exit(f"The look file {p} cannot be used: {e}")
 
 
 def save_look(folder: Path, path: str, used: dict | None = None) -> None:
-    """Keep the look given with --look in the song's folder, so later rebuilds find it. `used`: the look
-    as it was applied (for_format), when the song is played in another environment than the file's."""
+    """Keep the look given with --look in the song's folder as it is, so later rebuilds find it: each build
+    plays it as its format can show it (for_format). Only an environment the levels are never played in
+    (ROTATING_ONLY) is saved as the one they get. `used`, the look as this build applied it, is not what
+    is kept: until 1.9.1 a v2 build kept the older environment it played a light-group one in, so a later
+    v3 or v4 build of the song lost the environment the file chose."""
     dst = Path(folder) / ".bsmapper" / LOOK_FILE
-    if used and env_name(json.loads(Path(path).read_text(encoding="utf-8")).get("environment", "")) != used["environment"]:
-        lk = json.loads(Path(path).read_text(encoding="utf-8"))
-        lk["environment"], lk["why"] = used["environment"], used.get("why", lk.get("why", ""))
+    lk = json.loads(Path(path).read_text(encoding="utf-8"))
+    env = env_name(lk.get("environment", "")) if isinstance(lk, dict) else None
+    if env in ROTATING_ONLY:
+        lk["environment"], lk["why"] = not_rotating(env, str(lk.get("why") or ""))
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(json.dumps(lk, indent=1, ensure_ascii=False), encoding="utf-8")
     elif Path(path).resolve() != dst.resolve():
@@ -410,6 +442,11 @@ def _songcore(colors: dict) -> dict:
             "_envColorRightBoost": c("boostRight"), "_obstacleColor": c("walls")}
 
 
+def _in_list(idx, items: list) -> bool:
+    """Whether a level's index into a song's list (environments, colour schemes) names one of them."""
+    return isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < len(items)
+
+
 def apply_look(info: dict, look: dict, files: list[str] | None = None) -> str:
     """Put the look into a song's Info.dat data (v2 or v4): for every level, or only for the level
     files `files` (when levels are added to a song that keeps its own look for the rest). Returns
@@ -427,7 +464,8 @@ def apply_look(info: dict, look: dict, files: list[str] | None = None) -> str:
                 " (this Info.dat format has one environment per song)") if colors else "nothing (no colours given, environment is per song here)"
     if v4:
         names, schemes = info.setdefault("environmentNames", []), info.setdefault("colorSchemes", [])
-        ents = [e for e in info.get("difficultyBeatmaps", []) if files is None or e.get("beatmapDataFilename") in files]
+        every = info.get("difficultyBeatmaps", [])
+        ents = [e for e in every if files is None or e.get("beatmapDataFilename") in files]
         names_key, scheme_key = "environmentNameIdx", "beatmapColorSchemeIdx"
         scheme = _scheme_v4(colors) if colors else None
     else:
@@ -435,8 +473,8 @@ def apply_look(info: dict, look: dict, files: list[str] | None = None) -> str:
             info["_version"] = "2.1.0"
             info["_environmentName"] = env
         names, schemes = info.setdefault("_environmentNames", []), info.setdefault("_colorSchemes", [])
-        ents = [e for s in info.get("_difficultyBeatmapSets", []) for e in s.get("_difficultyBeatmaps", [])
-                if files is None or e.get("_beatmapFilename") in files]
+        every = [e for s in info.get("_difficultyBeatmapSets", []) for e in s.get("_difficultyBeatmaps", [])]
+        ents = [e for e in every if files is None or e.get("_beatmapFilename") in files]
         names_key, scheme_key = "_environmentNameIdx", "_beatmapColorSchemeIdx"
         scheme = _scheme_v2(colors) if colors else None
     if files is None:
@@ -444,12 +482,29 @@ def apply_look(info: dict, look: dict, files: list[str] | None = None) -> str:
         schemes[:] = [scheme] if scheme else []
         ei, si = 0, (0 if scheme else None)
     else:
+        # the song's own levels keep what they play when the look's environment and colours join the song's
+        # lists: one whose environment index points past the list plays the song's environment (a 2.1.0
+        # Info.dat's _environmentName, put in the list), one with no colour scheme keeps none (-1, the
+        # environment's own colours: mapping-wiki.md). (Until 1.9.1 the look's took the index they pointed at:
+        # in a 2.1.0 Info.dat with no environment list, or a song with no colour scheme, where the levels
+        # point at 0, the song's own levels went with the added ones' look)
+        own = [e for e in every if not any(e is x for x in ents)]
+        song_env = None if v4 else info.get("_environmentName")
         if env not in names:
-            names.append(env)
+            for e in own:
+                if not _in_list(e.get(names_key, 0), names) and song_env:
+                    if song_env not in names:
+                        names.append(song_env)
+                    e[names_key] = names.index(song_env)
+            if env not in names:
+                names.append(env)
         ei = names.index(env)
         si = None
         if scheme:
             if scheme not in schemes:                        # (the same colours again: the scheme the song has)
+                for e in own:
+                    if not _in_list(e.get(scheme_key, 0), schemes):
+                        e[scheme_key] = -1
                 schemes.append(scheme)
             si = schemes.index(scheme)
     for e in ents:

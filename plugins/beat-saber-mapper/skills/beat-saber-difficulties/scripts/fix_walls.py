@@ -1,7 +1,8 @@
 """Fix walls in human-made levels that cover blocks, so the level plays right in the unmodded game.
 
 Usage:
-    python fix_walls.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--keep-mod-walls] [--strict] [--dry-run]
+    python fix_walls.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--keep-mod-walls] [--generated]
+                        [--only-generated] [--strict] [--dry-run] [--undo]
 
 What it changes (blocks, arcs, bombs and lights are never touched):
   1. Walls placed by the Noodle Extensions / Mapping Extensions mods ("wall art"). The unmodded game
@@ -22,10 +23,12 @@ What it changes (blocks, arcs, bombs and lights are never touched):
      when it is over by HOT_KEEP_S (the 2 s the mapping wiki plans), else it starts at HOT_KEEP_S. Blocks
      and bombs that early are only listed: the song needs a lead-in for those (swap_audio.py --lead-in).
 
-Each changed level file is first copied to <song>/.bsmapper/<file>.original; restore.py puts it back.
+Each changed level file is first copied to <song>/.bsmapper/<file>.original; --undo (or restore.py)
+puts it back. The windows are measured in seconds around each block, on the level's own clock (its
+tempo changes, the song's tempo regions).
 Levels this tool generated (*.generated.dat) are left alone unless --generated is given;
 --only-generated fixes those and leaves every human level as it is. Works on
-v2, v3 and v4 level files.
+v2, v3 and v4 level files (a v4 wall keeps its custom data, a piece cut from it too).
 """
 from __future__ import annotations
 
@@ -52,22 +55,51 @@ HOT_S = 1.5       # (s) nothing to hit or dodge sooner (the ranking criteria; ch
 HOT_KEEP_S = 2.0  # (s) a wall to dodge that starts sooner and lasts past this starts here (the wiki plans 2 s)
 
 
-def bpm_at(beat: float, song, changes) -> float:
-    bpm = song.bpm
-    for cb, cbpm in changes or []:
-        if cb > beat:
+def _beat_at(song, lvl, sec: float, near: float) -> float:
+    """The level's beat at `sec` seconds on its own clock (its tempo changes, the song's tempo regions),
+    found by halving, from `near` (a beat close to it) outwards."""
+    to_sec = lambda b: song.beat_to_sec(b, lvl.bpm_changes)  # noqa: E731
+    lo = hi = near
+    step = 1.0
+    for _ in range(64):                                     # (a bracket: lo at or before sec, hi at or after it)
+        if to_sec(lo) <= sec:
             break
-        bpm = cbpm
-    return bpm
-
-
-def _beat_at(song, lvl, sec: float, hi: float) -> float:
-    """The level's beat at `sec` seconds (its own tempo changes too), found between beat 0 and `hi`."""
-    lo = 0.0
-    for _ in range(50):
+        lo, step = lo - step, step * 2.0
+    step = 1.0
+    for _ in range(64):
+        if to_sec(hi) >= sec:
+            break
+        hi, step = hi + step, step * 2.0
+    for _ in range(60):
         mid = (lo + hi) / 2.0
-        lo, hi = (mid, hi) if song.beat_to_sec(mid, lvl.bpm_changes) < sec else (lo, mid)
+        lo, hi = (mid, hi) if to_sec(mid) < sec else (lo, mid)
     return round((lo + hi) / 2.0, 4)
+
+
+V4_ROW = ("x", "y", "d", "w", "h")        # a v4 wall's shape row (obstaclesData) ...
+V4_ROW_REST, V4_MOMENT_REST = "_row_rest", "_moment_rest"   # ... the rest of its row and of its moment (custom data)
+
+
+def _v4_extras(lvl) -> None:
+    """Give each wall of a v4 level (Wall.src: the moment's beat and lane with its shape) the rest of its
+    own moment and shape row from the file, so a wall written back, or each piece cut from it, keeps them.
+    The walls are paired with the file's by beat, lane and shape, in file order (the loader keeps that
+    order among equal ones)."""
+    rows = lvl.raw.get("obstaclesData", [])
+    free: dict = {}
+    for o in lvl.raw.get("obstacles", []):
+        i = o.get("i", 0)
+        m = rows[i] if isinstance(i, int) and 0 <= i < len(rows) else {}
+        key = (float(o.get("b", 0)), o.get("r", 0)) + tuple(m.get(k, 0) for k in V4_ROW)
+        free.setdefault(key, []).append(({k: v for k, v in o.items() if k not in ("b", "r", "i")},
+                                         {k: v for k, v in m.items() if k not in V4_ROW}))
+    for w in lvl.walls:
+        src = w.src or {}
+        q = free.get((float(w.b), src.get("r", 0)) + tuple(src.get(k, 0) for k in V4_ROW))
+        if q:
+            o_rest, row_rest = q.pop(0)
+            if o_rest or row_rest:
+                w.src = {**src, V4_MOMENT_REST: o_rest, V4_ROW_REST: row_rest}
 
 
 def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
@@ -102,17 +134,12 @@ def fix_level(song, lvl, keep_mod: bool) -> tuple[list[dict] | None, dict]:
         if not covered and not beside and not kept_out:
             out.append(w.src)      # no block passes through it: leave the mapper's wall as it is (or as pass 5 left it)
             continue
-        # windows (in beats) where this wall must not be
-        blocks = []
-        for n in covered:
-            bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
-            blocks.append((n.b - (HIDE_S + HIDE_PAD_S) * bps, n.b + GAP_S * bps))
-        for n in beside:
-            bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
-            blocks.append((n.b - SIDE_S * bps, n.b + SIDE_S * bps))
-        for n in kept_out:
-            bps = bpm_at(n.b, song, lvl.bpm_changes) / 60.0
-            blocks.append((n.b - (WALL_REACH_S + REACH_PAD_S) * bps, n.b + (WALL_REACH_S + REACH_PAD_S) * bps))
+        # windows where this wall must not be: in seconds around the block, as check.py and the preview
+        # judge them, turned into beats on the level's own clock (until 1.9.1 by the tempo of the level's
+        # own tempo changes only: in a song whose tempo regions change it, the cut missed its window)
+        win = [(n, HIDE_S + HIDE_PAD_S, GAP_S) for n in covered] + [(n, SIDE_S, SIDE_S) for n in beside] \
+            + [(n, WALL_REACH_S + REACH_PAD_S, WALL_REACH_S + REACH_PAD_S) for n in kept_out]
+        blocks = [(_beat_at(song, lvl, n.t - before, n.b), _beat_at(song, lvl, n.t + after, n.b)) for n, before, after in win]
         pieces, start, end = [], w.b, w.b + w.d
         for b0, b1 in sorted(blocks):
             if b0 > start:
@@ -150,7 +177,10 @@ def main(argv=None):
     ap.add_argument("--generated", action="store_true", help="also fix levels this plugin generated")
     ap.add_argument("--only-generated", action="store_true",
                     help="fix only the levels this plugin generated (human levels' hidden and side walls are style)")
-    ap.add_argument("--undo", action="store_true", help="put back the original level files this tool changed (generated levels stay)")
+    # (until 1.9.1 this said "generated levels stay", from when the tool changed none: it puts back every file
+    # it changed, as each fixer's --undo does, and the levels stay in the song: restore.py takes out added ones)
+    ap.add_argument("--undo", action="store_true",
+                    help="put back the level files this tool changed (generated ones too) as they were before it")
     ap.add_argument("--strict", action="store_true",
                     help="also mend a hot start in human levels (a wall to dodge in the first 1.5 s; pass 5), as in the "
                          "levels this plugin made")
@@ -171,6 +201,8 @@ def main(argv=None):
             if (lvl.generated and not (args.generated or args.only_generated)) or (args.only_generated and not lvl.generated) \
                     or (want and lvl.difficulty not in want):
                 continue
+            if lvl.version.startswith("4"):
+                _v4_extras(lvl)
             walls, stats = fix_level(song, lvl, args.keep_mod_walls)
             if stats.get("blocks_and_bombs_before_hot_start"):
                 print(f"{folder.name} {lvl.characteristic}/{lvl.difficulty}: {stats['blocks_and_bombs_before_hot_start']} "
@@ -184,12 +216,18 @@ def main(argv=None):
             restore.record_edit(folder, lvl.filename, "fix_walls", ".original", stats, song.info_path.name, legacy="fix_walls")
             data = copy.deepcopy(lvl.raw)
             if lvl.version.startswith("4"):                  # moments + a table of shapes
-                table, moments = {}, []
+                # (each wall with the rest of its own moment and shape, custom data too: until 1.9.1 only the
+                # fields above were written back, and every wall's custom data was lost)
+                table, rows, moments = {}, [], []
                 for o in walls:
-                    key = tuple(o.get(k, 0) for k in ("x", "y", "d", "w", "h"))
-                    moments.append({"b": o.get("b", 0), "r": o.get("r", 0), "i": table.setdefault(key, len(table))})
+                    row = {**{k: o.get(k, 0) for k in V4_ROW}, **o.get(V4_ROW_REST, {})}
+                    key = json.dumps(row, sort_keys=True)
+                    if key not in table:
+                        table[key] = len(rows)
+                        rows.append(row)
+                    moments.append({"b": o.get("b", 0), "r": o.get("r", 0), "i": table[key], **o.get(V4_MOMENT_REST, {})})
                 data["obstacles"] = moments
-                data["obstaclesData"] = [dict(zip(("x", "y", "d", "w", "h"), key)) for key in table]
+                data["obstaclesData"] = rows
             else:
                 data["_obstacles" if lvl.version.startswith("2") else "obstacles"] = walls
             (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

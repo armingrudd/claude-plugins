@@ -250,28 +250,77 @@ def filled_bars(f: Figure) -> Figure:
 def figure_from_spec(name: str, spec: dict) -> Figure:
     """A moves file's figure: {"poses": ["...E|....|z...", ...], "count": 1} (one pose per count
     of `count` beats; "-" a count with no block) or {"poses": [[beat, pose], ...]} (poses at their
-    beats), with an optional "length" in beats (default: whole bars covering the poses)."""
+    beats), with an optional "length" in beats (default: whole bars covering the poses: a pose on a
+    count covers its count, a pose at its own beat that moment); or {"steps": [...]}, steps as the
+    older moves have them, danced hit by hit (figure_from_steps: mapper_moves.py writes a human
+    mapper's phrases so). Raises ValueError saying what is wrong."""
+    if not isinstance(spec, dict):
+        raise ValueError(f"figure {name}: an object with its \"poses\" (song-moves.md), not {json_kind(spec)}")
+    if "steps" in spec and "poses" not in spec:
+        return figure_from_steps(name, check_steps(name, spec["steps"]), str(spec.get("about") or ""))
     poses_in = spec.get("poses") or []
-    count = float(spec.get("count", 1.0))
+    if not isinstance(poses_in, list):
+        raise ValueError(f"figure {name}: \"poses\" is a list of poses, not {json_kind(poses_in)}")
+    count = as_number(spec.get("count", 1.0), f"figure {name}: count is a number of beats")
     if count <= 0:
         raise ValueError(f"figure {name}: count must be more than 0 beats")
-    poses, body = [], {}
+    poses, body, ends = [], {}, []
     for i, item in enumerate(poses_in):
         if isinstance(item, (list, tuple)):
-            at, s = float(item[0]), item[1]
+            if len(item) != 2:
+                raise ValueError(f"figure {name}: a pose at its own beat is [beat, pose], not {item!r}")
+            at, s = as_number(item[0], f"figure {name}: a pose at its own beat is [beat, pose]"), item[1]
+            # (until 1.9.1 a whole count was added after it, as after a pose on a count: a pose at
+            # beat 3.25-3.75 made the figure two bars long, its second bar danced nothing)
+            ends.append(at + 1e-6)
         else:
             at, s = i * count, item
+            ends.append(at + count)
+        if s is not None and not isinstance(s, str):
+            raise ValueError(f"figure {name}: a pose is three rows of four ('...E|....|z...'), not {s!r}")
         poses.append((at, lined_up(parse_pose(s))))
         if parse_body(s):
             body[at] = parse_body(s)
     if not any(p for _, p in poses):
         raise ValueError(f"figure {name}: no blocks")
-    end = max(at for at, _ in poses) + count
-    length = float(spec.get("length") or max(4.0, 4.0 * -(-end // 4)))
+    end = max(ends)
+    length = as_number(spec.get("length") or max(4.0, 4.0 * -(-end // 4)), f"figure {name}: length is a number of beats")
     if any(at < 0 or at >= length for at, _ in poses):
         raise ValueError(f"figure {name}: a pose outside its {length:g} beats")
     poses.sort(key=lambda z: z[0])
     return Figure(name, poses, length, spec.get("about", ""), body=body)
+
+
+def as_number(v, what: str) -> float:
+    """v as a number (a number, or text of one, as before), else ValueError: `what` it should be."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}, not {v!r}") from None
+
+
+def json_kind(v) -> str:
+    """What a moves or look file holds in place of what was asked, as JSON names it."""
+    return ("a list" if isinstance(v, list) else "an object" if isinstance(v, dict) else "text" if isinstance(v, str)
+            else "true or false" if isinstance(v, bool) else "nothing" if v is None
+            else "a number" if isinstance(v, (int, float)) else type(v).__name__)
+
+
+def check_steps(name: str, steps) -> list:
+    """A figure's steps as the older moves files have them (a list of {"L": [lane, row, direction], "R": ...},
+    one per hit, lane 0-3, row 0-2, direction 0-7), else ValueError saying what is wrong."""
+    if not isinstance(steps, list) or not steps:
+        raise ValueError(f"figure {name}: \"steps\" is a list of steps, one per hit")
+    for st in steps:
+        if not isinstance(st, dict) or not st or not set(st) <= {"L", "R"}:
+            raise ValueError(f"figure {name}: a step is {{\"L\": [lane, row, direction], \"R\": ...}} (one hand or both), "
+                             f"not {st!r}")
+        for v in st.values():
+            if not isinstance(v, list) or len(v) != 3 \
+                    or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and float(x).is_integer() for x in v) \
+                    or not (0 <= v[0] <= 3 and 0 <= v[1] <= 2 and 0 <= v[2] <= 7):
+                raise ValueError(f"figure {name}: a hand's step is [lane 0-3, row 0-2, direction 0-7], not {v!r}")
+    return steps
 
 
 def figure_from_steps(name: str, steps: list[dict], about: str = "") -> Figure:
@@ -288,13 +337,18 @@ def figure_from_steps(name: str, steps: list[dict], about: str = "") -> Figure:
 
 
 def parse_time(s) -> float:
-    """'1:09.5' or 69.5 -> seconds."""
+    """'1:09.5' or 69.5 -> seconds ('-0:05' -> -5); ValueError for seconds of 60 or more after the
+    minutes ('0:75'). (Until 1.9.1 '-0:05' read as +5 s, '-1:05' as -55 s and '0:75' as 75 s.)"""
     if isinstance(s, (int, float)):
         return float(s)
     s = str(s).strip()
     if ":" in s:
         m, sec = s.split(":", 1)
-        return int(m) * 60 + float(sec)
+        sign = -1.0 if m.strip().startswith("-") else 1.0
+        mins, secs = abs(int(m)), float(sec)
+        if not 0.0 <= secs < 60.0:
+            raise ValueError(f"time {s!r}: the seconds after the minutes are 0 to 59.99")
+        return sign * (mins * 60 + secs)
     return float(s)
 
 
@@ -453,7 +507,46 @@ def song_figures(choreo: dict | None, lyrics: list | None = None,
 STRAIGHT_FIGURES = 0.34   # a moves file's figures cutting straight up or down more than this share (a third) get a note
 WORDS_SECTION_S = 16.0    # (a section danced on its words counts this long for the straight-cut share: a few places)
 # what check_moves says that leaves the file usable (a note in the report's move_notes)
-NOTE_MARKS = ("cuts the same way twice", "cut straight up or down", "gets no wall", "names no sections")
+NOTE_MARKS = ("cuts the same way twice", "cut straight up or down", "gets no wall", "names no sections",
+              "is not a key of")
+# the keys a moves file knows (song-moves.md: "observed" was the older files' list of what the video shows,
+# "moves" and "moves_from_map" mapper_moves.py's); any other is left out, with a note (unknown_keys)
+MOVES_KEYS = ("version", "song", "source", "observed", "no_dance", "bar_line", "bar_changes", "figures", "sections",
+              "move_defs", "moves", "moves_from_map")
+FIGURE_KEYS = ("poses", "count", "length", "about")
+STEPS_KEYS = ("steps", "about")                        # (a figure danced hit by hit: figure_from_spec)
+TIME_KEYS = ("from", "to", "figures", "repeat", "about")
+WORDS_KEYS = ("words", "figures", "bars", "offset", "except", "about")
+
+
+def unknown_keys(choreo: dict) -> list[str]:
+    """A note for each key of a moves file, a figure or a section that the tool does not know (a misspelt
+    one, or one of the other kind of section's), naming the keys it knows: such a key is left out."""
+    out = []
+
+    def say(where, key, what, known):
+        out.append(f"{where + ': ' if where else ''}{key!r} is not a key of {what} ({', '.join(known)}): it is left out")
+    for k in choreo:
+        if k not in MOVES_KEYS:
+            say("", k, "a moves file", MOVES_KEYS)
+    for name, spec in (choreo.get("figures") or {}).items():
+        if isinstance(spec, dict):
+            known = STEPS_KEYS if "steps" in spec and "poses" not in spec else FIGURE_KEYS
+            for k in spec:
+                if k not in known:
+                    say(f"figure {name}", k, "a figure", known)
+    for sec in choreo.get("sections") or []:
+        if not isinstance(sec, dict):
+            continue
+        if "words" in sec:                                  # (from and to there: a mistake of their own)
+            for k in sec:
+                if k not in WORDS_KEYS and k not in ("from", "to"):
+                    say(f"section on the words {sec.get('words')!r}", k, "a section danced on its words", WORDS_KEYS)
+        else:
+            for k in sec:
+                if k not in TIME_KEYS:
+                    say(f"section {sec.get('from')}-{sec.get('to')}", k, "a section placed by its time", TIME_KEYS)
+    return out
 
 
 def is_note(msg: str) -> bool:
@@ -494,32 +587,116 @@ def seam(a: Figure, b: Figure, c: int) -> tuple[float, float] | None:
     return None
 
 
-def danced_twice(choreo: dict, name: str, length: float) -> bool:
-    """Whether figure `name` (`length` beats) is danced twice in a row somewhere (plan_bars): a part
-    placed by its time holds each figure for its length, a one-bar figure twice, and dances one it
-    names alone again and again; a part danced on its words dances its figures in turn for its bars
-    and on to the bar line after them (song_figures: a bar longer), so one it names alone comes
-    round to its start again; the figures no section names are danced in turn the rest of the song."""
-    secs = [s for s in choreo.get("sections") or [] if isinstance(s, dict)]
-    named = set()
+LONGEST_BAR_S = 4.0       # (s) a bar at 60 BPM, slower than the build takes a song's beat at (audio.BPM_RANGE): a part
+                          # holding more such bars than BARS_PER_FIGURE a bar of its own figures mixes in the others
+                          # at any tempo, and a stretch this long between two parts surely holds a bar of its own
+
+
+def figure_lengths(choreo: dict) -> dict[str, float]:
+    """The length (beats) of each figure of a moves file that can be read (check_moves says what is
+    wrong with the others)."""
+    out = {}
+    figs = choreo.get("figures")
+    for n, spec in (figs.items() if isinstance(figs, dict) else []):
+        try:
+            out[n] = figure_from_spec(n, spec).length
+        except (ValueError, TypeError, KeyError, IndexError):
+            pass
+    return out
+
+
+def mixed_pool(own: list, others: list) -> list:
+    """A part's own figures with the song's others danced in between, in turn (plan_bars)."""
+    out = []
+    for j in range(max(len(own), len(others))):
+        out += [own[j % len(own)], others[j % len(others)]]
+    return out
+
+
+def free_stretch(secs: list) -> bool:
+    """Whether the sections placed by their time surely leave a part of the song between them to the
+    parts no section names: a stretch of LONGEST_BAR_S or more between two of them (the song before the
+    first and after the last may be silence or past its end: they wait for the song)."""
+    spans = []
     for sec in secs:
-        names = [n for n in sec.get("figures") or [] if isinstance(n, str)]
-        named.update(names)
-        if name not in names:
+        try:
+            spans.append((parse_time(sec["from"]), parse_time(sec["to"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    spans.sort()
+    return any(b[0] - max(a[1] for a in spans[:i + 1]) >= LONGEST_BAR_S for i, b in enumerate(spans[1:]))
+
+
+def dance_pools(choreo: dict) -> list[tuple[list, int, bool]]:
+    """The figures each part of the song dances in turn, as plan_bars dances them, as (figures in turn,
+    how many times in a row a one-bar figure is danced, whether the turn comes round again): a section
+    placed by its time its own (its "repeat"), with the song's other figures in between where it surely
+    holds enough bars for that (more than BARS_PER_FIGURE a bar of its own figures even at the slowest
+    tempo, LONGEST_BAR_S: its bars wait for the song's tempo); a section on its words its figures once in
+    turn (song_figures); the parts no section names the figures none names (HOLD), else, where the time
+    sections surely leave such a part between them (free_stretch), those they name, or those not only
+    danced on their words."""
+    lengths = figure_lengths(choreo)
+    secs = [s for s in choreo.get("sections") or [] if isinstance(s, dict)] if isinstance(choreo.get("sections"), list) else []
+
+    def names_of(sec):
+        names = sec.get("figures")
+        return [n for n in names if isinstance(n, str) and n in lengths] if isinstance(names, list) else []
+    timed = {n for s in secs if "words" not in s for n in names_of(s)}
+    worded = {n for s in secs if "words" in s for n in names_of(s)} - timed
+    out = []
+    for sec in secs:
+        own = names_of(sec)
+        if not own:
             continue
         if "words" in sec:
-            if set(names) == {name}:
-                return True
-        elif set(names) == {name} or (length <= 4.0 + 1e-6 and section_repeat(sec) > 1):
+            out.append((own, 1, False))
+            continue
+        others = [n for n in lengths if n not in own and n not in worded]
+        try:
+            dur = parse_time(sec["to"]) - parse_time(sec["from"])
+        except (KeyError, TypeError, ValueError):
+            dur = 0.0
+        if others and math.floor(dur / LONGEST_BAR_S) > BARS_PER_FIGURE * sum(fig_bars(lengths[n]) for n in set(own)):
+            own = mixed_pool(own, others)
+        out.append((own, section_repeat(sec), True))
+    free = [n for n in lengths if n not in timed | worded]
+    if not free and free_stretch([s for s in secs if "words" not in s]):
+        free = [n for n in lengths if n in timed] or [n for n in lengths if n not in worded]
+    if free:
+        out.append((free, HOLD, True))
+    return out
+
+
+def danced_twice(choreo: dict, name: str, length: float) -> bool:
+    """Whether figure `name` (`length` beats) is danced twice in a row somewhere (plan_bars, dance_pools):
+    a part placed by its time holds each figure for its length, a one-bar figure twice (its "repeat"),
+    and dances one it dances alone again and again (a long part mixes in the song's other figures: then
+    not); a part danced on its words dances its figures in turn for its bars and on to the bar line after
+    them (song_figures: a bar longer), so one it names alone comes round to its start again; the parts no
+    section names dance their figures in turn, each one-bar figure twice. (Until 1.9.1 the mixing of a
+    long part and the parts no section names, where those dance the named figures, were left out.)"""
+    for pool, hold, wraps in dance_pools(choreo):
+        if name not in pool:
+            continue
+        if set(pool) == {name} or (wraps and length <= 4.0 + 1e-6 and hold > 1):
             return True
-    free = [n for n in choreo.get("figures") or {} if n not in named]
-    return name in free and (length <= 4.0 + 1e-6 or free == [name])
+    return False
 
 
 def check_moves(choreo: dict) -> list[str]:
     """What is wrong in a moves file's figures and sections (empty: nothing); is_note tells the
-    notes from the mistakes that make the file unusable."""
-    errs = []
+    notes from the mistakes that make the file unusable. A key the file does not know (misspelt, or
+    one of another kind of section) is a note: it is left out. (Until 1.9.1 such keys were left out
+    without a word, and a file, figure or section of the wrong shape stopped the build with a Python
+    error instead of this list.)"""
+    if not isinstance(choreo, dict):
+        return [f"a moves file is an object with \"figures\" and \"sections\" (song-moves.md), not {json_kind(choreo)}"]
+    for key, want in (("figures", dict), ("sections", list)):
+        if choreo.get(key) is not None and not isinstance(choreo[key], want):
+            return [f"\"{key}\" is {'an object of named figures' if want is dict else 'a list of sections'} "
+                    f"(song-moves.md), not {json_kind(choreo[key])}"]
+    errs = unknown_keys(choreo)
     names = set((choreo.get("figures") or {}).keys())
     cuts: dict[str, list[int]] = {}
     for name, spec in (choreo.get("figures") or {}).items():
@@ -587,12 +764,12 @@ def check_moves(choreo: dict) -> list[str]:
             built[name] = figure_from_spec(name, spec)
         except (ValueError, TypeError, KeyError, IndexError):
             pass
+    # (each part as plan_bars dances it: a long part with the song's other figures in between, and the parts
+    # no section names too: dance_pools. Until 1.9.1 only each section's own figures were joined)
     joins = []
-    for sec in choreo.get("sections") or []:
-        if not isinstance(sec, dict):
-            continue
-        order = [n for n in sec.get("figures") or [] if isinstance(n, str) and n in built]
-        pairs = list(zip(order, order[1:])) + ([(order[-1], order[0])] if len(order) > 1 and "words" not in sec else [])
+    for pool, _, wraps in dance_pools(choreo):
+        order = [n for n in pool if n in built]
+        pairs = list(zip(order, order[1:])) + ([(order[-1], order[0])] if len(order) > 1 and wraps else [])
         for a_, b_ in pairs:
             if (a_, b_) not in joins and (a_ != b_ or not danced_twice(choreo, a_, built[a_].length)):
                 joins.append((a_, b_))
@@ -619,13 +796,13 @@ def check_moves(choreo: dict) -> list[str]:
     # sections dance it (a section's time shared by its figures; all alike when none is named)
     weight = {n: 0.0 for n in cuts}
     for sec in choreo.get("sections") or []:
-        if not isinstance(sec, dict):                       # (said below)
+        if not isinstance(sec, dict) or not isinstance(sec.get("figures"), list):     # (said below)
             continue
         try:
             dur = WORDS_SECTION_S if sec.get("words") else parse_time(sec["to"]) - parse_time(sec["from"])
         except (KeyError, ValueError):
             continue
-        named = [n for n in sec.get("figures") or [] if n in cuts]
+        named = [n for n in sec["figures"] if isinstance(n, str) and n in cuts]
         for n in named:
             weight[n] += max(dur, 0.0) / len(named)
     if not any(weight.values()):
@@ -664,8 +841,10 @@ def check_moves(choreo: dict) -> list[str]:
                 t0, t1 = parse_time(sec["from"]), parse_time(sec["to"])
                 if t1 <= t0:
                     errs.append(f"{where}: ends before it starts")
-            except (KeyError, ValueError):
+            except KeyError:
                 errs.append(f"section {sec}: needs \"from\" and \"to\" (m:ss), or the \"words\" it is danced on")
+            except ValueError as e:
+                errs.append(f"{where}: from and to are song times (m:ss.xx): {e}")
             if sec.get("repeat") is not None:
                 try:
                     if not 1 <= int(sec["repeat"]) <= REPEAT_MAX or int(sec["repeat"]) != float(sec["repeat"]):
@@ -675,8 +854,11 @@ def check_moves(choreo: dict) -> list[str]:
                                 f"each one-bar figure is danced; {HOLD} when not given)")
         if not sec.get("figures"):
             errs.append(f"{where}: names no figures")
+        elif not isinstance(sec["figures"], list):
+            errs.append(f"{where}: figures is a list of the figures' names, not {json_kind(sec['figures'])}")
+            continue
         for n in sec.get("figures") or []:
-            if n not in names:
+            if not isinstance(n, str) or n not in names:
                 errs.append(f"{where}: no figure named {n}")
     # a lean or a crouch the blocks of its own pose stand in the way of (the wall would be on them)
     for name, spec in (choreo.get("figures") or {}).items():
@@ -864,10 +1046,7 @@ def plan_bars(bar_t0: dict[int, float], twins: dict, figs: dict[str, Figure], se
         n_figs = sum(fig_bars(figs[n].length) for n in set(own))
         others = [n for n in base if n not in own and n not in worded]
         if others and n_bars > BARS_PER_FIGURE * n_figs:
-            mixed = []
-            for j in range(max(len(own), len(others))):
-                mixed += [own[j % len(own)], others[j % len(others)]]
-            own = mixed
+            own = mixed_pool(own, others)
         pools.append(own)
     cur = None
     turn: dict = {}
