@@ -18,10 +18,14 @@ What it changes, with the same passes a new build runs (placement.py):
      else the other block steps a lane away. In a One Saber level only a block arriving with it counts
      (the block after it is the saber's next cut, as check.py and the preview judge it).
   4. Two-hand hits never end up on one spot or with crossed hands.
-  5. A hand cutting the same way again with no time to reset (a flow break, as the preview marks
-     it) gets the block turned to the closest direction that turns far enough (placement's last
-     flow pass, smooth_turns); where no direction does (a two-hand hit that would swing into the
-     other hand) it becomes a dot, and on Easy, which has no dots, the hand's previous cut is turned.
+  5. A hand cutting the same way again with no time to reset (a flow break, as check.py counts it
+     and the preview marks it) gets the block turned to the closest direction that turns far enough
+     (placement's last flow pass, smooth_turns); where no direction does (a two-hand hit that would
+     swing into the other hand) it becomes a dot, and on Easy, which has no dots, the hand's previous
+     cut is turned. A dot is cut the other way from the hand's cut before it (either way only 2 s
+     after it): in "down, dot, up" the dot becomes an arrow, or the block after it turns, whichever
+     leaves the level's other checks clean (turn_dot_breaks; until 1.9.1 such a break was not seen).
+     A block cut at a Mapping Extensions angle is never turned; the flow is not judged across it.
   6. An arc whose two blocks swing the same way (down, arc, down) gets its first block turned, or
      the single block before it left out (elements.turn_arc_heads, as a new build does); one that
      can be fixed neither way is taken out (the report's arcs_removed).
@@ -85,8 +89,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import v3_to_v4, v4_to_v3  # noqa: E402
 from bsmap import (CUT_DOWNS, CUT_UPS, DIFF_RANK, DIR_STEP, DIR_VEC, FLIP, STACK_S, opposite_cuts, turned_like, arm_cross, blocked_entry, clear_entry_sides, entry_cells,  # noqa: E402
-                   load_song, mode_entry_window, swing_parity)
-from metrics import SWING_MERGE_S, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
+                   hands_clash, load_song, mode_entry_window, swing_parity, two_hand_pairs)
+from metrics import DOT_FRESH_S, OPPOSITE, SWING_MERGE_S, flow_breaks, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
 import elements as EL  # noqa: E402
@@ -99,10 +103,11 @@ ARC_FIELDS = ("b", "c", "x", "y", "d", "mu", "tb", "tx", "ty", "tc", "tmu", "m")
 
 def problems(notes, diff, njs, mode: str = "Standard") -> tuple[int, int, int, int, int]:
     """(vision blocks, quick crossovers, blocked swings, crossed or stacked two-hand hits, flow
-    breaks: a hand cutting the same way again with no time to reset, as the preview marks them).
-    mode: the level's characteristic (One Saber has its own rule for blocked swings)."""
+    breaks: a hand cutting the same way again with no time to reset, as check.py counts them and the
+    preview marks them: metrics.flow_breaks). mode: the level's characteristic (One Saber has its own
+    rule for blocked swings)."""
     return (len(PL.vision_blocks(notes, PL.VISION_S[diff])), len(PL.crossovers(notes, PL.CROSS_S[diff])),
-            len(blocked_entry(notes, mode_entry_window(mode, njs))), len(_bad_doubles(notes, diff)), _flow_breaks(notes, -1e9, 1e9))
+            len(blocked_entry(notes, mode_entry_window(mode, njs))), len(_bad_doubles(notes, diff)), _flow_breaks(notes))
 
 
 def _bad_doubles(notes, diff: str | None = None) -> list:
@@ -245,36 +250,29 @@ def _clash(r, b) -> bool:
 
 
 def _clashes(notes) -> list:
-    by_t: dict = {}
-    for n in notes:
-        by_t.setdefault(round(n.t, 2), []).append(n)
-    return [(r, b) for g in by_t.values() for r in g if r.c == 0 for b in g if b.c == 1 and _clash(r, b)]
+    """(red, blue) two-hand hits swinging into each other as check.py counts them: the blocks of both hands
+    within MOMENT_S (bsmap.two_hand_pairs), red left of blue or in its lane (bsmap.hands_clash; crossed hands
+    are the crossed-arms rule's). Until 1.9.1 paired by their times rounded to 10 ms (a hit 2 ms apart across
+    a rounding edge was none) and crossed hands cutting apart counted too (an official cross was parted)."""
+    return [(r, b) for r, b in two_hand_pairs(notes) if hands_clash(r, b)]
 
 
-def _flow_breaks(notes, t0: float, t1: float) -> int:
-    """Same hand cutting (nearly) the same way again with no time to reset, between t0 and t1."""
-    near = [n for n in notes if t0 - 2.0 <= n.t <= t1 + 2.0]
-    count = 0
-    for c in (0, 1):
-        prev = None
-        for sw in (s for s in swings(near) if s[0].c == c):
-            d = swing_dir(sw)
-            if d == 8:
-                prev = None
-                continue
-            if prev is not None and sw[0].t - prev[1] < FLOW_RESET_S and t0 <= sw[0].t <= t1:
-                (x0, y0), (x1, y1) = DIR_VEC[prev[0]], DIR_VEC[d]
-                count += x0 * x1 + y0 * y1 > 0.01
-            prev = (swing_exit_dir(sw), sw[-1].t)
-    return count
+def _flow_breaks(notes, t0: float = -math.inf, t1: float = math.inf) -> int:
+    """The level's flow breaks (a hand cutting (nearly) the same way again with no time to reset) as check.py
+    counts them, those whose second swing starts between t0 and t1 (default all): metrics.flow_breaks over
+    the whole level, where a dot is the swing the flow needs, the other way from the hand's cut before it (a
+    turned block's way goes on through the dots after it), and a Mapping Extensions angle is not judged
+    across. Until 1.9.1 a copy of the rule here, counted within a second of a changed block, took every dot
+    as cut either way ("down, dot, up" was no break) and stopped on an angle (KeyError)."""
+    return sum(1 for _, sw in flow_breaks(notes) if t0 <= sw[0].t <= t1)
 
 
 def _fits(notes, n, diff, njs, mode: str = "Standard") -> bool:
     """n, where it is now, breaks none of the rules: vision, crossover, one spot, clash, blocked swing."""
     if not _clean_around(notes, [n], diff):
         return False
-    if any(_clash(o, n) if o.c == 0 else _clash(n, o) for o in notes if o.c != n.c and abs(o.t - n.t) <= 0.01):
-        return False
+    if any(_clash(o, n) if o.c == 0 else _clash(n, o) for o in notes if o.c != n.c and abs(o.t - n.t) <= MOMENT_S + 1e-9):
+        return False                                    # (one two-hand hit as check.py pairs it: until 1.9.1 within 10 ms)
     near = [o for o in notes if abs(o.t - n.t) <= 1.0]
     return not any(n is a or n is b for a, b in blocked_entry(near, mode_entry_window(mode, njs)))
 
@@ -295,13 +293,12 @@ def rescue(notes, removed, diff, njs, mode: str = "Standard") -> int:
     Returns how many came back."""
     back = 0
     for n, home in removed:
-        t0, t1 = n.t - 1.0, n.t + 1.0
-        without = _flow_breaks(notes, t0, t1)
+        without = _flow_breaks(notes)
         notes.append(n)
         notes.sort(key=lambda o: o.t)
         for x, y in _spots(n, diff, home):
             n.x, n.y = x, y
-            if _fits(notes, n, diff, njs, mode) and _flow_breaks(notes, t0, t1) <= without:
+            if _fits(notes, n, diff, njs, mode) and _flow_breaks(notes) <= without:
                 back += 1
                 break
         else:
@@ -349,7 +346,8 @@ def _turn_one(notes, r, b, diff, njs, mode) -> bool:
     swing cuts the others)."""
     tries = []
     for n in (r, b):
-        if n.d == 8 or any(o is not n and o.c == n.c and abs(o.t - n.t) <= SWING_MERGE_S for o in notes):
+        # (nor a block cut at a Mapping Extensions angle, none of the nine directions: until 1.9.1 a KeyError)
+        if n.d not in DIR_VEC or any(o is not n and o.c == n.c and abs(o.t - n.t) <= SWING_MERGE_S for o in notes):
             continue
         same = [o for o in notes if o.c == n.c and o is not n and o.d != 8]
         prev = next((o for o in reversed(same) if n.t - FLOW_RESET_S <= o.t < n.t - SWING_MERGE_S), None)
@@ -359,16 +357,15 @@ def _turn_one(notes, r, b, diff, njs, mode) -> bool:
             if d == n.d or d in INWARD[n.c]:
                 continue
             v = DIR_VEC[d]
-            if any(o is not None and DIR_VEC[o.d][0] * v[0] + DIR_VEC[o.d][1] * v[1] > 0.01 for o in (prev, nxt)):
+            if any(o is not None and o.d in DIR_VEC and DIR_VEC[o.d][0] * v[0] + DIR_VEC[o.d][1] * v[1] > 0.01 for o in (prev, nxt)):
                 continue
             tries.append((-(v0[0] * v[0] + v0[1] * v[1]), n.c, id(n), n, d))
-    t0, t1 = min(r.t, b.t) - 1.0, max(r.t, b.t) + 1.0
-    flow = _flow_breaks(notes, t0, t1)
+    flow = _flow_breaks(notes)
     tries.sort(key=lambda z: z[:3])
     for _, _, _, n, d in tries:
         old = n.d
         n.d = d
-        if not _clash(r, b) and _fits(notes, n, diff, njs, mode) and _flow_breaks(notes, t0, t1) <= flow:
+        if not _clash(r, b) and _fits(notes, n, diff, njs, mode) and _flow_breaks(notes) <= flow:
             return True
         n.d = old
     pairs = [(x, y) for x in tries if x[3] is r for y in tries if y[3] is b]
@@ -376,7 +373,7 @@ def _turn_one(notes, r, b, diff, njs, mode) -> bool:
         old = (r.d, b.d)
         r.d, b.d = dr, db
         if not _clash(r, b) and _fits(notes, r, diff, njs, mode) and _fits(notes, b, diff, njs, mode) \
-                and _flow_breaks(notes, t0, t1) <= flow:
+                and _flow_breaks(notes) <= flow:
             return True
         r.d, b.d = old
     return False
@@ -390,9 +387,89 @@ def part_clashes(notes, diff, njs, mode: str = "Standard") -> None:
     and Normal), one block turns out of the inward set as little as the hand's flow allows (both,
     side by side)."""
     for r, b in _clashes(notes):
-        if _clash(r, b) and not _move_one(notes, r, b, diff, njs, mode):
+        if hands_clash(r, b) and not _move_one(notes, r, b, diff, njs, mode):
             if not _move_both(notes, r, b, diff, njs, mode):
                 _turn_one(notes, r, b, diff, njs, mode)
+
+
+def _along(sw, d: int) -> bool:
+    """A swing of several blocks (a stack, a window) is cut along their line (placement's rule)."""
+    dx, dy = sw[-1].x - sw[0].x, sw[-1].y - sw[0].y
+    vx, vy = DIR_VEC[d]
+    return len(sw) < 2 or (dx, dy) == (0, 0) or dx * vy - dy * vx == 0
+
+
+def _dot_way(hand: list, i: int) -> int:
+    """The way the flow cuts dot swing i of a hand's swings (metrics.flow_breaks): the other way from the
+    hand's cut before it, through the dots between (a flow break after it has such a cut)."""
+    k = i
+    while swing_dir(hand[k]) == 8:
+        k -= 1
+    way = swing_exit_dir(hand[k])
+    return way if (i - k) % 2 == 0 else OPPOSITE[way]
+
+
+def turn_dot_breaks(notes, diff, njs, mode: str = "Standard") -> int:
+    """Flow breaks after a dot, which placement's flow pass leaves as they are (it takes a dot as cut either
+    way; check.py's rule, metrics.flow_breaks, takes it as cut the other way from the hand's cut before it,
+    so in "down, dot, up" the hand cuts up twice): the dot becomes an arrow, or the hand's swing after it
+    turns (a stack along its line; on Easy only up, down, left or right), whichever leaves the level the
+    fewest flow breaks with no block breaking another rule (_fits: vision, crossover, one spot, hands
+    swinging into each other, blocked swings) and its sharp turns and same-swing repeats within check.py's
+    limits (or no more than before), then the fewest of these, then the smallest turn (a dot's from the
+    way the flow cuts it), the dot first. A break nothing removes so stays (check.py reports it). Returns
+    how many were turned. (Until 1.9.1 fix_cubes did not see these breaks: its own copy of the flow rule
+    took every dot as either way.)"""
+    allowed = (0, 1, 2, 3) if diff == "Easy" else tuple(range(8))
+    sharp_limit = max(SHARP_PER100, sharp_per100(notes, diff))
+    rep_limit = max(repeat_limit(diff), repeats_per100(notes))
+    done, tried = 0, set()
+    while True:
+        todo = [(pv, sw) for pv, sw in flow_breaks(notes) if swing_dir(pv) == 8 and (id(pv[0]), id(sw[0])) not in tried]
+        if not todo:
+            return done
+        pv, sw = todo[0]
+        tried.add((id(pv[0]), id(sw[0])))
+        hand = swings([n for n in sorted(notes, key=lambda n: n.t) if n.c == pv[0].c])
+        way = _dot_way(hand, next(i for i, h in enumerate(hand) if h[0] is pv[0]))
+        d = swing_dir(sw)
+        opts = [(_angle(way, o), 0, o, pv) for o in allowed if _along(pv, o)]
+        if all(n.d in (8, d) for n in sw):                # (a flick, cut two ways, stays as it is)
+            opts += [(_angle(d, o), 1, o, sw) for o in allowed if o != d and _along(sw, o)]
+        before, best = _flow_breaks(notes), None
+        for cost, kind, o, cubes in opts:
+            moved = [n for n in cubes if kind == 0 or n.d != 8]   # (the dot's blocks; the swing's arrows)
+            old = [n.d for n in moved]
+            for n in moved:
+                n.d = o
+            left = _flow_breaks(notes)
+            if left < before and all(_fits(notes, n, diff, njs, mode) for n in moved):
+                sharp, rep = sharp_per100(notes, diff), repeats_per100(notes)
+                score = (left, sharp, rep, cost, kind)
+                if sharp <= sharp_limit + 1e-9 and rep <= rep_limit + 1e-9 and (best is None or score < best[0]):
+                    best = (score, moved, o)
+            for n, od in zip(moved, old):
+                n.d = od
+        if best is not None:
+            for n in best[1]:
+                n.d = best[2]
+            done += 1
+
+
+def _smooth_turns(notes, diff, njs, mode: str = "Standard") -> None:
+    """The build's last flow pass (placement.smooth_turns: no turn under 90 degrees), then the breaks after
+    a dot it leaves (turn_dot_breaks). A block cut at a Mapping Extensions angle (none of the nine
+    directions) goes through the first as a dot, which it does not judge the flow across (nor does
+    check.py's rule across an angle), and comes back as it was (until 1.9.1 it stopped fix_cubes: KeyError)."""
+    angles = [(n, n.d) for n in notes if n.d not in DIR_VEC and n.d != 8]
+    for n, _ in angles:
+        n.d = 8
+    try:
+        PL.smooth_turns(notes, diff, njs)
+    finally:
+        for n, d in angles:
+            n.d = d
+    turn_dot_breaks(notes, diff, njs, mode)
 
 
 def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
@@ -407,13 +484,13 @@ def fix_notes(notes, diff, njs, mode: str = "Standard") -> list:
         PL.clear_crossings(notes, diff)
         _fix_doubles(notes, diff)
         clear_entry_sides(notes, mode_entry_window(mode, njs), diff not in ("Easy", "Normal"))
-        PL.smooth_turns(notes, diff, njs)                  # (the build's last flow pass: no turn under 90 degrees)
+        _smooth_turns(notes, diff, njs, mode)              # (the build's last flow pass: no turn under 90 degrees)
         if not any(problems(notes, diff, njs, mode)):
             break
     kept = {id(n) for n in notes}
     rescue(notes, [v for k, v in home.items() if k not in kept], diff, njs, mode)
     part_clashes(notes, diff, njs, mode)
-    PL.smooth_turns(notes, diff, njs)                      # (parting a two-hand hit can turn a block)
+    _smooth_turns(notes, diff, njs, mode)                  # (parting a two-hand hit can turn a block)
     return notes
 
 
@@ -443,12 +520,9 @@ _opposite = opposite_cuts
 
 def torn_poses(notes, rows=(2,)) -> list:
     """(red, blue) two-hand hits in a row of `rows` (default the top one, as check.py warns) whose
-    hands cut opposite ways: one up (or up-left, up-right), the other down."""
-    by_t: dict = {}
-    for n in notes:
-        by_t.setdefault(round(n.t, 2), []).append(n)
-    return [(r, b) for g in by_t.values() for r in g if r.c == 0 and r.y in rows for b in g
-            if b.c == 1 and b.y == r.y and _opposite(r.d, b.d)]
+    hands cut opposite ways: one up (or up-left, up-right), the other down. Paired as check.py pairs them
+    (bsmap.two_hand_pairs: within MOMENT_S; until 1.9.1 by their times rounded to 10 ms)."""
+    return [(r, b) for r, b in two_hand_pairs(notes) if r.y in rows and b.y == r.y and _opposite(r.d, b.d)]
 
 
 def repeat_limit(diff: str) -> float:
@@ -473,7 +547,10 @@ def _angle(d0: int, d1: int) -> float:
 
 
 def _sharp(d0: int, d1: int, dt: float) -> bool:
-    """check.py's sharp turn between a hand's cuts dt seconds apart (within its reset window)."""
+    """check.py's sharp turn between a hand's cuts dt seconds apart (within its reset window). A cut at a
+    Mapping Extensions angle (none of the nine directions) is not judged (until 1.9.1 a KeyError)."""
+    if d0 not in DIR_VEC or d1 not in DIR_VEC:
+        return False
     ang = _angle(d0, d1)
     return (dt < 0.3 and ang < 135) or ang < 90
 
@@ -506,8 +583,9 @@ class _TornHand:
         self.dot = [swing_dir(s) == 8 for s in self.sws]
         self.t0 = [s[0].t for s in self.sws]
         self.t1 = [s[-1].t for s in self.sws]
-        self.ent = [(swing_dir(s), FLIP[swing_dir(s)]) for s in self.sws]
-        self.ext = [(swing_exit_dir(s), FLIP[swing_exit_dir(s)]) for s in self.sws]
+        # (a cut at a Mapping Extensions angle, none of the nine directions, is never turned over: pinned below)
+        self.ent = [(swing_dir(s), FLIP.get(swing_dir(s), swing_dir(s))) for s in self.sws]
+        self.ext = [(swing_exit_dir(s), FLIP.get(swing_exit_dir(s), swing_exit_dir(s))) for s in self.sws]
         self.par = [(swing_parity(c, e), swing_parity(c, f)) for e, f in self.ent]
         self.arrows = [sum(1 for n in s if n.d != 8) for s in self.sws]
         self.mates = [others[bisect.bisect_left(ot, s[0].t - MOMENT_S):bisect.bisect_right(ot, s[-1].t + MOMENT_S)]
@@ -519,7 +597,7 @@ class _TornHand:
                 for o in mates:
                     if n.d != 8 and o.d != 8 and o.y == n.y and abs(o.t - n.t) <= MOMENT_S:
                         k += TORN_ROW_W[n.y] * _opposite(n.d, o.d)
-                        f += TORN_ROW_W[n.y] * _opposite(FLIP[n.d], o.d)
+                        f += TORN_ROW_W[n.y] * _opposite(FLIP.get(n.d, n.d), o.d)
             self.torn.append((k, f))
         self.lo = bisect.bisect_left(self.t0, span[0])
         self.hi = bisect.bisect_right(self.t0, span[1])
@@ -528,7 +606,8 @@ class _TornHand:
         heads = {round(ch.get("b", 0), 3) for ch in chains if ch.get("c", 0) == c}
         head = [any(round(n.b, 3) in heads for n in s) for s in self.sws]
         # (a chain's head stays: its links point its way; so do a slider's blocks, cut in the swing's order)
-        pinned = [not free[i] or self.dot[i] or head[i] or s[-1].t - s[0].t > STACK_S for i, s in enumerate(self.sws)]
+        pinned = [not free[i] or self.dot[i] or head[i] or s[-1].t - s[0].t > STACK_S or any(n.d not in FLIP for n in s)
+                  for i, s in enumerate(self.sws)]
         # an arc's two blocks in neighbouring swings turn over together (unless that puts a block in the
         # arc's way); any other arc end stays
         self.tied = [False] * n_sw                        # tied[i]: swings i and i+1 do the same
@@ -617,8 +696,9 @@ class _TornHand:
         p = self.par[j][b]
         cost = 0.0
         if i >= 0:
-            if not self.dot[i] and self.t0[j] - self.t1[i] < FLOW_RESET_S:
-                (x0, y0), (x1, y1) = DIR_VEC[self.ext[i][a]], DIR_VEC[self.ent[j][b]]
+            way = self._leaves(i, a, la) if self.t0[j] - self.t1[i] < FLOW_RESET_S else None
+            if way is not None and self.ent[j][b] in DIR_VEC and self.ext[j][b] in DIR_VEC:
+                (x0, y0), (x1, y1) = DIR_VEC[way], DIR_VEC[self.ent[j][b]]
                 if x0 * x1 + y0 * y1 > 0.01:
                     cost += W_BREAK
             gap = self.t0[j] - self.t0[i]
@@ -630,6 +710,26 @@ class _TornHand:
             if 0.02 < dt < self.reset_s + 1e-6 and _sharp(self.ext[k][ak], self.ent[j][b], dt):
                 cost += self.scale * W_SHARP
         return cost, (j, b, p, (j, b))
+
+    def _leaves(self, i, a, la) -> int | None:
+        """The way the hand leaves swing i, done as a says, for the flow rule (metrics.flow_breaks): its last
+        cut; a dot's, the other way from the hand's cut before it (la: its last swing that is no dot, and
+        how it was done), through the dots between. None where a dot comes in fresh (DOT_FRESH_S after
+        the hand's swing before), after no cut, or after a Mapping Extensions angle. (Until 1.9.1 a dot
+        was taken as cut either way: a plan could make "down, dot, up".)"""
+        if not self.dot[i]:
+            return self.ext[i][a] if self.ent[i][a] in DIR_VEC and self.ext[i][a] in DIR_VEC else None
+        if la is None or self.ent[la[0]][la[1]] not in DIR_VEC:
+            return None
+        k, ak = la
+        way, t = self.ext[k][ak], self.t0[k]
+        for m in range(k + 1, i + 1):
+            if not self.dot[m]:
+                continue                                  # (a swing sat out: not cut)
+            if way not in OPPOSITE or self.t0[m] - t >= DOT_FRESH_S:
+                return None
+            way, t = OPPOSITE[way], self.t0[m]
+        return way
 
     def solve(self) -> tuple[float, dict]:
         """The cheapest plan for the swings in the span: (how much cheaper than keeping them as they are,
@@ -717,12 +817,12 @@ def _arc_turns_clear(head, tail, cubes, notes, linked) -> bool:
     if not _arc_clear(head, tail, notes, linked):
         return True
     for n in cubes:
-        n.d = FLIP[n.d]
+        n.d = FLIP.get(n.d, n.d)
     try:
         return _arc_clear(head, tail, notes, linked)
     finally:
         for n in cubes:
-            n.d = FLIP[n.d]
+            n.d = FLIP.get(n.d, n.d)
 
 
 def arcs_in_the_way(notes, sliders) -> int:

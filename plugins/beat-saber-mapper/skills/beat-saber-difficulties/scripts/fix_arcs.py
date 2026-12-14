@@ -270,7 +270,10 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
     before = VA.level_audit(ctx, lv, arcs, sec_of)
     voice_on = [float(u) for u in ctx.voice.a.onsets]
     refit = 0
-    off = VA.off_count(lv, arcs, music, grid, sec_of)
+    # (off-time blocks judged on check.py's beat, the audit's spb, as voice_arcs.complete judges them: until
+    # 1.9.1 a refit hook arc was judged on the tempo at beat 0, another beat on a level with a tempo map)
+    spb = getattr(ctx, "spb", None)
+    off = VA.off_count(lv, arcs, music, grid, sec_of, spb)
     missed: list = []
     for it in before.get("arcs that do not fit the voice", []):
         if it.get("kind") != "hook" or it.get("end") is None:
@@ -281,7 +284,7 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
         arcs.remove(old)
         why: list = []
         e = VA.try_span(lv, arcs, chains, "hook", it["t0"], it["end"], music, grid, beat_of, voice_on, why=why)
-        if e is not None and VA.no_worse(VA.off_count(lv, arcs, music, grid, sec_of), off):
+        if e is not None and VA.no_worse(VA.off_count(lv, arcs, music, grid, sec_of, spb), off):
             refit += 1
             continue
         if e is not None:                                  # (it left a block out of time: as it was)
