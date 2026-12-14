@@ -158,6 +158,8 @@ def song_moves(folder: Path | None, path: str | None = None) -> dict | None:
     import figures as FG
     try:
         c = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(c, dict):
+            raise ValueError("the file is not an object of figures and sections (or of move_defs)")
         if c.get("figures"):
             # (version 2: figures of poses on counts, and the parts of the song they are danced in)
             found = FG.check_moves(c)
@@ -174,7 +176,9 @@ def song_moves(folder: Path | None, path: str | None = None) -> dict | None:
                     for x, y, d in step.values():
                         assert 0 <= x <= 3 and 0 <= y <= 2 and 0 <= d <= 7, f"move {name!r}: lane 0-3, row 0-2, direction 0-7"
             notes = move_flow_notes(defs)
-    except (KeyError, ValueError, TypeError, AssertionError) as e:
+    except (KeyError, ValueError, TypeError, AttributeError, AssertionError) as e:
+        # (until 1.9.1 a file of the wrong shape, a list for the whole file or an old-style move or step that is
+        # no object, stopped with a Python error)
         sys.exit(f"{p} is not a usable moves file ({e}). See references/song-moves.md for the format.")
     c["file"] = "this song's own moves"
     c["notes"] = notes
@@ -3008,6 +3012,9 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                 info["moves_on_words"] = words_report(choreo, sections, beats)
     bar, bar_notes, bars_from = music_bar(a, beats, moves_bar_lines(choreo), mapper_grid=beats_override is not None,
                                           downbeats=getattr(a, "model_downbeats", None))
+    # (the lights count their bars from the blocks' bar: light_show; until 1.9.1 only the report had it, and the
+    # lights guessed a bar line of their own)
+    a.bar_starts_on_beat = bar
     if info is not None:
         if music_type:
             info["music_type_measured"] = profile.get("measured_family")

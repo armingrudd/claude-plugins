@@ -6284,6 +6284,66 @@ def songbuild_r1_lrc_reader_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_bar_for_lights_checks(wav: Path) -> list[str]:
+    """build_levels keeps the bar its blocks are built on with the analysis (a.bar_starts_on_beat), where the
+    lights read it (light_show): a made-up moves file's bar line on a beat the music's own guess does not take
+    sets it, as it sets the blocks' bar. Until 1.9.1 only the report had it, and the lights guessed their own."""
+    import contextlib
+    import io
+    import audio
+    from placement import bar_phase
+    fails = []
+    a = audio.analyze(wav)
+    beats = audio.track_beats(a, BPM)
+    k = next(i for i in range(20, 40) if i % 4 == (bar_phase(a, beats) + 1) % 4)
+    moves = {**DANCE_WORDS_MOVES, "bar_line": f"0:{float(beats[k]):05.2f}",
+             "sections": [{"from": "0:00", "to": "1:10", "figures": ["open"], "about": "made-up part"}]}
+    used, real = [], create_song.music_bar
+
+    def blocks_bar(*args_, **kw_):
+        got = real(*args_, **kw_)
+        if "mapper_grid" in kw_:                                # (the call whose bar the blocks are built on)
+            used.append(got[0])
+        return got
+    create_song.music_bar = blocks_bar
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            create_song.build_levels(wav, ["Normal"], bpm=BPM, seed=1, title="Made Up Tune", artist="Nobody", a=a,
+                                     choreo=moves, info={})
+    finally:
+        create_song.music_bar = real
+    got = getattr(a, "bar_starts_on_beat", None)
+    if not used or got != used[-1] or got != k % 4:
+        fails.append(f"bar for the lights: the analysis keeps bar {got}, the blocks were built on {used[-1:]} "
+                     f"(the moves file's bar line on beat {k % 4})")
+    print("bar for the lights: the blocks' bar kept with the analysis" if not fails else "bar for the lights: FAILED")
+    return fails
+
+
+def songbuild_r1_moves_shape_checks(tmp: Path) -> list[str]:
+    """song_moves on made-up moves files of the wrong shape (a list for the whole file; an old-style move, and a
+    step, that are lists, not objects): each stops with "is not a usable moves file", no Python error. Until 1.9.1
+    each stopped with AttributeError."""
+    fails = []
+    cases = {"a list for the file": [{"figures": {}, "sections": []}],
+             "a move that is a list": {"move_defs": {"wave": [{"L": [1, 0, 1]}]}},
+             "a step that is a list": {"move_defs": {"wave": {"steps": [["L", "R"]]}}}}
+    for name, body in cases.items():
+        f = tmp / f"made-up moves ({name}).json"
+        f.write_text(json.dumps(body), encoding="utf-8")
+        try:
+            create_song.song_moves(None, str(f))
+            said = "read as moves"
+        except SystemExit as e:
+            said = str(e.code)
+        except Exception as e:                                  # (what the old code stopped with)
+            said = f"{e.__class__.__name__}: {e}"
+        if "is not a usable moves file" not in said:
+            fails.append(f"moves file of {name}: {said[:120]}")
+    print("moves files of the wrong shape: said so" if not fails else "moves files of the wrong shape: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9638,6 +9698,8 @@ def main() -> int:
         fails += songbuild_r1_built_before_checks(Path(tmp))
         fails += songbuild_r1_time_offset_checks(song, Path(tmp))
         fails += songbuild_r1_lrc_reader_checks(Path(tmp))
+        fails += songbuild_r1_bar_for_lights_checks(wav)
+        fails += songbuild_r1_moves_shape_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
