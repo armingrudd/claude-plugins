@@ -13975,6 +13975,54 @@ def editors_r1_zero_field_checks() -> list[str]:
     return fails
 
 
+def editors_r1_again_checks(tmp: Path) -> list[str]:
+    """A swap's --undo whose second move back fails, run again, puts the song back as it was before the swap,
+    byte for byte (until 1.9.1 the second run deleted the old files the first had put back, as written);
+    create_song.py --into that stops in its write step (its records) leaves the song byte-identical (until 1.9.1
+    the levels and Info.dat it had written stayed, with no record)."""
+    import contextlib
+    import io
+    import shutil
+    import swap_audio as SA
+    fails = []
+    root = tmp / "er1-again"
+    lv = _v3(_beat_rows(2, 20))
+    f = _er1_v2_song(root / "Self Test - Undo again", {"Standard": {
+        "Hard": ("HardStandard.audio.generated.dat", lv, 10.0), "Expert": ("ExpertStandard.dat", lv, 16.0)}})
+    _er1_clicks(f / "song.egg", 20.0, start=1.0, fmt="vorbis")
+    try:
+        before = _er1_all(f)
+        with contextlib.redirect_stdout(io.StringIO()):
+            SA.swap(f, f / "song.egg")
+        n, real_move = [0], shutil.move
+
+        def second_fails(src, dst, *a, **k):
+            n[0] += 1
+            if n[0] == 2:
+                raise OSError("made-up: held open")
+            return real_move(src, dst, *a, **k)
+        with _er1_patch([(shutil, "move", second_fails)]):
+            try:
+                SA.undo(f)
+                fails.append("undo again: the --undo whose second move back fails did not stop")
+            except OSError:
+                pass
+        SA.undo(f)
+        now = _er1_all(f)
+        if now != before:
+            fails.append("undo again: --undo run again after a failed move back left the song changed: "
+                         f"{sorted(k for k in set(before) | set(now) if before.get(k) != now.get(k))[:6]}")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        fails.append(f"undo again: {e.__class__.__name__}: {e}")
+    g = _er1_v2_song(root / "Self Test - Into stops", {"Standard": {"Expert": ("ExpertStandard.dat", lv, 16.0)}})
+    _er1_clicks(g / "song.egg", 20.0, start=1.0, fmt="vorbis")
+    with _er1_patch([(create_song, "save_song_music_type", _er1_fail)]), contextlib.redirect_stdout(io.StringIO()):
+        _er1_stop(fails, "into stops: create_song.py --into whose records stop", [g],
+                  lambda: create_song.main(["--into", str(g), "--difficulties", "Easy", "--instrumental"]), RuntimeError)
+    print("again (round 1c): --undo run again, --into stopped" if not fails else "again (round 1c): FAILED")
+    return fails
+
+
 def lesson_rule_checks() -> list[str]:
     """Rules a library's rebuild showed were missing, on made-up blocks and sounds: an arc's own direction
     turned with its block (bsmap.turned_like: turned over, rotated, from a dot) and the torn pose's cuts
@@ -15492,6 +15540,7 @@ def main() -> int:
         fails += editors_r1_offset_checks(Path(tmp))
         fails += editors_r1_stops_checks(Path(tmp))
         fails += editors_r1_zero_field_checks()
+        fails += editors_r1_again_checks(Path(tmp))
         fails += lesson_tool_checks(Path(tmp))
         fails += rebuild_lesson_checks(Path(tmp))
         fails += big_lesson_checks(Path(tmp))

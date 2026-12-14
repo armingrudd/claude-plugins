@@ -925,6 +925,9 @@ def undo(folder: Path, dry_run: bool = False) -> dict:
 def put_back(folder: Path, man: dict) -> None:
     """The song as it was before the swap: what was written goes, what waits comes back."""
     pend = pending_dir(folder)
+    # (a name the swap moved aside is left to the step that moves it back: an --undo run again after a move
+    # that failed keeps the old files already back; until 1.9.1 it took them as written and deleted them)
+    man = {**man, "written": [n for n in man["written"] if n not in set(man["moved"])]}
     for name in man["written"]:
         p = folder / name
         if p.is_dir():

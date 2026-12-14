@@ -55,16 +55,18 @@ def changed_since(folder: Path, left: dict | None, names, record: Path) -> list[
 # a run that changes a song's files in place and stops half way (an error, an exit): what it changed goes back
 
 @contextlib.contextmanager
-def all_or_nothing(folder: Path, names):
+def all_or_nothing(folder: Path, names, made_go: bool = False):
     """Around the writes of a run that changes a song in place: the files `names` (in the song folder; one the
     run makes is among them too) and the song's records (the files in .bsmapper) as they are now. When the run
     stops in the block (an error, an exit), each goes back as it was, its time too (an older record reads a
     file's time), what the run added to .bsmapper goes (.bsmapper too when the run made it), and the stop goes
     on. (until 1.9.1 a run that stopped half way left what it had changed so far: swap_audio.py --retempo and
-    --refill, generate.py, a lead-in's openings)"""
+    --refill, generate.py, a lead-in's openings). made_go: every file the run made at the song's top level goes
+    too, for a run that names its new files only as it makes them (create_song.add_into)."""
     folder = Path(folder)
     bdir = folder / BACKUP_DIR
     had = bdir.is_dir()
+    top = {p.name for p in folder.iterdir()} if made_go else None
     files = {n: _kept(folder / n) for n in dict.fromkeys(names)}
     recs = {p.name: _kept(p) for p in bdir.iterdir() if p.is_file()} if had else {}
     there = {p.name for p in bdir.iterdir()} if had else set()
@@ -73,6 +75,10 @@ def all_or_nothing(folder: Path, names):
     except BaseException:
         for n, k in files.items():
             _put(folder / n, k)
+        if top is not None:
+            for p in list(folder.iterdir()):
+                if p.name not in top and p.name != BACKUP_DIR:
+                    _put(p, None)
         if bdir.is_dir():
             for p in list(bdir.iterdir()):
                 if p.name not in there:
@@ -82,6 +88,14 @@ def all_or_nothing(folder: Path, names):
             if not had and not any(bdir.iterdir()):
                 bdir.rmdir()
         raise
+
+
+def song_files(folder: Path) -> list[str]:
+    """The files at a song's top level that a run in place may write, for all_or_nothing: all but its audio,
+    pictures and video (Info.dat, the levels, the lightshows, BPMInfo.dat...)."""
+    media = {".egg", ".ogg", ".mp3", ".wav", ".flac", ".m4a", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4",
+             ".webm", ".mkv", ".mov", ".avi"}
+    return sorted(p.name for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() not in media)
 
 
 def _kept(p: Path):
