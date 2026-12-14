@@ -7472,6 +7472,26 @@ def preview_r1_njs_zero_checks() -> list[str]:
     return fails
 
 
+def preview_r1_odd_cut_checks() -> list[str]:
+    """1.9.1, the preview's audit (found on the way): a block cut a way that is none of the game's nine (as a
+    Mapping Extensions angle, or a broken file) no longer stops the preview: the flow is not judged across it
+    and a multi-note hit of it has no shape (made-up Hard, 120 BPM: such a block before a dot, between two cuts,
+    stacked on another)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for k, notes in enumerate(([(2.0, 1, 0, 0, 9), (2.5, 1, 0, 0, 8)], [(2.0, 1, 0, 0, 1), (2.5, 1, 0, 0, 9), (3.0, 1, 0, 0, 1)],
+                                   [(2.0, 1, 0, 0, -1), (2.5, 1, 0, 0, 8), (3.0, 1, 0, 0, 0)],
+                                   [(2.0, 1, 0, 0, 1005), (2.0, 1, 1, 0, 1005), (2.5, 2, 0, 1, 1200)])):
+            song = _mini_song(Path(tmp) / f"Zq Odd {k}", {"Hard": ("Hard.dat", _v3(notes))})
+            try:
+                PV.find_problems(song.levels[0])
+                PV.build_page(song.folder, with_audio=False)
+            except Exception as e:  # noqa: BLE001
+                fails.append(f"preview r1: blocks cut {[n[4] for n in notes]} stop the preview ({type(e).__name__}: {e})")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9681,6 +9701,7 @@ def main() -> int:
         fails += preview_r1_color_checks()
         fails += preview_r1_clash_pair_checks()
         fails += preview_r1_njs_zero_checks()
+        fails += preview_r1_odd_cut_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

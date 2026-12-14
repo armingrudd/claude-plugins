@@ -292,6 +292,11 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
                 fresh = prev is None or sw[0].t - prev[2] >= DOT_FRESH_S
                 prev = None if fresh else (OPPOSITE[prev[0]], sw[-1].t, sw[0].t, prev[0])
                 continue
+            if d not in DIR_VEC or swing_exit_dir(sw) not in DIR_VEC:
+                # (a cut of none of the game's nine directions, as a Mapping Extensions angle: the flow is not
+                # judged across it; until 1.9.1 it stopped the preview with a Python error)
+                prev = None
+                continue
             if prev is not None and sw[0].t - prev[1] < FLOW_RESET_S:
                 (x0, y0), (x1, y1) = DIR_VEC[prev[0]], DIR_VEC[d]
                 if x0 * x1 + y0 * y1 > 0.01:       # less than 90 degrees apart
@@ -405,6 +410,13 @@ def level_clock(lvl, bpm: float | None = None):
     return sec
 
 
+def _shape_known(group) -> bool:
+    """Whether multihits.shape can judge a multi-note hit: not one whose one arrow way is none of the
+    game's eight, as a Mapping Extensions angle (shape stops with an error on it, and check.py with it)."""
+    ways = {n.d for n in group if n.d != 8}
+    return len(ways) != 1 or next(iter(ways)) in DIR_VEC
+
+
 def check_marks(lvl, add, bpm: float | None, sec, duration: float | None = None) -> None:
     """The marks for check.py's problems that are not marked above, by check.py's own rules (check_level),
     each on its block, or at its moment where it has none (a wall's, a bomb's, an NJS event's). (Until
@@ -438,7 +450,7 @@ def check_marks(lvl, add, bpm: float | None, sec, duration: float | None = None)
         if n.a % 45 if n.d == 8 else n.a:
             add("turned", n, "A block turned off its direction (an arrow's angle offset must be 0, a dot's a multiple of 45)")
     # multi-note hits and sliders (multihits.py, the mapping wiki and the ranking criteria)
-    hits = [(g, MH.shape(g)) for g in MH.groups(notes)]
+    hits = [(g, MH.shape(g) if _shape_known(g) else "unknown") for g in MH.groups(notes)]
     runs = MH.sliders(notes, bpm) if bpm else []
     for g, k in hits:
         if k == "across":
