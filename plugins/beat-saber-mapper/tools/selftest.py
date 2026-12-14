@@ -1665,6 +1665,10 @@ def checkers_r1_njs_default_checks() -> list[str]:
             check.check_level(song, lv, stats, None)
         if seen != [default_njs(d)]:
             fails.append(f"NJS 0: check.py's blocked-swing window for {d} taken at note speed {seen}")
+    import difficulty
+    row = {"sps": 1.0, "peak_sps_4s": 2.0, "hand_gap_p5_s": 0.3, "reaction_ms": 700.0, "njs": 0, "difficulty": "Expert"}
+    if (difficulty.features(row) or [0] * 5)[4] != 1.2:                       # (a levels.csv row: rated at Expert's 12)
+        fails.append(f"NJS 0: the rating takes a level's note speed as {(difficulty.features(row) or [0] * 5)[4] * 10:g}")
     print("NJS 0: measured at the difficulty's default" if not fails else "NJS 0: FAILED")
     return fails
 
