@@ -1683,9 +1683,13 @@ def undo_tool(folder: Path, what: str, force: bool = False, dry_run: bool = Fals
         return {"song": folder.name, "undo": "--dry-run: nothing changed", "would_put_back": sorted(set(files))}
     lines = restore.undo_edits(folder, what, force=force)
     man = restore.load_manifest(folder)
-    if man.get("info_original_by") == what and not man.get("generated") and not man.get("edited"):
-        for n in ("Info.dat.original", "manifest.json"):
-            (folder / ".bsmapper" / n).unlink(missing_ok=True)
+    if man and not man.get("generated") and not man.get("edited"):
+        # (the song's record now holds nothing: it goes, with the restore point --retempo made for it)
+        bs = folder / ".bsmapper"
+        if man.get("info_original_by") == what:
+            (bs / "Info.dat.original").unlink(missing_ok=True)
+        if not (bs / "Info.dat.original").exists():
+            (bs / "manifest.json").unlink(missing_ok=True)
     return {"song": folder.name, "undo": lines}
 
 

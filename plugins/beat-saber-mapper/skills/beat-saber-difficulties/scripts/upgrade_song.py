@@ -3,11 +3,14 @@
   --loudness  the song's audio at the loudness the game plays its own songs at (loudness.py: -6 LUFS in
               the file, which the game plays 5 dB quieter: at its own songs' -11 LUFS). Inside the
               song nothing changes (its quiet and loud parts keep their difference). The audio is
-              encoded again as Ogg Vorbis (quality ~0.9).
+              encoded again as Ogg Vorbis (quality ~0.9); audio in another format (.wav, .mp3) goes
+              into a new .egg file that Info.dat names. A build record (audit.py's) made on the old
+              audio follows the new file, as nothing moved in time.
   --length    Info.dat v4, so the song list shows the song's length, as it does for the game's own
               songs (the game shows it only for a v4 Info.dat). The level files stay as they are:
               under a v4 Info.dat the game reads v2 and v3 level files as before (their own lights,
-              the song's BPM, their own tempo changes). Needs a game that reads v4 (1.34.5 and later,
+              the song's BPM, their own tempo changes); the mods' data in Info.dat (labels, needed
+              mods, contributors) under v4's names, without v2's "_". Needs a game that reads v4 (1.34.5 and later,
               game.py): when the game's version cannot be found the script stops with exit code 3
               (ask the user).
   --tail      the song's end cut 1.5 s after its music is last heard (30 dB under its usual level: a
@@ -27,6 +30,7 @@ With none of these: --loudness, --length and --tail.
 
     python upgrade_song.py "<song folder or CustomLevels>" [...] [--loudness] [--length] [--tail]
                            [--mark-custom | --unmark-custom] [--cover] [--dry-run] [--undo [--force]]
+    (--undo --dry-run: what an --undo would put back, nothing changed)
 
 Each run keeps what it changes in the song's .bsmapper/upgrade-<time>/ (Info.dat, the audio file, a
 tempo file it shortens, the cover) and
@@ -465,7 +469,7 @@ def upgrade(folder: Path, loud: bool, length: bool, mark: str | None, game_fmt: 
             shutil.copy2(tmp_egg, dst)
             if dst != audio:
                 audio.unlink()
-            vr = keep_voice_record(folder, (bdir / audio.name).stat().st_size, dst.stat().st_size)
+            vr = keep_voice_record(folder, (bdir / audio.name).stat().st_size, dst.stat().st_size, bdir)
             if vr:
                 manifest["voice_record"] = vr
             _carry_caches(bdir / audio.name, dst, float(done.get("gain_db", 0.0)), sr, len(out))
@@ -512,12 +516,14 @@ def _rename_audio(info: dict, old: str, new: str, rep: dict) -> None:
     rep["audio_file"] = [old, new]
 
 
-def keep_voice_record(folder: Path, old_size: int, new_size: int) -> dict | None:
+def keep_voice_record(folder: Path, old_size: int, new_size: int, bdir: Path) -> dict | None:
     """The song's build record (audit.py's voice_record.json) kept for audio encoded again with nothing
     moved in time (its loudness, a shorter end): the size of the audio it was built on is the new file's,
     so the audit keeps using it (until 1.9.1 it was dropped: every by-design note came back as an item).
-    Only when the record was built on the old audio. Returns {"from", "to"} for --undo, else None."""
+    Only when the record was built on the old audio; the record as it was is kept in the run's folder
+    `bdir`. Returns {"from", "to", "left": its fingerprint now} for --undo, else None."""
     import audit
+    import restore as R
     p = folder / ".bsmapper" / audit.RECORD_FILE
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -525,17 +531,23 @@ def keep_voice_record(folder: Path, old_size: int, new_size: int) -> dict | None
         return None
     if not isinstance(d, dict) or d.get("audio_size") != old_size or old_size == new_size:
         return None
+    shutil.copy2(p, bdir / audit.RECORD_FILE)
     d["audio_size"] = new_size
     p.write_text(json.dumps(d, indent=1), encoding="utf-8")
-    return {"from": old_size, "to": new_size}
+    return {"from": old_size, "to": new_size, "left": R.fingerprint(p)}
 
 
-def _voice_record_back(folder: Path, vr: dict | None) -> None:
-    """keep_voice_record undone: the record's audio size as it was, while it is still the one the run set."""
+def _voice_record_back(folder: Path, bdir: Path, vr: dict | None) -> None:
+    """keep_voice_record undone: the record as it was, while it is as the run left it; one another tool
+    changed since keeps its contents, with the audio size as it was while it is still the one the run set."""
     if not vr:
         return
     import audit
+    import restore as R
     p = folder / ".bsmapper" / audit.RECORD_FILE
+    if R.fingerprint(p) == vr.get("left") and (bdir / audit.RECORD_FILE).is_file():
+        shutil.copy2(bdir / audit.RECORD_FILE, p)
+        return
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -595,7 +607,7 @@ def _put_back(folder: Path, bdir: Path, manifest: dict, info: bool = True) -> No
     for name in manifest.get("changed", []):
         if (bdir / name).exists():
             shutil.copy2(bdir / name, folder / name)
-    _voice_record_back(folder, manifest.get("voice_record"))
+    _voice_record_back(folder, bdir, manifest.get("voice_record"))
     if info and (bdir / manifest["info"]).exists():
         shutil.copy2(bdir / manifest["info"], folder / manifest["info"])
 
