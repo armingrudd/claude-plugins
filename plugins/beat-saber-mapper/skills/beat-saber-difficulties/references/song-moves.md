@@ -299,8 +299,9 @@ A section is placed by its time (`from`, `to`) or by the words it is danced on (
   the same figure at the same place: no need to split a part to get its later figures danced). A long section
   with few figures (the dancers walk for a minute, or little of it was seen) mixes the song's other
   figures in between.
-- The parts with no section play the figures no section names (or all of them), never the ones
-  only danced on their words.
+- The parts with no section play the figures no section names (or all of them), in turn, a one-bar
+  figure twice in a row, never the ones only danced on their words. `move_notes` judges the joins
+  these parts and the long sections' mixing dance as it does a section's.
 - A part of the song that comes back (the chorus again) plays its earlier figures again,
   on the same counts, and replays their blocks (the same on Easy and Normal; the same, mirrored or
   turned on harder levels), as human mappers repeat their patterns. Where the video dances it
@@ -353,9 +354,9 @@ A section is placed by its time (`from`, `to`) or by the words it is danced on (
       "poses": [[0, "....|....|.d.."], [1.5, "....|....|..D."], [2, "....|.u..|...."], [3, "....|..U.|...."]]
     },
     "jump_clap": {
-      "about": "a jump with both arms thrown up and out, then a clap low in front as they land (video 1:12)",
+      "about": "a clap low in front from a crouch, then a jump with both arms thrown up and out (video 1:12)",
       "count": 2,
-      "poses": ["q..E|....|....", "....|....|.dD.|v"]
+      "poses": ["....|....|.dD.|v", "q..E|....|...."]
     },
     "side_sway": {
       "about": "both arms swung down and up on one side as the body leans that way, then on the other (video 1:20)",
@@ -388,7 +389,10 @@ Version 2 files (no body marks, sections by time only) read as before.
 
 **Older moves files** (`move_defs`: moves of steps, `{"L": [x, y, dir], "R": [x, y, dir]}` one
 per hit, with no counts) still work: their steps are played hit by hit, and their two-hand steps
-go on the song's strong beats. Write new ones as figures.
+go on the song's strong beats. Write new ones as figures. A figure can hold such steps too
+(`{"steps": [...]}` in place of `poses`), danced hit by hit: `mapper_moves.py --add` puts the
+phrases a human mapper used most into a file with figures so (`mapper_1`, ...), named by no
+section, so they are danced where no section is and in between a long section's few figures.
 
 ## 7. Use it
 
@@ -410,7 +414,9 @@ The report's `moves` line says "this song's own moves" when the file was used, o
 where each section danced on its words was danced; each level's `body_walls` how many of the
 dance's leans and crouches got their wall. A file that cannot be read stops the build and says what
 is wrong (a pose that is not three rows of four, a section naming a figure the file does not have,
-a section with both a time and words). `restore.py` removes generated levels but keeps the
+a section with both a time and words). A key the file does not know (misspelt, or one of the other
+kind of section's, such as `bars` in a section placed by its time) is left out, and `move_notes`
+names it. `restore.py` removes generated levels but keeps the
 song's own files (moves, look, lyrics).
 
 ## 8. Check the result
