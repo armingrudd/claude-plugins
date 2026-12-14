@@ -1782,6 +1782,59 @@ def checkers_r1_wall_index_checks() -> list[str]:
     return fails
 
 
+def checkers_r1_ending_gave_way_checks() -> list[str]:
+    """audit.level_items takes a sung ending's arc from the double the ending gave way to (it runs on over the
+    ending to where its singing stops) as the ending's arc also where the other hand's flow arc starts at the
+    ending's start: until 1.9.1 any arc there made the ending its own, and the arc from the double was listed
+    as a hook word's ("hook word sung to ..."). An ending's own arc from its start shaped like a flow arc still
+    is its own: a hook word's arc from a double before it is judged as a hook word's. Made-up voice and blocks."""
+    import types
+    from unittest import mock
+    import audit
+    import elements as E
+    import placement as P
+    from bsmap import Note
+    fails = []
+    hop = 0.01
+    lyr = [(1.0, "tamu kesi rano veli", 6.5)]
+
+    def hw(a_, ts):
+        return [{"t0": t, "t1": 3.69} for t in ts if abs(t - 2.83) < 0.03]     # (the hook word from the double)
+    for name, onsets, ending, notes, arcs, fit in (
+            # (a down double at 2.83 the ending, 3.05-5.65, gave way to: the left hand's arc from it to where the
+            # singing stops; the right hand cuts at 3.285 and 4.195, a flow arc between them)
+            ("the other hand's flow arc at its start", [2.83, 3.05, 3.285, 4.195, 5.56], (3.05, 5.65),
+             [Note(0.0, 1, 0, 0, 1, 0, 2.83), Note(0.0, 2, 0, 1, 1, 0, 2.83), Note(0.0, 2, 0, 1, 0, 0, 3.285),
+              Note(0.0, 2, 0, 1, 1, 0, 4.195), Note(0.0, 1, 0, 0, 0, 0, 5.56)],
+             [(2.83, 0, 5.56), (3.285, 1, 4.195)], lambda *a_: 1.0),
+            ("no other arc", [2.83, 3.05, 5.56], (3.05, 5.65),
+             [Note(0.0, 1, 0, 0, 1, 0, 2.83), Note(0.0, 2, 0, 1, 1, 0, 2.83), Note(0.0, 1, 0, 0, 0, 0, 5.56)],
+             [(2.83, 0, 5.56)], lambda *a_: 1.0),
+            # (the ending, 3.05-5.2, with its own arc from its start, the right hand's, shaped like a flow arc;
+            # the left hand's hook word arc from the double at 2.83 lands where the word stops)
+            ("its own arc from its start", [2.83, 3.05, 3.69, 5.15], (3.05, 5.2),
+             [Note(0.0, 1, 0, 0, 1, 0, 2.83), Note(0.0, 2, 0, 1, 1, 0, 2.83), Note(0.0, 2, 0, 1, 0, 0, 3.05),
+              Note(0.0, 1, 0, 0, 0, 0, 3.69), Note(0.0, 2, 0, 1, 1, 0, 5.15)],
+             [(2.83, 0, 3.69), (3.05, 1, 5.15)], lambda a_, t0, t1: 1.0 if t0 > 3.0 else 0.0)):
+        on = np.array(onsets)
+        vo = types.SimpleNamespace(onsets=on, rms=np.ones(1000), frame=lambda t: int(round(t / hop)))
+        a = types.SimpleNamespace(onsets=on, hook_words={"kesi"}, duration=10.0, lead=None)
+        with mock.patch.object(P, "line_end_phrases", lambda a_, e_=ending: [[{"t": e_[0], "end": e_[1]}]]), \
+                mock.patch.object(P, "line_end_arcs", lambda a_, e_=ending, **k_: [e_]), \
+                mock.patch.object(P, "hook_word_times", lambda lyr_, hooks: [2.68]), \
+                mock.patch.object(P, "hook_word_spans", hw), mock.patch.object(P, "word_attack", lambda a_, t: t), \
+                mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), mock.patch.object(P, "_voice_start", lambda a_, t: None), \
+                mock.patch.object(E, "flow_fit", fit):
+            ctx = audit.Context(a, types.SimpleNamespace(a=vo, holds=[]), lyr)
+            issues, _ = audit.level_items(ctx, notes, arcs, "Hard")
+        bad = [i["text"] for v in issues.values() for i in v]
+        if bad:
+            fails.append(f"sung ending's arc ({name}): {bad}")
+    print("sung ending gave way: its arc from the double kept apart from the other hand's" if not fails
+          else "sung ending gave way: FAILED")
+    return fails
+
+
 def audit_arc_kind_checks() -> list[str]:
     """The audit judges an arced burst's links (one saber's block on each syllable, each linked to the
     next) as a burst, also on a hook word, not as one hook arc that lands early; and a hook arc landing
@@ -9844,6 +9897,7 @@ def main() -> int:
         fails += checkers_r1_minor_checks(Path(tmp))
         fails += checkers_r1_phrase_stretches_checks()
         fails += checkers_r1_wall_index_checks()
+        fails += checkers_r1_ending_gave_way_checks()
         fails += ladder_room_checks()
         fails += quiet_tail_checks(song, Path(tmp))
         fails += lesson_rule_checks()

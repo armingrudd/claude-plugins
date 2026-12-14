@@ -315,7 +315,13 @@ def level_items(ctx: Context, notes: list, arcs: list, d: str, record: dict | No
         g = [t for t in same_way if p0 - P.ENDING_GIVE_MAX_S <= t < p1 - 0.4]
         g += [t for t in dbl_t if p0 - P.ENDING_GIVE_MAX_S <= t < p0 - 0.15 and t not in g
               and any(abs(th - t) < 0.02 for th, _, _ in arcs)]
-        own = any(p0 - ENDING_OWN_LEAD_S <= th <= p0 + 0.26 for th, _, _ in arcs)
+        # (an arc from the last of them, before the ending, running on over it to where its singing stops
+        # is its one arc: the ending gave way to that double, whatever else starts at its start, as the other
+        # hand's flow arc from its block there, elements.connector_arcs. Until 1.9.1 any arc there made the
+        # ending its own, and the arc from the double was then judged as a hook word's)
+        gave = bool(g) and any(abs(th - max(g)) < 0.02 and th < p0 - ENDING_OWN_LEAD_S and tt >= p1 - 0.35
+                               for th, _, tt in arcs)
+        own = not gave and any(p0 - ENDING_OWN_LEAD_S <= th <= p0 + 0.26 for th, _, _ in arcs)
         end_from[p0] = max(g) if g and not own else p0
         end_reach.append((min([p0] + g) if g and not own else p0, p1))
 
