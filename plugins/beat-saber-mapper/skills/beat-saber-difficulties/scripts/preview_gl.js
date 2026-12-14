@@ -51,6 +51,18 @@ if (renderer) {
   const Z = new THREE.Vector3(0, 0, 1), Y = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3(), tmpC = new THREE.Color();
   const additive = (o = {}) => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, ...o });
   function inst(geo, mat, n) { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.count = 0; scene.add(m); return m; }
+  // an instanced mesh with room for instance i: a fuller stretch than any before gets a bigger one in its place,
+  // the ones placed so far kept (until 1.9.1 the pools had a fixed size: bombs past 64, walls past 48, cubes past
+  // 320 and chain links past 200 of a colour on screen at once were left out)
+  function room(mesh, i) {
+    const have = mesh.instanceMatrix.count;
+    if (i < have) return mesh;
+    const m = new THREE.InstancedMesh(mesh.geometry, mesh.material, Math.max(2 * have, i + 1));
+    m.frustumCulled = false; m.count = mesh.count;
+    m.instanceMatrix.array.set(mesh.instanceMatrix.array);
+    scene.remove(mesh); mesh.dispose(); scene.add(m);
+    return m;
+  }
   function placeAt(mesh, i, x, y, z, ang, s = 1) {           // our coordinates; ang turns about the view axis
     pos.set(x, y, -z); q.setFromAxisAngle(Z, ang); scl.set(s, s, s);
     mesh.setMatrixAt(i, m4.compose(pos, q, scl));
@@ -169,7 +181,8 @@ if (renderer) {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   })();
   const endGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
-  endGlow.position.copy(V(0, 1.7, 160)); endGlow.scale.set(80, 52, 1);   // only the far end glows scene.add(endGlow);
+  endGlow.position.copy(V(0, 1.7, 160)); endGlow.scale.set(80, 52, 1);   // only the far end glows
+  scene.add(endGlow);                       // (until 1.9.1 this sat inside the comment above: the glow never showed)
   cloudMat.map = glowTex;
   // dust
   const dustGeo = new THREE.BufferGeometry();
@@ -198,8 +211,8 @@ if (renderer) {
   const arrowGeo = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(-0.62 * h, 0.66 * h), new THREE.Vector2(0, 0.28 * h), new THREE.Vector2(0.62 * h, 0.66 * h)]));
   arrowGeo.translate(0, 0, h + 0.004);
   const arrowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.1, 1.1, 1.1), side: THREE.DoubleSide });   // bright, with only a little glow
-  const arrows = inst(arrowGeo, arrowMat, MAXN * 2);
-  const dots = inst(new THREE.CircleGeometry(0.068, 24).translate(0, 0, h + 0.004), arrowMat, MAXN);
+  let arrows = inst(arrowGeo, arrowMat, MAXN * 2);
+  let dots = inst(new THREE.CircleGeometry(0.068, 24).translate(0, 0, h + 0.004), arrowMat, MAXN);
   const linkGeo = new RoundedBoxGeometry(CUBE, 0.11, 0.3, 2, 0.03);
   const links = [inst(linkGeo, cubeMat(), 200), inst(linkGeo, cubeMat(), 200)];
   // bombs: dark glossy metal balls with spikes, as in the game, where they are seen by what they reflect and by
@@ -214,8 +227,8 @@ if (renderer) {
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n" +
         "{ float f = 1.0 - abs(dot(normal, normalize(vViewPosition))); totalEmissiveRadiance += rimCol * (0.12 + pow(f, 2.2)); }");
   };
-  const bombs = inst(new THREE.IcosahedronGeometry(0.19, 2), bombMat, 64);
-  const spikes = inst(new THREE.ConeGeometry(0.045, 0.17, 8).translate(0, 0.22, 0), bombMat, 64 * 6);
+  let bombs = inst(new THREE.IcosahedronGeometry(0.19, 2), bombMat, 64);
+  let spikes = inst(new THREE.ConeGeometry(0.045, 0.17, 8).translate(0, 0.22, 0), bombMat, 64 * 6);
   const SPIKE_Q = [[0, 0, 0], [Math.PI, 0, 0], [0, 0, Math.PI / 2], [0, 0, -Math.PI / 2], [Math.PI / 2, 0, 0], [-Math.PI / 2, 0, 0]]
     .map(e => new THREE.Quaternion().setFromEuler(new THREE.Euler(...e)));
 
@@ -254,11 +267,11 @@ if (renderer) {
       "  vMapUv = uv * s2 / 1.4 + vec2(instanceMatrix[3].x * 0.37, instanceMatrix[3].z * 0.11); }\n" +
       "#endif");
   };
-  const walls = inst(new THREE.BoxGeometry(1, 1, 1), wallMat, MAXW);
+  let walls = inst(new THREE.BoxGeometry(1, 1, 1), wallMat, MAXW);
   const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const edges = inst(new THREE.BoxGeometry(1, 1, 1), edgeMat, MAXW * 12);
+  let edges = inst(new THREE.BoxGeometry(1, 1, 1), edgeMat, MAXW * 12);
   const glowMat = additive({ opacity: 0.2 });                // a soft halo round each edge, beside the bloom
-  const glows = inst(new THREE.BoxGeometry(1, 1, 1), glowMat, MAXW * 12);
+  let glows = inst(new THREE.BoxGeometry(1, 1, 1), glowMat, MAXW * 12);
 
   // ---------- arcs: glowing tubes, built once per arc ----------
   // arcs end just behind the cutting plane (an arc whose head has passed would otherwise run past the camera)
@@ -626,7 +639,9 @@ if (renderer) {
         }
         continue;
       }
-      if (cnt[cc] >= MAXN) continue;
+      const slot = cnt[cc];
+      cubes[cc] = room(cubes[cc], slot); halos[cc] = room(halos[cc], slot); faces[cc] = room(faces[cc], slot);
+      if (d === 8) dots = room(dots, nd); else arrows = room(arrows, na);
       const e = riseK(z, far), cy = FLOOR_Y + (rowY(y) - FLOOR_Y) * e, ang = cutAngle(d, a) * (0.25 + 0.75 * e);
       const s = Math.max(0.05, Math.min(1, (far - z) / (far * 0.12 + 0.01)));   // grows in at the far end
       placeAt(halos[cc], cnt[cc], laneX(x), cy, z, ang, s * 1.12);
@@ -644,10 +659,11 @@ if (renderer) {
     const rimB = Math.min(1, 0.35 * (left.br + right.br) + 0.4 * cen.br + 0.3 * back.br);
     setCol(rimCol, rimL, 0.5 * rimB).add(tmpC.setRGB(0.2, 0.21, 0.25));
     let nb = 0, nsp = 0;
-    for (let i = lowerBound(lv.bombs, t + 0.0); i < lv.bombs.length && lv.bombs[i][0] <= t1 && nb < 64; i++) {
+    for (let i = lowerBound(lv.bombs, t + 0.0); i < lv.bombs.length && lv.bombs[i][0] <= t1; i++) {
       const o = lv.bombs[i], z = M.z(o[0], t);
       if (z > far) continue;
       const y = rise(rowY(o[2]), z, far), x = laneX(o[1]), rot = o[0] * 3;
+      bombs = room(bombs, nb); spikes = room(spikes, nsp + SPIKE_Q.length - 1);
       placeAt(bombs, nb++, x, y, z, rot);
       for (const sq of SPIKE_Q) {
         pos.set(x, y, -z); q.setFromAxisAngle(Z, rot).multiply(sq); scl.set(1, 1, 1);
@@ -659,13 +675,14 @@ if (renderer) {
     // walls
     let nw = 0, ne = 0;
     for (const wl of lv.walls) {
-      if (wl[0] > t1 || wl[1] < t - 0.3 || nw >= MAXW) continue;
+      if (wl[0] > t1 || wl[1] < t - 0.3) continue;
       const [, , x, y, wd, hh] = wl;
       const z0 = Math.max(M.z(wl[0], t), -0.6), z1 = Math.min(M.z(wl[1], t), far + 2);
       if (z1 <= z0) continue;
       const xa = (Math.min(x, x + wd) - 2) * LANE_W, xb = (Math.max(x, x + wd) - 2) * LANE_W;
       const ya = wallY(Math.min(y, y + hh)), yb = wallY(Math.max(y, y + hh));
       pos.copy(V((xa + xb) / 2, (ya + yb) / 2, (z0 + z1) / 2)); q.identity(); scl.set(xb - xa, yb - ya, z1 - z0);
+      walls = room(walls, nw); edges = room(edges, ne + 11); glows = room(glows, ne + 11);
       walls.setMatrixAt(nw++, m4.compose(pos, q, scl));
       // the twelve edges: a bright core and a wider soft glow round it
       const T = 0.034, G = 0.1, xs = [xa, xb], ys = [ya, yb], zs = [z0, z1];
@@ -696,7 +713,8 @@ if (renderer) {
       const ang = -(Math.atan2(-(ch.ty - ch.y), ch.tx - ch.x) + Math.PI / 2);
       for (const k of chainLinks(ch)) {
         const z = M.z(k[0], t), cc = k[3] ? 1 : 0;
-        if (z < 0 || z > far || ln[cc] >= 200) continue;
+        if (z < 0 || z > far) continue;
+        links[cc] = room(links[cc], ln[cc]);
         placeAt(links[cc], ln[cc]++, laneX(k[1]), rise(rowY(k[2]), z, far), z, ang);
       }
     }
