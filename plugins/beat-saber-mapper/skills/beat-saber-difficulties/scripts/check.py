@@ -246,8 +246,11 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if red:                                         # (One Saber turns the left saber off)
         problems.append(f"{red} red blocks in a One Saber level: the left saber is off, they cannot be cut")
     if lvl.characteristic == "OneSaber" and lvl.notes:
+        import preview as PV
         import view as VW
-        hv = VW.level_hidden(lvl, song.bpm)
+        # (a v4.1 level's NJS events timed on the song's tempo map, exactly, as the page plays them; view.py's
+        # own reading times them on the level's blocks, early or late between two blocks a tempo change apart)
+        hv = VW.level_hidden(lvl, song.bpm, njs_ev=PV.njs_events_s(song, lvl))
         if hv:
             strict.append(f"{len(hv)} blocks hidden behind a nearer block for half their time on screen or more (e.g. at "
                           f"{hv[0][0].t:.1f} s)" + (f"; fix_cubes.py{also} moves them" if lvl.strict else ""))

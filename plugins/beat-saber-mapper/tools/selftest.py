@@ -1897,6 +1897,51 @@ def checkers_r1_ending_gave_way_checks() -> list[str]:
     return fails
 
 
+def checkers_r1_view_tempo_checks(tmp: Path) -> list[str]:
+    """check.py judges a v4.1 One Saber level's hidden blocks with its NJS events timed exactly on the song's
+    tempo map (preview.njs_events_s), as the page plays them; view.level_hidden's own reading times them on
+    the level's blocks, and an event between two blocks a tempo change apart comes early there. Made-up v4
+    song, 120 BPM to beat 8, then 240 BPM; NJS 16 dips 12% at beat 10 (4.5 s); a middle-row block at 5.0 s and
+    a bottom-row block in its lane 0.4 s later, hidden half its time on screen with the dip from 4.5 s, not
+    with it from 4.33 s."""
+    from unittest import mock
+    import preview as PV
+    import view as VW
+    from bsmap import load_song, v3_to_v4
+    fails = []
+    rows = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(1, 7)]
+    rows += [(12.0, 1, 1, 1, 1), (13.6, 1, 0, 1, 0)] + [(14.0 + i, 3, 0, 1, i % 2) for i in range(4)]
+    raw = v3_to_v4(_v3(rows), {"version": "4.1.0", "njsEvents": [{"b": 10.0, "i": 0}],
+                               "njsEventData": [{"p": 0, "e": -1, "d": -1.92}]})
+    f = _r1_v4_song(tmp / "checkers-view-tempo", [(0.0, 4.0, 0.0, 8.0), (4.0, 7.0, 8.0, 20.0)], raw)
+    _checkers_r1_info(f, lambda info: info["difficultyBeatmaps"][0].update(characteristic="OneSaber"))
+    song = load_song(f)
+    lv = song.levels[0]
+    try:
+        exact = PV.njs_events_s(song, lv)
+        want = [round(m.t, 2) for m, _, _ in VW.level_hidden(lv, song.bpm, njs_ev=exact)]
+        early = [round(m.t, 2) for m, _, _ in VW.level_hidden(lv, song.bpm)]
+    except Exception as e:  # noqa: BLE001  (the view rule with no NJS events: 1.9.0)
+        return [f"view tempo: the view rule takes no NJS events ({type(e).__name__}: {e})"]
+    if exact != [[4.5, 0, -1, -1.92]] or want != [5.4] or early:
+        return [f"view tempo: the case tests nothing (events {exact}; hidden {want} with them, {early} on the blocks' clock)"]
+    seen, real = [], VW.level_hidden
+
+    def spy(*a_, **k_):
+        seen.append(k_.get("njs_ev"))
+        return real(*a_, **k_)
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    with mock.patch.object(VW, "level_hidden", spy):
+        r = check.check_level(song, lv, stats, None)
+    told = [x for x in r["problems"] + r["warnings"] if "hidden behind a nearer block" in x]
+    if seen != [exact] or len(told) != 1 or not told[0].startswith("1 blocks") or "at 5.4 s" not in told[0]:
+        fails.append(f"view tempo: check.py gave the view rule the NJS events {seen} (on the tempo map: {exact}) and "
+                     f"reported {told}; the block at 5.4 s is hidden")
+    print("view tempo: check.py times a One Saber level's NJS events on the tempo map" if not fails
+          else "view tempo: FAILED")
+    return fails
+
+
 def audit_arc_kind_checks() -> list[str]:
     """The audit judges an arced burst's links (one saber's block on each syllable, each linked to the
     next) as a burst, also on a hook word, not as one hook arc that lands early; and a hook arc landing
@@ -9549,6 +9594,7 @@ def preview_r1_flow_dot_checks() -> list[str]:
     """1.9.1, the preview's audit: the flow mark takes a dot as the swing the flow needs, as the plugin's docs
     and check.py count the flow (the cut after it swings the other way from it), and a dot the hand comes in
     on after a rest of 2 s as a fresh swing (made-up generated Expert, 120 BPM: the red hand alone)."""
+    import metrics
     import preview as PV
     from bsmap import Level
     fails = []
@@ -9563,6 +9609,9 @@ def preview_r1_flow_dot_checks() -> list[str]:
         got = [p for p in PV.find_problems(lv, bpm=120.0) if p["kind"] == "flow"]
         if bool(got) != flagged:
             fails.append(f"preview r1: flow {name}: marked {[p['text'] for p in got]}, meant {'a flow break' if flagged else 'none'}")
+        fb = len(metrics.flow_breaks(notes))                # (check.py's flow rule: the same breaks)
+        if fb != int(flagged):
+            fails.append(f"preview r1: flow {name}: metrics.flow_breaks finds {fb}, meant {int(flagged)}")
     return fails
 
 
@@ -12909,6 +12958,7 @@ def main() -> int:
         fails += checkers_r1_phrase_stretches_checks()
         fails += checkers_r1_wall_index_checks()
         fails += checkers_r1_ending_gave_way_checks()
+        fails += checkers_r1_view_tempo_checks(Path(tmp))
         fails += ladder_room_checks()
         fails += quiet_tail_checks(song, Path(tmp))
         fails += lesson_rule_checks()
