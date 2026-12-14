@@ -646,13 +646,15 @@ sync in the middle" is a drifting stretch. `fix_timing.py` puts it right (dry ru
 python scripts/fix_timing.py "<song folder>" --dry-run   # what it would re-time or move
 python scripts/fix_timing.py "<song folder>"             # then for real (undo: --undo)
 ```
-It re-times a drifting level or stretch as a whole (every block, bomb, wall, arc and chain, and
-in v2/v3 files its lights, by the measured lag, so the patterns stay exactly as mapped; a level
-thinned from it takes the same correction), and in levels made from the audio moves each off-time
-block onto the nearest sound in time within 0.2 s (one on the beat first, else a clear hit or a
-sung syllable) or takes it out (an arc's landing block only snaps onto the beat; an arc's or
-chain's first block is never taken out), then smooths the flow as fix_cubes does and cuts a wall a
-moved block now stands beside. A block still off time after that gets a second look, smallest
+It works on the Standard and One Saber levels, as check.py checks them. It re-times a drifting level
+or stretch as a whole (every block, bomb, wall, arc and chain, and in v2/v3 files its lights, by the
+measured lag, so the patterns stay exactly as mapped; what the correction does not reach keeps its
+beats exactly; a level thinned from it takes the same correction), and in levels made from the audio
+moves each off-time block onto the nearest sound in time within 0.2 s (one on the beat first, else a
+clear hit or a sung syllable) or takes it out (an arc's landing block only snaps onto the beat; an
+arc's or chain's first block is never taken out), then smooths the flow as fix_cubes does and cuts
+the walls as `fix_walls.py --only-generated` would (a wall a moved block now stands beside, and any
+other it would cut). A block still off time after that gets a second look, smallest
 change first: onto another sound in time, or onto a beat (a quarter or third) with a sound within
 50 ms, up to 0.25 s away, else taken out. A bomb a moved block leaves on a saber's path moves to a
 free cell or goes, as in fix_cubes. A level is changed only when its timing gets better and nothing
@@ -736,7 +738,8 @@ python scripts/fix_cubes.py "<song folder>" --undo      # put the levels back as
 ```
 Arcs that end with no block of their colour read as broken (check.py reports them; in a
 human-made level as a note). `fix_arcs.py` (dry run first, any level, v3 and v4) ends each on a
-block or takes it out, whichever suits: a block a hair off (rounding) becomes its end; the hand's
+block or takes it out, whichever suits: a block a hair off (rounding) becomes its end (one on another
+spot only with the way to it clear); the hand's
 next block within a beat, the way to it clear, becomes its end (mappers let arcs trail off just
 past the beat); else a block is added at its end where one fits (on the map's beat grid, read
 from its own blocks there; the hand free, the spot free, the flow still alternating); else the arc

@@ -87,9 +87,13 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
         last_b = b_end - max(CLEAR_BEATS, CLEAR_S / spb)      # walls end by here
         bars = []
         k = 1
+        # (the level's own time, as its blocks' and walls' and check.py's hot start; the audio's is that plus
+        # the song's time offset. Until 1.9.1 the lead-in was measured on the audio's and the silent bars on
+        # the level's: with an offset, walls came in the first seconds, and the bars heard were not their own)
+        off = song.song_offset
         while True:
             bb = b_end - 4 * k
-            if bb * spb + song.song_offset < start_t:
+            if bb * spb < start_t:
                 break
             bars.append(bb)
             k += 1
@@ -98,7 +102,7 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
         added = 0
         for i, bb in enumerate(bars):
             t0 = bb * spb
-            if a and a.loudness(t0, t0 + 4 * spb) < 0.1 * loud_ref:    # silence: nothing to move to
+            if a and a.loudness(t0 + off, t0 + 4 * spb + off) < 0.1 * loud_ref:    # silence: nothing to move to
                 continue
             for off, kind, s, d in pat[i % len(pat)]:
                 sd = side if s == "alt" else ("R" if side == "L" else "L") if s == "opp" else s
