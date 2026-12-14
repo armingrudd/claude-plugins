@@ -113,59 +113,129 @@ DOT_FRESH_S = 2.0        # a dot this long after the hand's swing before is a fr
 OPPOSITE = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5}   # the cut the other way (up / down, up-left / down-right...)
 
 
-def flow_breaks(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[tuple[list[Note], list[Note]]]:
-    """(swing before, swing) for each flow break: a hand cutting (nearly) the same way again, less than 90
-    degrees from the way its swing before left (swing_exit_dir), sooner than reset_s after that swing's last
-    block: no time to bring the saber back. A dot is the swing the flow needs, the other way from the hand's
-    cut before it; one the hand comes in on DOT_FRESH_S after its swing before goes either way (as
-    parity_breaks counts it). A cut of none of the game's nine directions (a Mapping Extensions angle) is not
-    judged across. The rule check.py holds generated levels to, as the preview marks it and fix_cubes.py turns
-    it. In time order."""
+DOT_LEAD_S = 0.15        # a dot this close to the hand's swing before or after may be cut in that swing (flow_breaks)
+_SIDES = {0: (4, 5), 1: (6, 7), 2: (4, 6), 3: (5, 7), 4: (0, 2), 5: (0, 3), 6: (1, 2), 7: (1, 3)}  # 45 degrees off
+
+
+def dot_ways(way: int) -> tuple[int, ...]:
+    """The ways a hand cuts a dot after a cut `way`: back the other way, straight or angled 45 degrees either
+    side of it (a player angles a dot into the cut after it)."""
+    o = OPPOSITE[way]
+    return (o, *_SIDES[o])
+
+
+def flow_break_info(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[dict]:
+    """The flow rule (see flow_breaks), with how each break was judged: {"before": the swing before, "swing": the
+    swing, "way": the way the hand left the swing before (the way its dot is cut, when it is a dot), "dot_after":
+    the way of the cut before that dot (None when the swing before is no dot), "dot": whether the hand has a dot
+    from the swing before up to this swing (a mapper's dot: check.py and the preview leave such a break in a
+    level the plugin did not make as the mapper's style)}. A dot has every reading a player
+    has: a swing of its own (dot_ways of the cut before it; either way DOT_FRESH_S after it), or, DOT_LEAD_S or
+    closer to the hand's swing before or after it, a part of that swing (a dot leading into an arrow as a
+    slider's head, or trailing one). A swing is a break only when every reading breaks; the one reported is the
+    reading closest to flowing. In time order."""
     out = []
     sws = swings(sorted(notes, key=lambda n: n.t))
     for c in (0, 1):
-        prev = None                     # (swing before, the way it leaves, its first block's time)
-        for sw in (s for s in sws if s[0].c == c):
+        hand = [s for s in sws if s[0].c == c]
+        # readings: (the way the hand leaves, the time it left, the swing, the way of the cut before a dot or None);
+        # None in the list: a fresh hand, any way flows
+        reads: list = [None]
+        for i, sw in enumerate(hand):
             d = swing_dir(sw)
-            if d == 8:                  # (a dot: cut the other way from the swing before, unless it comes in fresh)
-                prev = None if prev is None or sw[0].t - prev[2] >= DOT_FRESH_S else (sw, OPPOSITE[prev[1]], sw[0].t)
+            if d == 8:
+                near = (i > 0 and sw[0].t - hand[i - 1][-1].t <= DOT_LEAD_S) or \
+                       (i + 1 < len(hand) and hand[i + 1][0].t - sw[-1].t <= DOT_LEAD_S)
+                new = []
+                for r in reads:
+                    if r is None or sw[0].t - r[1] >= DOT_FRESH_S:
+                        new = [None]
+                        break
+                    new += [(w, sw[-1].t, sw, r[0]) for w in dot_ways(r[0])]
+                if new != [None] and near:
+                    new += [r for r in reads if r is not None]
+                seen, reads = set(), []
+                for r in new:                       # (one reading per way and time)
+                    k = None if r is None else (r[0], r[1])
+                    if k not in seen:
+                        seen.add(k)
+                        reads.append(r)
                 continue
             if d not in DIR_VEC or swing_exit_dir(sw) not in DIR_VEC:
-                prev = None             # (a Mapping Extensions angle: not judged; DIR_VEC[d] would stop check.py)
+                reads = [None]          # (a Mapping Extensions angle: not judged across; DIR_VEC[d] would stop check.py)
                 continue
-            if prev is not None and sw[0].t - prev[0][-1].t < reset_s:
-                (x0, y0), (x1, y1) = DIR_VEC[prev[1]], DIR_VEC[d]
-                if x0 * x1 + y0 * y1 > 0.01:        # less than 90 degrees apart
-                    out.append((prev[0], sw))
-            prev = (sw, swing_exit_dir(sw), sw[0].t)
-    return sorted(out, key=lambda p: (p[1][0].t, p[1][0].c))
+            worst = []
+            for r in reads:
+                if r is None or sw[0].t - r[1] >= reset_s:
+                    worst = None
+                    break
+                (x0, y0), (x1, y1) = DIR_VEC[r[0]], DIR_VEC[d]
+                if x0 * x1 + y0 * y1 <= 0.01:       # 90 degrees or more apart: flows
+                    worst = None
+                    break
+                worst.append((x0 * x1 + y0 * y1, r[3] is None, r))
+            if worst:
+                _, _, r = min(worst, key=lambda w: (w[0], w[1]))
+                dot = any(n.d == 8 for h in hand[:i] if h[0].t >= r[2][0].t for n in h) or r[3] is not None
+                out.append({"before": r[2], "swing": sw, "way": r[0], "dot_after": r[3], "dot": dot})
+            reads = [(swing_exit_dir(sw), sw[-1].t, sw, None)]
+    return sorted(out, key=lambda b: (b["swing"][0].t, b["swing"][0].c))
+
+
+def flow_breaks(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[tuple[list[Note], list[Note]]]:
+    """(swing before, swing) for each flow break: a hand cutting (nearly) the same way again, less than 90
+    degrees from the way its swing before left (swing_exit_dir), sooner than reset_s after that swing's last
+    block: no time to bring the saber back. A dot is the swing the flow needs, back the other way from the hand's
+    cut before it, straight or angled 45 degrees (dot_ways); one the hand comes in on DOT_FRESH_S after its swing
+    before goes either way (as parity_breaks counts it); one DOT_LEAD_S or closer to the hand's swing before or
+    after may also be cut in that swing (flow_break_info: a break only when every reading breaks). A cut of none
+    of the game's nine directions (a Mapping Extensions angle) is not judged across. The rule check.py holds
+    generated levels to, as the preview marks it and fix_cubes.py turns it. In time order. (In 1.9.1 a dot was
+    cut only straight back and always on its own: "down-left, dot, right" and a dot leading into an arrow
+    1/4 beat later broke the flow, in many human levels.)"""
+    return [(b["before"], b["swing"]) for b in flow_break_info(notes, reset_s)]
 
 
 def sharp_turns(notes: list[Note], reset_s: float) -> int:
     """check.py's sharp turns: one hand's next cut turning less than 135 degrees within 0.3 s, or less than 90
-    within reset_s. A dot is the swing the flow needs, as in flow_breaks: cut the other way from the hand's cut
-    before it, either way DOT_FRESH_S after it (until 1.9.1 dots were left out, and "down, dot, down" counted as
-    a sharp turn); a block with the hand's block before (0.02 s) is the same hit. A Mapping Extensions angle is
-    not judged across (until 1.9.1 a KeyError stopped check.py)."""
+    within reset_s. A dot is the swing the flow needs, as in flow_breaks: cut back the way dot_ways gives
+    (either way DOT_FRESH_S after the cut before), or, DOT_LEAD_S or closer to the hand's block before or after
+    it, in that block's swing; a turn is sharp only when every reading is (until 1.9.1 dots were left out, and
+    "down, dot, down" counted as a sharp turn; in 1.9.1 a dot was cut only straight back). A block with the
+    hand's block before (0.02 s) is the same hit. A Mapping Extensions angle is not judged across (until 1.9.1
+    a KeyError stopped check.py)."""
     sharp = 0
     for c in (0, 1):
-        prev = None                     # (the way the hand's last cut goes, its time, the time of the cut before a dot)
-        for q in sorted((n for n in notes if n.c == c), key=lambda n: n.t):
+        hand = sorted((n for n in notes if n.c == c), key=lambda n: n.t)
+        reads: list = [None]            # (the way the hand's last cut goes, its time); None: fresh, any way
+        last_t = None
+        for i, q in enumerate(hand):
             if q.d == 8:
-                if prev is not None and q.t - prev[1] <= 0.02:
+                if last_t is not None and q.t - last_t <= 0.02:
                     continue            # (a dot in the same hit)
-                prev = None if prev is None or q.t - prev[2] >= DOT_FRESH_S else (OPPOSITE[prev[0]], q.t, q.t)
+                near = (last_t is not None and q.t - last_t <= DOT_LEAD_S) or \
+                       (i + 1 < len(hand) and hand[i + 1].t - q.t <= DOT_LEAD_S)
+                new = []
+                for r in reads:
+                    if r is None or q.t - r[1] >= DOT_FRESH_S:
+                        new = [None]
+                        break
+                    new += [(w, q.t) for w in dot_ways(r[0])]
+                if new != [None] and near:
+                    new += [r for r in reads if r is not None]
+                reads, last_t = list(dict.fromkeys(new)), q.t
                 continue
             if q.d not in DIR_VEC:
-                prev = None             # (a Mapping Extensions angle)
+                reads, last_t = [None], q.t     # (a Mapping Extensions angle)
                 continue
-            if prev is not None:
-                dt = q.t - prev[1]
-                if 0.02 < dt < reset_s + 1e-6:
-                    (x0, y0), (x1, y1) = DIR_VEC[prev[0]], DIR_VEC[q.d]
+            judged = [r for r in reads if r is not None and 0.02 < q.t - r[1] < reset_s + 1e-6]
+            if judged and len(judged) == len(reads):
+                def is_sharp(r):
+                    (x0, y0), (x1, y1) = DIR_VEC[r[0]], DIR_VEC[q.d]
                     ang = math.degrees(math.acos(max(-1, min(1, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
-                    sharp += (dt < 0.3 and ang < 135) or ang < 90
-            prev = (q.d, q.t, q.t)
+                    return (q.t - r[1] < 0.3 and ang < 135) or ang < 90
+                sharp += all(is_sharp(r) for r in judged)
+            reads, last_t = [(q.d, q.t)], q.t
     return sharp
 
 

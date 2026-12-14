@@ -411,7 +411,7 @@ def _dot_way(hand: list, i: int) -> int:
 
 def turn_dot_breaks(notes, diff, njs, mode: str = "Standard") -> int:
     """Flow breaks after a dot, which placement's flow pass leaves as they are (it takes a dot as cut either
-    way; check.py's rule, metrics.flow_breaks, takes it as cut the other way from the hand's cut before it,
+    way; check.py's rule, metrics.flow_breaks, takes it as cut back the other way from the hand's cut before it,
     so in "down, dot, up" the hand cuts up twice): the dot becomes an arrow, or the hand's swing after it
     turns (a stack along its line; on Easy only up, down, left or right), whichever leaves the level the
     fewest flow breaks with no block breaking another rule (_fits: vision, crossover, one spot, hands

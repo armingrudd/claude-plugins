@@ -32,7 +32,7 @@ import placement as PL  # noqa: E402
 import timing as TM  # noqa: E402
 from bsmap import (DIFF_RANK, DIFFS, arc_ends, blocked_entry, default_njs, hands_clash, level_names, load_song,  # noqa: E402
                    mode_entry_window, opposite_cuts, two_hand_pairs, wall_hides, wall_index, wall_keeps_out)
-from metrics import FLOW_RESET_S, flow_breaks, level_metrics, sharp_turns  # noqa: E402
+from metrics import FLOW_RESET_S, flow_break_info, level_metrics, sharp_turns  # noqa: E402
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
 VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
@@ -263,10 +263,20 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if blocked:
         strict.append(f"{blocked} blocks with another block on the side their swing enters from")
     # flow: a hand cutting (nearly) the same way again with no time to bring the saber back (a turn of
-    # 90 degrees or more flows; a dot is the swing the flow needs, the other way from the hand's cut before it,
-    # either way 2 s after it), as the preview marks it (metrics.flow_breaks).
+    # 90 degrees or more flows; a dot is the swing the flow needs, back the other way from the hand's cut before
+    # it, straight or angled 45 degrees, either way 2 s after it, and near an arrow maybe cut in its swing), as the
+    # preview marks it (metrics.flow_break_info).
     # Until 1.9.1 only the rates below judged the flow, though generated levels promise this rule
-    fb = flow_breaks(lvl.notes)
+    # In a level the plugin did not make, a break around a mapper's dot is the mapper's style (warnings): human
+    # maps use a dot as "cut it either way", and the rule's readings of a dot are the plugin's (1.9.2; until
+    # 1.9.0 dots were not judged at all, in 1.9.1 such breaks were problems with --strict)
+    fbi = flow_break_info(lvl.notes)
+    fb = [(b["before"], b["swing"]) for b in fbi if lvl.generated or not b["dot"]]
+    mapper_dot = [b for b in fbi if not lvl.generated and b["dot"]]
+    if mapper_dot:
+        warnings.append(f"{len(mapper_dot)} flow breaks around a mapper's dot (cut the same way again within "
+                        f"{FLOW_RESET_S:g} s if the dot is cut back the other way; e.g. at {mapper_dot[0]['swing'][0].t:.1f} s): "
+                        f"the mapper's style, a dot cut either way")
     if fb:
         strict.append(f"{len(fb)} flow breaks (a hand cutting the same way again, less than 90 degrees from its cut "
                       f"before, within {FLOW_RESET_S:g} s: no time to reset; e.g. at {fb[0][1][0].t:.1f} s); "

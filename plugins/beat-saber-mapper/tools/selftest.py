@@ -1968,6 +1968,54 @@ def checkers_r1_sharp_dot_checks() -> list[str]:
     return fails
 
 
+def m192_dot_reading_checks() -> list[str]:
+    """The flow rule's readings of a dot (metrics.flow_break_info, 1.9.2): a dot is cut back the other way from
+    the hand's cut before it, straight or angled 45 degrees, and near an arrow (DOT_LEAD_S) maybe in its swing.
+    "down, dot, up" 0.5 s apart stays a break (and a sharp turn); "down-left, dot, right" (the dot angled up) and a
+    dot 0.13 s before the arrow it leads into (one swing) are none (1.9.1 marked both: hundreds in the library's
+    human levels); a stream "down, dot, down" 0.12 s apart is none. In a level the plugin did not make, a break
+    around a mapper's dot is their style even with --strict: check.py's warnings, the preview's "style" (in a
+    generated level a problem and an "error"). Made-up Hard, the left hand alone."""
+    import bsmap
+    import metrics
+    import placement as PL
+    import preview as PV
+    from bsmap import Level, Song
+    fails = []
+    reset_s = PL.reset_window("Hard")
+    song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", BPM, "song.egg", 0.0)
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    cases = (("down, dot, up", [(1.0, 1), (1.5, 8), (2.0, 0)], 1, 1),
+             ("down-left, dot, right", [(1.0, 6), (1.5, 8), (2.0, 3)], 0, 0),
+             ("down, dot leading into up", [(1.0, 1), (1.4, 8), (1.53, 0)], 0, None),
+             ("down, dot, down streamed", [(1.0, 1), (1.12, 8), (1.24, 1)], 0, None))
+    for name, cuts, want, want_sharp in cases:
+        notes = [_cube(t, 1, 0, 0, d) for t, d in cuts]
+        got = len(metrics.flow_breaks(notes))
+        if got != want:
+            fails.append(f"dot readings: {name}: {got} flow breaks, meant {want}")
+        if want_sharp is not None and metrics.sharp_turns(notes, reset_s) != want_sharp:
+            fails.append(f"dot readings: {name}: {metrics.sharp_turns(notes, reset_s)} sharp turns, meant {want_sharp}")
+    notes = [_cube(t, 1, 0, 0, d) for t, d in cases[0][1]]
+    was = bsmap.STRICT_ALL
+    try:
+        bsmap.STRICT_ALL = True
+        for fname, gen in (("HardStandard.dat", False), ("HardStandard.generated.dat", True)):
+            lv = Level("Hard", "Standard", fname, "3.3.0", 10.0, 0.0, list(notes), [], [])
+            r = check.check_level(song, lv, stats, None)
+            prob = [p for p in r["problems"] if "flow breaks" in p]
+            note = [w for w in r["warnings"] if "mapper's dot" in w]
+            sev = [p["sev"] for p in PV.find_problems(lv, bpm=120.0) if p["kind"] == "flow"]
+            if gen and (not prob or note or sev != ["error"]):
+                fails.append(f"dot readings: generated level: problems {prob}, notes {note}, preview {sev}")
+            if not gen and (prob or not note or sev != ["style"]):
+                fails.append(f"dot readings: mapper's level (--strict): problems {prob}, notes {note}, preview {sev}")
+    finally:
+        bsmap.STRICT_ALL = was
+    print("dot readings: angled, leading and a mapper's dot" if not fails else "dot readings: FAILED")
+    return fails
+
+
 def checkers_r1_sharp_angle_checks() -> list[str]:
     """check.py's sharp-turn count passes over a Mapping Extensions angle (a cut of none of the nine
     directions), as the flow rule does: until 1.9.1 it raised KeyError and stopped check.py. Made-up Hard."""
@@ -16422,6 +16470,7 @@ def main() -> int:
         fails += checkers_r1_ending_gave_way_checks()
         fails += checkers_r1_view_tempo_checks(Path(tmp))
         fails += checkers_r1_sharp_dot_checks()
+        fails += m192_dot_reading_checks()
         fails += checkers_r1_sharp_angle_checks()
         fails += ladder_room_checks()
         fails += quiet_tail_checks(song, Path(tmp))

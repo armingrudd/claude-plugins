@@ -52,7 +52,7 @@ from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, OutsideFolder, _version_of, arc_en
                    wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
 from difficulty import score  # noqa: E402
-from metrics import DOUBLE_S, level_metrics, swing_dir, swing_exit_dir, swings  # noqa: E402
+from metrics import DOUBLE_S, flow_break_info, level_metrics, swing_dir, swing_exit_dir, swings  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent / "preview_page.html"
 GL_CODE = Path(__file__).resolve().parent / "preview_gl.js"      # the 3D view (three.js)
@@ -66,9 +66,6 @@ MAX_AUDIO_MB = 40
 PAGE_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; "
             "media-src 'self' blob:; connect-src 'self' blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'")
 FLOW_RESET_S = 0.75   # less time than this to cut the same way again counts as a flow break
-DOT_FRESH_S = 2.0     # a dot this long after the hand's last swing is a fresh swing, cut either way; sooner it is
-#                       the swing the flow needs (metrics.parity_breaks' max_gap, as check.py counts the flow)
-OPPOSITE = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5}   # the cut the other way (up / down, up-left / down-right...)
 
 
 def _g(d: dict, k: str, default=0):
@@ -222,9 +219,9 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     idx = {id(n): i for i, n in enumerate(notes)}
     out: list[dict] = []
 
-    def add(kind, n, text, others=(), t=None):
-        # (n None: a mark of no block, a wall's or a bomb's, at t)
-        sev = "error" if kind in ALWAYS_ERRORS or lvl.strict else "style"
+    def add(kind, n, text, others=(), t=None, style=False):
+        # (n None: a mark of no block, a wall's or a bomb's, at t; style: the mapper's style in any level)
+        sev = "error" if kind in ALWAYS_ERRORS or (lvl.strict and not style) else "style"
         out.append({"t": round(n.t if t is None else t, 4), "kind": kind, "sev": sev, "text": text,
                     "notes": [idx[id(m)] for m in (n, *others) if m is not None and id(m) in idx]})
 
@@ -238,32 +235,19 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
 
     # flow: one hand has to cut (nearly) the same way again with no time to bring the saber
     # back (a reset). Turns of 90 degrees or more flow; slower resets are normal mapping. A dot is a
-    # swing too, the one the flow needs (the other way from the hand's cut before it), as the plugin
-    # builds levels and check.py counts the flow (metrics.parity_breaks): the cut after it must swing the
-    # other way from it; a dot the hand comes in on DOT_FRESH_S after its last swing is a fresh swing,
-    # either way. (Until 1.9.1 every dot was taken as either way: "down, dot, up" was not marked.)
-    for c in (0, 1):
-        prev = None                  # (the way the hand's last swing leaves, its last and first block's time, a dot's)
-        for sw in (s for s in swings(notes) if s[0].c == c):
-            d = swing_dir(sw)
-            if d == 8:
-                fresh = prev is None or sw[0].t - prev[2] >= DOT_FRESH_S
-                prev = None if fresh else (OPPOSITE[prev[0]], sw[-1].t, sw[0].t, prev[0])
-                continue
-            if d not in DIR_VEC or swing_exit_dir(sw) not in DIR_VEC:
-                # (a cut of none of the game's nine directions, as a Mapping Extensions angle: the flow is not
-                # judged across it; until 1.9.1 it stopped the preview with a Python error)
-                prev = None
-                continue
-            if prev is not None and sw[0].t - prev[1] < FLOW_RESET_S:
-                (x0, y0), (x1, y1) = DIR_VEC[prev[0]], DIR_VEC[d]
-                if x0 * x1 + y0 * y1 > 0.01:       # less than 90 degrees apart
-                    hand, gap = "Left" if c == 0 else "Right", sw[0].t - prev[1]
-                    add("flow", sw[0], f"{hand} hand cuts {DIR_NAMES[prev[0]]} then {DIR_NAMES[d]} {gap:.2f} s later (no time to reset)"
-                        if prev[3] is None else
-                        f"{hand} hand's dot is cut {DIR_NAMES[prev[0]]} (the other way from the {DIR_NAMES[prev[3]]} cut before it), "
-                        f"then it cuts {DIR_NAMES[d]} {gap:.2f} s later (no time to reset)")
-            prev = (swing_exit_dir(sw), sw[-1].t, sw[0].t, None)     # (a flick leaves the way its last block is cut)
+    # swing too, the one the flow needs (back the other way from the hand's cut before it, straight or
+    # angled; near the hand's swing before or after, maybe cut in it), as the plugin builds levels and
+    # check.py counts the flow: one copy of the rule, metrics.flow_break_info. (Until 1.9.1 every dot was
+    # taken as either way: "down, dot, up" was not marked; in 1.9.1 the preview had its own copy, which took a
+    # dot as cut only straight back.)
+    for b in flow_break_info(notes, FLOW_RESET_S):
+        sw, c = b["swing"], b["swing"][0].c
+        hand, gap, d = "Left" if c == 0 else "Right", sw[0].t - b["before"][-1].t, swing_dir(sw)
+        add("flow", sw[0], f"{hand} hand cuts {DIR_NAMES[b['way']]} then {DIR_NAMES[d]} {gap:.2f} s later (no time to reset)"
+            if b["dot_after"] is None else
+            f"{hand} hand's dot is cut {DIR_NAMES[b['way']]} at best (after the {DIR_NAMES[b['dot_after']]} cut before it), "
+            f"then it cuts {DIR_NAMES[d]} {gap:.2f} s later (no time to reset)",
+            style=b["dot"] and not lvl.generated)      # (around a mapper's dot: their style, as check.py has it)
     # blocks inside a wall (in_wall: check.py's rule)
     for n in notes:
         if any(in_wall(w, n) for w in near.near(n.t)):
