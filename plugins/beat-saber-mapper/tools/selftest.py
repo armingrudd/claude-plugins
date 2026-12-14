@@ -5958,6 +5958,41 @@ def songbuild_r1_force_given_checks(wav: Path, tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_into_marks_checks(tmp: Path) -> list[str]:
+    """create_song.py --into a made-up song that has every Standard level, given --music-type and --instrumental
+    (SKILL.md: that sets the type for a song already in the library): nothing is built, both are kept with the
+    song and said; with --dry-run nothing is written. Until 1.9.1 such a song kept neither."""
+    import contextlib
+    import io
+    fails = []
+    diffs = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
+    level = {"_version": "2.0.0", "_notes": [{"_time": 4, "_lineIndex": 1, "_lineLayer": 0, "_type": 0,
+                                              "_cutDirection": 1}], "_obstacles": [], "_events": []}
+    info = {"_version": "2.0.0", "_songName": "Made Up Tune", "_songAuthorName": "Nobody", "_beatsPerMinute": 120,
+            "_songTimeOffset": 0, "_songFilename": "song.egg", "_coverImageFilename": "cover.png",
+            "_environmentName": "DefaultEnvironment",
+            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+                {"_difficulty": d, "_difficultyRank": r, "_beatmapFilename": f"{d}Standard.dat",
+                 "_noteJumpMovementSpeed": 10, "_noteJumpStartBeatOffset": 0} for d, r in zip(diffs, (1, 3, 5, 7, 9))]}]}
+    got = {}
+    for name, extra in (("dry", ["--dry-run"]), ("kept", [])):
+        f = tmp / f"into-marks-{name}"
+        f.mkdir()
+        for d in diffs:
+            (f / f"{d}Standard.dat").write_text(json.dumps(level), encoding="utf-8")
+        (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            create_song.main(["--into", str(f), "--music-type", "rock", "--instrumental"] + extra)
+        got[name] = (create_song.song_music_type(f), create_song.song_instrumental(f), said.getvalue())
+    if got["kept"][:2] != ("rock", True) or "rock" not in got["kept"][2] or got["dry"][:2] != (None, False):
+        fails.append(f"--into --music-type on a song with every level: kept {got['kept'][:2]} ({got['kept'][2]!r}), "
+                     f"with --dry-run {got['dry'][:2]}")
+    print("--into --music-type and --instrumental kept on a song with every level" if not fails
+          else "--into marks: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9301,6 +9336,7 @@ def main() -> int:
         fails += songbuild_r1_shift_moves_checks(Path(tmp))
         fails += songbuild_r1_singing_order_checks()
         fails += songbuild_r1_force_given_checks(wav, Path(tmp))
+        fails += songbuild_r1_into_marks_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

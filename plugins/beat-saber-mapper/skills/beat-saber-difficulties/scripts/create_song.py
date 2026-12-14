@@ -87,6 +87,23 @@ def save_song_instrumental(folder: Path) -> None:
                                                                 encoding="utf-8")
 
 
+def keep_given_marks(folder: Path, args) -> str:
+    """--into with no level to build (every difficulty exists): the type of music (--music-type) and
+    --instrumental given are kept with the song all the same, as SKILL.md has --into --music-type set it
+    for a song already in the library; what was kept, "" when nothing (or with --dry-run). Until 1.9.1
+    they were kept only with levels built, and such a song kept nothing."""
+    if getattr(args, "dry_run", False):
+        return ""
+    kept = []
+    if getattr(args, "music_type", None) in MUSIC_TYPES:
+        save_song_music_type(folder, args.music_type)
+        kept.append(f"the music type {args.music_type}")
+    if getattr(args, "instrumental", False):
+        save_song_instrumental(folder)
+        kept.append("instrumental")
+    return " and ".join(kept)
+
+
 def save_song_music_type(folder: Path, music_type: str | None) -> None:
     """Keep the type of music the song's levels were built as with the song (set with --music-type,
     or measured), so levels made later (--into, ladder.py, swap_audio.py) are built as the same type,
@@ -3554,7 +3571,8 @@ def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     if clash:
         sys.exit(f"{', '.join(clash)} already exist in this song; leave them or remove them first.")
     if not wanted:
-        print("Nothing to do: every difficulty exists.")
+        kept = keep_given_marks(folder, args)
+        print("Nothing to do: every difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
@@ -3677,7 +3695,8 @@ def add_one_saber_into(folder: Path, args, wanted: list[str] | None) -> int:
     if clash:
         sys.exit(f"One Saber {', '.join(clash)} already exist in this song; leave them or remove them first.")
     if not wanted:
-        print("Nothing to do: every One Saber difficulty exists.")
+        kept = keep_given_marks(folder, args)
+        print("Nothing to do: every One Saber difficulty exists." + (f" Kept with the song: {kept}." if kept else ""))
         return 0
     fmt, v4, info_v4 = into_format(song, args.format)
     if not (folder / song.song_file).is_file():
