@@ -6258,6 +6258,32 @@ def songbuild_r1_time_offset_checks(song, tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_lrc_reader_checks(tmp: Path) -> list[str]:
+    """create_song's lrc reader on made-up files: an [offset:+500] is taken off every line (half a second earlier)
+    and move_lrc writes the times it gives (no [offset:] row left to take off again); of a bilingual file's two
+    lines under one tag the first is the line (no line of no length); a line tagged with hours is read. Until
+    1.9.1 the offset was left out, each same-tag pair gave a line of no length, and an hour tag's line was gone."""
+    fails = []
+    files = {"offset": "[ar:Nobody]\n[offset:+500]\n[00:10.00]Mira tolu\n[00:14.00]Vela hoka\n",
+             "bilingual": "[00:10.00]Mira tolu\n[00:10.00](Kesu lemi dava)\n[00:14.00]Vela hoka\n[00:14.00]Sena kilo\n",
+             "hours": "[01:02:03.45]Mira tolu\n[00:10.00]Vela hoka\n"}
+    want = {"offset": [(9.5, "Mira tolu", 13.5), (13.5, "Vela hoka", 23.5)],
+            "bilingual": [(10.0, "Mira tolu", 14.0), (14.0, "Vela hoka", 24.0)],
+            "hours": [(10.0, "Vela hoka", 20.0), (3723.45, "Mira tolu", 3733.45)]}
+    for name, text in files.items():
+        f = tmp / f"made-up {name}.lrc"
+        f.write_text(text, encoding="utf-8")
+        got = [(round(a, 3), t, round(b, 3)) for a, t, b in (create_song.song_lyrics(None, str(f)) or [])]
+        if got != want[name]:
+            fails.append(f"lrc ({name}): read as {got}, not {want[name]}")
+    moved = create_song.move_lrc(files["offset"], lambda t: t + 1.0)
+    if "[offset:" in moved or "[00:10.50]Mira tolu" not in moved:
+        fails.append(f"lrc: an lrc with an [offset:] moved 1 s later written as {moved!r}")
+    print("lrc: [offset:] taken off, one line per tag of a bilingual file, hour tags read" if not fails
+          else "lrc: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9611,6 +9637,7 @@ def main() -> int:
         fails += songbuild_r1_blank_tags_checks(Path(tmp))
         fails += songbuild_r1_built_before_checks(Path(tmp))
         fails += songbuild_r1_time_offset_checks(song, Path(tmp))
+        fails += songbuild_r1_lrc_reader_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

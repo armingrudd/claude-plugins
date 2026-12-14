@@ -200,28 +200,43 @@ def move_flow_notes(defs: dict) -> list[str]:
 LYRICS_FILE = "lyrics.lrc"
 LYRIC_MOVES_FILE = "lyrics_on_voice.json"   # where the build found the lyrics' lines are sung (align.on_voice)
 # a timed line: its time tags (one or more: "[00:12.00][00:45.50]" is that line sung at both) and its words;
-# a tag is [mm:ss], [mm:ss.xx] or [mm:ss:xx]; an enhanced lrc's word times ("<00:12.40>") inside the line are
-# no words (until 1.9.0 only a line's first tag was read, the others left in its words, and [mm:ss:xx] not at all)
-LRC_LINE = re.compile(r"((?:\[\d+:\d+(?:[.:]\d+)?\]\s*)+)(.*)")
-LRC_TAG = re.compile(r"\[(\d+):(\d+)(?:[.:](\d+))?\]")
-LRC_WORD_TAG = re.compile(r"<(\d+):(\d+)(?:[.:](\d+))?>")
+# a tag is [mm:ss], [mm:ss.xx], [mm:ss:xx] or [h:mm:ss.xx]; an enhanced lrc's word times ("<00:12.40>") inside
+# the line are no words (until 1.9.0 only a line's first tag was read, the others left in its words, and
+# [mm:ss:xx] not at all; until 1.9.1 a line tagged with hours was left out)
+_LRC_TIME = r"(?:(?P<h>\d+):(?=\d+:\d+\.\d))?(?P<m>\d+):(?P<s>\d+)(?:[.:](?P<f>\d+))?"
+LRC_LINE = re.compile(r"((?:\[(?:\d+:(?=\d+:\d+\.\d))?\d+:\d+(?:[.:]\d+)?\]\s*)+)(.*)")
+LRC_TAG = re.compile(r"\[" + _LRC_TIME + r"\]")
+LRC_WORD_TAG = re.compile(r"<" + _LRC_TIME + r">")
+# the file's [offset:+/-ms]: every time in it that many milliseconds earlier (later when below 0)
+LRC_OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$", re.I)
 
 
 def lrc_seconds(m) -> float:
     """A time tag's time (LRC_TAG's or LRC_WORD_TAG's match) in seconds."""
-    frac = m.group(3)
-    return int(m.group(1)) * 60 + int(m.group(2)) + (int(frac) / 10 ** len(frac) if frac else 0.0)
+    h, frac = m.group("h"), m.group("f")
+    return (int(h) * 3600 if h else 0) + int(m.group("m")) * 60 + int(m.group("s")) + (int(frac) / 10 ** len(frac) if frac else 0.0)
+
+
+def lrc_offset(rows: list[str]) -> float:
+    """How much earlier than its tags an lrc file's lines are sung (its [offset:ms] row, in seconds; 0 without)."""
+    for raw in rows:
+        m = LRC_OFFSET.match(raw)
+        if m:
+            return int(m.group(1)) / 1000.0
+    return 0.0
 
 
 def lrc_rows(rows: list[str]) -> list[tuple[float, str]]:
-    """The timed lines of an lrc file's rows: (time s, words), one for each of a line's time tags, its word
-    times taken out (the words as plain_letters reads them)."""
+    """The timed lines of an lrc file's rows: (time s, words), one for each of a line's time tags (its
+    [offset:] taken off them: until 1.9.1 it was left out), its word times taken out (the words as
+    plain_letters reads them)."""
+    off = lrc_offset(rows)
     out = []
     for raw in rows:
         m = LRC_LINE.match(raw.strip())
         if m:
             text = plain_letters(LRC_WORD_TAG.sub("", m.group(2))).strip()
-            out += [(lrc_seconds(tm), text) for tm in LRC_TAG.finditer(m.group(1))]
+            out += [(max(0.0, lrc_seconds(tm) - off), text) for tm in LRC_TAG.finditer(m.group(1))]
     return out
 # letters written as their presentation forms (the shape a letter takes at the start, middle or end
 # of a word, or a ligature, kept as a character of its own by some lyric files) and full-width
@@ -298,14 +313,28 @@ def song_lyrics(folder: Path | None, path: str | None = None, on_voice: bool = F
     if not tags and path:
         plain = plain_lyrics(rows)
         return Lyrics([], [], plain) if plain else None
-    tags.sort()
+    tags.sort(key=lambda x: x[0])                          # (in the file's order at one time)
     labels = [(t, text) for t, text in tags if text and SECTION_LABEL.match(text)]
-    tags = clean_lyrics(tags)
+    tags = one_per_tag(clean_lyrics(tags))
     lines = [(t, text, min(tags[i + 1][0] if i + 1 < len(tags) else t + 10.0, t + 10.0))
              for i, (t, text) in enumerate(tags) if text]
     if lines and on_voice and folder and not path:
         lines = lyric_moves_of(Path(folder), lines)
     return Lyrics(lines, labels) if lines else None
+
+
+def one_per_tag(tags: list[tuple[float, str]]) -> list[tuple[float, str]]:
+    """Of the rows an lrc file has at one time, the first that is sung (a bilingual file's line, before its
+    translation under the same tag), else a pause: tags sorted by time, in the file's order at each. Until
+    1.9.1 every one was kept, sorted by its words, and all but the last were lines of no length."""
+    out: list[tuple[float, str]] = []
+    for t, text in tags:
+        if out and abs(out[-1][0] - t) < 1e-6:
+            if text and not out[-1][1]:
+                out[-1] = (t, text)
+            continue
+        out.append((t, text))
+    return out
 
 
 def lyric_moves_of(folder: Path, lines: list) -> list:
@@ -426,16 +455,23 @@ def save_song_lyrics(folder: Path, path: str, shift_s: float = 0.0, a=None) -> N
 
 
 def move_lrc(text: str, f) -> str:
-    """LRC text with every time tag moved to f(its time in seconds) (at 0 at the earliest), written [mm:ss.xx],
-    its word times (<mm:ss.xx>) too; a tag f gives None for goes, and a line whose tags all went goes with it."""
+    """LRC text with every time tag moved to f(the time it is sung at, in seconds: its [offset:] taken off) (at 0
+    at the earliest), written [mm:ss.xx], its word times (<mm:ss.xx>) too, and no [offset:] row (the times are
+    the sung ones now); a tag f gives None for goes, and a line whose tags all went goes with it. (Until 1.9.1
+    the offset was neither taken off nor dropped.)"""
+    rows = text.splitlines()
+    off = lrc_offset(rows)
+
     def at(m, o: str, c: str):
-        t = f(lrc_seconds(m))
+        t = f(lrc_seconds(m) - off)
         if t is None:
             return ""
         t = round(max(0.0, t), 2)
         return f"{o}{int(t // 60):02d}:{t - 60 * int(t // 60):05.2f}{c}"
     out = []
-    for ln in text.splitlines():
+    for ln in rows:
+        if LRC_OFFSET.match(ln):
+            continue
         moved = LRC_WORD_TAG.sub(lambda m: at(m, "<", ">"), LRC_TAG.sub(lambda m: at(m, "[", "]"), ln))
         if not LRC_TAG.search(ln) or LRC_TAG.search(moved):
             out.append(moved)
