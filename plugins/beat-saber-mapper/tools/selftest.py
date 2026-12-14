@@ -7402,6 +7402,76 @@ def preview_r1_scene_code_checks() -> list[str]:
     return fails
 
 
+def preview_r1_color_checks() -> list[str]:
+    """1.9.1, the preview's audit (the looks area's finding): Info.dat colours are read by look.to_rgb's rule,
+    0-1 where no number is over 1 or one has a fraction (a light's colour over 1 too), whole numbers over 1
+    0-255; one that is no colour is left out, not an error (made-up colours, and a made-up song's level
+    with a light colour over 1 in its custom data)."""
+    import preview as PV
+    fails = []
+    cases = [({"r": 2, "g": 0.2, "b": 0.2}, [255, 51, 51]), ({"r": 1.2, "g": 0.5, "b": 0.5}, [255, 128, 128]),
+             ({"r": 0.5, "g": 0.25, "b": 1.0}, [128, 64, 255]), ({"r": 2, "g": 1, "b": 0}, [2, 1, 0]),
+             ({"r": 200, "g": 100.5, "b": 0}, [200, 100, 0]), ("#ff8000", [255, 128, 0]), (" #a1b2c3 ", [161, 178, 195]),
+             ("#+10203", None), ({"r": "zq", "g": 0, "b": 0}, None), ({"r": 1, "g": 0}, None)]
+    for c, meant in cases:
+        try:
+            got = PV._rgb(c)
+        except (TypeError, ValueError) as e:
+            got = f"an error ({e})"
+        if got != meant:
+            fails.append(f"preview r1: colour {c!r} read as {got}, meant {meant}")
+    with tempfile.TemporaryDirectory() as tmp:
+        song = _mini_song(Path(tmp) / "Zq Colour", {"Hard": ("Hard.dat", _v3([(2.0, 1, 0, 0, 1)]))})
+        info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+        info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"][0]["_customData"] = {"_envColorLeft": {"r": 2, "g": 0.2, "b": 0.2}}
+        (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        song = load_song(song.folder)
+        got = PV.level_colors(song, song.levels[0])["envLeft"]
+        if got != [255, 51, 51]:
+            fails.append(f"preview r1: a level's left light colour {{r: 2, g: 0.2, b: 0.2}} shown as {got}, meant [255, 51, 51]")
+    return fails
+
+
+def preview_r1_clash_pair_checks() -> list[str]:
+    """1.9.1, the preview's audit (check.py's pairing from 1.9.1, the checkers area's): a red and a blue block
+    at most 11 ms apart are one two-hand hit for the "swing into each other" mark, across a 10 ms rounding
+    edge too (made-up Hard, 120 BPM: red cutting right beside a blue down cut, 2 ms apart at 1.004 and 1.006 s;
+    at one moment; 15 ms apart: no hit)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for k, (tr, tb, meant) in enumerate(((1.004, 1.006, 1), (1.5, 1.5, 1), (1.000, 1.015, 0))):
+            notes = [(tr / 0.5, 1, 0, 0, 3), (tb / 0.5, 2, 0, 1, 1)]
+            song = _mini_song(Path(tmp) / f"Zq Pair {k}", {"Hard": ("Hard.dat", _v3(notes))})
+            got = sum(1 for p in PV.find_problems(song.levels[0]) if p["kind"] == "clash")
+            if got != meant:
+                fails.append(f"preview r1: red at {tr} s and blue at {tb} s side by side, swinging into each other: "
+                             f"{got} marks, meant {meant} (one two-hand hit within 11 ms)")
+    return fails
+
+
+def preview_r1_njs_zero_checks() -> list[str]:
+    """1.9.1, the preview's audit (the checkers area's NJS 0 finding): an Expert+ level whose NJS is 0 plays at its
+    difficulty's default speed (16), so a block is in the way of another's swing over that speed's window
+    (0.15 s), not the slow levels' 0.2 s (made-up Expert+, 120 BPM: a blue block where a red down cut's swing
+    comes in from, 0.17 s after it at NJS 0 and at NJS 16: no mark; 0.12 s after it: a mark)."""
+    import preview as PV
+    fails = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for k, (njs, gap, meant) in enumerate(((0.0, 0.17, 0), (16.0, 0.17, 0), (0.0, 0.12, 1))):
+            notes = [(4.0, 1, 0, 0, 1), (4.0 + gap / 0.5, 1, 1, 1, 1)]
+            song = _mini_song(Path(tmp) / f"Zq Speed {k}", {"ExpertPlus": ("ExpertPlus.dat", _v3(notes))})
+            info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+            info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"][0]["_noteJumpMovementSpeed"] = njs
+            (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+            song = load_song(song.folder)
+            got = sum(1 for p in PV.find_problems(song.levels[0]) if p["kind"] == "blocked")
+            if got != meant:
+                fails.append(f"preview r1: Expert+ at NJS {njs:g}, a block in a swing's way {gap} s after it: {got} marks, "
+                             f"meant {meant} (NJS 0 is the default 16: a 0.15 s window)")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9608,6 +9678,9 @@ def main() -> int:
         fails += preview_r1_view_motion_checks()
         fails += preview_r1_light_thin_checks()
         fails += preview_r1_scene_code_checks()
+        fails += preview_r1_color_checks()
+        fails += preview_r1_clash_pair_checks()
+        fails += preview_r1_njs_zero_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()

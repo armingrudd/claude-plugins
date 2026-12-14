@@ -46,9 +46,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, WALL_HIDE_S, WALL_REACH_S, _version_of, arc_end_spots, blocked_entry,  # noqa: E402
-                   default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides,
-                   wall_keeps_out)
+from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, MOMENT_S, WALL_HIDE_S, WALL_REACH_S, _version_of, arc_end_spots,  # noqa: E402
+                   blocked_entry, default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window, swing_clash,
+                   wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
 from difficulty import score  # noqa: E402
 from metrics import DOUBLE_S, level_metrics, swing_dir, swing_exit_dir, swings  # noqa: E402
@@ -194,6 +194,22 @@ def spot_pairs(notes: list) -> list[tuple]:
     return out
 
 
+def two_hand_pairs(notes: list, within: float = MOMENT_S) -> list[tuple]:
+    """(red, blue): a red and a blue block at most `within` seconds apart, one two-hand hit, as check.py
+    pairs them from 1.9.1 (bsmap.two_hand_pairs is the master copy). (Until 1.9.1 the preview grouped
+    blocks by their times rounded to 10 ms: a red and a blue block 2 ms apart across a rounding edge were
+    no hit.)"""
+    blues = sorted((n for n in notes if n.c == 1), key=lambda n: n.t)
+    ts = [n.t for n in blues]
+    out = []
+    for r in (n for n in notes if n.c == 0):
+        i = bisect.bisect_left(ts, r.t - within - 1e-9)
+        while i < len(ts) and ts[i] <= r.t + within + 1e-9:
+            out.append((r, blues[i]))
+            i += 1
+    return out
+
+
 def crossed_pairs(notes: list, difficulty: str) -> list[tuple]:
     """(red block, blue block) for each two-hand hit with crossed hands, as check.py counts them
     (metrics.level_metrics): a red swing and the blue swing within metrics.DOUBLE_S of it, the red
@@ -292,16 +308,11 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
     # two blocks on one spot (less than 20 ms apart, as check.py finds them)
     for n, o, copy in spot_pairs(notes):
         add("spot", n, "The same block twice (fix_cubes.py takes the copy out)" if copy else "Two blocks on the same spot", [o])
-    # hands swinging into each other: two blocks of a moment side by side, the hands' cuts meeting
-    by_t: dict = {}
-    for n in notes:
-        by_t.setdefault(round(n.t, 2), []).append(n)
-    for grp in by_t.values():
-        for r in (n for n in grp if n.c == 0):
-            for b in (n for n in grp if n.c == 1):
-                if r.x <= b.x and ((r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or
-                                   (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2)):   # (two rows apart: an arm cross)
-                    add("clash", r, "Both hands swing into each other", [b])
+    # hands swinging into each other: a two-hand hit (two_hand_pairs) side by side, the hands' cuts
+    # meeting, red left of blue or in its lane (check.py's rule, bsmap.swing_clash; crossed hands below)
+    for r, b in two_hand_pairs(notes):
+        if r.x <= b.x and swing_clash(r.x, r.y, r.d, b.x, b.y, b.d):   # (two rows apart: an arm cross)
+            add("clash", r, "Both hands swing into each other", [b])
     # crossed hands, as check.py counts them (crossed_pairs); crossed arms swinging into each other named so
     # (official maps cross the arms in a few shapes from Hard on: bsmap.arm_cross)
     for r, b in crossed_pairs(notes, lvl.difficulty):
@@ -309,8 +320,11 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             add("clash", r, "Both hands swing into each other (arms crossed)", [b])
         else:
             add("crossed", r, "Hands crossed (red right of blue)", [b])
-    # a block on the side another block's swing comes in from (with one saber only one arriving with it)
-    for a, b in blocked_entry(notes, mode_entry_window(lvl.characteristic, lvl.njs)):
+    # a block on the side another block's swing comes in from (with one saber only one arriving with it);
+    # the window at the speed the blocks come at: a level's NJS 0 is its difficulty's default, as the game
+    # plays it (until 1.9.1 the window of NJS 0, an Easy level's, in an Expert+ level too)
+    njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
+    for a, b in blocked_entry(notes, mode_entry_window(lvl.characteristic, njs)):
         add("blocked", a, "Another block is in the way of this swing", [b])
     # bombs on a block's spot
     for o in lvl.bombs:
@@ -584,20 +598,31 @@ def thin_lights(ev: list, cap: int = MAX_LIGHT_EVENTS) -> list:
     return thinned(hi)
 
 
+COLOR_FLOAT_MAX = 8.0   # numbers of a colour with a fraction, none over this, are a 0-1 colour (look.FLOAT_MAX)
+
+
 def _rgb(c) -> list[int] | None:
-    """A colour from Info.dat ({r, g, b} in 0-1, sometimes 0-255, or a hex string) as 0-255 ints."""
+    """A colour from Info.dat ({r, g, b} numbers, or a "#rrggbb" string) as 0-255 ints; None when it is
+    none. The numbers are 0-1, as the game keeps colours, where none is over 1 or one has a fraction
+    (none over COLOR_FLOAT_MAX: a light's 0-1 colour can go over 1, brighter; held at full here); whole
+    numbers over 1 are 0-255. The rule is look.to_rgb's, its master copy (which raises an error where
+    this gives None). (Until 1.9.1 the largest number alone decided, over 1.5 meaning 0-255:
+    {"r": 2, "g": 0.2, "b": 0.2}, a light colour over 1, read as (2, 0, 0), all but black; and a
+    number that was not one stopped the page with a Python error.)"""
     if isinstance(c, str):
-        h = c.lstrip("#")
-        if len(h) in (6, 8):
-            try:
-                return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
-            except ValueError:
-                return None
+        h = c.strip().lstrip("#")
+        if len(h) in (6, 8) and all(ch in "0123456789abcdefABCDEF" for ch in h):
+            return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
         return None
     if isinstance(c, dict) and all(k in c for k in ("r", "g", "b")):
-        v = [float(c["r"]), float(c["g"]), float(c["b"])]
-        scale = 1.0 if max(v) > 1.5 else 255.0
-        return [max(0, min(255, round(x * scale))) for x in v]
+        try:
+            v = [float(c["r"]), float(c["g"]), float(c["b"])]
+        except (TypeError, ValueError):
+            return None
+        if not all(math.isfinite(x) for x in v):
+            return None
+        unit = max(v) <= 1.0 or (any(x != int(x) for x in v) and max(v) <= COLOR_FLOAT_MAX)
+        return [max(0, min(255, round(x * (255.0 if unit else 1.0)))) for x in v]
     return None
 
 
