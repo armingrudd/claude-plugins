@@ -1543,11 +1543,14 @@ def voice_arc_more_checks(song) -> list[str]:
     e = span(level(red), "held", 40.4, 42.0, sung=lambda x, y: 0.0)
     if e is not None and abs(e["head"] - 40.0) < 1e-3:
         fails.append("voice arcs: a held note's arc starts 0.4 s early over silence")
-    # a block 0.12 s before a sung ending (the audit counts from 0.1 s), or 0.22 s into one 0.8 s long
-    # (so late it cannot cover three quarters of it), starts no arc (the right hand's block may start one)
-    for t_head, t0, t1 in ((40.0, 40.12, 41.72), (39.8, 39.58, 40.38)):
+    # a block 0.17 s before a sung ending (the audit counts from 0.15 s, audit.ENDING_OWN_LEAD_S: until 1.9.1 this
+    # took 0.1 s), or 0.22 s into one 0.8 s long (so late it cannot cover three quarters of it), starts no arc (the
+    # right hand's block may start one)
+    import audit
+    for t_head, t0, t1 in ((40.0, 40.17, 41.77), (39.8, 39.58, 40.38)):
         e = span(level([(t_head, 1), (44.0, 1)]), "ending", t0, t1)
-        if e is not None and (e["head"] < t0 - 0.1 or min(t1, e["land"]) - max(t0, e["head"]) < 0.75 * (t1 - t0)):
+        if e is not None and (e["head"] < t0 - audit.ENDING_OWN_LEAD_S - 1e-6
+                              or min(t1, e["land"]) - max(t0, e["head"]) < 0.75 * (t1 - t0)):
             fails.append(f"voice arcs: a sung ending's arc starts where the audit would not count it ({e['head'] - t0:+.2f} s)")
     # the caller refuses the first landing: the next one is tried
     calls = []
@@ -1619,10 +1622,12 @@ def voice_arc_more_checks(song) -> list[str]:
     def mk(spec):
         return Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 14.0, 0.0,
                      sorted([Note(round(t * bpb, 4), x, y, c, d, 0, t) for t, x, y, c, d in spec], key=lambda n: n.t), [], [])
-    # the right hand's block on the curve of the left hand's sung ending (lane 1, middle row): it steps out of
-    # the arc's way (to its own side); refused, it is back where it was, and undo puts it back too
+    # the right hand's block on the curve of the left hand's sung ending where the arc runs as it comes (lane 1,
+    # top row, the arc rising up lane 1 there; until 1.9.1 the middle row, which the arc passes 0.4 s earlier, was
+    # taken as in its way): it steps out of the arc's way (to its own side); refused, it is back where it was, and
+    # undo puts it back too
     spec = [(39.0, 1, 0, 0, 1), (40.0, 1, 0, 0, 0), (44.0, 1, 0, 0, 1),
-            (39.5, 3, 0, 1, 1), (40.25, 3, 0, 1, 0), (40.75, 1, 1, 1, 1), (41.5, 3, 0, 1, 0), (42.5, 3, 0, 1, 1)]
+            (39.5, 3, 0, 1, 1), (40.25, 3, 0, 1, 0), (40.75, 1, 2, 1, 1), (41.5, 3, 0, 1, 0), (42.5, 3, 0, 1, 1)]
     lv = mk(spec)
     arcs: list = []
     e = VA.try_span(lv, arcs, [], "ending", 40.0, 41.6, music, grid, beat_of, [])
@@ -1630,19 +1635,19 @@ def voice_arc_more_checks(song) -> list[str]:
     if e is None or e["hand"] != "L" or blk.x < 2 or not e.get("stepped"):
         fails.append(f"voice arcs: the other hand's block on a sung ending's curve did not step aside "
                      f"({e and e['hand']}, at {(blk.x, blk.y)})")
-    elif (VA.undo(lv, arcs, e), (blk.x, blk.y))[1] != (1, 1) or arcs or len(lv.notes) != len(spec):
+    elif (VA.undo(lv, arcs, e), (blk.x, blk.y))[1] != (1, 2) or arcs or len(lv.notes) != len(spec):
         fails.append("voice arcs: a block stepped aside for an arc not put back with it")
     lv = mk(spec)
     e = VA.try_span(lv, [], [], "ending", 40.0, 41.6, music, grid, beat_of, [], accept=lambda: False)
     if e is not None or any((n.x, n.y) != (x, y) for n, (_, x, y, _, _) in zip(lv.notes, sorted(spec))):
         fails.append("voice arcs: a block stepped aside for a refused arc was left there")
-    # the right hand's sung ending from a block cut up-left, the left hand playing on under that curve (its blocks
-    # cannot step aside here): the first cut is turned up (the same swing) and the arc curves out on its own side;
-    # refused, the cut turns back
+    # the right hand's sung ending from a block cut up-left, the left hand playing on under that curve (its block at
+    # 40.5 s at the top of lane 1, where the curve runs then; its blocks cannot step aside here): the first cut is
+    # turned up (the same swing) and the arc curves out on its own side; refused, the cut turns back
     real_clear = E_._clear_arc_way
     E_._clear_arc_way = lambda *a_, **k_: False
     try:
-        spec = [(39.5, 3, 1, 1, 7), (40.0, 2, 1, 1, 4), (43.0, 3, 0, 1, 1), (39.0, 0, 0, 0, 0), (40.5, 0, 0, 0, 1),
+        spec = [(39.5, 3, 1, 1, 7), (40.0, 2, 1, 1, 4), (43.0, 3, 0, 1, 1), (39.0, 0, 0, 0, 0), (40.5, 1, 2, 0, 1),
                 (40.75, 1, 1, 0, 0), (41.0, 1, 2, 0, 1), (41.25, 0, 1, 0, 0), (42.5, 0, 0, 0, 1)]
         e = VA.try_span(mk(spec), [], [], "ending", 40.0, 41.6, music, grid, beat_of, [])
         if e is None or e["hand"] != "R" or e["first"].d != 0 or e["head_was"] != 4 or e["removed"]:
@@ -4344,6 +4349,688 @@ class _HitAudio:
         return 0.5
 
 
+def elements_r1_connector_arc_checks() -> list[str]:
+    """Flow arcs over a lead instrument's held note (elements.connector_arcs), on made-up blocks at 120 BPM:
+    a block of the other hand in the arc's way steps aside, but never a chain's first block (the chain
+    would be left behind: no arc is made then), never onto a spot that crowds an arc made before (it steps
+    to another spot), and an arc picked after a block stepped into its way is judged as the blocks stand
+    then (until 1.9.1 by how they stood at first: it was made crowded, and taken out again). The same for
+    make_arcs' flow arcs after a voice arc's block stepped aside."""
+    import random
+    import types
+    import elements as E
+    from bsmap import Note
+    fails = []
+
+    def cube(t, x, y, c, d):
+        return Note(t * 2.0, x, y, c, d, 0, t)
+
+    class Lead:                                             # (a lead instrument holding its note all through)
+        minutes = 1.0
+
+        def on(self, t0, t1):
+            return 1.0
+
+        def next_start(self, t):
+            return None
+
+    class Song:
+        lead, lyrics, voice = Lead(), None, None
+    real_fit = E.flow_fit
+    E.flow_fit = lambda a, t0, t1: 1.0                      # (the music fits a flow arc everywhere)
+    try:
+        # the right hand up at (2,0) at 1 s, down at (3,0) at 2 s; a left-hand chain's first block on the
+        # arc's curve at 1.5 s
+        x, y, head = cube(1.0, 2, 0, 1, 0), cube(2.0, 3, 0, 1, 1), cube(1.5, 2, 1, 0, 1)
+        notes = sorted([cube(0.2, 1, 0, 0, 1), x, head, y, cube(3.0, 1, 0, 0, 0), cube(3.4, 2, 0, 1, 0)], key=lambda n: n.t)
+        chain = {"b": round(head.b, 4), "x": 2, "y": 1, "c": 0, "d": 1, "tb": round(head.b + E.CHAIN_SPAN_BEATS, 4),
+                 "tx": 2, "ty": 0, "sc": 4, "s": 1.0}
+        try:
+            new = E.connector_arcs(notes, [], Song(), 120.0, "Expert", random.Random(1), {"arcs": 1.0}, [chain])
+        except TypeError:
+            new = None
+            fails.append("connector arcs: connector_arcs is not given the chains")
+        if new is not None and ((head.x, head.y) != (2, 1) or any(abs(s["b"] - chain["b"]) < 1e-3 or abs(s["tb"] - chain["b"]) < 1e-3
+                                                                 for s in new if s["c"] == chain["c"])):
+            fails.append(f"connector arcs: a chain's first block stepped out of an arc's way ({head.x}, {head.y}), "
+                         f"or an arc on it: {[(s['b'], s['tb']) for s in new]}")
+        # a left-hand arc made before lands at (0,1) at 1.4 s, cut left; the left block in the new arc's way
+        # (1.5 s) stepping a lane out would crowd where that arc lands: it steps elsewhere
+        h0, t0_, x, y, blk = cube(0.6, 0, 0, 0, 0), cube(1.4, 0, 1, 0, 2), cube(1.0, 2, 0, 1, 0), cube(2.0, 3, 0, 1, 1), \
+            cube(1.5, 2, 1, 0, 1)
+        notes = sorted([h0, t0_, x, blk, y, cube(3.0, 1, 0, 0, 0), cube(3.4, 2, 0, 1, 0)], key=lambda n: n.t)
+        made = {"b": h0.b, "c": 0, "x": 0, "y": 0, "d": 0, "mu": 1, "tb": t0_.b, "tx": 0, "ty": 1, "tc": 2, "tmu": 1, "m": 0}
+        new = E.connector_arcs(notes, [made], Song(), 120.0, "Expert", random.Random(1), {"arcs": 1.0})
+        if E.crowded_arcs(notes, [made] + new):
+            fails.append(f"connector arcs: a block stepped out of a new arc's way crowds an arc made before (now at "
+                         f"{blk.x}, {blk.y})")
+        # flow arcs on both hands, each two beats long: the left hand's from 1.0 s, drawn before the right hand's
+        # from 1.5 s, steps that hand's block at 1.5 s up a row out of its way; the right hand's arc is judged from
+        # there (its way is no longer clear: it is not made)
+        notes = sorted([cube(t, x, y, c, d) for t, c, x, y, d in
+                        ((0.0, 0, 2, 2, 0), (0.5, 1, 0, 2, 1), (1.0, 0, 1, 2, 1), (1.5, 1, 2, 1, 4), (2.0, 0, 3, 2, 4),
+                         (2.25, 0, 0, 1, 7), (2.5, 1, 2, 0, 6), (4.0, 0, 1, 0, 8), (4.4, 1, 2, 0, 8))], key=lambda n: n.t)
+        new = E.connector_arcs(notes, [], Song(), 120.0, "Expert", random.Random(1), {"arcs": 1.0})
+        if E.crowded_arcs(notes, new):
+            fails.append(f"connector arcs: an arc made with a block stepped into its way: "
+                         f"{[(s['b'], s['c']) for s in E.crowded_arcs(notes, new)]}")
+    finally:
+        E.flow_fit = real_fit
+    # make_arcs: the left hand's sung note (1-2 s) steps the right block at 1.7 s a lane out of its arc's way, onto
+    # the way of the right hand's flow arc from there (1.7-2.8 s): that one is judged as the blocks stand then
+    # (not made; until 1.9.1 by how they stood at first)
+    real = (E.melody_share, E._held, E._melody_held)
+    E.melody_share, E._held, E._melody_held = (lambda a: 0.0), (lambda a, t0, t1: 1.0), (lambda a, t0, t1: 0.0)
+    try:
+        notes = sorted([cube(1.0, 1, 1, 0, 6), cube(2.0, 1, 0, 0, 5), cube(1.7, 1, 0, 1, 4), cube(0.3, 3, 1, 1, 1),
+                        cube(2.8, 3, 1, 1, 7), cube(30.0, 0, 0, 0, 8), cube(60.0, 3, 0, 1, 8)], key=lambda n: n.t)
+        song = types.SimpleNamespace(voice=None, lyrics=None, sing=None, lead=None)
+        arcs = E.make_arcs(notes, song, 120.0, "Expert", random.Random(1), [{"kind": "arc", "c": 0, "t0": 1.0, "t1": 2.0, "n": 1}])
+        if E.crowded_arcs(notes, arcs):
+            fails.append(f"arcs: a flow arc made with a block stepped into its way for a voice arc: "
+                         f"{[(s['b'], s['c']) for s in E.crowded_arcs(notes, arcs)]}")
+    finally:
+        E.melody_share, E._held, E._melody_held = real
+    print("elements r1: flow arcs keep chains whole and arcs clear" if not fails else "elements r1: connector arcs FAILED")
+    return fails
+
+
+def elements_r1_one_saber_arc_checks() -> list[str]:
+    """A One Saber level's held sung note keeps its arc where the hits under it go (one_saber.build_one_saber_level,
+    made-up hits at 120 BPM, the song's analysis stubbed): its first hit is not left out before a part that comes
+    back, nor made a dot, the timing never takes it out (it moves onto a sound at most), and with no hit to land on
+    in time (none, or one copied past the music's end) the hits under the note stay (until 1.9.1 they went whatever
+    came of the arc, and the level kept a gap with neither blocks nor an arc)."""
+    import random
+    import types
+    from unittest import mock
+    import choreo
+    import elements as E
+    import music_walls as MW
+    import one_saber as OS
+    import placement as P
+    import timing as TM
+    fails = []
+
+    def mom(pos):
+        return {"t": pos * 0.5, "pos": float(pos)}
+    a = types.SimpleNamespace(voice=None, lyrics=None, lead=None, hook_ends=None)
+    tg = {"min_hand_gap": 0.2, "sps": 3.0, "njs": 14.0, "reaction_ms": 800}
+    beats = [0.5 * i for i in range(40)]
+
+    def plan_head_off(times, music, grid, spb, tails=(), heads=()):
+        # (the first hit, 3.0 s, is off time: a head moves onto the sound 0.04 s on, any other block there goes)
+        moves, drops = {}, set()
+        for t in times:
+            if abs(t - 3.0) < 1e-6:
+                if any(abs(h - t) < 1e-6 for h in heads):
+                    moves[round(t, 4)] = 3.04
+                else:
+                    drops.add(round(t, 4))
+        return moves, drops, {}
+    real_flow = OS.flow_cube
+
+    def dot_head(st, d_last, p, lane, m, *args, **kw):
+        x, y, d = real_flow(st, d_last, p, lane, m, *args, **kw)
+        return (x, y, 8) if abs(m["t"] - 3.0) < 1e-6 else (x, y, d)
+    every = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+    # (positions in beats; the held note sung from beat 6, 3.0 s, to 4.0 s, its hit on beat 7 under it; extra: hits a
+    # bar played again adds after the music's end, `stop`)
+    cases = (("its first hit before a part that comes back", every, {2: (0,)}, None, None, (), None, "Hard"),
+             ("its first hit off time", every, {}, plan_head_off, None, (), None, "Hard"),
+             ("no hit to land on in time", (0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14), {}, None, None, (), None, "Hard"),
+             ("its landing hit copied past the music's end", (0, 1, 2, 3, 4, 5, 6, 7), {}, None, 3.9, (8,), None, "Hard"),
+             ("its first hit a dot", every, {}, None, None, (), dot_head, "Normal"))
+    for what, pos, twins, plan, stop, extra, flow, diff in cases:
+        moms = [mom(p) for p in pos]
+        with mock.patch.object(P, "candidate_moments", lambda *a_, **k_: [dict(m) for m in moms]), \
+                mock.patch.object(P, "mark_lyric_lines", lambda *a_, **k_: None), \
+                mock.patch.object(P, "mark_voice_runs", lambda *a_, **k_: None), \
+                mock.patch.object(P, "mark_voice_holds", lambda *a_, **k_: None), \
+                mock.patch.object(P, "audible_end", lambda *a_, **k_: None), \
+                mock.patch.object(P, "mark_final_hit", lambda *a_, **k_: None), \
+                mock.patch.object(P, "music_stop", lambda *a_, stop=stop, **k_: stop), \
+                mock.patch.object(MW, "beatless_spans", lambda *a_, **k_: []), \
+                mock.patch.object(choreo, "song_twins", lambda *a_, twins=twins, **k_: dict(twins)), \
+                mock.patch.object(P, "pick_rhythm", lambda moms_, *a_, **k_: list(moms_)), \
+                mock.patch.object(P, "repeat_rhythm", lambda picked, *a_, extra=extra, **k_: picked + [mom(p) for p in extra]), \
+                mock.patch.object(P, "voice_spans", lambda *a_, **k_: [{"kind": "arc", "t0": 3.0, "t1": 4.0, "n": 1}]), \
+                mock.patch.object(TM, "for_build", lambda *a_, **k_: (None, None)), \
+                mock.patch.object(TM, "plan_fixes", plan or (lambda *a_, **k_: ({}, set(), {}))), \
+                mock.patch.object(OS, "flow_cube", flow or real_flow), \
+                mock.patch.object(E, "melody_share", lambda *a_: 0.0), \
+                mock.patch.object(E, "_held", lambda *a_: 0.0), mock.patch.object(E, "_melody_held", lambda *a_: 0.0):
+            lvl = OS.build_one_saber_level(a, beats, {}, diff, random.Random(3), 120.0, tg, 0)
+            arcs = E.make_arcs(lvl.notes, a, 120.0, diff, random.Random(1), lvl.vocal_spans)
+        under = [n for n in lvl.notes if 3.1 < n.t < 3.9]
+        if len(arcs) < len(lvl.vocal_spans) or (not arcs and not under):
+            fails.append(f"One Saber: a held note's arc lost ({what}): {len(lvl.vocal_spans)} spans, {len(arcs)} arcs, "
+                         f"blocks at {[round(n.t, 2) for n in lvl.notes if 2.4 < n.t < 4.6]}")
+    print("elements r1: One Saber held notes keep their arcs or their hits" if not fails else "elements r1: One Saber arcs FAILED")
+    return fails
+
+
+def elements_r1_one_saber_tails_checks() -> list[str]:
+    """A One Saber level's timing keeps blocks on the beat only where its own held notes' arcs land
+    (one_saber.build_one_saber_level, made-up hits at 120 BPM, the song's analysis stubbed): not where the last
+    two-hand level built had its hook words' arcs land, left on the song's audio (until 1.9.1 it took those,
+    a.hook_ends)."""
+    import random
+    import types
+    from unittest import mock
+    import choreo
+    import elements as E
+    import music_walls as MW
+    import one_saber as OS
+    import placement as P
+    import timing as TM
+    fails = []
+    a = types.SimpleNamespace(voice=None, lyrics=None, lead=None, hook_ends={0.8: 1.3})     # (another level's)
+    tg = {"min_hand_gap": 0.2, "sps": 3.0, "njs": 14.0, "reaction_ms": 800}
+    moms = [{"t": p * 0.5, "pos": float(p)} for p in range(12)]
+    seen = []
+
+    def plan(times, music, grid, spb, tails=(), heads=()):
+        seen.extend(tails)
+        return {}, set(), {}
+    with mock.patch.object(P, "candidate_moments", lambda *a_, **k_: [dict(m) for m in moms]), \
+            mock.patch.object(P, "mark_lyric_lines", lambda *a_, **k_: None), \
+            mock.patch.object(P, "mark_voice_runs", lambda *a_, **k_: None), \
+            mock.patch.object(P, "mark_voice_holds", lambda *a_, **k_: None), \
+            mock.patch.object(P, "audible_end", lambda *a_, **k_: None), \
+            mock.patch.object(P, "mark_final_hit", lambda *a_, **k_: None), \
+            mock.patch.object(P, "music_stop", lambda *a_, **k_: None), \
+            mock.patch.object(MW, "beatless_spans", lambda *a_, **k_: []), \
+            mock.patch.object(choreo, "song_twins", lambda *a_, **k_: {}), \
+            mock.patch.object(P, "pick_rhythm", lambda moms_, *a_, **k_: list(moms_)), \
+            mock.patch.object(P, "repeat_rhythm", lambda picked, *a_, **k_: picked), \
+            mock.patch.object(P, "voice_spans", lambda *a_, **k_: []), \
+            mock.patch.object(TM, "for_build", lambda *a_, **k_: (None, None)), \
+            mock.patch.object(TM, "plan_fixes", plan), \
+            mock.patch.object(E, "melody_share", lambda *a_: 0.0):
+        OS.build_one_saber_level(a, [0.5 * i for i in range(40)], {}, "Hard", random.Random(3), 120.0, tg, 0)
+    if any(abs(t - 1.3) < 1e-6 for t in seen):
+        fails.append(f"One Saber: the timing kept blocks on the beat where another level's hook words land ({seen})")
+    print("elements r1: One Saber keeps only its own arcs' landings on the beat" if not fails
+          else "elements r1: One Saber landings FAILED")
+    return fails
+
+
+def elements_r1_dot_rest_checks() -> list[str]:
+    """A dot a hand comes in on 1.0-1.7 s after its last cut (under 2 s: check.py takes it as the swing the
+    flow needs) is not a fresh start: choreo.mend_flow turns the cut after it so it swings the other way
+    from the dot (until 1.9.1 a rest of the difficulty's reset time made the dot fresh, and the break
+    stayed: limit_resets could not turn it back either)."""
+    import choreo
+    import placement as PL
+    from bsmap import Note
+    from metrics import parity_breaks, swings
+    fails = []
+    for diff in ("Normal", "Hard", "Expert"):
+        rest = PL.RESET_S[diff]
+        gap = rest + 0.1
+        notes = [Note(0.0, 2, 0, 1, 1, 0, 0.0), Note(gap * 2, 2, 0, 1, 8, 0, gap), Note((gap + 0.4) * 2, 2, 0, 1, 0, 0, gap + 0.4)]
+        choreo.mend_flow(notes, rest, (), min(rest, PL.MUST_RESET_S))
+        choreo.limit_resets(notes, rest, 0.0)
+        if parity_breaks(swings(notes)):
+            fails.append(f"flow: {diff} left the cut after a dot {gap:.1f} s after the hand's down cut on the dot's swing "
+                         f"({[n.d for n in notes]})")
+    print("elements r1: a dot under 2 s after a cut is a swing of the flow" if not fails else "elements r1: dot rest FAILED")
+    return fails
+
+
+def elements_r1_hand_lead_checks() -> list[str]:
+    """Multi-note hits stay even between the hands (multihits.add_multi_hits): with every loud hit on the
+    right hand's moments, the right hand takes HAND_LEAD of them and no more (until 1.9.1 the hits that
+    waited were all tried again with no lead kept, and the right hand took every one)."""
+    import numpy as np
+    import multihits as MH
+    from bsmap import Note
+    fails = []
+
+    class Song:
+        def strength(self, t):
+            return 1.0 if abs(t - round(t)) < 0.01 else 0.4
+
+        def percentile(self, t):
+            return 0.95 if abs(t - round(t)) < 0.01 else 0.5
+
+        def loudness(self, t0, t1):
+            return 1.0
+
+    class Lv:
+        difficulty, characteristic, njs = "Expert", "Standard", 16.0
+    lv = Lv()
+    lv.notes = [Note(k, 2 if k % 2 == 0 else 1, 0, 1 if k % 2 == 0 else 0, 1 if k % 4 in (0, 1) else 0, 0, k * 0.5)
+                for k in range(120)]
+    MH.add_multi_hits(lv, Song(), np.arange(0.0, 61.0, 0.5), 120.0, [], [])
+    per = {}
+    for n in lv.notes:
+        per.setdefault((round(n.t, 3), n.c), []).append(n)
+    by_hand = [sum(1 for (t, c), g in per.items() if c == h and len(g) > 1) for h in (0, 1)]
+    if abs(by_hand[1] - by_hand[0]) > MH.HAND_LEAD:
+        fails.append(f"multi-note hits: one hand {abs(by_hand[1] - by_hand[0])} ahead of the other (left, right: {by_hand})")
+    print("elements r1: multi-note hits kept even between the hands" if not fails else "elements r1: hand lead FAILED")
+    return fails
+
+
+def elements_r1_tempo_map_checks() -> list[str]:
+    """voice_arcs on a level with a tempo map (made up: 120 BPM, 10% faster from 100 s): try_span sees the
+    preview marks its new arc brings (a bomb on its path; local_marks picks the arcs by the level's own
+    beats: until 1.9.1 by their beat times the seconds per beat around the arc, and the new arc was not
+    among them), and complete() counts the blocks out of time with the seconds per beat check.py uses (the
+    audit's spb; until 1.9.1 the tempo at beat 0)."""
+    import numpy as np
+    import types
+    from unittest import mock
+    import timing as TM
+    import voice_arcs as VA
+    from bsmap import Bomb, Level, Note
+    from preview import find_problems
+    fails = []
+
+    def beat_of(t):
+        return 2.0 * t if t <= 100.0 else 200.0 + 2.2 * (t - 100.0)
+
+    def sec_of(b):
+        return b / 2.0 if b <= 200.0 else 100.0 + (b - 200.0) / 2.2
+
+    def cube(t, x, y, c, d):
+        return Note(round(beat_of(t), 4), x, y, c, d, 0, t)
+    music = types.SimpleNamespace(onsets=np.array([181.0, 181.6]), voice_onsets=np.zeros(0))
+    grid = types.SimpleNamespace(trusted=False)
+    # the right hand's down cut at 180.0 s where a held note starts (180.0-181.6); a bomb low in the right
+    # lanes 0.8 s on, where an arc from that cut runs (any landing on the right)
+    notes = [cube(t, 1 if c == 0 else 2, 0, c, d) for t, c, d in ((179.0, 0, 1), (179.5, 1, 0), (180.0, 1, 1),
+                                                                  (180.5, 0, 0), (183.0, 0, 1), (183.5, 1, 0))]
+    bombs = [Bomb(round(beat_of(180.8), 4), x, 0, 180.8) for x in (2, 3)]
+    lv = Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 14.0, 0.0, notes, bombs, [])
+    arcs: list = []
+    e = VA.try_span(lv, arcs, [], "held", 180.0, 181.6, music, grid, beat_of, [])
+    if e is not None:
+        full = Level("Hard", "Standard", "full.generated.dat", "3.3.0", 14.0, 0.0, lv.notes, lv.bombs, [])
+        full.raw = {"version": "3.3.0", "sliders": arcs}
+        marks = [p for p in find_problems(full) if p["kind"] == "arcbomb"]
+        if marks:
+            fails.append(f"voice arcs: on a level with a tempo map an arc was made with a bomb on its path "
+                         f"({e['head']}-{e['land']} s)")
+    seen = []
+    ctx = types.SimpleNamespace(voice=None, spb=0.5)
+    with mock.patch.object(TM, "off_time", lambda times, music_, grid_, spb, tails=(): seen.append(spb) or []), \
+            mock.patch.object(VA, "level_audit", lambda *a_, **k_: {}):
+        VA.complete(lv, arcs, [], ctx, music, grid, beat_of, lambda b: b * 0.6 if b <= 8 else 4.8 + (b - 8) * 0.5)
+    if not seen or any(abs(s - 0.5) > 1e-9 for s in seen):
+        fails.append(f"voice arcs: blocks out of time counted with {seen} s per beat, not check.py's 0.5")
+    print("elements r1: voice arcs judged by the level's own beats" if not fails else "elements r1: tempo map FAILED")
+    return fails
+
+
+def elements_r1_arc_landing_checks() -> list[str]:
+    """A bar played again keeps a voice arc as make_arcs will take it (choreo, made up at 120 BPM):
+    arc_lands asks when the next syllable comes (a span's "next") and a time to land by, arc_way_clear
+    whether a block is in the arc's way, and replay_bars takes no copy that puts the other hand's block on
+    the curve of an arc whose way is clear, nor one that brings its landing past where the next syllable
+    can come (until 1.9.1 neither was asked: the copy kept a span whose arc make_arcs then refused)."""
+    import random
+    import choreo
+    from bsmap import Note
+    fails = []
+    sp = {"kind": "arc", "t0": 10.0, "t1": 11.0, "next": 11.05}
+    blk = [(10.0, 0, 1, 0, 1), (11.3, 0, 1, 0, 0)]
+    if choreo.arc_lands(sp, 0, blk):
+        fails.append("voice arcs kept: arc_lands took an arc landing 0.25 s after the next syllable")
+    try:
+        if choreo.arc_lands({"kind": "arc", "t0": 10.0, "t1": 11.0}, 0, blk, 11.2):
+            fails.append("voice arcs kept: arc_lands took an arc landing after the time it must land by")
+    except TypeError:
+        fails.append("voice arcs kept: arc_lands is given no time to land by")
+    way = getattr(choreo, "arc_way_clear", None)
+    s1 = {"kind": "arc", "t0": 6.0, "t1": 7.0, "c": 1}
+    head, land = (6.0, 1, 2, 0, 0), (7.0, 1, 3, 0, 1)
+    if way is None or not way(s1, 1, [head, (6.5, 0, 0, 0, 1), land]) or way(s1, 1, [head, (6.5, 0, 2, 1, 1), land]):
+        fails.append("voice arcs kept: no arc_way_clear, or it does not tell a block in an arc's way")
+
+    def cube(t, x, y, c, d):
+        return Note(t * 2.0, x, y, c, d, 0, t)
+    # bar 3 (6-8 s) plays bar 1 (2-4 s) again; the right hand follows a held note 6.0-7.0 s from its up cut
+    # (2,0) to its down cut (3,0); bar 1's left block at 2.5 s is at (2,1), on that arc's curve 0.5 s in
+    for blocker, want in (((2, 1), 0), ((0, 0), 1)):
+        spec = [(2.0, 2, 0, 1, 0), (2.5, blocker[0], blocker[1], 0, 1), (3.0, 3, 0, 1, 1), (3.5, 0, 0, 0, 0),
+                (6.0, 2, 0, 1, 0), (6.5, 0, 0, 0, 1), (7.0, 3, 0, 1, 1), (7.5, 0, 0, 0, 0),
+                (8.5, 2, 0, 1, 0), (9.0, 1, 0, 0, 1)]
+        ns = [cube(*s) for s in spec]
+        span = {"kind": "arc", "t0": 6.0, "t1": 7.0, "c": 1, "n": 1}
+        done = choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.2,
+                                  random.Random(1), 120.0, {}, rest_s=1.2, spans=[span])
+        if done != want:
+            fails.append(f"voice arcs kept: a bar played again with the left hand's block at {blocker} ({done} bars, "
+                         f"want {want}): {[(n.t, n.c, n.x, n.y) for n in ns if 6.0 <= n.t <= 7.0]}")
+    # the held note's arc lands at 7.0 s now; in bar 1 the left hand plays that beat and the right hand lands a
+    # beat later (3.5 s): the copy would land it at 7.5 s, inside the held note's landing window but past where
+    # its next syllable can come (7.0 - 0.05 + 0.15 s), so it is not taken; bar 1 with the right hand on that
+    # beat is
+    for land_hand, want in ((0, 0), (1, 1)):
+        spec = [(2.0, 2, 0, 1, 0), (2.5, 0, 0, 0, 1), (3.0, 3 if land_hand else 1, 0, land_hand, 1 if land_hand else 0),
+                (3.5, 1 if land_hand else 3, 0, 1 - land_hand, 0 if land_hand else 1),
+                (6.0, 2, 0, 1, 0), (6.5, 0, 0, 0, 1), (7.0, 3, 0, 1, 1), (7.5, 0, 0, 0, 0),
+                (8.5, 2, 0, 1, 0), (9.0, 1, 0, 0, 1)]
+        ns = [cube(*s) for s in spec]
+        span = {"kind": "arc", "t0": 6.0, "t1": 7.0, "c": 1, "n": 1}
+        done = choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.2,
+                                  random.Random(1), 120.0, {}, rest_s=1.2, spans=[span])
+        if done != want:
+            fails.append(f"voice arcs kept: a bar played again landing a held note's arc at "
+                         f"{7.0 if land_hand else 7.5} s ({done} bars, want {want}): "
+                         f"{[(n.t, n.c) for n in ns if 6.0 <= n.t <= 8.0]}")
+    print("elements r1: bars played again keep voice arcs as make_arcs takes them" if not fails
+          else "elements r1: arc landing FAILED")
+    return fails
+
+
+def elements_r1_wall_lane_checks() -> list[str]:
+    """Walls keep off every lane an arc's curve passes through (elements.make_walls, music_walls): a curve
+    swinging out past the grid's right edge (clipped at 3.5) is in lane 3, a point between two lanes is in
+    both (until 1.9.1 rounded half to even: 3.5 went to a lane 4 off the grid and 2.5 to lane 2 alone, and
+    a lane-3 accent wall stood over the arc)."""
+    import random
+    import elements as E
+    import music_walls as MW
+    from bsmap import Note, wall_covers
+    fails = []
+    # the right hand cuts right at (3,0) and lands down at (3,0) a second later: the curve leaves the grid
+    arc = {"b": 20.0, "c": 1, "x": 3, "y": 0, "d": 3, "mu": 1, "tb": 22.0, "tx": 3, "ty": 0, "tc": 1, "tmu": 1, "m": 0}
+    edge = [(t, x, y) for t, x, y in E.arc_path(arc, 120.0) if x >= 3.4]
+    pts = MW._points([], [], [arc], [], 120.0)
+    lanes = {x for _, x, _ in pts}
+    if not edge or not lanes <= {0, 1, 2, 3} or not all(any(abs(t - t_) < 1e-9 and x_ == 3 for t_, x_, _ in pts) for t, _, _ in edge):
+        fails.append(f"walls: the arc's curve past the right edge is not in lane 3 (lanes {sorted(lanes)})")
+
+    # the right hand's arc from (3,0) cut right to (3,0) cut left 4 s later runs at the grid's right edge (3.5) from
+    # 8.75 to 11.25 s, its blocks out of a wall's reach at 9.5 s; the left hand plays in lane 0 then: an accent
+    # wall on the hit at 9.5 s has neither side free
+    arc = {"b": 16.0, "c": 1, "x": 3, "y": 0, "d": 3, "mu": 1, "tb": 24.0, "tx": 3, "ty": 0, "tc": 2, "tmu": 1, "m": 0}
+
+    class Loud:
+        def percentile(self, t):
+            return 1.0 if abs(t - 9.5) < 0.01 else 0.2
+    notes = [Note(t * 2.0, 0, 0, 0, 1 if k % 2 == 0 else 0, 0, t)
+             for k, t in enumerate((1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 9.25, 9.75, 10.25, 10.75, 13.0, 14.0, 15.0, 16.0))]
+    notes += [Note(16.0, 3, 0, 1, 3, 0, 8.0), Note(24.0, 3, 0, 1, 2, 0, 12.0)]
+    notes.sort(key=lambda n: n.t)
+    walls = E.make_walls(notes, [], Loud(), 120.0, "Expert", 60.0, random.Random(1), [arc], {"walls": 1.0}, None)
+    over = [w for w in walls if w.t <= 12.0 and w.t_end >= 8.0 and wall_covers(w, 3, 0)]
+    if over:
+        fails.append(f"walls: an accent wall in lane 3 over an arc swinging out past it ({[(round(w.t, 2), w.x) for w in over]})")
+    print("elements r1: walls keep off an arc's lanes at the grid's edge" if not fails else "elements r1: wall lanes FAILED")
+    return fails
+
+
+def elements_r1_arc_moment_checks() -> list[str]:
+    """A block or bomb is in an arc's way only where the arc is as it comes (elements.on_arc_path, used by
+    the build, check.py, the preview and fix_cubes): next to the curve's far end while the arc has only
+    just started it is not (until 1.9.1 any point of the curve counted while the arc ran), next to where
+    the arc is then it is."""
+    import elements as E
+    from bsmap import Note
+    fails = []
+    # a right-hand arc from (1,0) cut up at 10 s to (3,2) at 14 s (beats at 60 BPM: seconds)
+    path = [E.arc_path({"b": 10.0, "c": 1, "x": 1, "y": 0, "d": 0, "tb": 14.0, "tx": 3, "ty": 2, "tc": 0}, 60.0)]
+    if E.on_arc_path(path, 10.5, 3, 2, near=0.9, pad_s=0.1):
+        fails.append("arcs: a block by the arc's far end counted in its way while the arc had just begun")
+    if not E.on_arc_path(path, 10.5, 1, 1, near=0.9, pad_s=0.1) or not E.on_arc_path(path, 13.9, 3, 2, near=0.9, pad_s=0.1):
+        fails.append("arcs: a block where the arc is as it comes not counted in its way")
+    # so a left-hand block in the top right corner 0.4 s into the arc is no block in its way
+    head, tail = Note(10.0, 1, 0, 1, 0, 0, 10.0), Note(14.0, 3, 2, 1, 0, 0, 14.0)
+    if not E.arc_path_clear(head, tail, [head, Note(10.4, 3, 2, 0, 1, 0, 10.4), tail]):
+        fails.append("arcs: arc_path_clear took a block by the curve's far end as in the way at the arc's start")
+    print("elements r1: a block is in an arc's way where the arc is as it comes" if not fails else "elements r1: arc moment FAILED")
+    return fails
+
+
+def elements_r1_chain_arc_checks() -> list[str]:
+    """Chains and arcs keep out of each other's way (made up, 120 BPM, Expert): make_chains makes no chain whose
+    slices lie on the curve of the other hand's arc as it runs there, and voice_arcs.try_span makes no arc over
+    the other hand's chain as it is cut (until 1.9.1 neither was asked)."""
+    import random
+    import types
+    import numpy as np
+    import elements as E
+    import voice_arcs as VA
+    from bsmap import Level, Note
+    fails = []
+
+    def cube(t, x, y, c, d):
+        return Note(t * 2.0, x, y, c, d, 0, t)
+    # the right hand's arc from its up cut at (2,0) at 1.0 s to its down cut at (3,0) at 2.0 s (it runs high
+    # through lanes 2-3 at 1.5 s); a drum roll at 1.5 s on the left hand's right cut at (1,1)
+    arc = {"b": 2.0, "c": 1, "x": 2, "y": 0, "d": 0, "mu": 1, "tb": 4.0, "tx": 3, "ty": 0, "tc": 1, "tmu": 1, "m": 0}
+    notes = [cube(0.5, 1, 0, 0, 1), cube(1.0, 2, 0, 1, 0), cube(1.5, 1, 1, 0, 3), cube(2.0, 3, 0, 1, 1),
+             cube(3.0, 1, 0, 0, 0), cube(3.5, 2, 0, 1, 0)]
+    real = E.find_rolls, E._bass_hit, E._flourish
+    E.find_rolls, E._bass_hit, E._flourish = (lambda a_: [(1.5, 1.7, 4)]), (lambda a_, t: 0.0), (lambda a_, t: 0)
+    try:
+        chains = E.make_chains(notes, None, 120.0, "Expert", random.Random(1), arc_ends={(2.0, 1), (4.0, 1)}, arcs=[arc])
+    except TypeError:
+        chains = None
+        fails.append("chains: make_chains is not given the arcs")
+    finally:
+        E.find_rolls, E._bass_hit, E._flourish = real
+    if chains:
+        fails.append(f"chains: a chain made with its slices on the other hand's arc ({chains})")
+    # the left hand's chain there (head (1,1), slices to (3,1)); a held note 1.0-2.0 s on the right hand's up cut:
+    # every arc from it runs over the chain's slices as they are cut
+    chain = {"b": 3.0, "x": 1, "y": 1, "c": 0, "d": 3, "tb": round(3.0 + E.CHAIN_SPAN_BEATS, 4), "tx": 3, "ty": 1,
+             "sc": 5, "s": 1.0}
+    lv = Level("Expert", "Standard", "ExpertStandard.dat", "3.3.0", 16.0, 0.0,
+               [cube(0.5, 1, 0, 0, 1), cube(1.0, 2, 0, 1, 0), cube(1.5, 1, 1, 0, 3), cube(3.0, 1, 0, 0, 0),
+                cube(3.5, 2, 0, 1, 1)], [], [])
+    music = types.SimpleNamespace(onsets=np.array([2.0]), voice_onsets=np.zeros(0))
+    arcs: list = []
+    e = VA.try_span(lv, arcs, [chain], "held", 1.0, 2.0, music, types.SimpleNamespace(trusted=False),
+                    lambda t: 2.0 * t, [])
+    if e is not None:
+        over = [p for s in arcs for p in E.arc_path(s, 120.0) if abs(p[0] - 1.5) <= 0.1
+                and any(np.hypot(p[1] - cx, p[2] - 1) < 0.9 for cx in (2, 3))]
+        if over:
+            fails.append(f"voice arcs: an arc made over the other hand's chain as it is cut ({e['head']}-{e['land']} s)")
+    print("elements r1: chains and arcs keep out of each other's way" if not fails else "elements r1: chains and arcs FAILED")
+    return fails
+
+
+def elements_r1_stack_checks() -> list[str]:
+    """voice_arcs.try_span and the arcs' clearing never break a stack (made up, 120 BPM): a first block cut with
+    another of its hand at one moment is not turned alone (its cut stays), nor is one of a pair of dots turned
+    into the arc's cut, and a stack of the other hand in an arc's way does not step aside one block at a time
+    (until 1.9.1 each was done, and the stack's other block kept the old cut or spot)."""
+    import types
+    import numpy as np
+    import elements as E
+    import voice_arcs as VA
+    from bsmap import Level, Note
+    fails = []
+
+    def cube(t, x, y, c, d):
+        return Note(t * 2.0, x, y, c, d, 0, t)
+    music = types.SimpleNamespace(onsets=np.array([41.6, 42.0]), voice_onsets=np.zeros(0))
+    grid = types.SimpleNamespace(trusted=False)
+    beat_of = lambda t: 2.0 * t  # noqa: E731
+
+    def level(left):
+        right = [cube(t, 3, 0, 1, 1 if k % 2 == 0 else 0) for k, t in enumerate((39.5, 41.0, 41.5, 42.5, 43.0))]
+        return Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 14.0, 0.0,
+                     sorted(right + [cube(*s) for s in left], key=lambda n: n.t), [], [])
+    # a held note 40.0-42.0 s on the left hand's stack of down-left cuts; its way blocked unless the first cut turns
+    lv = level([(39.0, 0, 0, 0, 0), (40.0, 0, 0, 0, 6), (40.0, 1, 1, 0, 6), (44.0, 0, 0, 0, 0)])
+    real = E.arc_path_clear, E._clear_arc_way
+    E.arc_path_clear = lambda h, t, ns: h.d != 6 or h.c != 0
+    E._clear_arc_way = lambda *a_, **k_: False
+    try:
+        VA.try_span(lv, [], [], "held", 40.0, 42.0, music, grid, beat_of, [])
+    finally:
+        E.arc_path_clear, E._clear_arc_way = real
+    cuts = {n.d for n in lv.notes if n.c == 0 and abs(n.t - 40.0) < 1e-6}
+    if len(cuts) != 1:
+        fails.append(f"voice arcs: one block of a stack turned for an arc ({sorted(cuts)})")
+    # a sung ending from 40.0 s on the left hand's pair of dots
+    lv = level([(39.0, 0, 0, 0, 1), (40.0, 0, 0, 0, 8), (40.0, 1, 0, 0, 8), (44.0, 0, 0, 0, 1)])
+    VA.try_span(lv, [], [], "ending", 40.0, 41.6, music, grid, beat_of, [])
+    cuts = {n.d for n in lv.notes if n.c == 0 and abs(n.t - 40.0) < 1e-6}
+    if len(cuts) != 1:
+        fails.append(f"voice arcs: one of a pair of dots turned into an arc's cut ({sorted(cuts)})")
+    # the right hand's arc from its up cut at (2,0) at 1.0 s to its down cut at (3,0) at 2.0 s; the left hand's
+    # stack at (2,1) and (2,2) at 1.5 s in its way
+    head, tail = cube(1.0, 2, 0, 1, 0), cube(2.0, 3, 0, 1, 1)
+    s1, s2 = cube(1.5, 2, 1, 0, 0), cube(1.5, 2, 2, 0, 0)
+    ns = sorted([cube(0.5, 1, 0, 0, 1), head, s1, s2, tail, cube(3.0, 1, 0, 0, 1)], key=lambda n: n.t)
+    E._clear_arc_way(head, tail, ns, set(), 0.3, "Expert")
+    if (s1.x - s2.x, s1.y - s2.y) != (0, -1):
+        fails.append(f"arcs: a stack stepped out of an arc's way one block at a time (now {(s1.x, s1.y)}, {(s2.x, s2.y)})")
+    print("elements r1: stacks stay whole under voice arcs" if not fails else "elements r1: stacks FAILED")
+    return fails
+
+
+def elements_r1_torn_run_checks() -> list[str]:
+    """choreo.mend_flow never turns a run it can spare no block of where the turn would have the hands cut
+    a two-hand pose opposite ways (the run's first block, the pose's block and the hand's swing before
+    it all a hook's): the run stays as it is; and replay_bars undoes a bar played again that would leave
+    such a run after it (the blocks each a chain's start) (until 1.9.1 both turned it all the same)."""
+    import random
+    import choreo
+    from bsmap import Note
+    fails = []
+
+    def cube(t, c, d, y=0):
+        return Note(t * 2.0, 1 if c == 0 else 2, y, c, d, 0, t)
+    # red down at 0.0 and down again at 0.5 (a break), blue with it at 0.5 down in the top row (a pose
+    # cut together); every one of them a hook's: nothing may go
+    ns = [cube(0.0, 0, 1), cube(0.5, 0, 1, 2), cube(0.5, 1, 1, 2), cube(0.0, 1, 0)]
+    choreo.mend_flow(ns, 0.9, [0.0, 0.5])
+    pose = {n.c: n.d for n in ns if abs(n.t - 0.5) < 1e-6}
+    if pose.get(0) != pose.get(1):
+        fails.append(f"flow: mend_flow turned one hand of a pose the hands cut together ({pose})")
+    # bar 3 plays bar 1 again and leaves red on a down cut (7.0) before bar 4's pose both hands cut down (8.0,
+    # top row); the copy's red 7.0 and the pose each start a chain, so no block may go: the copy is undone
+    spec = [(2.0, 0, 1), (2.5, 0, 0), (3.0, 0, 1), (2.0, 1, 1), (2.5, 1, 0),
+            (6.0, 0, 1), (6.5, 0, 0), (6.0, 1, 1), (6.5, 1, 0), (7.0, 1, 1),
+            (8.0, 0, 1), (8.0, 1, 1), (8.5, 0, 0), (8.5, 1, 0), (9.0, 0, 1)]
+    ns = [cube(t, c, d, 2 if t == 8.0 else 0) for t, c, d in spec]
+    choreo.replay_bars(ns, [0.5 * i for i in range(40)], 0, {3: (1, 0.9)}, ("same",), 0.2, random.Random(1), 120.0,
+                       {3: {2.0: 7.0}}, rest_s=1.2, spans=[{"kind": "chain", "t0": 7.0, "t1": 7.4},
+                                                           {"kind": "chain", "t0": 8.0, "t1": 8.4}])
+    pose = {n.c: n.d for n in ns if abs(n.t - 8.0) < 1e-6}
+    if pose.get(0) != pose.get(1):
+        fails.append(f"flow: a bar played again turned one hand of a pose the hands cut together ({pose})")
+    print("elements r1: no pose cut opposite ways for a run nothing could be spared of" if not fails
+          else "elements r1: torn run FAILED")
+    return fails
+
+
+def elements_r1_accent_wall_checks() -> list[str]:
+    """Only accent walls (elements.make_walls) give way to the dance's leans (music_walls.body_walls): a
+    beatless stretch's pulse walls in the outer lanes, the same shape, stay (until 1.9.1 any wall one lane
+    wide on an outer lane counted as an accent and went)."""
+    import elements as E
+    import music_walls as MW
+    from bsmap import Note, Wall
+    fails = []
+    accent_wall = getattr(E, "AccentWall", None)
+    if accent_wall is None:
+        fails.append("walls: elements has no AccentWall, the mark body_walls tells an accent wall by")
+        accent_wall = Wall                                 # (as make_walls made them until 1.9.1)
+
+    class Loud:
+        def percentile(self, t):
+            return 0.7
+    notes = []
+    for i in range(8, 180):
+        t = i * 0.5
+        if 30.0 <= t < 34.0:
+            continue
+        notes.append(Note(t * 2, i % 2, 0, i % 2, 1 if i % 4 < 2 else 0, 0, t))
+    beats = [0.5 * i for i in range(200)]
+    pulse = MW._wall(31.2, 0.5, 120.0, 3, 0, 1, 3)          # (a beatless stretch's pulse wall, lane 3)
+    accent = accent_wall(31.2 * 2, 3, 0, 0.5, 1, 5, 31.2, 31.45)
+    for wall, kind in ((pulse, "pulse"), (accent, "accent")):
+        _, gone, _ = MW.body_walls([(31.0, "left", "b:0")], notes, [], [], [], [wall], Loud(), 120.0, beats, "Normal", 1.0)
+        if (kind == "pulse") == bool(gone):
+            fails.append(f"walls: a {kind} wall {'gave way' if gone else 'did not give way'} to the dance's lean")
+    print("elements r1: only accent walls give way to the dance" if not fails else "elements r1: accent walls FAILED")
+    return fails
+
+
+def elements_r1_hook_down_checks() -> list[str]:
+    """choreo.mend_flow never turns the down cut of a hook, a shout or the final hit up, also where it can spare
+    neither the run's first block nor the swing before it (both such hits): the final double forced down 0.43 s
+    after the finale's down double stays down, and so does a shout's down double 0.6 s after a hook's (a flow
+    break is left; until 1.9.1 the run was turned all the same, and both hands came up on the final hit)."""
+    import choreo
+    import placement as PL
+    from bsmap import Note
+    fails = []
+    for diff in ("Easy", "Hard", "Expert"):
+        rest = PL.RESET_S[diff]
+        for what, t_a, t_b in (("the final hit after the finale's", 9.5, 9.93), ("a shout after a hook", 9.5, 10.1)):
+            ns = [Note(t * 2.0, 1 if c == 0 else 2, 0, c, d, 0, t) for t, d in ((9.0, 0), (t_a, 1), (t_b, 1)) for c in (0, 1)]
+            choreo.mend_flow(ns, rest, [t_a, t_b], min(rest, PL.MUST_RESET_S))
+            if any(n.d != 1 for n in ns if n.t >= t_a):
+                fails.append(f"flow: {diff} turned the down double of {what} up "
+                             f"({[(n.t, n.c, n.d) for n in ns if n.t >= t_a]})")
+    print("elements r1: hooks, shouts and the final hit keep their down cuts" if not fails else "elements r1: hook down FAILED")
+    return fails
+
+
+def elements_r1_burst_link_checks() -> list[str]:
+    """An arced burst's links (elements.make_arcs, made-up blocks at 120 BPM and a made-up voice stem): none
+    where the voice does not sing through, by the audit's rule for every arc (audit.ARC_SUNG), nor one that
+    would be left with no link beside it, a stray arc on its own (until 1.9.1 every link was made, one over
+    silence where a burst was copied onto a moment the voice does not sing)."""
+    import random
+    import types
+    import numpy as np
+    import elements as E
+    from bsmap import Note
+    fails = []
+    real = E.melody_share
+    E.melody_share = lambda a: 0.0
+    try:
+        # the right hand's burst, a block every 0.3 s from 5.0 s cut down and up in turn; the voice is silent
+        # for half of one link: the first (the links after it stay), or the second of three (none stays)
+        for quiet, last, want in (((5.05, 5.2), 6.2, [(5.3, 5.6), (5.6, 5.9), (5.9, 6.2)]), ((5.3, 5.45), 5.9, []),
+                                  (None, 5.9, [(5.0, 5.3), (5.3, 5.6), (5.6, 5.9)])):
+            rms = np.ones(1000)                             # (100 frames a second)
+            if quiet:
+                rms[int(round(quiet[0] * 100)):int(round(quiet[1] * 100))] = 0.0
+            voice = types.SimpleNamespace(a=types.SimpleNamespace(rms=rms, frame=lambda t: int(round(t * 100))))
+            song = types.SimpleNamespace(voice=voice, lyrics=[(0.0, "la la", 9.0)], sing=None, lead=None)
+            ts = [round(5.0 + 0.3 * k, 2) for k in range(int(round((last - 5.0) / 0.3)) + 1)]
+            notes = [Note(t * 2.0, 2, k % 2, 1, 1 if k % 2 == 0 else 0, 0, t) for k, t in enumerate(ts)]
+            notes += [Note(2.0, 1, 0, 0, 1, 0, 1.0), Note(18.0, 1, 0, 0, 0, 0, 9.0)]
+            notes.sort(key=lambda n: n.t)
+            arcs = E.make_arcs(notes, song, 120.0, "Expert", random.Random(1),
+                               [{"kind": "arcrun", "c": 1, "t0": 5.0, "t1": last, "n": len(ts)}])
+            got = sorted((round(x["b"] / 2, 2), round(x["tb"] / 2, 2)) for x in arcs if x["c"] == 1)
+            if got != want:
+                fails.append(f"arcs: a burst's links with the voice quiet at {quiet}: {got}, want {want}")
+    finally:
+        E.melody_share = real
+    print("elements r1: arced bursts link only where the voice sings" if not fails else "elements r1: burst links FAILED")
+    return fails
+
+
+def elements_r1_ending_lead_checks() -> list[str]:
+    """voice_arcs starts a sung ending's arc as early before it as the audit takes one (audit.ENDING_OWN_LEAD_S;
+    until 1.9.1 from 0.1 s before, and a block 0.12 s before an ending started no arc the audit would have
+    counted)."""
+    import audit
+    import voice_arcs as VA
+    fails = []
+    if abs(VA.HEAD["ending"][0] - audit.ENDING_OWN_LEAD_S) > 1e-9:
+        fails.append(f"voice arcs: a sung ending's arc may start {VA.HEAD['ending'][0]} s before it, the audit takes "
+                     f"{audit.ENDING_OWN_LEAD_S} s")
+    print("elements r1: sung endings' arcs start where the audit takes them" if not fails else "elements r1: ending lead FAILED")
+    return fails
+
+
 def multi_hit_checks() -> list[str]:
     """Multi-note hits (multihits.py) on made-up blocks: the shapes (stack, window and tower along the
     cut; side by side across it; arrows pointing different ways), the ranking criteria's slider rules,
@@ -6360,7 +7047,7 @@ def dance_word_checks(wav: Path) -> list[str]:
     import audio
     import figures as FG
     import music_walls as MW
-    from bsmap import Note, Wall, wall_covers
+    from bsmap import Note, wall_covers
     from choreo import bar_times
     fails = []
     # a pose's body mark
@@ -6462,7 +7149,8 @@ def dance_word_checks(wav: Path) -> list[str]:
         n.t = t
         notes.append(n)
     moves = [(12.5, "left", "a:0"), (16.0, "right", "a:4"), (31.0, "left", "b:0"), (32.0, "right", "b:2"), (60.0, "down", "c:0")]
-    accent = Wall(31.2 * 2, 3, 0, 0.5, 1, 5, 31.2, 31.45)
+    from elements import AccentWall
+    accent = AccentWall(31.2 * 2, 3, 0, 0.5, 1, 5, 31.2, 31.45)    # (an accent wall, as elements.make_walls makes them)
     lag = MW.lag_beats(120.0, MW.LEAN_LAG) * 0.5
     seen = {}
     for diff in ("Easy", "Normal", "Hard", "Expert", "ExpertPlus"):
@@ -9038,6 +9726,22 @@ def main() -> int:
         fails += level_rule_checks(wav)
         fails += cube_rule_checks()
         fails += multi_hit_checks()
+        fails += elements_r1_connector_arc_checks()
+        fails += elements_r1_one_saber_arc_checks()
+        fails += elements_r1_one_saber_tails_checks()
+        fails += elements_r1_dot_rest_checks()
+        fails += elements_r1_hand_lead_checks()
+        fails += elements_r1_tempo_map_checks()
+        fails += elements_r1_arc_landing_checks()
+        fails += elements_r1_wall_lane_checks()
+        fails += elements_r1_arc_moment_checks()
+        fails += elements_r1_chain_arc_checks()
+        fails += elements_r1_stack_checks()
+        fails += elements_r1_torn_run_checks()
+        fails += elements_r1_accent_wall_checks()
+        fails += elements_r1_hook_down_checks()
+        fails += elements_r1_burst_link_checks()
+        fails += elements_r1_ending_lead_checks()
         fails += generate_wall_checks()
         fails += wall_rule_checks()
         fails += one_saber_view_checks()

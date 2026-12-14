@@ -210,7 +210,8 @@ def _turns(notes: list, c: int, rest_for, after=None, stop=None) -> list[list]:
     (rest_for(t) before t) or stop(block); without it the whole level, a block after a rest starting
     afresh. A dot is a swing too, the one the flow needs (the other way from the hand's swing
     before it), as check.py counts the flow: the cut after it swings the other way from it. A dot
-    after a rest is hit either way (the hand comes in fresh): the cut after it starts afresh."""
+    after a rest of FLOW_WINDOW_S (2 s; or rest_for(t), where that is longer) is hit either way (the
+    hand comes in fresh), as check.py counts it: the cut after it starts afresh."""
     from bsmap import FLIP, swing_parity
     runs, cur, prev, turned = [], None, after, False
     for n in sorted((n for n in notes if n.c == c and (after is None or n.t > after[0] + 0.01)), key=lambda n: n.t):
@@ -220,8 +221,11 @@ def _turns(notes: list, c: int, rest_for, after=None, stop=None) -> list[list]:
                 continue                                    # (a dot the hand starts with, or one in a stack)
             if after is not None and (n.t - prev[0] >= rest_for(n.t) or (stop is not None and stop(n))):
                 break
-            if n.t - prev[0] >= rest_for(n.t):
-                prev, turned, cur = None, False, None       # (a dot after a rest: until 1.9.0 counted from the cut before it)
+            if n.t - prev[0] >= max(rest_for(n.t), FLOW_WINDOW_S):
+                # (a dot after a rest: until 1.9.0 counted from the cut before it; until 1.9.1 a rest of
+                # rest_for(t) made it fresh, and a cut after a dot that came 0.8-2 s after the hand's last
+                # cut stayed on the dot's swing: a flow break check.py counts and limit_resets cannot turn back)
+                prev, turned, cur = None, False, None
                 continue
             prev, turned = (n.t, "back" if prev[1] == "fore" else "fore"), False
             continue
@@ -303,33 +307,90 @@ def _spare(notes: list, run: list, droppable) -> list | None:
 ARC_SLACK_S = 0.65   # (as in elements.py and placement.py) an arc on a held note lands at most this long after it ends
 
 
-def arc_lands(sp: dict, c: int, blocks) -> bool:
+def _arc_blocks(sp: dict, c: int, blocks):
+    """The first and the landing block ((t, c, x, y, d) tuples) of the arc hand c would follow over voice span sp,
+    as elements.make_arcs finds them among these blocks: c's arrow where the span starts, c's next block; or None."""
+    x = next((b for b in blocks if b[1] == c and abs(b[0] - sp["t0"]) < 0.02 and b[4] != 8), None)
+    if x is None:
+        return None
+    y = min((b for b in blocks if b[1] == c and b[0] > x[0] + 0.05), key=lambda b: b[0], default=None)
+    return None if y is None else (x, y)
+
+
+def arc_lands(sp: dict, c: int, blocks, by: float | None = None) -> bool:
     """Do these blocks give a voice arc (a followed span of kind "arc": a held note, a sung ending, a
     lead's phrase) its arc, as elements.make_arcs takes it, with hand c following it: c's block where it
     starts (an arrow), and c's next block where it lands (an arrow or a dot), not too soon, by the end
-    of what it follows (a sung ending's near where the singing stops). blocks: (t, c, x, y, d) tuples."""
-    x = next((b for b in blocks if b[1] == c and abs(b[0] - sp["t0"]) < 0.02 and b[4] != 8), None)
-    if x is None:
+    of what it follows (a sung ending's near where the singing stops), and not on over the next syllable
+    where the span says when that comes ("next"): elements.span_lands. by: a time it must land by too
+    (replay_bars: where the voice may attack its next syllable, as far as it knows). Whether a block is in
+    its way: arc_way_clear. blocks: (t, c, x, y, d) tuples. Until 1.9.1 the next syllable was not asked
+    here, and a copied bar that brought the landing past it kept a span whose arc make_arcs then refused."""
+    xy = _arc_blocks(sp, c, blocks)
+    if xy is None:
         return False
-    y = min((b for b in blocks if b[1] == c and b[0] > x[0] + 0.05), key=lambda b: b[0], default=None)
-    if y is None:
-        return False
-    short, long_ = (0.2, 5.0) if sp.get("tail") else (0.4, 2.8)
-    if not short <= y[0] - x[0] <= long_ or y[0] > sp["t1"] + ARC_SLACK_S:
+    x, y = xy
+    if by is not None and y[0] > by + 1e-6:
         return False
     # (where the audit takes its landing: a held note's near its end, a hook word's arc landing on the hit taken
     # before the word's sung end ("sung") no earlier than the build would have it, a sung ending's near where the
     # singing stops: elements.landing_window. Until 1.9.0 a held note's took any block before its end, and a
     # bar played again that brought one 0.22 s early was kept)
     import elements as E
-    lo, hi = E.landing_window(sp)
-    return lo <= y[0] <= hi
+    return E.span_lands(sp, x[0], y[0])
+
+
+def arc_way_clear(sp: dict, c: int, blocks) -> bool:
+    """Whether nothing is in the way of the arc hand c would follow over voice span sp from these blocks
+    ((t, c, x, y, d) tuples; its blocks as arc_lands finds them): no block on its curve while it runs, none
+    crowding where it lands (elements.arc_path_clear; a dot it lands on taken as make_arcs takes it, cut the
+    other way from the arc's first block). False with no such blocks."""
+    import elements as E
+    from bsmap import Note
+    xy = _arc_blocks(sp, c, blocks)
+    if xy is None:
+        return False
+    x, y = xy
+    near = [b for b in blocks if x[0] - 0.3 <= b[0] <= y[0] + 0.3]
+    ns = [Note(0.0, b[2], b[3], b[1], b[4], 0, b[0]) for b in near]
+    head = ns[next(i for i, b in enumerate(near) if b is x)]
+    tail = ns[next(i for i, b in enumerate(near) if b is y)]
+    if tail.d == 8:
+        tail.d = E.REVERSE[head.d]
+    return E.arc_path_clear(head, tail, ns)
+
+
+def _land_limits(notes: list, spans) -> dict:
+    """{id(span): the latest time its arc may land} for the voice arcs these blocks give (arcs_landing): what
+    elements.make_arcs allows by the next syllable the voice attacks, as far as replay_bars knows it: where a
+    span says when that comes ("next"), none here (arc_lands asks it); else where the arc lands now, or
+    sooner than any next syllable can come (it is looked for from 0.05 s before the span ends), whichever
+    is later. A copy that brings the landing later than that is not taken (until 1.9.1 it could be, and the
+    arc went in make_arcs)."""
+    import elements as E
+    from bisect import bisect_left, bisect_right
+    hand = {c: sorted((n.t, n.d) for n in notes if n.c == c) for c in (0, 1)}
+    times = {c: [t for t, _ in hand[c]] for c in (0, 1)}
+    out = {}
+    for sp in spans or []:
+        c = sp.get("c")
+        if sp.get("kind") != "arc" or c not in (0, 1) or sp.get("next") is not None:
+            continue
+        ts, hs = times[c], hand[c]
+        i, k = bisect_left(ts, sp["t0"] - 0.02), bisect_left(ts, sp["t0"] + 0.02)
+        x = next((hs[j] for j in range(i, k) if hs[j][1] != 8), None)
+        if x is None:
+            continue
+        j = bisect_right(ts, x[0] + 0.05)
+        if j < len(hs):
+            out[id(sp)] = max(hs[j][0], float(sp["t1"]) - 0.05 + E.NEXT_SUNG_S)
+    return out
 
 
 
-def arcs_landing(notes: list, spans) -> set:
+def arcs_landing(notes: list, spans, by: dict | None = None) -> set:
     """ids of the voice arcs (spans of kind "arc" with their hand set) these blocks give their arc, as
-    arc_lands judges it."""
+    arc_lands judges it (by: {id(span): the time it lands by at the latest}, _land_limits)."""
     from bisect import bisect_left, bisect_right
     hand = {c: sorted((n.t, n.d) for n in notes if n.c == c) for c in (0, 1)}
     times = {c: [t for t, _ in hand[c]] for c in (0, 1)}
@@ -344,18 +405,18 @@ def arcs_landing(notes: list, spans) -> set:
         if x is None:
             continue
         j = bisect_right(ts, x[0] + 0.05)
-        if j < len(hs) and arc_lands(sp, c, [(x[0], c, 0, 0, x[1]), (hs[j][0], c, 0, 0, hs[j][1])]):
+        if j < len(hs) and arc_lands(sp, c, [(x[0], c, 0, 0, x[1]), (hs[j][0], c, 0, 0, hs[j][1])], (by or {}).get(id(sp))):
             out.add(id(sp))
     return out
 
 
-def arcs_flowing(notes: list, spans) -> set:
-    """ids of the voice arcs these blocks give their arc (arcs_landing) that start and land on opposite
-    swings (a landing dot is taken the way the flow needs), as elements.make_arcs keeps them: an arc
+def arcs_flowing(notes: list, spans, by: dict | None = None) -> set:
+    """ids of the voice arcs these blocks give their arc (arcs_landing, by its `by`) that start and land on
+    opposite swings (a landing dot is taken the way the flow needs), as elements.make_arcs keeps them: an arc
     from a cut to one on the same swing is a flow break, and it goes."""
     from bisect import bisect_left, bisect_right
     from bsmap import swing_parity
-    land = arcs_landing(notes, spans)
+    land = arcs_landing(notes, spans, by)
     hand = {c: sorted((n.t, n.d) for n in notes if n.c == c) for c in (0, 1)}
     times = {c: [t for t, _ in hand[c]] for c in (0, 1)}
     out = set()
@@ -402,8 +463,8 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
     before it may go, the copy is undone). No hand turns its block of a two-hand pose the hands cut moving together
     while the other hand's stays (the hands would cut it opposite ways): its blocks before the copy
     stay and the last of them goes, the first of its blocks after the copy that would turn goes (a
-    hook's: the copy's last block of that hand goes instead), and a copy that would turn one hand's
-    poses stays as it was. A bar whose hook or last hit the
+    hook's: the copy's last block of that hand goes instead; where none of them may go, the copy is
+    undone), and a copy that would turn one hand's poses stays as it was. A bar whose hook or last hit the
     earlier bar did not have, a copy that would make a hand hit too fast, or one that would leave
     hole_s or more without blocks where this bar has them (the earlier bar rests where this one
     plays), or one that would take a voice arc away (spans: a block in the way of the hand that
@@ -514,6 +575,11 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
             if held:
                 now = [(n.t, n.c, n.x, n.y, n.d) for n in notes]
                 held = [sp for sp in held if arc_lands(sp, sp["c"], now)]
+                # (no later than the next syllable as far as it is known, _land_limits, and no block put in the
+                # way of an arc whose way is clear now, arc_way_clear: until 1.9.1 neither was asked, and a copy
+                # could keep a span whose arc make_arcs then refused)
+                by_ = _land_limits(notes, held)
+                clear_ = {id(sp) for sp in held if arc_way_clear(sp, sp["c"], now)}
                 rest = [(n.t, n.c, n.x, n.y, n.d) for n in others]
             best = None
             for v in (("same",) if k in fixed else variants):
@@ -525,7 +591,8 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
                     if t0 - 0.02 <= sp["t0"] <= t1 + 0.02:       # (it starts in the copy: the hand with the block there)
                         has = {z[1] for z in cubes if abs(z[0] - sp["t0"]) < 0.02 and z[4] != 8}
                         c_ = c_ if c_ in has else next(iter(has)) if len(has) == 1 else None
-                    if c_ is None or not arc_lands(sp, c_, rest + cubes):
+                    if c_ is None or not arc_lands(sp, c_, rest + cubes, by_.get(id(sp))) \
+                            or (id(sp) in clear_ and not arc_way_clear(sp, c_, rest + cubes)):
                         lost = True
                         break
                 if lost:
@@ -627,7 +694,8 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
             # (what the copy changes, kept so a copy that takes a voice arc away after all, a block left
             # in its way, its start or landing block gone in mending the flow, or its start turned so it
             # lands on the same swing, is undone; until 1.9.0 a turned start broke a sung ending's arc)
-            landed = arcs_flowing(notes, spans)
+            lim_ = _land_limits(notes, spans)
+            landed = arcs_flowing(notes, spans, lim_)
             undo = (list(notes), {id(n): n.d for n in notes}, {kk: list(v_) for kk, v_ in by_bar.items()}, set(copied),
                     [(sp, sp.get("c")) for sp in spans or []])
             for n in to_turn:
@@ -706,8 +774,9 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
             runs_ = follow()
             # (a run that would still turn a hook's down cut up, its first swing and the hand's swing
             # before it both needed: the copy is undone, the hook keeps its down cut; until 1.9.0 the run
-            # was turned, and a shout came up)
-            spoiled = any(_spoils(r, keep) for r in runs_)
+            # was turned, and a shout came up. So is one that would still have the hands cut a two-hand pose
+            # opposite ways, no block of it free to go: until 1.9.1 it was turned all the same)
+            spoiled = any(_spoils(r, keep) for r in runs_) or _tearing(runs_, notes) is not None
             for run in runs_:
                 for n in run:
                     n.d = FLIP[n.d]
@@ -728,7 +797,7 @@ def replay_bars(notes: list, beats, bar: int, twins: dict, variants, min_gap: fl
                     for w_, n in zip(was, undo[0]):
                         w_.d = undo[1][id(n)]
                     stuck = _stuck_swings(notes, lo_, hi_, entry_win, top) > _stuck_swings(was, lo_, hi_, entry_win, top)
-            if spoiled or stuck or landed - arcs_flowing(notes, spans):
+            if spoiled or stuck or landed - arcs_flowing(notes, spans, lim_):
                 notes[:] = undo[0]
                 for n in notes:
                     n.d = undo[1][id(n)]
@@ -759,7 +828,9 @@ def mend_flow(notes: list, rest_s: float, keep_times=(), must_rest_s: float | No
     swing just before the run goes, so it arrives on the swing the run has and none turns). A run
     that would turn the down cut of a hook, a shout or the final hit up (they come down with both
     arms) is not turned either: its first swing goes, or where that is the hook's, the hand's swing
-    just before it.
+    just before it. Where none of those may go, the run stays as it is (a flow break is left, as
+    replay_bars leaves such a bar as it was): until 1.9.1 it was turned all the same, and a hook's,
+    a shout's or the final hit's down cut came up, or the hands cut a pose opposite ways.
     Returns how many blocks were turned or went."""
     from bsmap import FLIP
     keep = {round(float(t), 2) for t in keep_times}
@@ -799,7 +870,11 @@ def mend_flow(notes: list, rest_s: float, keep_times=(), must_rest_s: float | No
         gone_ = {id(x) for x in drop}
         notes[:] = [x for x in notes if id(x) not in gone_]
         fixed += len(drop)
-    for r in runs():
+    # (the runs left: none that would turn a hook's down cut up or tear a pose, with nothing free to go)
+    final = [r for r in runs() if not _spoils(r, keep)]
+    while (hit := _tearing(final, notes)) is not None:
+        final = [r for r in final if r is not hit[0]]
+    for r in final:
         for n in r:
             n.d = FLIP[n.d]
             fixed += 1

@@ -122,57 +122,121 @@ def arc_blocked(head: Note, tail: Note, notes: list[Note], window: float = 0.3) 
 
 
 def _clear_arc_way(head: Note, tail: Note, notes: list[Note], used: set, free_s: float = 0.3,
-                   diff: str | None = None) -> bool:
+                   diff: str | None = None, keep=(), taken=None) -> bool:
     """While one saber follows a held note on an arc, the other keeps the beat; where its blocks
     are in the arc's way, they step a lane or two outward (to their own side, a spot free for
     free_s, and one the difficulty allows: no top row on Easy and Normal, nothing at eye height
-    in the two middle lanes below Expert). True when that clears the way; otherwise nothing moves."""
+    in the two middle lanes below Expert). True when that clears the way; otherwise nothing moves.
+    Never a block in `used` (arc ends, chains' first blocks) nor one cut at one moment with another
+    of its hand (a stack, a pair of dots: stepped alone it would break their shape); never onto a
+    spot `taken(x, y, t)` says something else holds then (a chain's links); and no step that puts a
+    block in the way of an arc already made (keep: their (head, tail) blocks; arc_path_clear), or
+    the steps are taken back. Until 1.9.1 none of these was checked: a chain's first block stepped
+    aside and left its chain behind, one block of a stack stepped alone, and an arc made before was
+    crowded and went."""
     moved = []
     ok = True
     top = 1 if diff in ("Easy", "Normal") else 2
+    from bsmap import STACK_S
+    # (the arcs already made whose way a step here could reach, and whether it is clear now)
+    near = [(h, t) for h, t in keep if h.t < tail.t + 0.3 and t.t > head.t - 0.2 and not (h is head and t is tail)]
+    was = [arc_path_clear(h, t, notes) for h, t in near]
     for n in notes:
         if n.c == head.c or id(n) in used or not head.t + 0.05 < n.t < tail.t + 0.15:
             continue
         if arc_path_clear(head, tail, [n]):
             continue
+        if any(o is not n and o.c == n.c and abs(o.t - n.t) <= STACK_S for o in notes):
+            ok = False                                      # (a stack's block stays with its stack)
+            break
         step = -1 if n.c == 0 else 1
-        # (a lane or two outward; else a row up, there or a lane out)
+        # (a lane or two outward; else a row up, there or a lane out: the first spot that clears the way
+        # and keeps the arcs made before clear)
         for x, y in ((n.x + step, n.y), (n.x + 2 * step, n.y), (n.x, n.y + 1), (n.x + step, n.y + 1)):
             if not 0 <= x <= 3 or not 0 <= y <= min(top, 1 + (n.y >= 1)) \
                     or (x in (1, 2) and y == 1 and diff in ("Easy", "Normal", "Hard")) \
-                    or any(o is not n and abs(o.t - n.t) <= free_s and (o.x, o.y) == (x, y) for o in notes):
+                    or any(o is not n and abs(o.t - n.t) <= free_s and (o.x, o.y) == (x, y) for o in notes) \
+                    or (taken is not None and taken(x, y, n.t)):
                 continue
-            moved.append((n, n.x, n.y))
+            ox, oy = n.x, n.y
             n.x, n.y = x, y
-            if arc_path_clear(head, tail, [n]):
+            if arc_path_clear(head, tail, [n]) and all(arc_path_clear(h, t, notes) for (h, t), w in zip(near, was) if w):
+                moved.append((n, ox, oy))
                 break
+            n.x, n.y = ox, oy
         else:
             ok = False
             break
-    if ok and moved and arc_path_clear(head, tail, notes):
+    if ok and moved and arc_path_clear(head, tail, notes) \
+            and all(arc_path_clear(h, t, notes) for (h, t), w in zip(near, was) if w):
         return True
     for n, x, y in reversed(moved):
         n.x, n.y = x, y
     return False
 
 
+ARC_WAY_PAD_S = 0.1       # a block counts as on an arc's curve where the arc runs this long before or after it
+
+
+def _curve(head: Note, tail: Note) -> list[tuple[float, float, float]]:
+    """The curve of an arc from block head to block tail, in seconds (arc_path at 60 BPM, the blocks' times as
+    beats: one beat a second)."""
+    return arc_path({"b": head.t, "c": head.c, "x": head.x, "y": head.y, "d": head.d, "mu": 1,
+                     "tb": tail.t, "tx": tail.x, "ty": tail.y, "tc": tail.d, "tmu": 1, "m": 0}, 60.0)
+
+
 def arc_path_clear(head: Note, tail: Note, notes: list[Note]) -> bool:
-    """Nothing in an arc's way: no block on its curve while it runs, and none touching its landing
-    block, on the sides it arrives through, as it lands. (Blocks beside the curve are fine: while
-    one saber follows the voice on an arc, the other keeps the beat there.)"""
-    arc = {"b": head.t, "c": head.c, "x": head.x, "y": head.y, "d": head.d, "mu": 1,
-           "tb": tail.t, "tx": tail.x, "ty": tail.y, "tc": tail.d, "tmu": 1, "m": 0}
-    path = [arc_path(arc, 60.0)]                            # in seconds (60 BPM: one beat a second)
+    """Nothing in an arc's way: no block on its curve while it runs, where the arc is as the block
+    comes (on_arc_path, ARC_WAY_PAD_S either side: the blade reaches a little ahead of the hand), and
+    none touching its landing block, on the sides it arrives through, as it lands. (Blocks beside the
+    curve are fine: while one saber follows the voice on an arc, the other keeps the beat there.)
+    Until 1.9.1 a block next to any point of the curve counted, wherever the arc was as it came."""
+    path = [_curve(head, tail)]
     for n in notes:
         if n is head or n is tail or (n.c != head.c and (abs(n.t - head.t) < 0.01 or abs(n.t - tail.t) < 0.01)):
             continue                                        # (the other saber's block of a double at either end)
         if stack_mates(n, head) or stack_mates(n, tail):
             continue                                        # (a stack at an end: the same swing cuts it)
-        if head.t + 0.1 < n.t < tail.t - 0.1 and on_arc_path(path, n.t, n.x, n.y, near=0.9, pad_s=0.05):
+        if head.t + 0.1 < n.t < tail.t - 0.1 and on_arc_path(path, n.t, n.x, n.y, near=0.9, pad_s=ARC_WAY_PAD_S):
             return False
         if abs(n.t - tail.t) <= 0.15 and max(abs(n.x - tail.x), abs(n.y - tail.y)) <= 1 and (n.x, n.y) in arc_landing_cells(head, tail):
             return False
     return True
+
+
+def chain_cells(ch: dict) -> tuple[set, set]:
+    """A chain's (v3 dict: make_chains) cells: (its first block's and the ones its slices reach along its cut,
+    as make_chains keeps them free; the slices' alone)."""
+    vx, vy = VEC.get(ch.get("d", 8), (0, 0))
+    k = max(abs(ch["tx"] - ch["x"]), abs(ch["ty"] - ch["y"]))
+    links = {(ch["x"] + j * vx, ch["y"] + j * vy) for j in range(1, k + 1)}
+    return links | {(ch["x"], ch["y"])}, links
+
+
+def chains_at(notes: list[Note], chains: list[dict], sec_of=None) -> list[tuple[float, int, set, set]]:
+    """(time s, colour, every cell, the slices' cells: chain_cells) of each chain, timed by its first block
+    (sec_of(beat) where that is not found)."""
+    out = []
+    for ch in chains or []:
+        head = cube_at(notes, float(ch["b"]), ch["c"], spot=(ch["x"], ch["y"]))
+        t = head.t if head is not None else sec_of(float(ch["b"])) if sec_of is not None else None
+        if t is not None:
+            out.append((t, ch["c"], *chain_cells(ch)))
+    return out
+
+
+def over_chain(head: Note, tail: Note, spots: list) -> bool:
+    """Does the arc from block head to block tail run over a chain of the other hand (spots: chains_at):
+    one of its slices on the arc's curve where the arc runs as the chain is cut (on_arc_path, as a
+    block)? Until 1.9.1 nothing judged a chain's slices against an arc."""
+    path = None
+    for t, c, _, links in spots:
+        if c == head.c or not head.t - ARC_WAY_PAD_S <= t <= tail.t + ARC_WAY_PAD_S:
+            continue
+        path = path or [_curve(head, tail)]
+        if any(on_arc_path(path, t, x, y, near=0.9, pad_s=ARC_WAY_PAD_S) for x, y in links):
+            return True
+    return False
 
 
 def cube_at(notes: list[Note], b: float, c: int, tol: float = 0.002, spot: tuple | None = None) -> Note | None:
@@ -261,6 +325,38 @@ def landing_window(sp: dict) -> tuple[float, float]:
     return t1 - HELD_END_EARLY_S, t1 + ARC_TAIL_SLACK_S
 
 
+NEXT_SUNG_S = 0.15        # an arc over a voice span lands at most this long after the next syllable the voice attacks
+
+
+def next_sung(sp: dict, a=None) -> float | None:
+    """When the voice attacks its next syllable after a voice span of kind "arc" (a lead instrument's phrase: when
+    the lead plays its next note): from the song's analysis `a` (its separated voice, its lead), else the span's own
+    "next" when it carries one; None when neither tells."""
+    if a is None:
+        return sp.get("next")
+    if sp.get("lead"):
+        ld = getattr(a, "lead", None)
+        return ld.next_start(sp["t1"] - 0.05) if ld is not None else None
+    va = getattr(getattr(getattr(a, "voice", None), "a", None), "onsets", None)
+    nxt = [float(u) for u in (va if va is not None else []) if u >= sp["t1"] - 0.05]
+    return min(nxt) if nxt else None
+
+
+def span_lands(sp: dict, t0: float, t1: float, a=None) -> bool:
+    """Whether an arc over a voice span of kind "arc" (sp: a held note, a hook word, a sung ending, a lead's
+    phrase), from its first block at t0, lands on a block at t1 by make_arcs' timing: 0.4-2.8 s after it
+    starts (a sung ending's or a hook word's 0.2-5 s), in landing_window(sp), and not on over the next words:
+    by NEXT_SUNG_S after the next syllable the voice attacks (a lead's phrase: its next note; next_sung). One
+    rule for make_arcs, choreo.arc_lands and the One Saber build (until 1.9.1 each kept its own, and the other
+    two left out the next syllable)."""
+    short, long_ = (0.2, 5.0) if sp.get("tail") else (0.4, 2.8)
+    lo, hi = landing_window(sp)
+    if not short <= t1 - t0 <= long_ or not lo <= t1 <= hi:
+        return False
+    nx = next_sung(sp, a)
+    return nx is None or t1 <= nx + NEXT_SUNG_S
+
+
 def run_orphans(notes: list[Note], arcs: list[dict], gone: set) -> set:
     """The ids of arced bursts' links left alone once the links beside them go (gone: those arcs' ids, a block in
     their way: crowded_arcs). A link (an arc at most BURST_LINK_S long, timed by its blocks) that shares a block with
@@ -305,14 +401,45 @@ def arc_path(arc: dict, bpm: float, steps: int = 16) -> list[tuple[float, float,
     return out
 
 
+def arc_point(path: list, t: float) -> tuple[float, float]:
+    """Where an arc (its path: arc_path) is at moment t, in the path's own time: between the two points of
+    its curve around t; its first point before it starts, its last after it lands."""
+    if t <= path[0][0]:
+        return path[0][1], path[0][2]
+    for (ta, xa, ya), (tb, xb, yb) in zip(path, path[1:]):
+        if t <= tb:
+            f = (t - ta) / (tb - ta) if tb > ta else 1.0
+            return xa + f * (xb - xa), ya + f * (yb - ya)
+    return path[-1][1], path[-1][2]
+
+
 def on_arc_path(paths: list, t: float, x: float, y: float, near: float = 1.1, pad_s: float = 0.15) -> bool:
-    """Is (x, y) at moment t on or next to the path of one of the arcs (see arc_path)?"""
+    """Is (x, y) at moment t on or next to one of the arcs (see arc_path) where that arc runs at that
+    moment: within `near` of its curve from pad_s before t to pad_s after (the saber following it is
+    there then; a block or bomb next to a part of the curve the arc reaches at another moment is not in
+    its way). t and pad_s in the paths' own time (seconds, or beats for paths made at 60 BPM). Until
+    1.9.1 any point of the curve counted while the arc ran: a block or bomb by its far end as it began
+    was in its way (arcs refused, blocks stepped aside for nothing, marks in the preview and
+    fix_cubes.py)."""
     for path in paths:
-        if not path[0][0] - pad_s <= t <= path[-1][0] + pad_s:
+        t0, t1 = path[0][0], path[-1][0]
+        if not t0 - pad_s <= t <= t1 + pad_s:
             continue
-        if any(math.hypot(px - x, py - y) < near for _, px, py in path):
+        lo, hi = max(t0, t - pad_s), min(t1, t + pad_s)
+        pts = [arc_point(path, lo)] + [(px, py) for pt, px, py in path if lo < pt < hi] + [arc_point(path, hi)]
+        if any(_seg_dist(x, y, ax, ay, bx, by) < near for (ax, ay), (bx, by) in zip(pts, pts[1:])):
             return True
     return False
+
+
+def arc_cells(x: float, y: float) -> set[tuple[int, int]]:
+    """The grid cells (lane, row) a point of an arc's curve (arc_path) or of a chain's links is in: the
+    lane and row whose width holds it, both where it lies on the line between two (the curve's clipped
+    edge, 3.5, is lane 3's). Until 1.9.1 the walls rounded it half to even: 3.5 went to a lane 4 off the
+    grid (a wall in lane 3 stood over an arc swinging out past it) and 2.5 to lane 2 alone."""
+    lanes = {min(3, max(0, math.floor(x + 0.5))), min(3, max(0, math.ceil(x - 0.5)))}
+    rows = {min(2, max(0, math.floor(y + 0.5))), min(2, max(0, math.ceil(y - 0.5)))}
+    return {(lx, ly) for lx in lanes for ly in rows}
 
 
 def _sung(a, t: float) -> float:
@@ -354,6 +481,8 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
             cands.append((score, x, y))
     cands.sort(key=lambda z: -z[0])
     arcs, used = [], set()
+    made: list = []                                         # ((head, tail) blocks of the arcs made: a block
+    #                                                         stepped aside for a later one keeps out of their way)
     # first the voice's arc runs: each syllable's block linked to the next one of that hand
     heads: set = set()
     # a word sung twice in a row (a pair of doubles): each saber's block on the first word linked
@@ -374,6 +503,7 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
             heads.add(id(x))
             used.add(id(x))
             used.add(id(y))
+            made.append((x, y))
             arcs.append({"b": round(x.b, 4), "c": x.c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
                          "tb": round(y.b, 4), "tx": y.x, "ty": y.y, "tc": y.d, "tmu": 1, "m": 0})
     for sp in spans or []:
@@ -387,13 +517,25 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
             continue                                        # (two blocks are no burst: one arc between them reads as a stray)
         free_s = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3)
         mine = {id(n) for n in cubes}
-        for x, y in zip(cubes, cubes[1:]):
+        links = list(zip(cubes, cubes[1:]))
+        sung = [True] * len(links)
+        if getattr(a, "voice", None) is not None:
+            # (no link the voice does not sing through, by the audit's rule for every arc, audit.ARC_SUNG: a burst
+            # copied onto a moment the voice does not sing would get one over silence; nor one that would be left
+            # with no link beside it, a stray arc on its own, as run_orphans takes one; until 1.9.1 every link was
+            # made)
+            import audit as AU
+            sung = [AU.sung_share(a.voice, x.t, y.t) >= AU.ARC_SUNG for x, y in links]
+            sung = [ok and ((i > 0 and sung[i - 1]) or (i + 1 < len(sung) and sung[i + 1])) for i, ok in enumerate(sung)]
+        for (x, y), ok in zip(links, sung):
             others = [n for n in notes if id(n) not in mine or n is x or n is y]    # (its own blocks never block it)
-            if id(x) in heads or (not arc_path_clear(x, y, others) and not _clear_arc_way(x, y, others, used, free_s, diff)):
+            if not ok or id(x) in heads \
+                    or (not arc_path_clear(x, y, others) and not _clear_arc_way(x, y, others, used, free_s, diff, keep=made)):
                 continue
             heads.add(id(x))                                # one arc's last block starts the next one
             used.add(id(x))
             used.add(id(y))
+            made.append((x, y))
             arcs.append({"b": round(x.b, 4), "c": x.c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
                          "tb": round(y.b, 4), "tx": y.x, "ty": y.y, "tc": y.d, "tmu": 1, "m": 0})
     # then the voice's held notes: the saber that hit where the note starts follows it to its
@@ -409,25 +551,15 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
         if x is None or id(x) in heads:
             continue
         y = next((n for n in sorted(notes, key=lambda n: n.t) if n.c == x.c and n.t > x.t + 0.05), None)
-        # (a chain's last syllable or a hook word: a short last link is fine, landing near the end)
-        short = 0.2 if sp.get("tail") else 0.4
-        long_ = 5.0 if sp.get("tail") else 2.8                # (a sung ending is followed to where it stops)
-        if y is None or not short <= y.t - x.t <= long_ or not landing_window(sp)[0] <= y.t <= landing_window(sp)[1]:
-            continue
-        # ... and not on over the next words: it lands by the next syllable the voice attacks (a
-        # lead instrument's phrase: by its next note)
-        if sp.get("lead"):
-            nx = getattr(a, "lead").next_start(sp["t1"] - 0.05) if getattr(a, "lead", None) is not None else None
-            nxt = [nx] if nx is not None else []
-        else:
-            va = getattr(getattr(getattr(a, "voice", None), "a", None), "onsets", None)
-            nxt = [u for u in (va if va is not None else []) if u >= sp["t1"] - 0.05]
-        if nxt and y.t > min(nxt) + 0.15:
+        # (a chain's last syllable or a hook word: a short last link is fine, landing near the end; a
+        # sung ending is followed to where it stops) ... and not on over the next words: it lands by
+        # the next syllable the voice attacks (a lead instrument's phrase: by its next note): span_lands
+        if y is None or not span_lands(sp, x.t, y.t, a):
             continue
         tc, dot = (REVERSE[x.d], y.d) if y.d == 8 else (y.d, None)
         y.d = tc                                            # (its way judged as the arc comes in)
         try:
-            clear = arc_path_clear(x, y, notes) or _clear_arc_way(x, y, notes, used, {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3), diff)
+            clear = arc_path_clear(x, y, notes) or _clear_arc_way(x, y, notes, used, {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3), diff, keep=made)
         finally:
             if dot is not None:
                 y.d = dot
@@ -436,6 +568,7 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
         heads.add(id(x))
         used.add(id(x))
         used.add(id(y))
+        made.append((x, y))
         arcs.append({"b": round(x.b, 4), "c": x.c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
                      "tb": round(y.b, 4), "tx": y.x, "ty": y.y, "tc": tc, "tmu": 1, "m": 0})
     for score, x, y in cands:
@@ -443,6 +576,9 @@ def make_arcs(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, s
             break
         if id(x) in used or id(y) in used:   # one arc starts or ends on a note at most
             continue
+        if arc_blocked(x, y, notes) or not arc_path_clear(x, y, notes):
+            continue                         # (judged again: a block stepped aside for a voice arc above may
+        #                                      be in its way now; until 1.9.1 only as the blocks were at first)
         used.add(id(x))
         used.add(id(y))
         arcs.append({"b": round(x.b, 4), "c": x.c, "x": x.x, "y": x.y, "d": x.d, "mu": 1,
@@ -550,14 +686,21 @@ LEAD_CONNECT = {"Easy": 3, "Normal": 5, "Hard": 8, "Expert": 10, "ExpertPlus": 1
 
 
 def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str, rng: random.Random,
-                   character: dict | None = None) -> list[dict]:
+                   character: dict | None = None, chains: list | None = None) -> list[dict]:
     """Arcs linking a hand's cut to its next one while the voice sings on (or a lead instrument
     holds its note) between them: the flow arcs of official maps (1-2 beats long, from a cut to that
     hand's following cut, over legato singing or a bowed or held lead). On Expert and Expert+ the
     other hand may keep playing under one (a one-hand arc); arcs may follow one another on one
     hand (the bow going back and forth). How many follows the song (song_character's "arcs"):
     a song sung all through gets ARCS_SUNG per minute, counting the arcs it has; an instrumental
-    without a held lead none. Returns the new arcs (`arcs` is not changed)."""
+    without a held lead none. Returns the new arcs (`arcs` is not changed).
+    A chain's first block (chains: make_chains' dicts) starts and ends no arc and never steps aside,
+    nothing steps onto a chain's cells, and no arc runs over a chain of the other hand (over_chain).
+    Whether an arc's way is clear is judged as the blocks stand when it is picked, and the other
+    hand's blocks step aside only where every arc made before stays clear. Until 1.9.1 a chain's
+    first block could step away from its chain (the caller dropped the arcs ending on one only after
+    the steps), and the way was judged as the blocks stood before any stepped aside for an arc
+    picked earlier."""
     fac = (character or {}).get("arcs", 0.0)
     if fac <= 0 or len(notes) < 4:
         return []
@@ -572,6 +715,12 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
     heads = {(round(s["b"], 3), s["c"]) for s in arcs}
     tails = {(round(s["tb"], 3), s["c"]) for s in arcs}
     others_max = CONNECT_OTHER_HAND[diff]
+    spots = chains_at(notes, chains)                        # (the chains: time, colour, cells, slices' cells)
+    chained = {id(n) for ch in chains or [] for n in notes if n.c == ch["c"] and abs(n.b - float(ch["b"])) < 0.002}
+
+    def on_chain(x: int, y: int, t: float) -> bool:
+        """A cell a chain keeps free around its moment (make_chains: its first block's and its slices', half a beat)."""
+        return any(abs(t - tc) < 0.5 * beat and (x, y) in cells for tc, _, cells, _ in spots)
     cands = []
     for c in (0, 1):
         hand = sorted((n for n in notes if n.c == c), key=lambda n: n.t)
@@ -581,9 +730,11 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
                 continue
             if swing_parity(c, x.d) == swing_parity(c, y.d):
                 continue                                    # (an arc between two cuts the same way: a flow break)
-            if (round(x.b, 3), c) in heads or (round(y.b, 3), c) in tails:
+            if (round(x.b, 3), c) in heads or (round(y.b, 3), c) in tails or id(x) in chained or id(y) in chained:
                 continue
             if sum(1 for n in notes if n.c != c and x.t + 0.05 < n.t < y.t - 0.05) > others_max:
+                continue
+            if over_chain(x, y, spots):
                 continue
             fit = flow_fit(a, x.t, y.t)
             if fit < CONNECT_FIT:
@@ -591,13 +742,19 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
             clear = not arc_blocked(x, y, notes) and arc_path_clear(x, y, notes)
             # (over a lead instrument's phrase, as on the voice's held notes: the other hand's blocks
             # in the way may step outward, _clear_arc_way, when the arc is picked)
-            if not clear and not (ld is not None and ld.on(x.t, y.t) >= 0.5):
+            stepping = ld is not None and ld.on(x.t, y.t) >= 0.5
+            if not clear and not stepping:
                 continue
             score = fit + 0.25 * math.exp(-abs(dt / beat - 1.5)) + 0.25 * _sung(a, x.t) + 0.05 * rng.random()
-            cands.append((score, x, y, clear))
+            cands.append((score, x, y, stepping))
     cands.sort(key=lambda z: -z[0])
     ends = heads | tails
-    used = {id(n) for n in notes if (round(n.b, 3), n.c) in ends}    # (arc ends stay where they are)
+    used = {id(n) for n in notes if (round(n.b, 3), n.c) in ends} | chained    # (arc ends and chains stay where they are)
+    # (the arcs made before, by their blocks: a block stepped aside for a new arc keeps out of their way)
+    made = [(h, t) for s in arcs
+            for h, t in [(cube_at(notes, float(s["b"]), s["c"], spot=(s["x"], s["y"])),
+                          cube_at(notes, float(s["tb"]), s["c"], spot=(s["tx"], s["ty"])))]
+            if h is not None and t is not None]
     free_s = {"Easy": 0.6, "Normal": 0.5, "Hard": 0.45, "Expert": 0.3, "ExpertPlus": 0.25}.get(diff, 0.3)
     new: list[dict] = []
     nxt = {(round(s["b"], 3), s["c"]): (round(s["tb"], 3), s["c"]) for s in arcs}     # head -> tail
@@ -612,14 +769,19 @@ def connector_arcs(notes: list[Note], arcs: list[dict], a, bpm: float, diff: str
         while k in nxt:
             n, k = n + 1, nxt[k]
         return n
-    for score, x, y, clear in cands:
+    for score, x, y, stepping in cands:
         if len(new) >= want:
             break
         kx, ky = (round(x.b, 3), x.c), (round(y.b, 3), y.c)
         if kx in heads or ky in tails or run_through(kx, ky) > CONNECT_RUN_MAX:
             continue
-        if not clear and not arc_path_clear(x, y, notes) and not _clear_arc_way(x, y, notes, used, free_s, diff):
+        # (judged as the blocks stand now: one stepped aside for an arc picked before may be in this
+        # one's way)
+        if not (not arc_blocked(x, y, notes) and arc_path_clear(x, y, notes)) \
+                and not (stepping and (arc_path_clear(x, y, notes)
+                                       or _clear_arc_way(x, y, notes, used, free_s, diff, keep=made, taken=on_chain))):
             continue
+        made.append((x, y))
         used.update((id(x), id(y)))
         heads.add(kx)
         tails.add(ky)
@@ -794,13 +956,16 @@ def _flourish(a, t: float) -> int:
 
 
 def make_chains(notes: list[Note], a, bpm: float, diff: str, rng: random.Random, spans: list | None = None,
-                arc_ends: set | None = None, character: dict | None = None) -> list[dict]:
+                arc_ends: set | None = None, character: dict | None = None, arcs: list | None = None) -> list[dict]:
     """Chains (burst sliders: an arrow block and a trail of slices, all cut in one swing) on a burst
     in the song: a drum roll or quick flutter (find_rolls), a hard bass hit, or a flourish
     of the other instruments (a guitar or violin run) starting on a block.
     Shaped like official chains: the slices reach one or two cells on along the cut, arriving at
     once with the head (CHAIN_SPAN_BEATS). How many follows the song (song_character's "chains",
-    CHAINS_PER_MIN). arc_ends: (beat, color) of blocks arcs start or end on: no chain there."""
+    CHAINS_PER_MIN). arc_ends: (beat, color) of blocks arcs start or end on: no chain there. arcs: the
+    level's arcs (v3 dicts): no slice on the curve of the other hand's arc where it runs as the chain is
+    cut (on_arc_path, as a block in its way; a shorter chain where that clears it). Until 1.9.1 nothing
+    judged a chain's slices against an arc."""
     if diff not in CHAIN_LINK or len(notes) < 2:
         return []
     dur_min = (notes[-1].t - notes[0].t) / 60
@@ -812,6 +977,7 @@ def make_chains(notes: list[Note], a, bpm: float, diff: str, rng: random.Random,
     sc, reach = CHAIN_LINK[diff]
     by_c = {c: sorted((n for n in notes if n.c == c), key=lambda n: n.t) for c in (0, 1)}
     rolls = [t0 for t0, _, _ in find_rolls(a)]
+    paths = [(s["c"], arc_path(s, bpm)) for s in arcs or []]
     cands = []
     for n in notes:
         if n.d == 8 or (round(n.b, 4), n.c) in (arc_ends or set()):
@@ -835,6 +1001,9 @@ def make_chains(notes: list[Note], a, bpm: float, diff: str, rng: random.Random,
             cells = {(n.x + j * vx, n.y + j * vy) for j in range(1, k + 1)}
             if any(m is not n and abs(m.t - n.t) < 0.5 * beat and (m.x, m.y) in cells | {(n.x, n.y)} for m in notes):
                 continue
+            if any(c_ != n.c and any(on_arc_path([p_], n.t, cx, cy, near=0.9, pad_s=ARC_WAY_PAD_S) for cx, cy in cells)
+                   for c_, p_ in paths):
+                continue                                    # (its slices on the other hand's arc as it runs there)
             cands.append((why + 0.05 * rng.random(), n, tx, ty))
             break
     cands.sort(key=lambda z: -z[0])
@@ -996,20 +1165,29 @@ WALL_BOTH_PCT = 0.985     # ... on the very hardest, on both sides at once
 WALL_HIDE_S = 1.0         # (a wall's lane stays clear of blocks this long after it passes: it hides them; as check.py)
 
 
+class AccentWall(Wall):
+    """An accent wall (make_walls): the walls the dance's leans and crouches take the place of
+    (music_walls.body_walls tells them from the others by this kind; until 1.9.1 by their shape, one
+    lane wide on an outer lane, and a stretch with no beat lost its pulse and gate walls there)."""
+
+
 def make_walls(notes: list[Note], bombs: list[Bomb], a, bpm: float, diff: str, budget_s_per_min: float,
                rng: random.Random, arcs: list | None = None, character: dict | None = None,
                beats=None) -> list[Wall]:
     """Accent walls, the way official maps use them: short side-lane walls (a beat or less on the
     harder levels) that start on the song's hardest hits, on one side or, on the very hardest, both,
     while the blocks go on in the middle. Only in lanes with no block, bomb or arc path while the wall
-    passes and right after (it hides them). How much follows the song (song_character's "walls":
-    rock and EDM more, smooth songs hardly any), around the human maps' wall time per minute."""
+    passes and right after (it hides them): an arc's path in every lane its curve passes through
+    (arc_cells; until 1.9.1 rounded half to even, and the right edge of an arc swinging out past lane 3
+    counted as lane 4: a lane-3 wall could stand over it). How much follows the song (song_character's
+    "walls": rock and EDM more, smooth songs hardly any), around the human maps' wall time per minute.
+    Returns AccentWalls."""
     if len(notes) < 2:
         return []
     beat = 60.0 / bpm
     budget = budget_s_per_min * (character or {}).get("walls", 0.8) * (notes[-1].t - notes[0].t) / 60.0
     objs = [(n.t, n.x, n.y) for n in notes] + [(b.t, b.x, b.y) for b in bombs]
-    objs += [(t, int(round(x)), int(round(y))) for s in (arcs or []) for t, x, y in arc_path(s, bpm)]
+    objs += [(t, cx, cy) for s in (arcs or []) for t, x, y in arc_path(s, bpm) for cx, cy in arc_cells(x, y)]
     walls, used = [], 0.0
 
     def free(t0, t1, x):
@@ -1035,11 +1213,11 @@ def make_walls(notes: list[Note], bombs: list[Bomb], a, bpm: float, diff: str, b
         placed = False
         for x in sides:
             if free(t0, t0 + length, x):
-                walls.append(Wall(round(t0 * bpm / 60.0, 4), x, 0, round(length * bpm / 60.0, 4), 1, 5, t0, t0 + length))
+                walls.append(AccentWall(round(t0 * bpm / 60.0, 4), x, 0, round(length * bpm / 60.0, 4), 1, 5, t0, t0 + length))
                 used += length
                 placed = True
             elif len(sides) == 1 and free(t0, t0 + length, 3 - x):
-                walls.append(Wall(round(t0 * bpm / 60.0, 4), 3 - x, 0, round(length * bpm / 60.0, 4), 1, 5, t0, t0 + length))
+                walls.append(AccentWall(round(t0 * bpm / 60.0, 4), 3 - x, 0, round(length * bpm / 60.0, 4), 1, 5, t0, t0 + length))
                 used += length
                 placed = True
         if placed:
@@ -1074,7 +1252,7 @@ def clear_wall_entries(notes: list[Note], walls: list[Wall], bpm: float) -> int:
     """Walls are scenery: where one stands on the side a block's swing comes from, up to
     WALL_ENTRY_CUT_S before or after the block (fix_walls.py's window, so it finds nothing to cut in
     a generated level), the wall is cut short around that block (the longer part kept, dropped when
-    too short). Returns how many."""
+    too short; of the wall's own kind: an AccentWall stays one). Returns how many."""
     done = 0
     for _ in range(len(walls) * 2 + 5):
         hits = wall_entry_blocks(notes, walls, WALL_ENTRY_CUT_S - 0.005)
@@ -1085,7 +1263,7 @@ def clear_wall_entries(notes: list[Note], walls: list[Wall], bpm: float) -> int:
         t0, t1 = max(parts, key=lambda p: p[1] - p[0])
         walls.remove(w)
         if t1 - t0 >= 0.3:
-            walls.append(Wall(round(t0 * bpm / 60.0, 4), w.x, w.y, round((t1 - t0) * bpm / 60.0, 4), w.w, w.h, t0, t1))
+            walls.append(type(w)(round(t0 * bpm / 60.0, 4), w.x, w.y, round((t1 - t0) * bpm / 60.0, 4), w.w, w.h, t0, t1))
         done += 1
     return done
 

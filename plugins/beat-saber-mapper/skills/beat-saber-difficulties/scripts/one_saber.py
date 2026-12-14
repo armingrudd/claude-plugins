@@ -241,25 +241,42 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
         chosen = [m for m in chosen if m is fin or not (0.0 < fin["t"] - m["t"] < gap + 0.01)]
         if fin not in chosen:
             chosen = sorted(chosen + [fin], key=lambda m: m["t"])
-    # a held sung note: the saber follows it on an arc to its next block, the hits under it go
-    spans = []
+    if stop is not None:                                    # (no bar played again past the music's end)
+        chosen = [m for m in chosen if m["t"] <= stop + 0.05]
+    # a held sung note: the saber follows it on an arc to its next block, the hits under it go. Only
+    # where the arc lands on the hit after them by make_arcs' rules (elements.span_lands: in time, and
+    # before the next syllable sung on), and the walk and the timing keep its first and landing hit
+    # (arc_hits): until 1.9.1 the hits went whatever came of the arc (no hit to land on in time, its
+    # first or landing hit left out before a part that comes back, or taken out or moved by the timing),
+    # and the level kept a gap with neither blocks nor an arc
+    import elements as E
+    spans, arc_hits, planned = [], {}, []
     for sp in P.voice_spans(a, diff):
         h = next((m for m in chosen if -0.08 <= m["t"] - sp["t0"] <= 0.12), None)
         if h is None or not 0.4 <= sp["t1"] - h["t"] <= 2.8:
             continue
         under = [m for m in chosen if h["t"] + 0.05 < m["t"] < sp["t1"] - 0.1]
-        if any(P.is_priority(m) or m.get("final") for m in under):
+        if any(P.is_priority(m) or m.get("final") or id(m) in arc_hits for m in under):
+            continue                                        # (nor an arc's first or landing hit before it)
+        land = next((m for m in chosen if m["t"] > h["t"] + 0.05 and not any(m is u for u in under)), None)
+        span = {"kind": "arc", "c": HAND, "t0": h["t"], "t1": sp["t1"], "n": 1}
+        if land is None or not E.span_lands(span, h["t"], land["t"], a):
             continue
         chosen = [m for m in chosen if not any(m is u for u in under)]
-        spans.append({"kind": "arc", "c": HAND, "t0": h["t"], "t1": sp["t1"], "n": 1})
+        spans.append(span)
+        arc_hits.setdefault(id(h), set()).add("head")
+        arc_hits.setdefault(id(land), set()).add("land")
+        planned.append((h, land, span))
 
     lanes = lane_path(a, chosen, bar)
     poses = figure_cubes(chosen, figs, fig_bars, bar) if fig_bars else [None] * len(chosen)
     got: dict = {}
-    notes = walk(chosen, lanes, poses, twins, bar, diff, rng, bpm, got)
-    if stop is not None:                                    # (no bar played again past the music's end)
-        notes = [n for n in notes if n.t <= stop + 0.05]
-    P.on_the_music(notes, a, beats, bpm)
+    notes = walk(chosen, lanes, poses, twins, bar, diff, rng, bpm, got, arc_hits)
+    by_t = {n.t: n for n in notes}
+    arcs_ = [(by_t[h["t"]], by_t[land["t"]], span) for h, land, span in planned if h["t"] in by_t and land["t"] in by_t]
+    on_the_music(notes, a, beats, bpm, arcs_)
+    for head, _, span in arcs_:
+        span["t0"] = head.t                                 # (its first block as the timing left it)
     mend(notes, diff)
     offset = offset_for_reaction(bpm, tg["njs"], tg["reaction_ms"])
     hj, far = VW.jump(bpm, tg["njs"], offset)
@@ -276,9 +293,13 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
 
 
 def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: int, diff: str, rng,
-         bpm: float, info: dict | None = None) -> list[Note]:
+         bpm: float, info: dict | None = None, arc_hits: dict | None = None) -> list[Note]:
     """The blocks, one a hit, for one saber (see the module's notes). info gets how many came back
-    with a part that comes back (replayed) and from the dance's poses (posed)."""
+    with a part that comes back (replayed) and from the dance's poses (posed). arc_hits: {id(hit):
+    {"head", "land"}} of the hits a held note's arc starts or lands on (build_one_saber_level): never
+    left out, and a first block is no dot (an arc starts on a cut). Until 1.9.1 either could be left
+    out and a first block could be a dot: arcs lost with the hits under them gone."""
+    arc_hits = arc_hits or {}
     notes: list[Note] = []
     got = {"replayed": 0, "posed": 0}
     st = {"last": None, "sense": None, "kinds": {"v": 0, "h": 0, "g": 0}}
@@ -322,7 +343,9 @@ def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: 
         # the last hit before a part that comes back, where the saber would come into it on the
         # other swing than the part's first time: this hit is left out, so the part comes back as
         # it was (not turned over block by block); never a strong hit, the last one or a voice arc's
-        if i + 1 < len(chosen) and last is not None and not (P.is_priority(m) or m.get("final") or m.get("phrase")):
+        # (a hook line's held note, or a held note's arc's first or landing hit: arc_hits)
+        if i + 1 < len(chosen) and last is not None and not (P.is_priority(m) or m.get("final") or m.get("phrase")
+                                                             or id(m) in arc_hits):
             k1, off1 = where(i + 1)
             tw1 = twins.get(k1)
             if k1 != k and tw1 is not None and off1 in by_bar.get(tw1[0], {}) and chosen[i + 1]["t"] - last[0] < RESTART_S:
@@ -356,6 +379,8 @@ def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: 
         else:
             cand = flow_cube(st, d_last, p, lanes[i], m, diff, rng, dt, nxt)
         x, y, d = cand
+        if d == 8 and "head" in arc_hits.get(id(m), ()):    # (an arc starts on a cut: the one its swing brings)
+            d = FLIP[d_last] if d_last not in (None, 8) and swing_parity(HAND, FLIP[d_last]) == p else (1 if p == "fore" else 0)
         if d_last not in (None, 8) and d != 8 and round(angle(d_last, d)) == 135:
             st["sense"] = turn_sense(d_last, d)
         elif rest:
@@ -369,6 +394,45 @@ def walk(chosen: list[dict], lanes: list[float], poses: list, twins: dict, bar: 
     if info is not None:
         info.update(got)
     return notes
+
+
+def on_the_music(notes: list[Note], a: A.Audio, beats, bpm: float, arcs=()) -> bool:
+    """placement.on_the_music for one saber, with its held notes' arcs kept (arcs: (first block, landing
+    block, span) of each): an off-time block moves onto a sound in time or goes; an arc's first block is
+    never taken out and moves onto a sound at most (timing.plan_fixes' heads), its landing block only
+    snaps onto the beat (tails: only these, a One Saber level has no hook words' arcs), and neither
+    moves where the arc would no longer land by make_arcs' rules (elements.span_lands) while staying
+    clear of the blocks around it. Until 1.9.1 placement's own: either could go, after the hits under
+    the note had gone, and the blocks where the last two-hand level built had its hook words' arcs land
+    (left on the song's audio, a.hook_ends) only snapped onto the beat. Returns whether anything changed."""
+    import elements as E
+    import timing as TM
+    if len(beats) < 2 or not notes:
+        return False
+    music, grid = TM.for_build(a, beats)
+    heads = [h.t for h, _, _ in arcs]
+    tails = [land.t for _, land, _ in arcs]
+    moves, drops, _ = TM.plan_fixes([n.t for n in notes], music, grid, 60.0 / bpm, tails, heads)
+    for h, land, sp in arcs:
+        kh, kl = round(h.t, 4), round(land.t, 4)
+        if (kh in moves or kl in moves) and not E.span_lands(sp, moves.get(kh, h.t), moves.get(kl, land.t), a):
+            # (where they stood the arc lands: there, unless a block moved too near them)
+            final = [moves.get(round(n.t, 4), n.t) for n in notes if n is not h and n is not land
+                     and round(n.t, 4) not in drops]
+            if all(abs(f - n.t) >= TM.MIN_GAP_S for f in final for n in (h, land)):
+                moves.pop(kh, None)
+                moves.pop(kl, None)
+    if not moves and not drops:
+        return False
+    for n in list(notes):
+        k = round(n.t, 4)
+        if k in drops:
+            notes.remove(n)
+        elif k in moves:
+            n.t = moves[k]
+            n.b = n.t * bpm / 60.0
+    notes.sort(key=lambda n: (n.b, n.c))
+    return True
 
 
 def turn_sense(d0: int, d1: int) -> int:

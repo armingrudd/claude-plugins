@@ -272,7 +272,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   the run's first swing goes instead (every block after it already swings the other way from the
   one before), or, where the hook starts the run, the hand's swing just before it; where neither
   may go (each starts an arc or a chain), a bar played again stays as it was (until 1.9.0 the run
-  was turned and a shout came up for that hand). The last flow
+  was turned and a shout came up for that hand), and so does the run the flow mend would turn (a
+  flow break is left; until 1.9.1 it was turned all the same). The last flow
   pass (no turn under 90 degrees) never turns such a hit's cut either, sideways or into a dot: the
   hand's swing before it turns instead, or becomes a dot (until 1.9.0 a shout's down double could
   come out as a sideways cut and a dot).
@@ -637,15 +638,18 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   the part goes instead of its blocks being turned, its first block that would turn after the part
   goes (it comes in on the swing it has; a hook's or the final hit's stays, and then it sits the
   pose out; where the pose's block is a hook's too, the hand's swing just before goes, so it
-  arrives on the swing the pose needs and none of its blocks turns), and a part that would turn
-  one hand's poses stays as it was. The flow mend after the copies does the same. A bar whose
+  arrives on the swing the pose needs and none of its blocks turns; where none of them may go, the
+  part stays as it was, and the flow mend leaves the run as it is: until 1.9.1 both turned it), and
+  a part that would turn one hand's poses stays as it was. The flow mend after the copies does the same. A bar whose
   copy, with the blocks it leaves out, would leave two seconds without blocks where the bar has
   them (the earlier bar rested where this one plays) stays as it was. A part with the song's
   figures dances its earlier figures again and replays their blocks the same way. A copy never
   takes a voice arc away: each variant is checked against the arcs that land, and a part whose
-  copy (or the flow mend around it) would leave an arc with no block to start or land on, or turn
-  its first block so the arc starts and lands on the same swing, stays as it was (until 1.9.0 a
-  copy could turn a sung ending's first block, and its arc went).
+  copy (or the flow mend around it) would leave an arc with no block to start or land on, turn
+  its first block so the arc starts and lands on the same swing, put a block in the way of an arc
+  whose way is clear, or have it land later than the next syllable can come, stays as it was
+  (until 1.9.0 a copy could turn a sung ending's first block, and its arc went; until 1.9.1 a
+  block in its way and a late landing were not asked, and the arc went in the build).
 
 - **A dot is a swing, and resets come as often as in human maps** (built in): a dot is cut with
   a swing too, the one the flow needs (the other way from the hand's cut before it), as the game
@@ -672,7 +676,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   each held note (the other saber keeps the beat), and an arced burst on each run of re-sung
   syllables: ONE saber cuts a block on each syllable as quickly as they are sung (Expert+ every
   sixteenth, Normal about every other one), the blocks linked by arcs (continuing the arc of a note
-  held just before), while the other saber rests. Runs sung right after a held note come first, and
+  held just before; a link only where the voice sings through 60% of it, as the audit asks of every
+  arc, and never one left with no link beside it: until 1.9.1 every link was made, one over silence
+  where a burst was copied onto a moment the voice does not sing), while the other saber rests. Runs sung right after a held note come first, and
   a run in a repeat of a part that has one gets one too (every chorus). Never over a powerful double
   (the hook and the finale come first): a note sung on into one at its very end (0.15 s or less
   before the note ends, a hook word on its last syllable) lands on it, followed as far as the level
@@ -885,8 +891,11 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   check reports any. `fix_walls.py --only-generated` does the same to songs made before this rule.
 
 - **The other hand keeps clear of an arc** (built in): while one saber follows the voice on an
-  arc, the other plays at least a lane beyond it on its own side. An arc still left with a block
-  in its way when the level is finished (on its curve, or crowding where it lands) is taken out;
+  arc, the other plays at least a lane beyond it on its own side, and its chains keep their slices
+  off the arc's curve where it runs as they are cut (an arc runs over no chain of the other hand's
+  either; until 1.9.1 nothing judged a chain against an arc). An arc still left with a block
+  in its way when the level is finished (on its curve where the arc runs as the block comes, or
+  crowding where it lands; until 1.9.1 anywhere on its curve while it ran) is taken out;
   its blocks stay. An arced burst's link left alone once the links beside it go is taken out with
   them (on its own it reads as a hook word's arc landing short).
 
@@ -894,8 +903,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   the voice separated and timed lyrics; `voice_arcs.py`): where the arcs above leave one of these
   without an arc (as `audit.py` lists them: the level was too busy around it), one saber follows
   the voice and the other keeps the beat. The arc starts on that hand's block where the audit looks
-  for it: within 0.12 s of a held note's start, or 0.1 s before to 0.26 s after a sung ending's
-  start and early enough to cover three quarters of it. A held note with no block there takes the
+  for it: within 0.12 s of a held note's start, or 0.15 s before to 0.26 s after a sung ending's
+  start and early enough to cover three quarters of it (until 1.9.1 from 0.1 s before). A held note with no block there takes the
   hand's block up to 0.6 s before it, when the voice sings on from that block into the note (the
   audit counts such an arc too). That hand's blocks while the voice is followed make way (six at
   most, never an arc's end or a chain's first block), and a landing block goes on a sound near where
@@ -910,7 +919,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
   leaves a block out of time is not used, and an arc is kept only if the audit's items drop with
   it: one that does not is taken back and the next spot, cut or hand is tried.
   Where the hand's block there is a dot, it is turned into the cut the hand's flow brings it to
-  (the other swing from its last cut; down after a rest) and the arc starts on it. Where the hand
+  (the other swing from its last cut; down after a rest) and the arc starts on it; never one of a
+  pair of dots the hand cuts at once, nor a block of a stack turned alone (until 1.9.1 the other
+  block kept the old cut). Where the hand
   has no block there at all (the rhythm left the moment out, or a later pass took the block away
   to keep the flow or replay a bar: in 1.7.1 that was most of the sung endings left with no arc),
   one is added where the voice attacks the stretch (else on a clear sound there), in the hand's
@@ -937,7 +948,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
 - **Chains on bursts in the music** (built in): a chain is a sound that starts with a hit and
   runs on in a flutter: a drum roll (five or more even hits a thirty-second note apart), a hard
   bass hit, or a quick run of the other instruments (a guitar or violin flourish, from the
-  separated parts), each starting on a block whose hand is free right after. Cut in one swing as
+  separated parts), each starting on a block whose hand is free right after, its slices off the
+  curve of the other hand's arc where it runs then (a shorter chain where that clears it). Cut in one swing as
   official chains are: the slices reach one or two cells on along the cut and arrive with the
   head (1/24 beat after it). Per minute: Normal 0.5, Hard 1.5, Expert 2.5, Expert+ 3.5, times the
   song's kind (rock and hip-hop 1, four-on-the-floor 0.8, pop 0.7, ballad 0.3); a drum roll is
@@ -967,7 +979,9 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     next note), the other keeps the beat; Easy 4 up to Expert+ 12 a minute the lead plays, the
     longest first, after the voice's. Flow arcs follow it block to block too (Easy 3 up to Expert+ 12
     more a minute it plays), and as under the voice's held notes, the other hand's blocks in such an
-    arc's way step a lane outward when that clears it; official violin maps run 18-35 arcs a minute
+    arc's way step a lane outward when that clears it (never a chain's first block, a stack's block,
+    or onto a spot in another arc's way or on a chain: until 1.9.1 a chain's first block stepped
+    away, and the chain was left behind); official violin maps run 18-35 arcs a minute
     along its phrases. The report's `lead` says how long the lead plays where nobody sings.
   - **Arcs**: on held notes of the voice (above), and flow arcs: from a block to that hand's next
     block, cut the other way, 0.75-2.25 beats apart (0.4-2.4 s), where the voice sings on through
@@ -1162,7 +1176,10 @@ has every number):
   Expert+ with the saber resetting (cutting the same way twice) after a rest of 0.75 s or more
   (human One Saber levels reset after as little as half a second; the preview marks a reset that
   quick as a flow break, so a generated level waits longer).
-- A sung note held out: the saber follows it on an arc to its next block (the hits under it go).
+- A sung note held out: the saber follows it on an arc to its next block (the hits under it go), where
+  that block lands the arc by the two-hand levels' rules; the arc's first and landing blocks stay
+  through the repeats and the timing (until 1.9.1 the hits under the note went whatever came of the
+  arc, and the level could keep a gap with neither blocks nor an arc).
 - **Every block in sight** (`view.py`, the preview's own camera and grid): one saber keeps to a few
   lanes and the eye looks down them, so a middle-row block hides a bottom-row block coming 0.3-0.5 s
   after it in its lane, and a block on a spot hides the next one there for a while even past the
