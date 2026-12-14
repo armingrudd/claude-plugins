@@ -1664,6 +1664,11 @@ def on_model_beat(a: A.Audio, src, bpm: float, beats, info: dict | None = None):
             lo = [f"{mmss(t0)}-{mmss(t1)}" for t0, t1 in how["left_out"]]
             info["beat_model"]["left_out"] = (f"{', '.join(lo)}: its beat there sat off the beat on both sides of it (it "
                                               "followed another layer of the music): the beat carried across")
+        if how.get("not_followed"):
+            nf = [f"{mmss(t0)}-{mmss(t1)}" for t0, t1 in how["not_followed"]]
+            info["beat_model"]["not_followed"] = (f"{', '.join(nf)}: its beats there pulled the beat off the drums and "
+                                                  "the kick (the beat tracked from the onsets stands out more): the "
+                                                  "beat as tracked there")
         if how.get("tempo_changes"):
             # (the level keeps one BPM in its file: its blocks sit on the music's beat there all the same)
             ch = [f"{mmss(t0)}-{mmss(t1)} at {60.0 / b:.1f} BPM" for t0, t1, b in how["tempo_changes"]]
