@@ -6387,6 +6387,93 @@ def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_tempo_tail_checks() -> list[str]:
+    """A tempo map's tail past the last window music_phase trusts follows the tracked beats only where the music
+    keeps them (create_song.followed_tail), on made-up drums: a band that slows from 120 to 112 BPM after that
+    window gets a region at 112 from the bar line it slows on, every drum beat to the end on its own beat of the
+    map (until 1.9.1 the map ran on at 120, its last beats 3.6 beats off); a band that fades out into a held chord
+    while the tracker wanders at 114, and one that keeps 120 while the tracker drifts to 116, keep 120 to the end
+    (no grid of the tracked beats stands out of the onsets more than the running tempo's); and with the measure's
+    thresholds off those two do follow the tracker (so the test tells them apart)."""
+    import audio as A
+    CS = create_song
+    fails = []
+
+    def band(segs, fade=None, chord_from=None):
+        """Kick and snare by turns on the beats, a hi-hat on each eighth, from 1 s at (beats, BPM) segments; fade:
+        (t0, t1) the drums from full to silent; chord_from: a held chord from there on. The analysis, the beats."""
+        rng = np.random.default_rng(4)
+        times, t = [], 1.0
+        for n, bpm in segs:
+            for _ in range(n):
+                times.append(t)
+                t += 60.0 / bpm
+        y = (rng.standard_normal(int((t + 3.0) * SR)) * 0.002).astype(np.float32)
+        tt = np.arange(int(0.25 * SR)) / SR
+        kick = (np.sin(2 * np.pi * (110 * np.exp(-tt * 18) + 45) * tt) * np.exp(-tt * 14)).astype(np.float32)
+        snare = (rng.standard_normal(len(tt)) * np.exp(-tt * 22) * 0.5).astype(np.float32)
+        th = np.arange(int(0.05 * SR)) / SR
+        hat = (rng.standard_normal(len(th)) * np.exp(-th * 90) * 0.12).astype(np.float32)
+
+        def add(x, sound, g):
+            i = int(x * SR)
+            seg = sound[:max(0, len(y) - i)]
+            y[i:i + len(seg)] += seg * g
+        for k, x in enumerate(times):
+            g = 1.0 if fade is None else float(np.clip((fade[1] - x) / (fade[1] - fade[0]), 0.0, 1.0))
+            if g > 0:
+                add(x, kick if k % 2 == 0 else snare, g)
+                add(x, hat, g)
+                add(x + ((times[k + 1] if k + 1 < len(times) else x + 0.5) - x) / 2, hat, g)
+        if chord_from is not None:
+            tc = np.arange(len(y) - int(chord_from * SR)) / SR
+            pad = sum(np.sin(2 * np.pi * f * tc) for f in (220.0, 277.2, 329.6)) * 0.05 * np.minimum(1.0, tc / 2.0)
+            y[int(chord_from * SR):] += pad.astype(np.float32)
+        return A.analyze_array(y, SR), np.asarray(times)
+
+    def tracked(times, wander=None):
+        """The tracker's beats: the music's first 96 on the analysis's frames; then up to 30 ms off the music's,
+        or (wander: BPM) off a pulse of the tracker's own."""
+        rng = np.random.default_rng(9)
+        hop = A.HOP / SR
+        rest = times[96:] if wander is None else \
+            times[95] + 60.0 / wander * np.arange(1, int((times[-1] - times[95]) * wander / 60.0) + 1)
+        return np.concatenate([np.round(times[:96] / hop) * hop, rest + rng.uniform(-0.03, 0.03, len(rest))])
+
+    def tempo(regs):
+        return (regs[-1][3] - regs[-1][2]) / (regs[-1][1] - regs[-1][0]) * 60.0 if regs else 0.0
+    a, times = band([(96, 120.0), (52, 112.0)])
+    regs = CS.fit_tempo_map(tracked(times), 120.0, a, a.duration, 0, keep=True)
+    off = 99.0
+    if regs:
+        tm = CS.TempoMap(regs)
+        mb = np.array([tm.sec_to_beat(float(x)) for x in times]) - np.arange(len(times))
+        off = float(np.max(np.abs(mb[96:] - np.round(np.median(mb[20:80])))))
+    if off > 0.1:
+        fails.append(f"tempo map tail: a band that slows from 120 to 112 BPM after the last trusted window not "
+                     f"followed: the map ends at {tempo(regs):.2f} BPM, a drum beat {off:.2f} beats off its own")
+    for name, wander, kw in (("fades out into a held chord", 114.0, {"fade": (49.0, 55.0), "chord_from": 47.0}),
+                             ("keeps 120 BPM", 116.0, {})):
+        a, times = band([(96, 120.0), (52, 120.0)], **kw)
+        trk = tracked(times, wander)
+        regs = CS.fit_tempo_map(trk, 120.0, a, a.duration, 0, keep=True)
+        if abs(tempo(regs) - 120.0) > 0.05:
+            fails.append(f"tempo map tail: a band that {name} while the tracker goes at {wander:.0f} BPM: the map "
+                         f"ends at {tempo(regs):.2f} BPM, not on at 120")
+        own = CS.TAIL_CLEAR, CS.TAIL_GAIN
+        CS.TAIL_CLEAR, CS.TAIL_GAIN = 0.0, -1.0
+        try:
+            loose = CS.fit_tempo_map(trk, 120.0, a, a.duration, 0, keep=True)
+        finally:
+            CS.TAIL_CLEAR, CS.TAIL_GAIN = own
+        if abs(tempo(loose) - 120.0) <= 0.05:
+            fails.append(f"tempo map tail: a band that {name}: with the thresholds off the tracker at {wander:.0f} "
+                         f"BPM still not followed (the test cannot tell)")
+    print("tempo map tail: past the last trusted window a band that slows followed, a fade-out and a wandering "
+          "tracker not" if not fails else "tempo map tail: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -9700,6 +9787,7 @@ def main() -> int:
         fails += songbuild_r1_lrc_reader_checks(Path(tmp))
         fails += songbuild_r1_bar_for_lights_checks(wav)
         fails += songbuild_r1_moves_shape_checks(Path(tmp))
+        fails += songbuild_r1_tempo_tail_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

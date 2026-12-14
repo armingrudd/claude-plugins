@@ -594,6 +594,17 @@ TEMPO_GAIN = 0.05        # SNAP_S of the grid's lines than the one tempo (a trac
                          # band's steady beat makes a map that follows the tracker, the sounds off its lines)
 # (TEMPO_TOL_S: a block goes on a line within ON_LINE_S, and 8 ms leaves room for the analysis's own frame: at 12 ms
 # four drifting songs had 57-80% of their sounds on the map's lines, at 8 ms 61-87%, for a region or two more)
+# Past the last window music_phase trusts, the tracked beats' tempo there (searched TAIL_NEAR around their own, from
+# a bar line up to TAIL_BARS bars on, among the grids that count their clear gaps as counted_regions has it) goes on
+# only where the song's onsets stand out at its beats at least TAIL_CLEAR times their mean there and TAIL_GAIN more
+# than at the running tempo's beats: the music keeps it. Where nothing does (a fade-out, a quiet outro, a drumless
+# coda, the tracked beats off the music's beat) the running tempo goes on. (Ten songs' tails: the three followed came
+# to 1.30-2.11 times, 1.34-1.77 times the running tempo's, the drums part agreeing; the seven kept to at most 1.17
+# times the running tempo's.)
+TAIL_NEAR = 0.04
+TAIL_BARS = 4
+TAIL_CLEAR = 1.3
+TAIL_GAIN = 0.25
 
 
 def silence_edges(y: np.ndarray, sr: int) -> tuple[float, float] | None:
@@ -1087,7 +1098,8 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     the music: as few as do that (the wiki: BPM changes at downbeats, few and far apart, jumps not ramps;
     a stretch that one tempo cannot follow keeps the nearest and its blocks off the lines). No region counts
     a beat more or fewer than the music between its first and last windows (counted_regions: merged, else no
-    map). [] when the
+    map). Past the last window, the tracked beats' tempo where the music keeps it, else the running tempo
+    (followed_tail). [] when the
     music keeps within TEMPO_DRIFT_S of the one tempo's grid (grid_lead put it there), when the song's own
     sounds keep one place in the beat that close (onset_grid: a studio band; the tracker wanders), and when the map
     would not put TEMPO_GAIN more of the song's sounds (a.onsets, where its blocks go; the tracked beats when
@@ -1237,6 +1249,7 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     regions = counted_regions(regions, bt, K, T)
     if not regions:
         return []
+    regions = followed_tail(regions, bt, a, spb, m, (float(T[0]), float(T[-1])), float(end_s))
     regions = [tuple(round(float(v), 6) for v in r) for r in regions]
     tm = TempoMap(regions)
     ons = getattr(a, "onsets", None)
@@ -1246,6 +1259,82 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     if not keep and on_grid_share(pts, tm.sec_to_beat, spb, parts) \
             < on_grid_share(pts, lambda t: (t - ph) / spb, spb, parts) + TEMPO_GAIN:
         return []
+    return regions
+
+
+def onset_top(a: A.Audio) -> np.ndarray:
+    """The song's onset strength (a.flux) at each frame as Audio.strength reads it: the strongest within 35 ms."""
+    fl = np.asarray(a.flux, dtype=float)
+    w = max(1, int(round(0.035 / a.hop_s)))
+    pad = np.concatenate([np.zeros(w), fl, np.zeros(w)])
+    return np.max(np.stack([pad[i:i + len(fl)] for i in range(2 * w + 1)]), axis=0)
+
+
+def onset_standout(a: A.Audio, grid, span: tuple[float, float], top: np.ndarray) -> float | None:
+    """How the song's onsets stand out at a grid's beats: the mean of their strength there (top: onset_top) over
+    its mean over span, the stretch every grid compared is measured over. None for fewer than 4 beats or a
+    silent stretch. (Not against the points half a beat off: a grid half a beat or a tempo off finds quiet
+    places between a band's eighth notes there, and stood out more than the band's own beat.)"""
+    g = np.asarray(grid, dtype=float)
+    lo, hi = int(span[0] / a.hop_s), int(span[1] / a.hop_s) + 1
+    base = float(np.mean(top[lo:hi])) if hi > lo else 0.0
+    if len(g) < 4 or base <= 0:
+        return None
+    return float(np.mean(top[np.clip(np.round(g / a.hop_s).astype(int), 0, len(top) - 1)]) / base)
+
+
+def followed_tail(regions: list, beats, a: A.Audio, spb: float, m: int, span: tuple[float, float],
+                  end_s: float) -> list:
+    """fit_tempo_map's regions with the tail past the last window music_phase trusts (span: its first and last
+    samples' seconds) on the tracked beats' tempo there, where the music keeps it: a region from a bar line (the
+    running grid's last at or before span[1], or one up to TAIL_BARS bars on) to the song's end, at a tempo near the
+    tracked beats' (TAIL_NEAR): of those that count the tracked beats' clear gaps as counted_regions has it (no
+    region half a beat or more over or under them from span[0] to the last tracked beat: map_count_off), the one
+    the song's onsets stand out most at (onset_standout, from that first bar line to the last tracked beat).
+    Followed when they stand out there at least TAIL_CLEAR times and TAIL_GAIN more than at the running tempo's
+    beats; else the regions as they are, the running tempo on to the end (a fade-out, a quiet outro, a drumless
+    coda; the tracked beats off the music's beat there, at another level of it or wandering). Until 1.9.1 the
+    running tempo always went on, and a song whose band slowed down or sped up after its last trusted window
+    drifted off the grid, a beat or more by its end."""
+    if not regions or getattr(a, "flux", None) is None:     # (no onset strength to measure it by: as it is)
+        return regions
+    bt = np.sort(np.asarray(beats, dtype=float))
+    t0, t1, k0, k1 = regions[-1]
+    if k1 <= k0 or t1 <= t0 or not len(bt):
+        return regions
+    s_run = (t1 - t0) / (k1 - k0)
+    tm = TempoMap(regions)
+    kb0 = int(np.floor(tm.sec_to_beat(span[1]) + 1e-6))
+    kb0 -= (kb0 - m) % 4
+    while kb0 < k0 + TEMPO_MIN_BEATS:
+        kb0 += 4
+    t_b0, t_end = tm.beat_to_sec(kb0), float(bt[-1])
+    lo_b, hi_b = spb / (1 + TEMPO_STEP), spb * (1 + TEMPO_STEP)
+    gaps = np.diff(bt[bt >= t_b0 - 1e-6])
+    gaps = gaps[(gaps > lo_b) & (gaps < hi_b)]
+    if len(gaps) < TEMPO_MIN_BEATS or t_end - t_b0 < TEMPO_MIN_BEATS * s_run:
+        return regions
+    top, tail = onset_top(a), (t_b0, t_end)
+    run = onset_standout(a, [tm.beat_to_sec(k) for k in range(kb0, int(np.floor(tm.sec_to_beat(t_end))) + 1)],
+                         tail, top)
+    if run is None:
+        return regions
+    need = max(TAIL_CLEAR, run * (1 + TAIL_GAIN))
+    s_t = float(np.median(gaps))                            # (the tracked beats' own tempo there)
+    tries = []
+    for kb in range(kb0, kb0 + 4 * TAIL_BARS + 1, 4):
+        t_b = tm.beat_to_sec(kb)
+        head = [tm.beat_to_sec(k) for k in range(kb0, kb)]
+        for s_c in s_t * np.linspace(1 - TAIL_NEAR, 1 + TAIL_NEAR, 161):
+            if not lo_b <= s_c <= hi_b or t_end - t_b < TEMPO_MIN_BEATS * s_c:
+                continue
+            got = onset_standout(a, head + list(t_b + s_c * np.arange(0, int((t_end - t_b) / s_c) + 1)), tail, top)
+            if got is not None and got >= need:
+                tries.append((got, kb, t_b, float(s_c)))
+    for _, kb, t_b, s_c in sorted(tries, reverse=True):
+        new = regions[:-1] + [(t0, t_b, k0, float(kb)), (t_b, float(end_s), float(kb), kb + (float(end_s) - t_b) / s_c)]
+        if all(abs(x) < 0.5 for x in map_count_off(new, bt, (span[0], t_end))):
+            return new
     return regions
 
 
