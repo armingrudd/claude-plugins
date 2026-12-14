@@ -681,7 +681,7 @@ design", and so does what the build left without an arc on purpose (a held note 
 of voice arcs, singing under a dance danced on its words, a sung ending or hook word whose arc would take
 a powerful double's down cut, singing the arc maker found no way to follow, with each hand's reason: the
 build's record in the song's `.bsmapper/voice_record.json`, read while the song keeps the audio it was
-built on). Read those reasons too: a reason that comes up again and again is a fault to fix. Users notice arcs
+built on, or that audio written again on the same clock by `upgrade_song.py`). Read those reasons too: a reason that comes up again and again is a fault to fix. Users notice arcs
 that start or end off the voice and blocks off the beat at once, and stop
 reviewing. Mention problems in the user's human-made levels; fix them only when the user asks. For
 "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall art
