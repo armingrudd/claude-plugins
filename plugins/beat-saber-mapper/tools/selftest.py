@@ -4741,6 +4741,416 @@ def danced_again_checks() -> list[str]:
     return fails
 
 
+def _placement_r1_track(seconds: int = 24):
+    """For the placement checks below: a made-up drum track (120 BPM, kick and snare on the beats from the
+    fifth on, a hi-hat on each sixteenth between them), analysed, with no voice and no lyrics; its beats,
+    its tempo and the levels' statistics."""
+    import audio as A
+    import elements as E
+    sr, bpm = 22050, 120.0
+    beat = 60.0 / bpm
+    rng = np.random.default_rng(3)
+    y = np.zeros(seconds * sr, dtype=np.float32)
+
+    def add(t, s):
+        i = int(t * sr)
+        seg = s[:max(0, len(y) - i)]
+        y[i:i + len(seg)] += seg
+    tt = np.arange(int(0.25 * sr)) / sr
+    kick = (np.sin(2 * np.pi * (110 * np.exp(-tt * 18) + 45) * tt) * np.exp(-tt * 14)).astype(np.float32)
+    snare = (rng.standard_normal(len(tt)) * np.exp(-tt * 22) * 0.5).astype(np.float32)
+    hat = (rng.standard_normal(int(0.05 * sr)) * np.exp(-np.arange(int(0.05 * sr)) / sr * 90) * 0.2).astype(np.float32)
+    for b in range(4, int(seconds / beat) - 4):
+        add(b * beat, kick if b % 2 == 0 else snare)
+        for q in (1, 2, 3):
+            add(b * beat + q * beat / 4, hat)
+    a = A.analyze_array(y / max(1.0, float(np.abs(y).max())), sr)
+    a.src, a.voice, a.lead, a.instrumental = None, None, None, False
+    a.lyrics, a.words, a.hook_words, a.hook_offset = [], [], set(), 0.0
+    beats = np.arange(0.0, seconds, beat)
+    a.character = E.song_character(a, A.music_profile(a, beats, bpm))
+    return a, beats, bpm, create_song.load_stats()
+
+
+def _placement_r1_build(a, beats, bpm, stats, diff, **mocks):
+    """One level built from the made-up track (placement.build_level, seed 1), the song's parts found to
+    repeat nowhere and no echo of its ending anywhere (the loop sounds the same throughout), the placement
+    functions named in mocks stood in for."""
+    import contextlib
+    import random
+    from unittest import mock
+    import placement as P
+    tg = create_song.level_targets(stats, diff)
+    with contextlib.ExitStack() as st:
+        st.enter_context(mock.patch.object(P.choreo, "song_twins", lambda *a_, **k_: {}))
+        mocks = {"mark_finale_echoes": lambda *a_, **k_: [], **mocks}
+        for name, fn in mocks.items():
+            st.enter_context(mock.patch.object(P, name, fn))
+        lv, _ = P.build_level(a, beats, stats, diff, random.Random(1), bpm, tg, None, 0)
+    return lv, tg
+
+
+def placement_r1_easy_endings_checks() -> list[str]:
+    """An Easy level comes out the same whatever was built before it on the song's audio: the sung line
+    endings another level planned are not followed there, nor do they keep a hand resting (until 1.9.1 they
+    were left on the audio, and Easy, which plans none, used the last level's: a calmer Easy rebuilt after
+    the others followed that level's endings), and Easy sets the song's sung endings as every level does;
+    where they are unset (None, as audit.py leaves them), a level's held notes are listed all the same.
+    The made-up drum track; the endings made up."""
+    import types
+    from unittest import mock
+    import placement as P
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track()
+    lv0, _ = _placement_r1_build(a, beats, bpm, stats, "Easy")
+    hits = sorted({round(n.t, 3) for n in lv0.notes})
+    t0 = hits[len(hits) // 2]
+    t1 = next((t for t in hits if t >= t0 + 1.2), None)
+    if t1 is None:
+        return ["easy endings: the made-up Easy level has too few blocks to try"]
+    # (what a level built before leaves behind: an ending from one of Easy's hits to a later one)
+    a.phrase_tails, a.phrase_reach, a.phrase_stretches = [(t0, t1)], [(t0, t1)], [(t0, t1)]
+    a.phrase_stops = {(round(t0, 3), round(t1, 3)): t1}
+    lv1, _ = _placement_r1_build(a, beats, bpm, stats, "Easy")
+
+    def shown(lv):
+        return [(round(n.t, 3), n.c, n.x, n.y, n.d) for n in sorted(lv.notes, key=lambda n: (n.t, n.c, n.y))]
+    if shown(lv1) != shown(lv0) or [f["kind"] for f in lv1.vocal_spans] != [f["kind"] for f in lv0.vocal_spans]:
+        fails.append(f"easy endings: an Easy level built after another level's sung endings were planned differs from "
+                     f"one built before ({len(lv1.notes)} blocks, not {len(lv0.notes)}; arcs "
+                     f"{[(round(f['t0'], 2), round(f['t1'], 2)) for f in lv1.vocal_spans]})")
+    # Easy sets the song's sung endings (a held note's arc goes nowhere inside one), as every level does
+    fa = types.SimpleNamespace(voice=types.SimpleNamespace(holds=[], runs=[]), lyrics=[], words=[], duration=60.0,
+                               hook_words=set(), phrase_stretches=[(1.0, 2.0)])
+    with mock.patch.object(P, "line_end_phrases", lambda a_: [[{"t": 30.0, "end": 31.0}, {"t": 31.0, "end": 31.6}]]):
+        P.mark_voice_runs([], fa, "Easy", 0.571)
+    if fa.phrase_stretches != [(30.0, 31.6)]:
+        fails.append(f"easy endings: Easy leaves the sung endings another level set ({fa.phrase_stretches}), not the "
+                     f"song's own [(30.0, 31.6)]")
+    # the held notes a level follows, where audit.py has left the song's sung endings unset (None): until
+    # 1.9.1 that failed
+    fn = types.SimpleNamespace(voice=types.SimpleNamespace(holds=[{"t": 5.0, "end": 6.5}]), lyrics=[], duration=60.0,
+                               hook_words=set(), phrase_stretches=None)
+    try:
+        got = [(x["t0"], x["t1"]) for x in P.voice_spans(fn, "Expert", every=True)]
+    except TypeError as e:
+        got = str(e)
+    if got != [(5.0, 6.5)]:
+        fails.append(f"easy endings: with the sung endings unset the held note's arc is {got}, not [(5.0, 6.5)]")
+    print("easy endings: Easy builds the same after any level; its sung endings are the song's" if not fails
+          else "easy endings: FAILED")
+    return fails
+
+
+def placement_r1_hook_offset_checks() -> list[str]:
+    """--hook-offset moves the hook and the words placed after it, not the other lines: a line that does not
+    sing the hook keeps its first word's double where the word aligner puts it (until 1.9.1 every line's
+    moved, wherever the aligner was sure of its first word), and a line opening with the hook word has its
+    first word's double moved, also where the aligner did not place it (until 1.9.1 not), on the voice's
+    entry moved. Made-up lines and words; the hook's sound found nowhere (stood in for)."""
+    import types
+    from unittest import mock
+    import placement as P
+    fails = []
+    beat = 0.5
+    lyr = [(2.0, "mira tolu sen", 3.8), (4.0, "zuna kesa lo", 5.8), (6.0, "kano veli dara", 7.8),
+           (8.0, "zuna peri do", 9.8)]
+    words = [{"t": 2.0, "end": 2.3, "word": "mira", "line": 0, "k": 0, "score": 0.95},
+             {"t": 4.0, "end": 4.3, "word": "zuna", "line": 1, "k": 0, "score": 0.95}]
+    hop = 0.01
+    rms = np.zeros(1200)
+    for s0, s1 in ((2.0, 3.8), (4.0, 5.8), (6.0, 7.8), (8.125, 9.8)):   # (the last line's voice comes in an eighth late)
+        rms[int(s0 / hop):int(s1 / hop)] = 1.0
+    keep = lambda *a_, **k_: a_[2]                          # noqa: E731  (the hits as they are)
+    got = {}
+    for off in (0.0, 0.25):
+        ms = [{"t": k * beat / 4, "grid_t": k * beat / 4, "pos": k / 4.0, "sub": 1.0 if k % 4 == 0 else 0.55 if k % 2 == 0 else 0.25,
+               "metric": 1.0 if k % 4 == 0 else 0.5 if k % 2 == 0 else 0.25, "pct": 0.8, "low": 0.5, "high": 0.5,
+               "sing": 0.8, "sing_lead": 0.8, "groove": 0.0, "in_groove": False, "sing_mix": 0.5} for k in range(96)]
+        voice = types.SimpleNamespace(a=types.SimpleNamespace(rms=rms, hop_s=hop, frame=lambda t: int(round(t / hop))),
+                                      rough=[], notes=[], holds=[], runs=[])
+        a = types.SimpleNamespace(voice=voice, voice_attacks=np.array([2.0, 4.0, 6.0, 8.125]), hook_offset=off,
+                                  hook_words={"zuna"}, words=words, lyrics=lyr, spare_moments=[])
+        with mock.patch.object(P, "hook_moments", lambda *a_, **k_: []), mock.patch.object(P, "hooks_from_words", keep), \
+                mock.patch.object(P, "stamp_hooks_on_repeats", keep), mock.patch.object(P, "hooks_from_lines", keep), \
+                mock.patch.object(P, "shouts_on_voice", keep):
+            P.mark_lyric_lines(ms, a)
+        got[off] = [round(m["t"], 3) for m in ms if m.get("lyric")]
+    if got[0.0] != [2.0, 4.0, 6.0, 8.125] or got[0.25] != [2.0, 4.25, 6.0, 8.375]:
+        fails.append(f"hook offset: the lines' first words at {got[0.0]} s, moved 0.25 s by --hook-offset to {got[0.25]} s "
+                     f"(not [2.0, 4.0, 6.0, 8.125] and [2.0, 4.25, 6.0, 8.375]: only the lines opening with the hook move)")
+    print("hook offset: only the hook lines' first words move with --hook-offset" if not fails else "hook offset: FAILED")
+    return fails
+
+
+def placement_r1_burst_double_checks() -> list[str]:
+    """A powerful double sung inside an arced burst (made up: a hook word on a beat between the burst's
+    syllables) gets both hands, and no burst runs over it: until 1.9.1 the burst kept both hands busy to its
+    last syllable, and the double had no block at all. The made-up drum track; the hook and the burst stood
+    in for."""
+    import placement as P
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track()
+    moms = P.candidate_moments(a, beats, 0)
+    hook = min((m for m in moms if m["sub"] == 1.0), key=lambda m: abs(m["t"] - 8.5))["t"]
+    run = [m["t"] for m in moms if 0.0 < abs(m["t"] - hook) <= 0.65]
+
+    def lyr(ms, a_):
+        for m in ms:
+            if abs(m["t"] - hook) < 0.005:
+                m["lyric"], m["sing"], m["sing_lead"] = "hook", 1.0, 1.0
+
+    def runs(ms, a_, *r, **k):
+        for m in ms:
+            if any(abs(m["t"] - x) < 0.005 for x in run):
+                m["burst"], m["run"] = True, 1
+        return 1
+    lv, _ = _placement_r1_build(a, beats, bpm, stats, "Expert", mark_lyric_lines=lyr, mark_voice_runs=runs)
+    at = sorted(n.c for n in lv.notes if abs(n.t - hook) < 0.01)
+    over = [(round(f["t0"], 2), round(f["t1"], 2)) for f in lv.vocal_spans if f["kind"] == "arcrun" and f["t0"] < hook < f["t1"]]
+    if at != [0, 1] or over:
+        fails.append(f"burst over a double: the hook at {hook:.2f} s inside a burst is cut by hands {at}, not both "
+                     f"(bursts over it: {over})")
+    print("burst over a double: the double keeps both hands, the burst stops before it" if not fails
+          else "burst over a double: FAILED")
+    return fails
+
+
+def placement_r1_easy_turn_checks() -> list[str]:
+    """smooth_turns on Easy never turns a hook's, the finale's or the last hit's block (fixed_ids) to mend the
+    turn after it: the hit keeps its cut and the turn stays (until 1.9.1 Easy turned the hook's powerful down
+    double up). Made up: a hook's down double, red down again half a second later beside a blue left cut."""
+    import placement as P
+    from bsmap import Note
+    fails = []
+
+    def nt(t, x, y, c, d):
+        return Note(t * 2.0, x, y, c, d, 0, t)
+    for diff, red_next in (("Easy", 1), ("Normal", 8)):
+        ns = [nt(1.0, 1, 0, 0, 1), nt(1.0, 2, 0, 1, 1), nt(1.5, 1, 0, 0, 1), nt(1.5, 2, 0, 1, 2)]
+        P.smooth_turns(ns, diff, 10.0, frozenset(), frozenset({id(ns[0]), id(ns[1])}))
+        if (ns[0].d, ns[1].d, ns[2].d) != (1, 1, red_next):
+            fails.append(f"easy turns: on {diff} the hook's down double came out cut {ns[0].d}/{ns[1].d} (red's next "
+                         f"{ns[2].d}), not 1/1 ({red_next})")
+    print("easy turns: a hook's double keeps its cut on Easy too" if not fails else "easy turns: FAILED")
+    return fails
+
+
+def placement_r1_partner_flow_checks() -> list[str]:
+    """smooth_turns turns a same-way double's other block with it only where that hand still flows into its
+    own next cut (until 1.9.1 only its cut before was checked, and one pass left the other hand turning 45
+    degrees into its next cut, a flow break). Made up: red up, then red and blue down-right together, red
+    left after; blue down-right before."""
+    import placement as P
+    from bsmap import Note
+    fails = []
+
+    def nt(t, x, y, c, d):
+        return Note(t * 2.0, x, y, c, d, 0, t)
+    ns = [nt(1.0, 0, 0, 0, 0), nt(1.5, 0, 0, 0, 7), nt(2.0, 0, 1, 0, 2), nt(1.0, 3, 0, 1, 7), nt(1.5, 3, 0, 1, 7)]
+    P.smooth_turns(ns, "Expert", 18.0)
+    breaks = []
+    for c in (0, 1):
+        mine = sorted((n for n in ns if n.c == c), key=lambda n: n.t)
+        breaks += [(c, p.t, n.t) for p, n in zip(mine, mine[1:])
+                   if n.t - p.t < 1.0 and 8 not in (p.d, n.d) and P.turn_angle(p.d, n.d) < 90]
+    if breaks:
+        fails.append(f"partner flow: one pass of smooth_turns leaves flow breaks (hand, from, to): {breaks}")
+    print("partner flow: the other hand of a double turns only where it still flows" if not fails else "partner flow: FAILED")
+    return fails
+
+
+def placement_r1_burst_rhythm_checks() -> list[str]:
+    """A bar that plays another bar again keeps an arced burst's syllables a sixteenth apart on a calmer
+    level too (repeat_rhythm: two syllables of one burst are as close as the rhythm took them; until 1.9.1
+    every hit was held the level's smallest gap apart, and one step calmer on Expert every other syllable
+    went). Made-up moments."""
+    import types
+    import placement as P
+    fails = []
+    moms = [{"t": k * 0.125, "pos": k / 4.0, "pct": 0.8} for k in range(64)]
+    burst = [m for m in moms if 4.0 <= m["pos"] <= 4.75]
+    for m in burst:
+        m["burst"], m["run"] = True, 1
+    chosen = sorted([m for m in moms if m["pos"] in (0, 1, 2, 3, 8, 9, 10)] + burst, key=lambda m: m["t"])
+    for gap in (0.117, 0.117 * 1.1):
+        kept = [m["t"] for m in P.repeat_rhythm(chosen, moms, types.SimpleNamespace(spare_moments=[]), 0, {2: (0, 1.0)}, gap)
+                if m.get("run") == 1]
+        if kept != [2.0, 2.125, 2.25, 2.375]:
+            fails.append(f"burst rhythm: with the smallest gap {gap:.3f} s the burst keeps {kept}, not all four syllables")
+    print("burst rhythm: a burst keeps its syllables in a bar played again" if not fails else "burst rhythm: FAILED")
+    return fails
+
+
+def placement_r1_hook_landing_checks() -> list[str]:
+    """A hook word's arc never lands so close before the next of the song's biggest hits (a stab of the
+    ending's figure come again, a shout) that its hand could not come back down on it with the other: with
+    every hit where the word stops that close, it lands on that big hit itself, or is not followed (until
+    1.9.1 such a hit was taken all the same, and the big hit came out one-handed). Expert+, the made-up drum
+    track; the hook, the stab and the word, sung to 0.05 s before the stab, stood in for."""
+    import placement as P
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track()
+    moms = P.candidate_moments(a, beats, 0)
+    hook = min((m for m in moms if m["sub"] == 1.0), key=lambda m: abs(m["t"] - 6.5))["t"]
+    stab = min((m for m in moms if m["sub"] == 1.0), key=lambda m: abs(m["t"] - 7.5))["t"]
+
+    def lyr(ms, a_):
+        for m in ms:
+            if abs(m["t"] - hook) < 0.005:
+                m["lyric"], m["sing"], m["sing_lead"] = "hook", 1.0, 1.0
+            if abs(m["t"] - stab) < 0.005:
+                m["stab"] = True
+
+    def spans(a_, ts):
+        return [{"kind": "arc", "t0": t, "t1": stab - 0.05, "n": 1, "tail": True, "hookword": True, "attack": t}
+                for t in ts if abs(t - hook) < 0.005]
+    lv, tg = _placement_r1_build(a, beats, bpm, stats, "ExpertPlus", mark_lyric_lines=lyr, hook_word_spans=spans)
+    at = sorted(n.c for n in lv.notes if abs(n.t - stab) < 0.01)
+    near = max(0.3, tg["min_hand_gap"] + 0.05)
+    crowd = [(round(f["t0"], 2), round(f["t1"], 2)) for f in lv.vocal_spans
+             if f["kind"] == "arc" and 0.02 < stab - f["t1"] < near]
+    if at != [0, 1] or crowd:
+        fails.append(f"hook landing: the stab at {stab:.2f} s is cut by hands {at}, not both (arcs landing just "
+                     f"before it: {crowd})")
+    print("hook landing: a hook word's arc never lands just before a big hit" if not fails else "hook landing: FAILED")
+    return fails
+
+
+def placement_r1_burst_attacks_checks() -> list[str]:
+    """An arced burst sung outside the lyric lines (an ad-lib after the last line) keeps its syllables after a
+    line's sung ending that has no hit to land on: its syllables are matched to all of the voice's attacks
+    (until 1.9.1 such an ending switched them to the attacks inside the lines, and the burst was lost).
+    Made-up moments, voice and ending."""
+    import types
+    from unittest import mock
+    import placement as P
+    fails = []
+
+    def mo(t, sub=0.25):
+        return {"t": t, "grid_t": t, "pos": t * 2.0, "sub": sub, "metric": sub, "pct": 0.8, "low": 0.5, "high": 0.5,
+                "sing": 0.8, "sing_lead": 0.8, "groove": 0.0, "in_groove": False, "sing_mix": 0.5}
+    syl = [7.0, 7.125, 7.25, 7.375]
+    moms = [mo(t, 1.0) for t in (1.0, 1.5, 2.0, 2.5)] + [mo(t) for t in syl] + [mo(t, 1.0) for t in (8.0, 8.5)]
+    voice = types.SimpleNamespace(holds=[], runs=[[{"t": t} for t in syl]], a=types.SimpleNamespace(onsets=np.array([1.0, 2.0] + syl)))
+    a = types.SimpleNamespace(voice=voice, voice_attacks=np.array([1.0, 2.0]), lyrics=[(1.0, "mira tolu sen", 2.5)],
+                              words=[], duration=20.0, hook_words=set())
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), \
+            mock.patch.object(P, "line_end_arcs", lambda *a_, **k_: [(3.0, 3.8, 2.9)]), \
+            mock.patch.object(P, "repeat_twins", lambda *a_, **k_: {}):
+        P.mark_voice_runs(moms, a, "Expert", 0.231)
+    got = [m["t"] for m in moms if m.get("run")]
+    if got != syl:
+        fails.append(f"burst attacks: after a sung ending with no hit to land on, the burst outside the lines keeps {got}, "
+                     f"not {syl}")
+    print("burst attacks: a burst outside the lines keeps its syllables" if not fails else "burst attacks: FAILED")
+    return fails
+
+
+def placement_r1_made_up_marks_checks() -> list[str]:
+    """A block made up for a sung ending's arc to start or land on (no hit there) takes the nearest moment's
+    measures and none of its marks: next to a shout, it is no shout (until 1.9.1 it copied the shout's mark,
+    and a dance figure counted a shout that was not there). Made-up moments, voice and ending."""
+    import types
+    from unittest import mock
+    import placement as P
+    fails = []
+
+    def mo(t, **k):
+        return {"t": t, "grid_t": t, "pos": t * 2.0, "sub": 1.0, "metric": 1.0, "pct": 0.8, "low": 0.5, "high": 0.5,
+                "sing": 0.8, "sing_lead": 0.8, "groove": 0.0, "in_groove": False, "sing_mix": 0.5, **k}
+    moms = [mo(4.0), mo(4.25), mo(4.7, lyric="hook", shout=True), mo(5.35), mo(5.6), mo(7.05, lyric="hook", shout=True),
+            mo(7.3), mo(7.55)]
+    voice = types.SimpleNamespace(holds=[], runs=[], a=types.SimpleNamespace(onsets=np.array([4.7, 5.0, 6.5, 7.05])))
+    a = types.SimpleNamespace(voice=voice, voice_attacks=np.array([5.0, 6.5]), lyrics=[], words=[], duration=20.0,
+                              hook_words=set())
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), \
+            mock.patch.object(P, "line_end_arcs", lambda *a_, **k_: [(5.0, 6.6, 4.9)]), \
+            mock.patch.object(P, "repeat_twins", lambda *a_, **k_: {}):
+        P.mark_voice_runs(moms, a, "Expert", 0.231)
+    made = [m for m in moms if m["t"] in (5.0, 6.5)]
+    shouts = [m["t"] for m in moms if m.get("shout")]
+    if len(made) != 2 or shouts != [4.7, 7.05] or any(m.get("lyric") for m in made):
+        fails.append(f"made-up marks: blocks made up for a sung ending at {[m['t'] for m in made]}; shouts at {shouts}, "
+                     f"not only [4.7, 7.05]")
+    print("made-up marks: a block made up next to a shout is no shout" if not fails else "made-up marks: FAILED")
+    return fails
+
+
+def placement_r1_ending_beat_checks() -> list[str]:
+    """"About a beat" in a line's sung ending (OH_REATTACK_BEATS: an exclamation sung again later than that
+    starts its arc with the held note) is measured on the level's beat, which build_level hands down: with
+    the song's beat estimated at 3:2 of it (a 120 BPM level whose sound reads as 80 BPM), an "oh" sung again
+    0.75 s (a beat and a half) after the held word starts the arc at the word (until 1.9.1 the estimate was
+    the measure, and the arc started a beat and a half late). Made-up ending and track."""
+    import types
+    from unittest import mock
+    import placement as P
+    fails = []
+    fa = types.SimpleNamespace(voice=types.SimpleNamespace(held_raw=[]), _beat_cache=0.75)
+    ph = [[{"t": 10.0, "end": 10.75, "exclaim": True}, {"t": 10.75, "end": 11.6}]]
+    with mock.patch.object(P, "line_end_phrases", lambda a_: ph):
+        try:
+            got = [round(x, 2) for x, _ in P.line_end_arcs(fa, beat_s=0.5)]
+        except TypeError as e:
+            got = str(e)
+    if got != [10.0]:
+        fails.append(f"ending beat: an ending's arc on a 0.5 s beat starts at {got}, not [10.0]")
+    seen = []
+    with mock.patch.object(P, "line_end_phrases", lambda a_: []), \
+            mock.patch.object(P, "line_end_arcs", lambda *a_, **k_: seen.append(k_.get("beat_s")) or []), \
+            mock.patch.object(P, "repeat_twins", lambda *a_, **k_: {}):
+        fv = types.SimpleNamespace(voice=types.SimpleNamespace(holds=[], runs=[], a=types.SimpleNamespace(onsets=np.zeros(0))),
+                                   lyrics=[], words=[], duration=20.0, hook_words=set())
+        try:
+            P.mark_voice_runs([{"t": 1.0, "pos": 2.0}], fv, "Expert", 0.231, 0, None, 0.5)
+        except TypeError:
+            pass
+    if seen != [0.5]:
+        fails.append(f"ending beat: mark_voice_runs hands the line endings the beat {seen}, not [0.5]")
+    a, beats, bpm, stats = _placement_r1_track()
+    real, given = P.mark_voice_runs, []
+
+    def spy(*args, **kw):
+        given.append(args[6] if len(args) > 6 else kw.get("beat_s"))
+        return real(*args, **kw)
+    _placement_r1_build(a, beats, bpm, stats, "Hard", mark_voice_runs=spy)
+    if given != [0.5]:
+        fails.append(f"ending beat: build_level measures the sung endings on the beat {given}, not the level's [0.5]")
+    print("ending beat: a sung ending's beat is the level's" if not fails else "ending beat: FAILED")
+    return fails
+
+
+def placement_r1_on_the_music_checks() -> list[str]:
+    """on_the_music snaps onto the beat only the hook words' landings it is given (tails: the level's own):
+    one called with none, as a One Saber level calls it, does not take another level's from the song's audio
+    (until 1.9.1 it read the landings the last two-hand level built had left there). The made-up drum track,
+    a block at 1.3 s, before the drums start."""
+    import placement as P
+    from bsmap import Note
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track()
+
+    def one(t):
+        return [Note(t * bpm / 60.0, 1, 0, 0, 1, 0, t)]
+    plain = one(1.3)
+    P.on_the_music(plain, a, beats, bpm)
+    a.hook_ends = {0.5: 1.3}                                # (another level's hook word landing there)
+    stale = one(1.3)
+    P.on_the_music(stale, a, beats, bpm)
+    landing = one(1.3)
+    try:
+        P.on_the_music(landing, a, beats, bpm, [1.3])
+    except TypeError:
+        landing = []
+    shown = lambda ns: [round(n.t, 3) for n in ns]          # noqa: E731
+    if shown(stale) != shown(plain) or not landing or abs(landing[0].t - 1.3) > 0.26:
+        fails.append(f"on the music: a block off the music at 1.3 s comes out at {shown(stale)} with another level's "
+                     f"landing on the song's audio, at {shown(plain)} without; as a landing at {shown(landing)}")
+    print("on the music: only the level's own landings snap onto the beat" if not fails else "on the music: FAILED")
+    return fails
+
+
 def replay_pose_checks() -> list[str]:
     """The passes that mend the flow after the figures never have the hands cut a pose opposite ways
     either: where a hand's block on the same swing as its block before is half of a two-hand pose the
@@ -13358,6 +13768,17 @@ def main() -> int:
         fails += figure_in_step_checks(wav)
         fails += rested_figure_checks(wav)
         fails += replay_pose_checks()
+        fails += placement_r1_easy_endings_checks()
+        fails += placement_r1_hook_offset_checks()
+        fails += placement_r1_burst_double_checks()
+        fails += placement_r1_easy_turn_checks()
+        fails += placement_r1_partner_flow_checks()
+        fails += placement_r1_burst_rhythm_checks()
+        fails += placement_r1_hook_landing_checks()
+        fails += placement_r1_burst_attacks_checks()
+        fails += placement_r1_made_up_marks_checks()
+        fails += placement_r1_ending_beat_checks()
+        fails += placement_r1_on_the_music_checks()
         fails += danced_again_checks()
         fails += flow_dot_reset_checks()
         fails += hook_attack_checks()
