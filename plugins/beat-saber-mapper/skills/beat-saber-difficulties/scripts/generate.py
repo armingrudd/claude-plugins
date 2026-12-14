@@ -454,12 +454,31 @@ def main(argv=None):
         if dst.exists() and not (dst / COPY_MARK).exists():
             sys.exit(f"{dst} already exists and is not a copy generate.py made: choose another --out")
         if not args.dry_run:                                # (a dry run reads the song itself: until 1.9.1 it made
-            if dst.exists():                                # the copy, an earlier one made again)
-                shutil.rmtree(dst)                          # (an earlier copy of ours: made again)
-            shutil.copytree(folder, dst, ignore=shutil.ignore_patterns(BACKUP_DIR))
-            (dst / COPY_MARK).write_text("a copy of the song made by generate.py --out\n", encoding="utf-8")
-            folder = dst
+            old = None                                      # the copy, an earlier one made again)
+            if dst.exists():                                # (an earlier copy of ours: made again, kept aside until
+                old = dst.with_name(dst.name + ".before-generate")      # the new one is done)
+                if old.exists():
+                    shutil.rmtree(old)
+                dst.rename(old)
+            try:
+                shutil.copytree(folder, dst, ignore=shutil.ignore_patterns(BACKUP_DIR))
+                (dst / COPY_MARK).write_text("a copy of the song made by generate.py --out\n", encoding="utf-8")
+                rc = _generate(args, dst, dst)
+            except BaseException:
+                # (a run that stops leaves no half-made copy, an earlier one as it was: until 1.9.1 the half-made
+                # one stayed, the earlier one gone)
+                shutil.rmtree(dst, ignore_errors=True)
+                if old is not None:
+                    old.rename(dst)
+                raise
+            if old is not None:
+                shutil.rmtree(old, ignore_errors=True)
+            return rc
+    return _generate(args, folder, dst)
 
+
+def _generate(args, folder: Path, dst: Path | None) -> int:
+    """main's work on the song in `folder` (the song itself, or the copy --out made)."""
     song = load_song(folder)
     std = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes), key=lambda lv: DIFF_RANK[lv.difficulty])
     if not std:
@@ -511,7 +530,7 @@ def main(argv=None):
     src_m = level_metrics(song, src)
     report = {"song": folder.name, "source": src.difficulty, "audio": audio is not None, "levels": {},
               **({"would_write_to": str(dst)} if dst is not None and args.dry_run else {})}
-    new_files = []
+    new_files, built = [], {}
     from bsmap import set_level_entry
     v4 = song.info_version.startswith("4")
 
@@ -538,15 +557,21 @@ def main(argv=None):
         }
         if args.dry_run:
             continue
-        backup(song)
-        (folder / lvl.filename).write_text(json.dumps(build_beatmap(src, notes, walls), separators=(",", ":")), encoding="utf-8")
+        built[lvl.filename] = build_beatmap(src, notes, walls)
         new_files.append(lvl.filename)
-        set_level_entry(song, diff, lvl.filename, njs, offset,
+        set_level_entry(song, diff, lvl.filename, njs, offset,       # (in Info.dat's data: written below)
                         "beat-saber-mapper (generated)" if v4 else GENERATED_LABEL.format(DIFF_SHOWN[diff]), src.difficulty)
 
     if not args.dry_run and new_files:
-        song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
-        write_manifest(folder / BACKUP_DIR, song, new_files, report, replaced=args.replace)
+        # the levels, Info.dat and the record written together once every level is made: a stop half way puts the
+        # song back as it was (until 1.9.1 each level was written as it was made, and one that failed after it left
+        # it in the song with no record and Info.dat not naming it, an earlier one --replace builds again lost)
+        with restore.all_or_nothing(folder, [*new_files, song.info_path.name]):
+            backup(song)
+            for name, data in built.items():
+                (folder / name).write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+            song.info_path.write_text(json.dumps(song.info, indent=2), encoding="utf-8")
+            write_manifest(folder / BACKUP_DIR, song, new_files, report, replaced=args.replace)
     print(json.dumps(report, indent=1))
     return 0
 
