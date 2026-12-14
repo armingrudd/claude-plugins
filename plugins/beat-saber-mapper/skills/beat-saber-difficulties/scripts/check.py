@@ -3,12 +3,13 @@
 Usage:
     python check.py <song folder> [--levels Easy,Normal] [--no-audio] [--json]
 
+(--levels names the difficulties as the files do, ExpertPlus, or as the game does, Expert+.)
 Problems (exit code 1): notes outside the grid, two notes on one spot, a block drawn twice (a copy
 in the file), notes inside walls, crossed hands on two-hand hits, missing files, levels out of time
 with the music (a stretch or the whole level early or late; in levels made from the audio also blocks
 with no sound under them or off the beat on a faint sound), and in generated levels every rule they
-promise (flow, vision, walls, arcs, bombs; in One Saber levels also no block hidden on screen behind
-a nearer one, view.py).
+promise (flow: no hand cutting the same way again within 0.75 s, as the preview marks it; vision,
+walls, arcs, bombs; in One Saber levels also no block hidden on screen behind a nearer one, view.py).
 Warnings: numbers outside the usual range for that difficulty (density, spacing, flow breaks,
 reaction time, notes not following the music), in generated levels two hands cutting opposite ways
 in the top row (a figure's pose with one hand turned over; fix_cubes.py turns it back), and in
@@ -29,9 +30,9 @@ import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 import elements as E  # noqa: E402
 import placement as PL  # noqa: E402
 import timing as TM  # noqa: E402
-from bsmap import (DIFF_RANK, DIFFS, arc_ends, blocked_entry, load_song, mode_entry_window, opposite_cuts,  # noqa: E402
-                   wall_hides, wall_keeps_out)
-from metrics import level_metrics  # noqa: E402
+from bsmap import (DIFF_RANK, DIFFS, arc_ends, blocked_entry, default_njs, hands_clash, level_names, load_song,  # noqa: E402
+                   mode_entry_window, opposite_cuts, two_hand_pairs, wall_hides, wall_index, wall_keeps_out)
+from metrics import FLOW_RESET_S, flow_breaks, level_metrics  # noqa: E402
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
 VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
@@ -107,22 +108,19 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     near = sum(1 for b in lvl.bombs if any(abs(n.t - b.t) < 0.1 and max(abs(n.x - b.x), abs(n.y - b.y)) <= 1 for n in lvl.notes))
     if near and lvl.strict:
         warnings.append(f"{near} bombs right next to a note (hard to avoid)")
-    # a wall right beside a block on the side its swing comes from (the saber would go through it)
-    wb = E.wall_entry_blocks(lvl.notes, lvl.walls)
+    # a wall right beside a block on the side its swing comes from (the saber would go through it). Each
+    # block against the walls near it only, here and below (bsmap.WallIndex: the same blocks found; until
+    # 1.9.1 every wall was tested against every block, tens of seconds for a level's wall art)
+    walls_at = wall_index(lvl.walls)
+    wb = [p for n in lvl.notes for p in E.wall_entry_blocks([n], walls_at.near(n.t))]
     if wb:
         strict.append(f"{len(wb)} blocks with a wall on the side their swing comes from (e.g. at {wb[0][0].t:.1f} s)")
     # two hands side by side swinging into each other (the sabers collide), or both swinging inward
-    # at heights where they meet (a handclap; one high and one low, two rows apart, pass each other)
-    clash = 0
-    by_t: dict = {}
-    for n in lvl.notes:
-        by_t.setdefault(round(n.t, 2), []).append(n)
-    for grp in by_t.values():
-        for r in (n for n in grp if n.c == 0):
-            for b in (n for n in grp if n.c == 1):
-                if (r.y == b.y and b.x - r.x == 1 and (r.d in (3, 5, 7) or b.d in (2, 4, 6))) or \
-                   (r.d in (3, 5, 7) and b.d in (2, 4, 6) and abs(r.y - b.y) < 2):   # side by side, or a handclap
-                    clash += 1
+    # at heights where they meet (a handclap; one high and one low, two rows apart, pass each other);
+    # crossed hands cutting apart are left to the crossed-arms rule below (bsmap.hands_clash, as the
+    # preview marks them; until 1.9.1 counted here too, an official cross among them)
+    pairs = two_hand_pairs(lvl.notes)
+    clash = sum(1 for r, b in pairs if hands_clash(r, b))
     if clash:
         strict.append(f"{clash} two-hand hits side by side swinging into each other")
     # two hands cutting opposite ways in the top row (one up, the other down): a dance's pose with
@@ -131,8 +129,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     # where the flow was mended after a part played again by turning one hand's blocks over;
     # fix_cubes.py (pass 11) turns them back
     if lvl.strict:
-        opp_top = sum(1 for grp in by_t.values() for r in grp if r.c == 0 and r.y == 2 for b in grp
-                      if b.c == 1 and b.y == 2 and opposite_cuts(r.d, b.d))
+        opp_top = sum(1 for r, b in pairs if r.y == 2 and b.y == 2 and opposite_cuts(r.d, b.d))
         if opp_top:
             warnings.append(f"{opp_top} two-hand hits cutting opposite ways in the top row (one hand up, the other down: "
                             f"human maps do that in about 1 of 200 two-hand hits; in a level generated before 1.5.3, "
@@ -249,16 +246,31 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     if red:                                         # (One Saber turns the left saber off)
         problems.append(f"{red} red blocks in a One Saber level: the left saber is off, they cannot be cut")
     if lvl.characteristic == "OneSaber" and lvl.notes:
+        import preview as PV
         import view as VW
-        hv = VW.level_hidden(lvl, song.bpm)
+        # (a v4.1 level's NJS events timed on the song's tempo map, exactly, as the page plays them; view.py's
+        # own reading times them on the level's blocks, early or late between two blocks a tempo change apart)
+        hv = VW.level_hidden(lvl, song.bpm, njs_ev=PV.njs_events_s(song, lvl))
         if hv:
             strict.append(f"{len(hv)} blocks hidden behind a nearer block for half their time on screen or more (e.g. at "
                           f"{hv[0][0].t:.1f} s)" + (f"; fix_cubes.py{also} moves them" if lvl.strict else ""))
     # a block on the side another block's swing enters from (blocks the swing); with one saber only a
     # block arriving with it (its next block is cut after it, as human One Saber levels play it)
-    blocked = len(blocked_entry(lvl.notes, mode_entry_window(lvl.characteristic, lvl.njs)))
+    # (at the level's note speed as the game plays it: NJS 0 is the difficulty's default; until 1.9.1 the
+    # window of note speed 0, the widest)
+    njs = lvl.njs if lvl.njs > 0.01 else default_njs(d)
+    blocked = len(blocked_entry(lvl.notes, mode_entry_window(lvl.characteristic, njs)))
     if blocked:
         strict.append(f"{blocked} blocks with another block on the side their swing enters from")
+    # flow: a hand cutting (nearly) the same way again with no time to bring the saber back (a turn of
+    # 90 degrees or more flows; a dot is the swing the flow needs, the other way from the hand's cut before it,
+    # either way 2 s after it), as the preview marks it (metrics.flow_breaks).
+    # Until 1.9.1 only the rates below judged the flow, though generated levels promise this rule
+    fb = flow_breaks(lvl.notes)
+    if fb:
+        strict.append(f"{len(fb)} flow breaks (a hand cutting the same way again, less than 90 degrees from its cut "
+                      f"before, within {FLOW_RESET_S:g} s: no time to reset; e.g. at {fb[0][1][0].t:.1f} s); "
+                      f"fix_cubes.py{also} turns them")
     # sharp turns: one hand's next cut turning less than 135 degrees within 0.3 s (or < 90 within 1 s;
     # on Easy and Normal a hand that rested 0.8 or 0.9 s may cut any way: as human Easy maps play
     # 85% of their same-way cuts, placement.reset_window)
@@ -279,7 +291,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         if rate > 2:
             warnings.append(f"{sharp} sharp turns ({rate:.1f} per 100 notes; one hand turning less than 90 degrees between cuts within {reset_s:g} s)")
     # notes hidden right behind a wall (in its lanes up to ~1 s after it passes)
-    hidden = sum(1 for n in lvl.notes if any(wall_hides(w, n) for w in lvl.walls))
+    hidden = sum(1 for n in lvl.notes if any(wall_hides(w, n) for w in walls_at.near(n.t)))
     if hidden:
         strict.append(f"{hidden} notes coming right after a wall in its lane (hidden behind it)")
     # blocks at eye height in the middle / top row on easy levels hide what comes next
@@ -288,7 +300,7 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
         if high > (0.0 if d == "Easy" else 0.1):
             warnings.append(f"{high:.0%} of notes in the top row (hard to see past on {d})")
     # notes the player can't reach because of a wall: beyond a middle-lane wall, or above a crouch wall
-    unreachable = sum(1 for n in lvl.notes if any(wall_keeps_out(w, n) for w in lvl.walls))
+    unreachable = sum(1 for n in lvl.notes if any(wall_keeps_out(w, n) for w in walls_at.near(n.t)))
     if unreachable:
         strict.append(f"{unreachable} notes behind a middle wall or above a crouch wall (hard or impossible to reach)")
     if m.get("notes_in_walls", 0):
@@ -523,6 +535,10 @@ def main(argv=None):
     ap.add_argument("--strict", action="store_true",
                     help="hold mappers' and official levels to the rules the plugin keeps for its own levels (problems, not warnings)")
     args = ap.parse_args(argv)
+    try:                                                # ("Expert+" as the game names it, or ExpertPlus)
+        wanted = set(level_names(args.levels)) if args.levels else None
+    except ValueError as e:
+        ap.error(str(e))
     import bsmap
     bsmap.STRICT_ALL = bool(args.strict)                # (each run its own: never left on for a later one)
     stats = json.loads(STATS_PATH.read_text(encoding="utf-8"))
@@ -548,18 +564,19 @@ def main(argv=None):
             info_problems.append(f"{mode} difficulties are not in order in Info.dat")
     for e in v4_entries:
         for key in ("beatmapDataFilename", "lightshowDataFilename"):
-            if not e.get(key) or not (song.folder / e[key]).exists():
+            if not isinstance(e.get(key), str) or not e[key].strip() or not (song.folder / e[key]).is_file():
                 info_problems.append(f"{e.get('difficulty')}: missing {key} {e.get(key) or ''}".rstrip())
     for s in song.info.get("_difficultyBeatmapSets", []):
         ranks = [b.get("_difficultyRank", 0) for b in s.get("_difficultyBeatmaps", [])]
         if ranks != sorted(ranks):
             info_problems.append(f"{s.get('_beatmapCharacteristicName')} difficulties are not in order in Info.dat")
         for b in s.get("_difficultyBeatmaps", []):
-            if not (song.folder / b.get("_beatmapFilename", "")).exists():
-                info_problems.append(f"missing level file {b.get('_beatmapFilename')}")
+            # (an entry naming no file too, as for v4 entries; until 1.9.1 its name, empty, named the song folder)
+            fn = b.get("_beatmapFilename")
+            if not isinstance(fn, str) or not fn.strip() or not (song.folder / fn).is_file():
+                info_problems.append(f"{b.get('_difficulty')}: missing level file {fn or ''}".rstrip())
     look_problems, song_notes = look_findings(song)
     info_problems += look_problems
-    wanted = {x.strip() for x in args.levels.split(",")} if args.levels else None
     if wanted:
         song_notes = []                                     # (all levels only, as the audio notes)
     audio_notes = tail_notes(song) if audio is not None and not wanted else []

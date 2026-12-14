@@ -34,13 +34,18 @@ One Saber levels have a ladder of their own, rated the same way (without the cro
 one saber cannot cross). Of two One Saber levels closer than MIN_STEP or out of order, the one this
 plugin made (the higher one when both are) is made again from the audio (create_song.py --into
 --one-saber --replace), built between the One Saber levels that stay, a step or two busier or
-calmer; a mapper's or an official One Saber level is never changed.
+calmer; a mapper's or an official One Saber level is never changed. The old file of a level made
+again is set aside with the rest (the new one can have another name). A level made again that still
+rates less than REMADE_LITTLE further its way (the song has no more sounds for a busier one) is named
+in the result's "one_saber_notes", a pair still closer than MIN_STEP in "one_saber_uneven".
 
-Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat; --undo puts them back, only
-while the files the ladder left (Info.dat, the levels it made) are still as it left them: when another
-tool changed one since, the song is left as it is and the files are named (undo that change first, or
---undo --force, which loses it). Neither --apply nor --undo runs while an audio swap or lead-in waits
-(swap_audio.py).
+Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat and copies of the song's records
+in .bsmapper (a build writes its restore point, manifest and build records there) and of the build's
+files it writes over (BUILT: Lightshow.generated.dat); --undo puts them back, only while the
+files the ladder left (Info.dat, the levels it made) are still as it left them: when another tool
+changed one since, the song is left as it is and the files are named (undo that change first, or
+--undo --force, which loses it). --apply is all or nothing: a build that fails puts the song back.
+Neither --apply nor --undo runs while an audio swap or lead-in waits (swap_audio.py).
 """
 from __future__ import annotations
 
@@ -169,15 +174,20 @@ def plan(song, keep: set[str] = frozenset(), rebuild: set[str] = frozenset()) ->
             remake.add(d)
         else:
             final[d] = r
-    # the AI levels that stay must still be in order with each other
-    order = sorted(final, key=lambda x: DIFF_RANK[x])
-    for lo, hi in zip(order, order[1:]):
-        if final[hi] - final[lo] < MIN_STEP:
-            for x in (hi, lo):
-                if x in ai and x not in slot.values() and x not in keep:
-                    remake.add(x)
-                    final.pop(x, None)
-                    break
+    # the AI levels that stay must still be in order with each other (the pairs looked at again after each one
+    # taken out: its neighbours meet; until 1.9.1 the next pair could name the one taken out, a KeyError)
+    changed = True
+    while changed:
+        changed = False
+        order = sorted(final, key=lambda x: DIFF_RANK[x])
+        for lo, hi in zip(order, order[1:]):
+            x = next((x for x in (hi, lo) if x in ai and x not in slot.values() and x not in keep), None) \
+                if final[hi] - final[lo] < MIN_STEP else None
+            if x is not None:
+                remake.add(x)
+                final.pop(x)
+                changed = True
+                break
     # room for the levels made again: a run of free slots between two levels that stay needs ROOM_STEP a
     # step (a level made between two is tuned towards their middle, never as busy as the one above it,
     # and lands a little off it), or two of them end up closer than MIN_STEP; then the AI level beside
@@ -343,83 +353,55 @@ def _part_close(folder: Path, p: dict, created: list[str], moved: list[str], bdi
     return sorted(again, key=lambda x: DIFF_RANK[x])
 
 
+# A ladder's --undo puts the song back as it was: the levels it made go, those it set aside come back, and so
+# do Info.dat, the song's records in .bsmapper a build of new levels writes (create_song.add_into,
+# add_one_saber_into: the manifest, the restore point, the build records, the copies a level built again over
+# its old name drops) and the build's own files it wrote over in the song (BUILT: Lightshow.generated.dat). Until
+# 1.9.1 the records stayed as the run left them (Info.dat.original made from the run's half-way Info.dat:
+# restore.py then dropped the levels the ladder had set aside) and a lightshow written over stayed.
+BUILT = (".generated.dat",)
+REMADE_LITTLE = 0.1      # a One Saber level made again that rates less than this further its way: the result says why
+
+
+def _listing(folder: Path) -> list[str]:
+    return sorted(x.name for x in folder.iterdir() if x.is_file()) if folder.is_dir() else []
+
+
+def _save(bdir: Path, man: dict) -> None:
+    """The ladder's record (ladder.json), written as the run goes ("complete" once it is done): --undo works
+    from it after a run that stopped half way too (until 1.9.1 it was written at the end only)."""
+    (bdir / "ladder.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
+
+
 def apply(folder: Path, p: dict) -> dict:
+    """Carry out plan p. All or nothing: when a step fails (a build that stops), the song is put back as it
+    was before the error is raised again."""
+    import restore as R
     song = load_song(folder)
-    v4 = song.info_version.startswith("4")
-    dkey, fkey = ("difficulty", "beatmapDataFilename") if v4 else ("_difficulty", "_beatmapFilename")
+    bs = folder / ".bsmapper"
+    no_folder = not bs.exists()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    bdir = folder / ".bsmapper" / f"ladder-{stamp}"
+    bdir = bs / f"ladder-{stamp}"
     bdir.mkdir(parents=True)
     shutil.copy2(song.info_path, bdir / song.info_path.name)
-    info = json.loads(song.info_path.read_text(encoding="utf-8-sig"))
-    by_diff = {e[dkey]: e for e in _entries(info)}
-    # the levels set aside, the AI levels made again and those a human level moves into
-    gone = set(p["set_aside"]) | set(p.get("displaced", [])) | {d for d in p["remake"] if d in by_diff and d not in p["relabel"]}
-    moved = []
-    for d in gone:
-        if d in p["relabel"]:
-            continue
-        e = by_diff.get(d)
-        if e is None:
-            continue
-        f = folder / e[fkey]
-        if f.exists():
-            shutil.move(str(f), str(bdir / f.name))
-            moved.append(f.name)
-    keep_entries = []
-    for e in _entries(info):
-        d = e[dkey]
-        if d in p["relabel"]:
-            _relabel(e, d, p["relabel"][d], v4)
-            keep_entries.append(e)
-        elif d not in gone:
-            keep_entries.append(e)
-    keep_entries.sort(key=lambda e: DIFF_RANK[e[dkey]])
-    if v4:
-        info["difficultyBeatmaps"] = [e for e in info["difficultyBeatmaps"] if e.get("characteristic") != "Standard"] + keep_entries
-    else:
-        for s in info.get("_difficultyBeatmapSets", []):
-            if s.get("_beatmapCharacteristicName") == "Standard":
-                s["_difficultyBeatmaps"] = keep_entries
-    song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
-    created = []
-    lifted, parted = None, []
-    if p["remake"]:
-        from create_song import add_into
-        before = {x.name for x in folder.iterdir()}
-        args = SimpleNamespace(replace=False, format=None, seed=1, derived=False, no_elements=False,
-                               style="dance", moves=None, look=None, dry_run=False)
-        with contextlib.redirect_stdout(io.StringIO()):
-            add_into(folder, args, p["remake"])
-        created = sorted({x.name for x in folder.iterdir()} - before)
-        lifted = _lift_top(folder, p, created, args)            # (step 5)
-        made = set(p["remake"])
-        for top, up in (lifted or {}).items():                 # (the human level lifted is none this run made; the
-            if top != "why":                                    # one made in its old place is)
-                made.discard(up)
-                made.add(top)
-        parted = _part_close(folder, p, created, moved, bdir, args, made)   # (step 6)
-    one = (p.get("one_saber") or {}).get("remake") or []
-    if one:
-        # the One Saber levels made again: their files kept with the rest, then built between the
-        # One Saber levels that stay (create_song.add_one_saber_into evens them out)
-        from create_song import add_one_saber_into
-        for lv in load_song(folder).levels:
-            f = folder / lv.filename
-            if lv.characteristic == "OneSaber" and lv.difficulty in one and f.is_file():
-                shutil.copy2(f, bdir / f.name)
-                moved.append(f.name)
-        before = {x.name for x in folder.iterdir()}
-        args = SimpleNamespace(replace=True, format=None, seed=1, no_elements=False, style="dance",
-                               moves=None, look=None, dry_run=False, pace=0.0)
-        with contextlib.redirect_stdout(io.StringIO()):
-            add_one_saber_into(folder, args, one)
-        created += sorted({x.name for x in folder.iterdir()} - before)
-    import restore as R
-    left = [song.info_path.name, *created, *(m for m in moved if (folder / m).is_file())]   # (as it leaves them)
-    (bdir / "ladder.json").write_text(json.dumps({"plan": p, "moved": moved, "created": created, "info": song.info_path.name,
-                                                  "left": {n: R.fingerprint(folder / n) for n in dict.fromkeys(left)}},
-                                                 indent=1), encoding="utf-8")
+    (bdir / "records").mkdir()
+    had = [n for n in _listing(bs) if n != "ladder.json"]
+    for n in had:
+        shutil.copy2(bs / n, bdir / "records" / n)
+    (bdir / "built").mkdir()
+    built = [n for n in _listing(folder) if n.lower().endswith(BUILT)]
+    for n in built:
+        shutil.copy2(folder / n, bdir / "built" / n)
+    man = {"plan": p, "moved": [], "created": [], "info": song.info_path.name, "before": _listing(folder),
+           "built": built, "records": {"had": had, "generated": [g.get("file") for g in R.load_manifest(folder).get("generated", [])],
+                                       **({"no_folder": True} if no_folder else {})},
+           "complete": False}
+    _save(bdir, man)
+    try:
+        lifted, parted, one = _apply(folder, p, song, bdir, man)
+    except BaseException:
+        _put_back(folder, bdir, man)
+        raise
     after = load_song(folder)
     import preview
     rated = ratings(after)
@@ -436,7 +418,131 @@ def apply(folder: Path, p: dict) -> dict:
         res["one_saber_now"] = {d: round(r, 2) for d, (r, _) in sorted(r1.items(), key=lambda kv: DIFF_RANK[kv[0]])}
         res["one_saber_problems"] = {d: sum(x["sev"] == "error" for x in preview.find_problems(lv, bpm=after.bpm))
                                      for d, (_, lv) in r1.items()}
+        notes = one_saber_notes((p.get("one_saber") or {}).get("ratings") or {}, {d: r for d, (r, _) in r1.items()}, one)
+        res.update(notes)
     return res
+
+
+def one_saber_notes(was: dict, now: dict, remade: list[str]) -> dict:
+    """Why the One Saber ladder is still uneven after --apply ({} when it is even): each level made again
+    that came out little more than REMADE_LITTLE further from the neighbour it was too close to (the song
+    has no more sounds for a busier one; until 1.9.1 the result said nothing), and the pairs still closer
+    than MIN_STEP (as the Standard ladder's "uneven"). was, now: {difficulty: rating}."""
+    out, why = {}, []
+    o0, o1 = sorted(was, key=lambda x: DIFF_RANK[x]), sorted(now, key=lambda x: DIFF_RANK[x])
+    for d in sorted(remade, key=lambda x: DIFF_RANK[x]):
+        if d not in was or d not in now:
+            continue
+        i = o0.index(d)
+        lo = o0[i - 1] if i > 0 else None
+        hi = o0[i + 1] if i + 1 < len(o0) else None
+        up = lo is not None and was[d] - was[lo] < MIN_STEP            # (made again to be busier than the one under it)
+        nb = lo if up else hi
+        if nb is None or nb not in now or (now[d] - was[d] if up else was[d] - now[d]) >= REMADE_LITTLE:
+            continue
+        step = abs(now[d] - now[nb])
+        why.append(f"the One Saber {d} made again rates {now[d]:.2f} ({was[d]:.2f} before): "
+                   + (f"the song has no more sounds for a busier one; {step:.2f} above the {nb}" if up else
+                      f"it came out about as busy as before; {step:.2f} under the {nb}"))
+    uneven = [f"{lo} {now[lo]:.2f} / {hi} {now[hi]:.2f}" for lo, hi in zip(o1, o1[1:]) if now[hi] - now[lo] < MIN_STEP]
+    if why:
+        out["one_saber_notes"] = why
+    if uneven:
+        out["one_saber_uneven"] = uneven
+    return out
+
+
+def _apply(folder: Path, p: dict, song, bdir: Path, man: dict):
+    """apply's changes, each in the ladder's record as it is made. Returns (lifted, parted, the One Saber
+    levels made again)."""
+    import restore as R
+    v4 = song.info_version.startswith("4")
+    dkey, fkey = ("difficulty", "beatmapDataFilename") if v4 else ("_difficulty", "_beatmapFilename")
+    bs = folder / ".bsmapper"
+    moved, created = man["moved"], man["created"]
+    info = json.loads(song.info_path.read_text(encoding="utf-8-sig"))
+    by_diff = {e[dkey]: e for e in _entries(info)}
+    # the levels set aside, the AI levels made again and those a human level moves into
+    gone = set(p["set_aside"]) | set(p.get("displaced", [])) | {d for d in p["remake"] if d in by_diff and d not in p["relabel"]}
+    for d in gone:
+        if d in p["relabel"]:
+            continue
+        e = by_diff.get(d)
+        if e is None:
+            continue
+        f = folder / e[fkey]
+        if f.exists():
+            shutil.move(str(f), str(bdir / f.name))
+            moved.append(f.name)
+    # the song's restore point is its Info.dat from before the ladder (a build below makes one only when the
+    # song has none, from the Info.dat it finds: this run's half-way one)
+    if (p["remake"] or (p.get("one_saber") or {}).get("remake")) and not (bs / "Info.dat.original").exists():
+        shutil.copy2(bdir / song.info_path.name, bs / "Info.dat.original")
+    _save(bdir, man)
+    keep_entries = []
+    for e in _entries(info):
+        d = e[dkey]
+        if d in p["relabel"]:
+            _relabel(e, d, p["relabel"][d], v4)
+            keep_entries.append(e)
+        elif d not in gone:
+            keep_entries.append(e)
+    keep_entries.sort(key=lambda e: DIFF_RANK[e[dkey]])
+    if v4:
+        info["difficultyBeatmaps"] = [e for e in info["difficultyBeatmaps"] if e.get("characteristic") != "Standard"] + keep_entries
+    else:
+        for s in info.get("_difficultyBeatmapSets", []):
+            if s.get("_beatmapCharacteristicName") == "Standard":
+                s["_difficultyBeatmaps"] = keep_entries
+    song.info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+    lifted, parted = None, []
+    if p["remake"]:
+        from create_song import add_into
+        before = {x.name for x in folder.iterdir()}
+        args = SimpleNamespace(replace=False, format=None, seed=1, derived=False, no_elements=False,
+                               style="dance", moves=None, look=None, dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            add_into(folder, args, p["remake"])
+        created += sorted({x.name for x in folder.iterdir()} - before)
+        _save(bdir, man)
+        lifted = _lift_top(folder, p, created, args)            # (step 5)
+        made = set(p["remake"])
+        for top, up in (lifted or {}).items():                 # (the human level lifted is none this run made; the
+            if top != "why":                                    # one made in its old place is)
+                made.discard(up)
+                made.add(top)
+        _save(bdir, man)
+        parted = _part_close(folder, p, created, moved, bdir, args, made)   # (step 6)
+    one = (p.get("one_saber") or {}).get("remake") or []
+    if one:
+        # the One Saber levels made again: their files set aside with the rest (the new one can have another
+        # name: until 1.9.1 the old file was copied, and stayed in the song, used by nothing), then built
+        # between the One Saber levels that stay (create_song.add_one_saber_into evens them out)
+        from create_song import add_one_saber_into
+        for lv in load_song(folder).levels:
+            f = folder / lv.filename
+            if lv.characteristic == "OneSaber" and lv.difficulty in one and f.is_file():
+                shutil.move(str(f), str(bdir / f.name))
+                moved.append(f.name)
+        _save(bdir, man)
+        before = {x.name for x in folder.iterdir()}
+        args = SimpleNamespace(replace=True, format=None, seed=1, no_elements=False, style="dance",
+                               moves=None, look=None, dry_run=False, pace=0.0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            add_one_saber_into(folder, args, one)
+        created += sorted({x.name for x in folder.iterdir()} - before)
+    # the build's own files it wrote over (a level set aside moved out of the song first: not among them)
+    changed = [n for n in man["built"] if n not in moved and n not in created
+               and R.fingerprint(folder / n) != R.fingerprint(bdir / "built" / n)]
+    for n in man["built"]:
+        if n not in changed:
+            (bdir / "built" / n).unlink()
+    man["built"] = changed
+    left = [song.info_path.name, *created, *(m for m in moved if (folder / m).is_file()), *changed]   # (as it leaves them)
+    man.update({"left": {n: R.fingerprint(folder / n) for n in dict.fromkeys(left)}, "complete": True})
+    man["records"]["left"] = {n: R.fingerprint(bs / n) for n in dict.fromkeys([*man["records"]["had"], *_listing(bs)])}
+    _save(bdir, man)
+    return lifted, parted, one
 
 
 def changed_since(folder: Path, bdir: Path, man: dict) -> list[str]:
@@ -452,29 +558,96 @@ def changed_since(folder: Path, bdir: Path, man: dict) -> list[str]:
     return out
 
 
+def _records_back(folder: Path, bdir: Path, man: dict) -> list[str]:
+    """The song's records in .bsmapper (its files there) as they were before the ladder, each one still as the
+    run left it (a run that stopped half way: every one); the manifest another tool wrote to since keeps that
+    tool's records and loses only the levels this run made. Returns the records left as another tool changed
+    them since. (A ladder evened before 1.9.1 kept no copy of them: nothing done.)"""
+    import restore as R
+    rec = man.get("records")
+    if not rec:
+        return []
+    bs = folder / ".bsmapper"
+    left, kept, others = rec.get("left"), [], False
+    names = list(left) if left is not None else [*rec.get("had", []), *_listing(bs)]
+    names = sorted(dict.fromkeys(n for n in names if n != "ladder.json"),
+                   key=lambda n: (n != "manifest.json", n != "Info.dat.original", n))
+    for n in names:                                     # (the manifest first: what later tools recorded in it)
+        p_ = bs / n
+        if left is not None and R.fingerprint(p_) != left.get(n):
+            if n == "manifest.json" and p_.is_file():
+                m = R.load_manifest(folder)
+                had, made = set(rec.get("generated") or []), set(man.get("created", []))
+                m["generated"] = [g for g in m.get("generated", []) if g.get("file") in had or g.get("file") not in made]
+                R.save_manifest(folder, m)
+                others = any(g.get("file") not in had for g in m["generated"])
+            else:
+                kept.append(n)
+            continue
+        if n == "Info.dat.original" and others:
+            continue                                    # (the restore point of levels added after the ladder)
+        if n in rec.get("had", []):
+            shutil.copy2(bdir / "records" / n, p_)
+        elif p_.is_file():
+            p_.unlink()
+    return kept
+
+
+def _put_back(folder: Path, bdir: Path, man: dict) -> list[str]:
+    """The song as it was before the ladder of `bdir` (man: its record): the levels it made go, those it set
+    aside come back, Info.dat and the song's records as they were (_records_back); the ladder's folder goes,
+    and .bsmapper too when the run made it and nothing else is in it. A run that stopped half way: also what
+    came into the song folder since its start. Returns the records left as another tool changed them."""
+    created = list(man.get("created", []))
+    if man.get("complete") is False and man.get("before") is not None:
+        created += [n for n in _listing(folder) if n not in set(man["before"])]
+    for name in dict.fromkeys(created):
+        f = folder / name
+        if f.is_file():
+            f.unlink()
+    for name in man.get("moved", []):
+        if (bdir / name).exists():
+            shutil.move(str(bdir / name), str(folder / name))
+    for name in man.get("built", []):
+        if (bdir / "built" / name).is_file():
+            shutil.copy2(bdir / "built" / name, folder / name)
+    if (bdir / man.get("info", "Info.dat")).is_file():
+        shutil.copy2(bdir / man.get("info", "Info.dat"), folder / man.get("info", "Info.dat"))
+    kept = _records_back(folder, bdir, man)
+    shutil.rmtree(bdir)
+    bs = folder / ".bsmapper"
+    if (man.get("records") or {}).get("no_folder") and bs.is_dir() and not any(bs.iterdir()):
+        bs.rmdir()
+    return kept
+
+
 def undo(folder: Path, force: bool = False) -> dict:
     """Put back the latest evened ladder, when the files it left are still as it left them; with
-    `force` also over another tool's later change (which is then lost)."""
-    bdirs = sorted((folder / ".bsmapper").glob("ladder-*"))
+    `force` also over another tool's later change (which is then lost). A run that stopped half way is
+    put back as far as its record goes (one with no record: what waits in its folder)."""
+    bdirs = sorted(d for d in (folder / ".bsmapper").glob("ladder-*") if d.is_dir())
     if not bdirs:
         return {"song": folder.name, "undo": "nothing to undo"}
     bdir = bdirs[-1]
-    man = json.loads((bdir / "ladder.json").read_text(encoding="utf-8"))
-    since = changed_since(folder, bdir, man)
+    try:
+        man = json.loads((bdir / "ladder.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # (a run stopped before it wrote its record: the files set aside and Info.dat wait in its folder)
+        man = {"moved": sorted(x.name for x in bdir.iterdir() if x.is_file() and x.name not in ("Info.dat", "info.dat",
+                                                                                                "ladder.json")),
+               "created": [], "info": next((n for n in ("Info.dat", "info.dat") if (bdir / n).is_file()), "Info.dat"),
+               "complete": False}
+    since = changed_since(folder, bdir, man) if man.get("complete") is not False else []
     if since and not force:
         return {"song": folder.name, "undo": f"left as it is: changed after the ladder of {bdir.name[len('ladder-'):]}",
                 "changed_since": since, "kept": f".bsmapper/{bdir.name}",
                 "next": "undo what changed them first, or --undo --force (that later change is lost)"}
-    for name in man["created"]:
-        f = folder / name
-        if f.is_file():
-            f.unlink()
-    for name in man["moved"]:
-        shutil.move(str(bdir / name), str(folder / name))
-    shutil.copy2(bdir / man["info"], folder / man["info"])
-    shutil.rmtree(bdir)
+    kept = _put_back(folder, bdir, man)
     return {"song": folder.name, "undo": f"put back the ladder from before {bdir.name}",
-            **({"over_later_changes": since} if since else {})}
+            **({"over_later_changes": since} if since else {}),
+            **({"note": "the run had stopped half way: put back as far as its record goes"}
+               if man.get("complete") is False else {}),
+            **({"records_kept": {n: "changed by another tool since the ladder: left as it is" for n in kept}} if kept else {})}
 
 
 def main(argv=None):

@@ -169,7 +169,8 @@ def _entry_version(catalogue: dict, entry: dict, read, fetch) -> str | None:
 
 
 def latest_version(mkt: dict, plugin: str, fetch) -> tuple[str | None, str | None, str]:
-    """The newest version of `plugin` in a marketplace: (version, where it was read, why not)."""
+    """The newest version of `plugin` in a marketplace: (version, where it was read, why not; with the
+    marketplace's copy on this computer, why GitHub was not read, "" when its source is not GitHub)."""
     source = mkt.get("source") or {}
     why = "the marketplace's source is not one this can read"
     gh = github_repo(source)
@@ -182,8 +183,8 @@ def latest_version(mkt: dict, plugin: str, fetch) -> tuple[str | None, str | Non
             v = _entry_version(cat, entry, lambda p: json.loads(fetch(raw_url(*gh, p))), fetch)
             if v:
                 return v, "github", ""
-            why = "the marketplace gives no version for the plugin"
-        except (OSError, ValueError) as e:
+            why = "the marketplace on GitHub gives no version for the plugin"
+        except Exception as e:      # (a dropped or garbled answer too: until 1.9.1 an http.client error stopped the check)
             why = f"GitHub could not be reached ({type(e).__name__})"
     local = source.get("source") == "directory" and source.get("path")
     folder = Path(local) if local else (Path(mkt["installLocation"]) if mkt.get("installLocation") else None)
@@ -193,7 +194,7 @@ def latest_version(mkt: dict, plugin: str, fetch) -> tuple[str | None, str | Non
         if entry is not None:
             v = _entry_version(cat, entry, lambda p: read_json(folder / p), None)
             if v:
-                return v, ("directory" if local else "local"), ""
+                return v, ("directory" if local else "local"), (why if gh else "")
     return None, None, why
 
 
@@ -236,6 +237,7 @@ def check(root=None, fetch=None) -> dict:
     info.update(latest=latest, latest_from=source)
     if source == "local":
         info["local_copy_from"] = mkt.get("lastUpdated")
+        info["local_because"] = why                 # (why not GitHub; "" when the marketplace is not on GitHub)
     info["status"] = decide(installed, latest, info["running"])
     if info["status"] == "unknown":
         info["reason"] = why or "no version number to compare"
@@ -246,8 +248,10 @@ def message(info: dict) -> str:
     """The line to act on."""
     p, s = info.get("plugin") or "the plugin", info["status"]
     where = f"the {info.get('marketplace')} marketplace"
-    if info.get("latest_from") == "local":
-        where += f" (its copy on this computer, from {info.get('local_copy_from') or 'its last refresh'}: GitHub was out of reach)"
+    if info.get("latest_from") == "local":          # (until 1.9.1 "GitHub was out of reach" for any marketplace)
+        because = info.get("local_because", "GitHub could not be reached")
+        where += (f" (its copy on this computer, from {info.get('local_copy_from') or 'its last refresh'}"
+                  + (f": {because}" if because else "") + ")")
     if s == "behind":
         return (f"behind: {p} {info['installed']} is installed and {info['latest']} is the newest in {where}. "
                 f"Recommend the update and ask the user; on yes run: python \"{HERE / 'plugin_version.py'}\" --update")
@@ -256,6 +260,8 @@ def message(info: dict) -> str:
                 f"{info['running']}. Do the task with {info['installed']}, without asking: read {info.get('skill_md')} "
                 f"(its \"First, once per task\" part is done) and run the scripts in {info.get('scripts')}.")
     if s == "up-to-date":
+        if is_version(info.get("latest")) and newer(info["installed"], info["latest"]):   # (until 1.9.1 "the newest")
+            return f"up-to-date: {p} {info['installed']} is installed, newer than {info['latest']}, the newest in {where}."
         return f"up-to-date: {p} {info['installed']} is installed, the newest in {where}."
     return f"unknown: could not tell whether a newer {p} is out ({info.get('reason')}). Go on with the installed version."
 
@@ -329,7 +335,10 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
-    info = check()
+    try:
+        info = check()
+    except Exception as e:                          # (any fault: an unknown, never a traceback; until 1.9.1 one)
+        info = {"status": "unknown", "plugin": None, "reason": f"the check failed: {type(e).__name__}: {e}"}
     if args.update:
         ok, lines, new = update(info)
         print("\n".join(lines))

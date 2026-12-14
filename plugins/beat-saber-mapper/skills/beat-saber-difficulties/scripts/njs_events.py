@@ -236,7 +236,9 @@ def faults(events_s, njs: float, hj_s: float, times: list[float]) -> list[str]:
         t, d = max(far, key=lambda x: abs(x[1]))
         out.append(f"the NJS is {d:+.1f} from its base {njs:g} at {t:.2f} s: more than {LIMIT:.0%} of the base")
     for t0, t1, d0, d1, e in pieces:
-        if e == -1 and abs(d1 - d0) > 1e-6 and t1 < math.inf and in_view(t1, t1):
+        # (an event at the level's start sets the NJS it opens with: nothing changes in play. Until 1.9.1 it
+        # counted as a sudden change from the base, as a level opening on a calm passage has it: plan)
+        if e == -1 and abs(d1 - d0) > 1e-6 and 0.0 < t1 < math.inf and in_view(t1, t1):
             out.append(f"a sudden NJS change ({d0:+.1f} to {d1:+.1f}) at {t1:.2f} s with blocks in view")
             break
     for t0, t1, d0, d1, e in pieces:

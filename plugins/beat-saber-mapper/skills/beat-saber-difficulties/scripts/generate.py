@@ -446,17 +446,19 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     folder = Path(args.song)
+    dst = None
     if args.out:
         dst = Path(args.out) / folder.name
         if dst.resolve() == folder.resolve() or folder.resolve() in dst.resolve().parents:
             sys.exit("--out writes a copy of the song: give a folder outside the song (not its own parent folder)")
-        if dst.exists():
-            if not (dst / COPY_MARK).exists():
-                sys.exit(f"{dst} already exists and is not a copy generate.py made: choose another --out")
-            shutil.rmtree(dst)                              # (an earlier copy of ours: made again)
-        shutil.copytree(folder, dst, ignore=shutil.ignore_patterns(BACKUP_DIR))
-        (dst / COPY_MARK).write_text("a copy of the song made by generate.py --out\n", encoding="utf-8")
-        folder = dst
+        if dst.exists() and not (dst / COPY_MARK).exists():
+            sys.exit(f"{dst} already exists and is not a copy generate.py made: choose another --out")
+        if not args.dry_run:                                # (a dry run reads the song itself: until 1.9.1 it made
+            if dst.exists():                                # the copy, an earlier one made again)
+                shutil.rmtree(dst)                          # (an earlier copy of ours: made again)
+            shutil.copytree(folder, dst, ignore=shutil.ignore_patterns(BACKUP_DIR))
+            (dst / COPY_MARK).write_text("a copy of the song made by generate.py --out\n", encoding="utf-8")
+            folder = dst
 
     song = load_song(folder)
     std = sorted((lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes), key=lambda lv: DIFF_RANK[lv.difficulty])
@@ -465,6 +467,8 @@ def main(argv=None):
     src = song.level(args.source) if args.source else std[-1]
     if src is None:
         sys.exit(f"No {args.source} level in this song.")
+    if not src.notes:                                       # (until 1.9.1 a traceback)
+        sys.exit(f"The {args.source} level has no blocks to build easier levels from: give another --source.")
     if src.version.split(".")[0] not in ("2", "3", "4"):
         sys.exit(f"Source level is format v{src.version}; only v2, v3 and v4 are supported.")
     # Tempo changes (v3 bpmEvents) are fine: note times are converted with the
@@ -505,7 +509,8 @@ def main(argv=None):
             print(f"(audio not used: {e})")
 
     src_m = level_metrics(song, src)
-    report = {"song": folder.name, "source": src.difficulty, "audio": audio is not None, "levels": {}}
+    report = {"song": folder.name, "source": src.difficulty, "audio": audio is not None, "levels": {},
+              **({"would_write_to": str(dst)} if dst is not None and args.dry_run else {})}
     new_files = []
     from bsmap import set_level_entry
     v4 = song.info_version.startswith("4")

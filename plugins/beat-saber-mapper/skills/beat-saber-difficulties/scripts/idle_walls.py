@@ -3,7 +3,7 @@ the player dodges and leans instead of waiting.
 
 Usage:
     python idle_walls.py "<song folder>" [--min-gap 8] [--levels Easy,Hard] [--dry-run]
-    python idle_walls.py "<song folder>" --undo
+    python idle_walls.py "<song folder>" --undo [--force]
 
 What it does, per Standard level (v2, v3 and v4 files):
   1. Finds stretches of at least --min-gap seconds with no blocks or bombs: the start of the
@@ -19,7 +19,9 @@ What it does, per Standard level (v2, v3 and v4 files):
      music is silent stay empty. Stretches the mapper already filled with walls (a quarter of the
      time or more) are left alone, and new walls keep clear of the mapper's own.
   4. Backs up each changed file to .bsmapper/<file>.before-idle_walls (restore.py or --undo puts it
-     back).
+     back). --undo never puts it back over a change made after it, by another tool or by hand in an
+     editor (until 1.9.1 a hand edit was put back over without a word), unless --force, which loses
+     that change.
 """
 from __future__ import annotations
 
@@ -87,9 +89,13 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
         last_b = b_end - max(CLEAR_BEATS, CLEAR_S / spb)      # walls end by here
         bars = []
         k = 1
+        # (the level's own time, as its blocks' and walls' and check.py's hot start; the audio's is that plus
+        # the song's time offset. Until 1.9.1 the lead-in was measured on the audio's and the silent bars on
+        # the level's: with an offset, walls came in the first seconds, and the bars heard were not their own)
+        audio_off = song.song_offset
         while True:
             bb = b_end - 4 * k
-            if bb * spb + song.song_offset < start_t:
+            if bb * spb < start_t:
                 break
             bars.append(bb)
             k += 1
@@ -98,7 +104,7 @@ def plan(song, lvl, a, min_gap: float) -> tuple[list[dict], list[list[float]]]:
         added = 0
         for i, bb in enumerate(bars):
             t0 = bb * spb
-            if a and a.loudness(t0, t0 + 4 * spb) < 0.1 * loud_ref:    # silence: nothing to move to
+            if a and a.loudness(t0 + audio_off, t0 + 4 * spb + audio_off) < 0.1 * loud_ref:    # silence: nothing to move to
                 continue
             for off, kind, s, d in pat[i % len(pat)]:
                 sd = side if s == "alt" else ("R" if side == "L" else "L") if s == "opp" else s
@@ -144,11 +150,17 @@ def main(argv=None):
     ap.add_argument("--min-gap", type=float, default=8.0, help="seconds without blocks that count as idle (default 8)")
     ap.add_argument("--levels", help="comma list of difficulties (default: every Standard level)")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--undo", action="store_true", help="put back the level files this tool changed")
+    ap.add_argument("--undo", action="store_true", help="put back the level files this tool changed (not over a change "
+                    "made after it: see --force)")
+    ap.add_argument("--force", action="store_true",
+                    help="with --undo: put the files back also over a change made after this tool's (by another "
+                         "tool, or by hand in an editor): that change is lost")
     args = ap.parse_args(argv)
+    if args.force and not args.undo:
+        sys.exit("--force goes with --undo only.")
     folder = Path(args.song)
     if args.undo:
-        for line in restore.undo_edits(folder, "idle_walls"):
+        for line in restore.undo_edits(folder, "idle_walls", force=args.force):
             print(line)
         return 0
     song = load_song(folder)
@@ -178,6 +190,7 @@ def main(argv=None):
         work[key] = sorted(list(work.get(key, [])) + walls, key=lambda o: o.get(tk, 0))
         data = v3_to_v4(work, data) if v4 else work
         (folder / lvl.filename).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        restore.record_left(folder, lvl.filename, "idle_walls")        # (the file as left: --undo sees a later hand edit)
     print(json.dumps(report, indent=1))
     return 0
 

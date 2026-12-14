@@ -22,7 +22,8 @@ what the song's environment has, by the BSMG wiki's lighting guides (references/
   no light is struck again sooner than a quarter of a beat after its last strike (no strobes);
 - the laser speed follows the notes the lasers show: slow for long or high notes, fast for short
   ones, still for staccato ones and for closed hi-hats;
-- the song falls into sections by how loud it is (calm, building, loud, peak), each with its
+- the song falls into sections by how loud its bars are (calm, building, loud, peak; the bars from
+  the music's bar line, as the blocks count them), each with its
   style: a calm part lights only its strong sounds, a building or loud part nearly every one, a
   peak its key sounds, brighter. Each section has a dominant colour (the voice, the kick, the
   drums, the scene) with the other as the accent (the melody, the snares); the next section takes
@@ -319,6 +320,7 @@ class _Bar:
     k: int                         # the bar's number within its section
     beats: list
     si: int = 0                    # its section
+    one: float | None = None       # its beat 1 (t0 but in a first bar that holds the music's pickup)
 
 
 @dataclass
@@ -347,15 +349,23 @@ def _bomb_times(bombs, bpm: float) -> list[float]:
     return sorted(out)
 
 
-def _plan(notes, beats, a, bpm: float, bombs=None) -> _Plan | None:
+def _plan(notes, beats, a, bpm: float, bombs=None, bar: int = 0) -> _Plan | None:
+    """The show's bars, sections and drops. `bar`: the beat of `beats` a bar starts on (0-3), the
+    music's bar line as the blocks count it (placement.music_bar)."""
     spb = 60.0 / float(bpm)
-    bt = np.asarray([float(b) for b in beats if 0 <= float(b) < a.duration], dtype=float)
+    kept = [i for i, b in enumerate(beats) if 0 <= float(b) < a.duration]
+    bt = np.asarray([float(beats[i]) for i in kept], dtype=float)
     if len(bt) < 8:
         return None
     ns = sorted(notes, key=lambda n: n.t)
     first = ns[0].t if ns else float(bt[0])
     last = ns[-1].t if ns else float(bt[-1])
-    starts = bt[::4]
+    # the bars start on the music's beat 1, the beats before the first bar line (a pickup) going with the
+    # first bar (until 1.9.1 they started on the grid's first beat, whatever the music's bar line: the
+    # sections, the drops' dark beat and flash, the colour swaps and the sways came up to 3 beats late)
+    ph = next(j for j, i in enumerate(kept) if (i - int(bar)) % 4 == 0)
+    ones = bt[ph::4]                                   # each bar's beat 1
+    starts = np.append(bt[:1], ones[1:])
     ends = np.append(starts[1:], starts[-1] + 4 * spb)
     e = np.array([a.loudness(t0, t1) for t0, t1 in zip(starts, ends)])
     es = np.array([float(np.median(e[max(0, i - 1):i + 2])) for i in range(len(e))])
@@ -389,7 +399,7 @@ def _plan(notes, beats, a, bpm: float, bombs=None) -> _Plan | None:
         sections.append((float(starts[j0]), float(ends[j1 - 1]), lv, colour))
         for k, j in enumerate(range(j0, j1)):
             bars.append(_Bar(float(starts[j]), float(ends[j]), lv, colour ^ ((k // 8) % 2 if lv >= 2 else 0), k,
-                             [float(x) for x in bt[4 * j:4 * j + 4]], si))
+                             [float(x) for x in bt[(0 if j == 0 else ph + 4 * j):ph + 4 * j + 4]], si, float(ones[j])))
     out = min(a.duration, last + OUT_BEATS * spb)
     end = round(min(last, out), 4)                     # (the final hit: every light flashes, then fades)
     start = float(starts[i0])
@@ -435,7 +445,7 @@ def _ranks(snds, plan: _Plan) -> list[tuple[_Snd, int, float]]:
         by_sec.setdefault(plan.bars[bi].si, []).append((x, bi))
     out = []
     for lst in by_sec.values():                       # (of equal sounds the one on the bar's first beat, then on a beat)
-        w = [x.s + 0.03 * (abs(x.t - plan.bars[bi].t0) <= plan.spb / 8) + 0.015 * _on_beat(plan, x.t) for x, bi in lst]
+        w = [x.s + 0.03 * (abs(x.t - plan.bars[bi].one) <= plan.spb / 8) + 0.015 * _on_beat(plan, x.t) for x, bi in lst]
         order = np.argsort(np.argsort(w, kind="stable"), kind="stable")
         n = len(lst)
         out += [(x, bi, float(r) / (n - 1) if n > 1 else 1.0) for (x, bi), r in zip(lst, order)]
@@ -1086,15 +1096,16 @@ def _boost(show: Show, plan: _Plan, sp: dict) -> None:
         show.boost.append((round(plan.out, 4), False))
 
 
-def make(notes, beats, a, bpm: float, env: str | None = None, fmt: str = "v3", bombs=None) -> Show:
+def make(notes, beats, a, bpm: float, env: str | None = None, fmt: str = "v3", bombs=None, bar: int = 0) -> Show:
     """The song's lights for its environment `env` (a map name, e.g. "WeaveEnvironment"; None: the
     default environment), from its music (the audio `a`, with its separated voice and parts when it
-    has them, and its beats in seconds); `notes`, the level's cuts, only say where the lights begin
+    has them, and its beats in seconds, bars starting on the beat `bar` of them, 0-3, as the blocks
+    count them); `notes`, the level's cuts, only say where the lights begin
     (with the music, or just before the first cut) and end (the last cut: the final hit), and `bombs`
     (times in seconds, or the level's bombs) where a drop's dark beat must stay dim. `fmt` "v2" keeps to what v2 files have (basic events, no white, no transitions)."""
     sp = spec(env)
     show = Show(env=sp["id"])
-    plan = _plan(notes, beats, a, bpm, bombs)
+    plan = _plan(notes, beats, a, bpm, bombs, bar)
     if plan is None:
         return show
     v2 = fmt == "v2"
@@ -1140,21 +1151,25 @@ def v3_parts(show: Show, to_beat) -> dict:
     """The lights of a v3 level file: basic events, colour boost, and the light groups' colour and
     rotation event box groups."""
     color, rotation = [], []
-    for c in show.cues:                     # (fields left at their defaults are left out, as the editors write v3)
+    for c in show.cues:
+        # (every field is written, defaults too, as v4_lightshow writes them: the wiki's "write every
+        # field", as some mods on Quest read omitted ones wrongly. Until 1.9.1 the defaults were left out:
+        # the filters' chunks, random order, seed and limit, the boxes' easing (and a turn's flip), the colour
+        # events' strobes, the turns' "previous", loops and their short way)
         b = round(float(to_beat(c.t)), 4)
-        filt = {"f": 1, "p": 1, "t": 0, **({"r": 1} if c.reverse else {})}
+        filt = {"f": 1, "p": 1, "t": 0, "r": 1 if c.reverse else 0, "c": 0, "n": 0, "s": 0, "l": 0, "d": 0}
         # (a spread of brightness or turn leaves a box's first event alone unless it is set to reach it
         # too, as the wiki says: a cue's spread is meant for its first event as well)
         first = 1 if c.dist else 0
         if c.kind == "color":
             color.append({"b": b, "g": c.g, "e": [{
-                "f": filt, "w": c.w, "d": 1, "r": c.dist, "t": 1, "b": first,
-                "e": [{"b": round(float(off), 4), "i": {"on": 0, "to": 1, "hold": 2}[mode], "c": col, "s": round(br, 3)}
-                      for off, mode, col, br in c.events]}]})
+                "f": filt, "w": c.w, "d": 1, "r": c.dist, "t": 1, "b": first, "i": 0,
+                "e": [{"b": round(float(off), 4), "i": {"on": 0, "to": 1, "hold": 2}[mode], "c": col, "s": round(br, 3),
+                       "f": 0, "sb": 0, "sf": 0} for off, mode, col, br in c.events]}]})
         else:
             rotation.append({"b": b, "g": c.g, "e": [{
-                "f": filt, "w": c.w, "d": 1, "s": c.dist, "t": 1, "b": first, "a": c.axis,
-                "l": [{"b": round(float(off), 4), "e": ease, "r": deg, **({"o": way} if way else {})}
+                "f": filt, "w": c.w, "d": 1, "s": c.dist, "t": 1, "b": first, "i": 0, "a": c.axis, "r": 0,
+                "l": [{"b": round(float(off), 4), "p": 0, "e": ease, "l": 0, "r": deg, "o": way}
                       for off, ease, deg, way in c.events]}]})
     return {"basicBeatmapEvents": [{"b": e["_time"], "et": e["_type"], "i": e["_value"], "f": e["_floatValue"]}
                                    for e in show.basic_events(to_beat)],

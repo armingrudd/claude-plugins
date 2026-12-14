@@ -4,10 +4,12 @@ from __future__ import annotations
 import math
 from statistics import median
 
-from bsmap import Level, Note, Song, arm_cross, jump_distance, reaction_time_ms, swing_parity, wall_covers
+from bsmap import (DIR_VEC, Level, Note, Song, arm_cross, default_njs, jump_distance, reaction_time_ms, swing_parity,
+                   wall_covers, wall_index)
 
 SWING_MERGE_S = 0.07     # same-hand notes closer than this are one swing (stack, window, slider)
 DOUBLE_S = 0.02          # both hands within this = a double
+FLOW_RESET_S = 0.75      # a hand cutting again sooner than this must turn 90 degrees or more (the flow rule: flow_breaks)
 
 
 def swings(notes: list[Note]) -> list[list[Note]]:
@@ -87,7 +89,10 @@ def grid_phase(notes: list[Note]) -> float:
 
 
 def parity_breaks(sws: list[list[Note]], max_gap: float = 2.0) -> int:
-    """Same hand swinging the same way twice in a row (forehand then forehand)."""
+    """Same hand swinging the same way twice in a row (forehand then forehand). A swing is judged by the
+    way it comes in, and the next one by the way it left (a flick, up then down-left as one swing, leaves
+    on a forehand: an up cut after it flows), as the preview and fix_cubes.py follow it on (swing_exit_dir).
+    Until 1.9.1 a flick was taken for the way it came in."""
     breaks = 0
     for c in (0, 1):
         prev_p, prev_t = None, None
@@ -100,8 +105,40 @@ def parity_breaks(sws: list[list[Note]], max_gap: float = 2.0) -> int:
                 continue
             if prev_p is not None and p == prev_p and prev_t is not None and sw[0].t - prev_t < max_gap:
                 breaks += 1
-            prev_p, prev_t = p, sw[0].t
+            prev_p, prev_t = swing_parity(c, swing_exit_dir(sw)), sw[0].t
     return breaks
+
+
+DOT_FRESH_S = 2.0        # a dot this long after the hand's swing before is a fresh swing, cut either way (flow_breaks)
+OPPOSITE = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5}   # the cut the other way (up / down, up-left / down-right...)
+
+
+def flow_breaks(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[tuple[list[Note], list[Note]]]:
+    """(swing before, swing) for each flow break: a hand cutting (nearly) the same way again, less than 90
+    degrees from the way its swing before left (swing_exit_dir), sooner than reset_s after that swing's last
+    block: no time to bring the saber back. A dot is the swing the flow needs, the other way from the hand's
+    cut before it; one the hand comes in on DOT_FRESH_S after its swing before goes either way (as
+    parity_breaks counts it). A cut of none of the game's nine directions (a Mapping Extensions angle) is not
+    judged across. The rule check.py holds generated levels to, as the preview marks it and fix_cubes.py turns
+    it. In time order."""
+    out = []
+    sws = swings(sorted(notes, key=lambda n: n.t))
+    for c in (0, 1):
+        prev = None                     # (swing before, the way it leaves, its first block's time)
+        for sw in (s for s in sws if s[0].c == c):
+            d = swing_dir(sw)
+            if d == 8:                  # (a dot: cut the other way from the swing before, unless it comes in fresh)
+                prev = None if prev is None or sw[0].t - prev[2] >= DOT_FRESH_S else (sw, OPPOSITE[prev[1]], sw[0].t)
+                continue
+            if d not in DIR_VEC or swing_exit_dir(sw) not in DIR_VEC:
+                prev = None             # (a Mapping Extensions angle: not judged; DIR_VEC[d] would stop check.py)
+                continue
+            if prev is not None and sw[0].t - prev[0][-1].t < reset_s:
+                (x0, y0), (x1, y1) = DIR_VEC[prev[1]], DIR_VEC[d]
+                if x0 * x1 + y0 * y1 > 0.01:        # less than 90 degrees apart
+                    out.append((prev[0], sw))
+            prev = (sw, swing_exit_dir(sw), sw[0].t)
+    return sorted(out, key=lambda p: (p[1][0].t, p[1][0].c))
 
 
 TURN_WINDOW_S = 1.5      # cuts of one hand this close follow each other (a longer gap: the hand starts fresh)
@@ -167,7 +204,8 @@ def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
     m["duration_s"] = round(dur, 1)
     m["nps"] = len(notes) / dur
     m["sps"] = len(sws) / dur
-    njs = lvl.njs or 10
+    # (NJS 0: the game plays the difficulty's default, Expert 12 and Expert+ 16; until 1.9.1 taken as 10)
+    njs = lvl.njs if lvl.njs and lvl.njs > 0.01 else default_njs(lvl.difficulty)
     m["njs"] = njs
     m["offset"] = lvl.offset
     m["reaction_ms"] = reaction_time_ms(song.bpm, njs, lvl.offset)
@@ -248,10 +286,12 @@ def level_metrics(song: Song, lvl: Level, audio=None) -> dict:
     m["arcs"] = lvl.arcs
     m["chains"] = lvl.chains
 
-    # notes inside walls (the wall covers the note's lane while it passes)
+    # notes inside walls (the wall covers the note's lane while it passes): the walls near each note only
+    # (bsmap.WallIndex: the same count; until 1.9.1 every wall against every note)
     inside = 0
+    walls_at = wall_index(lvl.walls)
     for n in notes:
-        for w in lvl.walls:
+        for w in walls_at.near(n.t):
             if w.t <= n.t <= w.t_end and wall_covers(w, n.x, n.y):
                 inside += 1
                 break

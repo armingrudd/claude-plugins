@@ -78,13 +78,17 @@ def shape(group) -> str:
     "window" (two with one empty cell between, along the cut), "tower" (three in a line along the
     cut), "along" (any other line along the cut: longer, or wider apart), "across" (side by side
     across the cut: hitbox abuse), "awkward" (arrows pointing different ways), "dots" (no arrow),
-    "scattered" (not in one line)."""
+    "scattered" (not in one line), "unknown" (one way that is none of the game's eight, a Mapping
+    Extensions angle: no line along it to judge; until 1.9.1 a KeyError, and check.py stopped)."""
     arrows = {n.d for n in group if n.d != 8}
     if len(arrows) > 1:
         return "awkward"
     if not arrows:
         return "dots"
-    vx, vy = DIR_VEC[next(iter(arrows))]
+    way = next(iter(arrows))
+    if way not in DIR_VEC:
+        return "unknown"
+    vx, vy = DIR_VEC[way]
     cells = sorted({(n.x, n.y) for n in group})
     if len(cells) < len(group):
         return "scattered"                                  # (two on one spot: check.py's own problem)
@@ -420,16 +424,26 @@ def add_multi_hits(lv, a, beats, bpm: float, arcs: list, chains: list) -> dict:
                 towers.append(n.t)
             return True
         return False
-    # the hardest hits first; a hand already HAND_LEAD hits ahead of the other waits for a second
-    # round (the hands stay even, as official levels keep their colours), which takes the rest in order
+    # the hardest hits first; a hand already HAND_LEAD hits ahead of the other waits (the hands stay
+    # even, as official levels keep their colours): the hits that waited are tried again, in order, each
+    # once its hand is no longer that far ahead, round after round while one is made (until 1.9.1 all
+    # of them in one second round with no lead kept: one hand could take every multi-note hit)
     waiting = []
     for _, n, with_other in cands:
         if by_hand[n.c] - by_hand[1 - n.c] >= HAND_LEAD:
             waiting.append((n, with_other))
             continue
         try_hit(n, with_other)
-    for n, with_other in waiting:
-        try_hit(n, with_other)
+    while waiting:
+        still = []
+        for n, with_other in waiting:
+            if by_hand[n.c] - by_hand[1 - n.c] >= HAND_LEAD:
+                still.append((n, with_other))
+            else:
+                try_hit(n, with_other)
+        if len(still) == len(waiting):
+            break
+        waiting = still
     if any(made.values()):
         lv.notes.sort(key=lambda n: (n.t, n.c, n.x, n.y))
     return {f"{k}s": v for k, v in made.items() if v}

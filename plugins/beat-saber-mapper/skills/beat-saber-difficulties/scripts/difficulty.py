@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
+from bsmap import default_njs  # noqa: E402
 
 MODEL_PATH = Path(__file__).resolve().parent.parent / "references" / "difficulty-model.json"
 RANK = {"Easy": 1, "Normal": 2, "Hard": 3, "Expert": 4, "ExpertPlus": 5}
@@ -31,7 +32,8 @@ def features(m: dict) -> list[float] | None:
         peak = max(float(m["peak_sps_4s"]), 0.05)
         gap = max(float(m["hand_gap_p5_s"]), 0.05)
         react = max(float(m["reaction_ms"]), 200.0)
-        njs = float(m["njs"]) or 10.0
+        # (NJS 0: the game's default for the difficulty, as level_metrics measures it; until 1.9.1 taken as 10)
+        njs = float(m["njs"]) or float(default_njs(m.get("difficulty") or ""))
         offbeat = float(m.get("sub_1/2_frac", 0) or 0) + float(m.get("sub_1/4_frac", 0) or 0)
         diag = float(m.get("diag_frac", 0) or 0)
         cross = float(m.get("lane_cross_frac", 0) or 0)
@@ -134,6 +136,9 @@ def main():
             if lv.characteristic in ("Standard", "OneSaber") and lv.notes:
                 s = score(level_metrics(song, lv))
                 name = lv.difficulty if lv.characteristic == "Standard" else f"{lv.difficulty} (One Saber)"
+                if s is None:                       # (too few blocks for its measures; until 1.9.1 this stopped the run)
+                    print(f"{name:21} not rated (too few blocks to measure how it plays)")
+                    continue
                 print(f"{name:21} rated {s:.2f} (plays like {label_for(s)})")
     else:
         sys.exit(__doc__)
