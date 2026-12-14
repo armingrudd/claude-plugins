@@ -2353,6 +2353,8 @@ VOICE_BURST_MIN = {"Easy": None, "Normal": 4, "Hard": 3, "Expert": 3, "ExpertPlu
 # an arced burst's blocks at least this far apart (one hand, faster than its usual pace: it is
 # carried along the arcs from one syllable to the next)
 VOICE_RUN_GAP_S = {"Normal": 0.3, "Hard": 0.2, "Expert": 0.125, "ExpertPlus": 0.11}
+BURST_LINK_SUNG = 0.6     # a part's arced burst copied to its repeat: each link (syllable to syllable) sung this share of
+                          # its time at least (audit.py's ARC_SUNG, by the voice's loudness: _voiced_share)
 VOICE_BURST_PICK = 3.0    # how strongly the rhythm takes an arc run's syllables (before other sounds in the bar)
 VOICE_CHAIN_MAX_S = 0.32  # (generated chains are quick: their links never trail out longer than this)
 CHAIN_LEVELS = ("Normal", "Hard", "Expert", "ExpertPlus")   # levels with chains (on drum rolls)
@@ -2476,6 +2478,21 @@ def is_priority(m: dict) -> bool:
     """The song's most important hits: the hook (every time it is sung), the finale and the
     ending's figure where it comes again. Nothing else may take their place."""
     return m.get("lyric") == "hook" or bool(m.get("finale")) or bool(m.get("stab"))
+
+
+def _voiced_share(a: A.Audio, t0: float, t1: float) -> float:
+    """How much of t0..t1 the voice sings, by its loudness, as audit.py measures an arc over it (sung_share:
+    a raspy voice is barely pitched). 0 with no voice."""
+    from vocals import VOICED_LOUD
+    v = getattr(a, "voice", None)
+    rms = getattr(getattr(v, "a", None), "rms", None)
+    if rms is None or not len(rms):
+        return 0.0
+    if t1 <= t0:
+        return 1.0
+    loud = float(np.percentile(rms, 95)) or 1.0
+    seg = rms[v.a.frame(t0):v.a.frame(t1) + 1]
+    return float(np.mean(seg >= VOICED_LOUD * loud)) if len(seg) else 0.0
 
 
 def _sung_through(a: A.Audio, t0: float, t1: float) -> bool:
@@ -3130,6 +3147,10 @@ def mark_voice_runs(moms: list[dict], a: A.Audio, diff: str, hand_gap: float, ba
             va = getattr(getattr(v, "a", None), "onsets", None)
             sung_alike = va is not None and len(va) and all(float(np.min(np.abs(va - m["t"]))) <= SYNC_S for m in copy) \
                     and not any(h["t"] + 0.08 <= m["t"] <= h["end"] - 0.05 for m in copy for h in holds_)
+            # (and sung from each syllable to the next, as audit.py asks of a burst's link: until 1.9.1 a moment the
+            # voice does not sing passed where the voice started a note 0.05 s away, and the arc over it was sung
+            # only in part)
+            sung_alike = sung_alike and all(_voiced_share(a, x["t"], y["t"]) >= BURST_LINK_SUNG for x, y in zip(copy, copy[1:]))
             if copies < cap // 2 and len(copy) >= 2 and sung_alike and not any(copy[0]["t"] - 0.3 <= x <= copy[-1]["t"] + 0.3 for x in taken):
                 copies += 1
                 for m in copy:
@@ -3987,6 +4008,20 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         o_ = m_["pos"] - bar - 4 * k_ + fb_["phase"]
         return next((p_ for at_, p_ in f_.poses if p_ and abs(at_ - o_) <= POSE_TOL), None)
 
+    def pose_two_hands(m_) -> bool:
+        """Whether hit m_ plays a two-hand pose of its bar's figure (worded or not) with both hands at this
+        difficulty, as the figure branch plays it: kept two hands (keep_double), or crossed wrists from Hard on."""
+        k_ = int((m_["pos"] - bar) // 4)
+        fb_ = fig_bars.get(k_)
+        f_ = figs.get(fb_["fig"]) if fb_ is not None else None
+        if f_ is None or f_.by_hit:
+            return False
+        o_ = m_["pos"] - bar - 4 * k_ + fb_.get("phase", 0.0)
+        j_ = next((j for j, (at_, p_) in enumerate(f_.poses) if p_ and abs(at_ - o_) <= POSE_TOL), None)
+        if j_ is None or len(f_.poses[j_][1]) != 2:
+            return False
+        return keep_double(fb_, j_) or (diff in ARM_CROSS_SHARE and getattr(f_.poses[j_][1], "crossed", False))
+
     def worded_crossed(m_) -> bool:
         """Whether hit m_ plays a crossed-wrists pose of a dance danced on its words (worded_pair_count's, written
         crossed: figures.CrossedPose)."""
@@ -4447,13 +4482,48 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             very_ids.discard(i)
             chosen[i].pop("stab", None)                     # (an ordinary single now: nothing gives way to it)
     last_shape = [None]
-    # the finale counted from its end: its last hit comes down, the one before goes up, ...
+    # the finale counted from its end: its last hit comes down, the one before goes up, ... A hook (a
+    # shout) sung between its first and last hits is one of its counts, a down one. Where it would come
+    # up, the finale hit right after it gives way to it (an ordinary hit that sets the hands up); where
+    # that is the song's last hit (always played, down), the hook comes down all the same and the last
+    # hit resets after it. Where counting it turns the finale's odd count even (the finale would start
+    # coming up), the finale hit right before the hook gives way to it too. Until 1.9.1 such a hook was
+    # no count: it took the swing the finale's alternation brought, and a shout there came up
     finale_left = {}
+    finale_hooks: set[int] = set()                          # (hooks counted among the finale's hits)
+    fin_ = [i for i, m in enumerate(chosen) if m.get("finale")]
+    inner_ = {i for i in range(fin_[0] + 1, fin_[-1]) if chosen[i].get("lyric") == "hook" and not chosen[i].get("finale")
+              and i in very_ids and not chosen[i].get("run")} if fin_ else set()
+
+    def fin_gives_way(j):
+        finale_left.pop(j)
+        very_ids.discard(j)
+        accent_ids.discard(j)
     left = 0
+    after_ = None                                           # (the finale hit counted last: the next one in time)
     for i in range(len(chosen) - 1, -1, -1):
         if chosen[i].get("finale"):
             left += 1
             finale_left[i] = left
+            after_ = i
+        elif i in inner_:
+            if left % 2 == 1:                               # (counted next, it would come up)
+                if after_ is not None and not chosen[after_].get("final") and chosen[after_].get("lyric") != "hook":
+                    fin_gives_way(after_)
+                    left -= 1
+                else:
+                    left += 1                               # (no finale hit to give way: the hit after it resets)
+            left += 1
+            finale_left[i] = left
+            finale_hooks.add(i)
+            after_ = None
+    if finale_hooks and len(fin_) % 2 == 1 and max(finale_left.values()) % 2 == 0:
+        j_ = max(j for j in finale_left if j < min(finale_hooks))
+        if chosen[j_].get("lyric") != "hook":
+            fin_gives_way(j_)
+            for j in finale_left:
+                if j < j_:
+                    finale_left[j] -= 1
 
     def finale_want(i):
         return "fore" if finale_left[i] % 2 == 1 else "back"
@@ -5049,12 +5119,22 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     for j in sorted(very_ids):
         i = j - 1
         # (the hit right before it always, except where it is far back on a sparse level: there it
-        # stays a block, so the level does not go quiet for long before the big hit)
-        while i >= 0 and i not in very_ids and ((i == j - 1 and chosen[j]["t"] - chosen[i]["t"] <= PREP_MAX_S + 0.5)
+        # stays a block, so the level does not go quiet for long before the big hit. Before a hook, the
+        # ending's figure or the last hit, a hit too close after a two-hand one for either hand to cut it is
+        # no hit right before: the two-hand one is, and so on back. Until 1.9.1 the hands came down on a
+        # dance's two-hand pose just before such a hit and could not swing back up in time: the shout came up)
+        near_ = j - 1
+        if is_priority(chosen[j]) or chosen[j].get("final"):
+            while near_ > 0 and chosen[near_]["t"] - chosen[near_ - 1]["t"] < tg["min_hand_gap"] \
+                    and (near_ - 1 in accent_ids or pose_two_hands(chosen[near_ - 1])):
+                near_ -= 1
+        while i >= 0 and i not in very_ids and ((i >= near_ and chosen[j]["t"] - chosen[i]["t"] <= PREP_MAX_S + 0.5)
                                                 or chosen[j]["t"] - chosen[i]["t"] <= prep_s):
             before_very.setdefault(i, j)
             i -= 1
-    first_finale = next((j for j, m in enumerate(chosen) if m.get("finale")), None)
+    # (the finale's first count: a hook counted among its hits where the finale hit before it gave way to it;
+    # until 1.9.1 the first hit marked the finale's, which was always one)
+    first_finale = min(finale_left) if finale_left else None
     gave_way: set[int] = set()                              # (hits given up for the hook before them)
     if first_finale and first_finale - 1 in very_ids and not chosen[first_finale - 1].get("finale"):
         if finale_gives_way(diff, chosen[first_finale - 1], chosen[first_finale]["t"], tg["min_hand_gap"], moms,
@@ -5094,6 +5174,9 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
     # powerful doubles one after another (an ending's figure of stabs on every beat) alternate
     # down and up: where a hook comes among them, the run starts so that the hook comes down
     run_want: dict[int, str] = {}
+    # (a run's plain hit right before a hook in it, no count of a dance on its words: where a hand would cut it
+    # down, the run having come in on the other swing, it gives way to the hook, run_give)
+    run_give: dict[int, int] = {}
     vs = sorted(very_ids)
     k0 = 0
     while k0 < len(vs):
@@ -5104,6 +5187,9 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         key = next((j for j in run if chosen[j].get("lyric") == "hook"), None)
         if len(run) > 1 and key is not None and not any(chosen[j].get("finale") for j in run):
             run_want[run[0]] = "fore" if (key - run[0]) % 2 == 0 else "back"
+            for j in run[1:]:
+                if chosen[j].get("lyric") == "hook" and not chosen[j - 1].get("lyric") and worded_pose(chosen[j - 1]) is None:
+                    run_give[j - 1] = j
         k0 = k1 + 1
     prepped = 0
 
@@ -5291,7 +5377,12 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
         due = [f["c"] for f in followed if f["kind"] == "arc" and f.get("c") in (0, 1)
                and f["t1"] - 0.1 <= t <= f["t1"] + ARC_TAIL_SLACK_S and last_t[f["c"]] <= f["t0"] + 0.01]
         must_ = i in before_very and (is_priority(chosen[before_very[i]]) or bool(chosen[before_very[i]].get("final")))
-        if due and ok[due[0]] and i not in accent_ids and not m.get("run") and i not in finale_left \
+        # (an ordinary double right before a hook or the last hit too, where its other hand would cut down here
+        # with no room to swing back up before the big hit: the arc's hand takes it alone, the other one rests
+        # set up. Until 1.9.1 an accent's double was cut there, and that hand came up on the shout)
+        acc_ok = i not in accent_ids or (bool(due) and must_ and ok[1 - due[0]] and parity_for(1 - due[0], t) == "fore"
+                                         and not swing_room(t, chosen[before_very[i]]["t"]))
+        if due and ok[due[0]] and acc_ok and not m.get("run") and i not in finale_left \
                 and (not must_ or parity_for(due[0], t) == "back") \
                 and not (ok[1 - due[0]] and worded_pair_count(m)):    # (a hook's or the last hit's hands stay set up;
             # a two-hand count of a dance on its words is its pose, the arc landing on its hand's block)
@@ -5359,8 +5450,17 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 {c: run_want[j_] for c in (0, 1)} if j_ in run_want else None
             if not crossed_count_ready(plan, m, want_, ok) and prepare(m, t, chosen[j_]["t"], ok, want_):
                 continue
-        if i in finale_left:
-            # a hand on the wrong swing for the finale sits this hit out (it comes in on the next)
+        if i in run_give and not phrase_ and not worded_count(plan, m) \
+                and any(ok[c] and p_ == "fore" for c, p_ in zip((0, 1), accent_parities(t, True))):
+            # a run's plain powerful double right before a hook in it, where a hand would cut it down and so come
+            # up on the hook (the run came in on the other swing: the hit before it, a count of a dance on its
+            # words or a sung ending's first block, is not given up to set the run up): it gives way to the hook,
+            # the hands set up for it here. Until 1.9.1 it was cut as the run's double, and the shout came up
+            if prepare(m, t, chosen[run_give[i]]["t"], ok):
+                continue
+        if i in finale_left and i not in finale_hooks:
+            # a hand on the wrong swing for the finale sits this hit out (it comes in on the next; a hook
+            # counted among its hits is played as every hook is: its hands set up for it, its double)
             w = finale_want(i)
             go = [c for c in (0, 1) if ok[c] and (parity_for(c, t) == w or t - last_t[c] > 2.0)]   # (a rested hand starts either way)
             if m.get("final") and len(go) < 2:
@@ -5424,7 +5524,11 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
             replayed += len(tpl)
             note_moment(tpl)
             continue
-        if i in very_ids and (is_priority(m) or m.get("final")) and not m.get("run") and diff != "Easy":
+        # (the hands set up to come down: not on a finale count that comes up, which they reach on its own swing;
+        # until 1.9.1 they were set up there too, the count came down, and the finale's next counts and its
+        # last hit found them on the wrong swing)
+        if i in very_ids and (is_priority(m) or m.get("final")) and not m.get("run") and diff != "Easy" \
+                and not (i in finale_left and finale_want(i) == "back"):
             g_ = tg["min_hand_gap"]
             for c in (0, 1):
                 if t < busy_until[c] or landing_arc(c, t):

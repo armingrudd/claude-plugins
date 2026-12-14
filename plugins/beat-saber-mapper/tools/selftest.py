@@ -5605,10 +5605,11 @@ def danced_again_checks() -> list[str]:
     return fails
 
 
-def _placement_r1_track(seconds: int = 24):
+def _placement_r1_track(seconds: int = 24, quiet=(), extra=()):
     """For the placement checks below: a made-up drum track (120 BPM, kick and snare on the beats from the
     fifth on, a hi-hat on each sixteenth between them), analysed, with no voice and no lyrics; its beats,
-    its tempo and the levels' statistics."""
+    its tempo and the levels' statistics. quiet: stretches (from, to) the drums leave out; extra: times of
+    a loud made-up hit (a kick and a snare at once), in a quiet stretch too."""
     import audio as A
     import elements as E
     sr, bpm = 22050, 120.0
@@ -5617,6 +5618,8 @@ def _placement_r1_track(seconds: int = 24):
     y = np.zeros(seconds * sr, dtype=np.float32)
 
     def add(t, s):
+        if any(q0 <= t <= q1 for q0, q1 in quiet):
+            return
         i = int(t * sr)
         seg = s[:max(0, len(y) - i)]
         y[i:i + len(seg)] += seg
@@ -5628,6 +5631,10 @@ def _placement_r1_track(seconds: int = 24):
         add(b * beat, kick if b % 2 == 0 else snare)
         for q in (1, 2, 3):
             add(b * beat + q * beat / 4, hat)
+    for t in extra:
+        i = int(t * sr)
+        seg = (kick + snare)[:max(0, len(y) - i)]
+        y[i:i + len(seg)] += seg
     a = A.analyze_array(y / max(1.0, float(np.abs(y).max())), sr)
     a.src, a.voice, a.lead, a.instrumental = None, None, None, False
     a.lyrics, a.words, a.hook_words, a.hook_offset = [], [], set(), 0.0
@@ -5636,10 +5643,11 @@ def _placement_r1_track(seconds: int = 24):
     return a, beats, bpm, create_song.load_stats()
 
 
-def _placement_r1_build(a, beats, bpm, stats, diff, **mocks):
+def _placement_r1_build(a, beats, bpm, stats, diff, figset=None, **mocks):
     """One level built from the made-up track (placement.build_level, seed 1), the song's parts found to
     repeat nowhere and no echo of its ending anywhere (the loop sounds the same throughout), the placement
-    functions named in mocks stood in for."""
+    functions named in mocks stood in for; figset: the song's figures and their sections, as create_song
+    hands them over (none: idioms only)."""
     import contextlib
     import random
     from unittest import mock
@@ -5650,7 +5658,7 @@ def _placement_r1_build(a, beats, bpm, stats, diff, **mocks):
         mocks = {"mark_finale_echoes": lambda *a_, **k_: [], **mocks}
         for name, fn in mocks.items():
             st.enter_context(mock.patch.object(P, name, fn))
-        lv, _ = P.build_level(a, beats, stats, diff, random.Random(1), bpm, tg, None, 0)
+        lv, _ = P.build_level(a, beats, stats, diff, random.Random(1), bpm, tg, None, 0, figset=figset)
     return lv, tg
 
 
@@ -6012,6 +6020,207 @@ def placement_r1_on_the_music_checks() -> list[str]:
         fails.append(f"on the music: a block off the music at 1.3 s comes out at {shown(stale)} with another level's "
                      f"landing on the song's audio, at {shown(plain)} without; as a landing at {shown(landing)}")
     print("on the music: only the level's own landings snap onto the beat" if not fails else "on the music: FAILED")
+    return fails
+
+
+def _placement_r1_moment(a, beats, t, sub=1.0):
+    """The made-up track's candidate moment nearest t (of that subdivision; sub None: any)."""
+    import placement as P
+    ms = [m for m in P.candidate_moments(a, beats, 0) if sub is None or m["sub"] == sub]
+    return min(ms, key=lambda m: abs(m["t"] - t))["t"]
+
+
+def _placement_r1_down_double(lv, t) -> list:
+    """Problems with the blocks at t as a down double (both hands, each cut down): [] when it is one."""
+    got = sorted((n.c, n.d) for n in lv.notes if abs(n.t - t) < 0.01)
+    return [] if [c for c, _ in got] == [0, 1] and all(d in (1, 6, 7) for _, d in got) else [got]
+
+
+def _placement_r1_shout(t):
+    """A stand-in for mark_lyric_lines: the moment at t a shouted hook word."""
+    def mark(ms, a_):
+        for m in ms:
+            if abs(m["t"] - t) < 0.005:
+                m["lyric"], m["shout"], m["sing"], m["sing_lead"] = "hook", True, 1.0, 1.0
+    return mark
+
+
+def placement_r1_finale_shout_checks() -> list[str]:
+    """A shout sung between the finale's first and last hits is one of its counts, a down one, and comes down with
+    both hands (a finale hit next to it gives way, so that the finale still ends down): until 1.9.1 it was no count,
+    took the swing the finale's alternation brought and came up. The made-up drum track; the finale and the shout
+    made up."""
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track()
+    fin = [_placement_r1_moment(a, beats, t) for t in (19.48, 20.48, 21.48)]
+    shout = _placement_r1_moment(a, beats, 19.85, None)
+
+    def final_hit(ms, a_, faded=None):
+        for m in ms:
+            if any(abs(m["t"] - x) < 0.005 for x in fin):
+                m["finale"] = True
+                m["sing"] = m["sing_lead"] = 1.0
+            if abs(m["t"] - fin[-1]) < 0.005:
+                m["final"] = True
+        return fin[-1] + 0.05
+    for diff in ("Hard", "Expert"):
+        lv, _ = _placement_r1_build(a, beats, bpm, stats, diff, mark_final_hit=final_hit,
+                                    mark_lyric_lines=_placement_r1_shout(shout))
+        for what, t in (("the shout between the finale's hits", shout), ("the song's last hit", fin[-1])):
+            for got in _placement_r1_down_double(lv, t):
+                fails.append(f"finale shout: {diff}: {what} ({t:.2f} s) is no down double: {got} (hand, cut)")
+    print("finale shout: a shout between the finale's hits is a down count of it" if not fails else "finale shout: FAILED")
+    return fails
+
+
+def placement_r1_even_finale_checks() -> list[str]:
+    """A finale of an even number of hits (the rhythm's thinning can leave one) starts coming up: its first hit and
+    every other one after it come up, its last comes down. The set-up for its hits sets the hands up to come down
+    only on a count that comes down: until 1.9.1 it did so on every count, the first one came down too, and the
+    finale's next hits and its last found the hands on the wrong swing. The made-up drum track; four finale hits
+    made up."""
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track()
+    fin = [_placement_r1_moment(a, beats, t) for t in (18.48, 19.48, 20.48, 21.48)]
+
+    def final_hit(ms, a_, faded=None):
+        for m in ms:
+            if any(abs(m["t"] - x) < 0.005 for x in fin):
+                m["finale"] = True
+                m["sing"] = m["sing_lead"] = 1.0
+            if abs(m["t"] - fin[-1]) < 0.005:
+                m["final"] = True
+        return fin[-1] + 0.05
+    for diff in ("Normal", "Expert"):
+        lv, _ = _placement_r1_build(a, beats, bpm, stats, diff, mark_final_hit=final_hit)
+        for k, t in enumerate(fin):
+            want = (1, 6, 7) if (len(fin) - k) % 2 == 1 else (0, 4, 5)
+            got = sorted((n.c, n.d) for n in lv.notes if abs(n.t - t) < 0.01)
+            if not got or any(d not in want for _, d in got):
+                fails.append(f"even finale: {diff}: its hit {k + 1} of {len(fin)} ({t:.2f} s) does not come "
+                             f"{'down' if want[0] == 1 else 'up'}: {got} (hand, cut)")
+    print("even finale: an even finale starts up and ends down" if not fails else "even finale: FAILED")
+    return fails
+
+
+def placement_r1_arc_before_shout_checks() -> list[str]:
+    """An ordinary double right before a shout, where a held note's arc lands and the other hand would cut down with
+    no time and no sound to swing back up before the shout: the arc's hand takes it alone, the other hand rests set
+    up, and the shout comes down with both. Until 1.9.1 a double was never the arc's hand's alone there, and the
+    other hand came up on the shout. The made-up drum track with a quiet stretch before the shout; the held note
+    and the shout made up."""
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track(quiet=[(9.6, 10.1)])
+    t0, x = _placement_r1_moment(a, beats, 8.36, None), _placement_r1_moment(a, beats, 9.47)
+    shout = _placement_r1_moment(a, beats, 10.25, None)
+    shouted = _placement_r1_shout(shout)
+
+    def lines(ms, a_):
+        shouted(ms, a_)
+        for m in ms:
+            if abs(m["t"] - x) < 0.005:
+                m["phrase"] = m["soft_double"] = True       # (a line's last hit, an ordinary double)
+
+    def held(a_, diff, every=False):
+        return [{"kind": "arc", "t0": t0, "t1": x, "n": 1, "shout": False, "hookline": False}]
+    lv, _ = _placement_r1_build(a, beats, bpm, stats, "Hard", mark_lyric_lines=lines, voice_spans=held)
+    if not any(f["kind"] == "arc" and abs(f["t1"] - x) < 0.05 for f in lv.vocal_spans):
+        fails.append("arc before shout: the made-up held note's arc is not followed to the double before the shout")
+    for got in _placement_r1_down_double(lv, shout):
+        fails.append(f"arc before shout: the shout ({shout:.2f} s) right after an arc's landing double is no down "
+                     f"double: {got} (hand, cut)")
+    print("arc before shout: the arc's hand takes the double alone, the shout comes down" if not fails
+          else "arc before shout: FAILED")
+    return fails
+
+
+def placement_r1_power_run_checks() -> list[str]:
+    """A run of powerful doubles that comes in on the other swing than the shout in it needs (the hit before the
+    run sets nothing up: another powerful double, a breath before it): its plain double right before the shout
+    gives way, the hands set up for the shout, and the shout comes down. Until 1.9.1 the run's want acted only
+    through the hit before the run, and the shout came up. The made-up drum track, its drums left out around loud
+    made-up hits; the strong sung entrances and the shout made up."""
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track(quiet=[(8.55, 11.4)], extra=[9.5, 10.25, 11.0])
+    strong = [_placement_r1_moment(a, beats, t, None) for t in (8.475, 9.5, 10.25)]
+    shout = _placement_r1_moment(a, beats, 11.0, None)
+    shouted = _placement_r1_shout(shout)
+
+    def lines(ms, a_):
+        shouted(ms, a_)
+        for m in ms:
+            if any(abs(m["t"] - x) < 0.005 for x in strong):
+                m["sing_lead"], m["in_groove"] = 1.0, True  # (a singer coming in strong: a powerful double)
+    for diff in ("Expert", "ExpertPlus"):
+        lv, _ = _placement_r1_build(a, beats, bpm, stats, diff, mark_lyric_lines=lines)
+        for got in _placement_r1_down_double(lv, shout):
+            fails.append(f"power run: {diff}: the shout ({shout:.2f} s) ending a run of powerful doubles that came in "
+                         f"on the other swing is no down double: {got} (hand, cut)")
+    print("power run: its plain double gives way before the shout" if not fails else "power run: FAILED")
+    return fails
+
+
+def placement_r1_close_hit_checks() -> list[str]:
+    """A dance's two-hand down pose, a hit too close after it for either hand to cut, then a shout: the pose is the
+    hit right before the shout, so the hands are set up there and the shout comes down. Until 1.9.1 the hit too
+    close was taken as the one right before, nothing was set up, and the shout came up. The made-up drum track,
+    resting before the pose, with loud made-up hits; a made-up figure (both hands down on the second beat of each
+    bar, up on the fourth) and the shout."""
+    import figures as FG
+    fails = []
+    a, beats, bpm, stats = _placement_r1_track(quiet=[(8.15, 10.42), (10.66, 11.4)], extra=[10.612, 11.25])
+    pose, close = _placement_r1_moment(a, beats, 10.47), _placement_r1_moment(a, beats, 10.612, None)
+    shout = _placement_r1_moment(a, beats, 11.25, None)
+    figs, secs = FG.song_figures({"figures": {"made_up_beat": {"poses": ["-", "....|....|.dD.", "-", "....|.uU.|...."],
+                                                               "count": 1}},
+                                  "sections": [{"from": "0:00", "to": "0:24", "figures": ["made_up_beat"]}]})
+    lv, tg = _placement_r1_build(a, beats, bpm, stats, "Expert", figset={"figs": figs, "sections": secs},
+                                 mark_lyric_lines=_placement_r1_shout(shout))
+    if not close - pose < tg["min_hand_gap"] < shout - pose:
+        fails.append(f"close hit: the made-up hits do not fit this test ({pose:.2f}, {close:.2f}, {shout:.2f} s)")
+    for got in _placement_r1_down_double(lv, shout):
+        fails.append(f"close hit: the shout ({shout:.2f} s) after a dance's two-hand pose and a hit too close after it "
+                     f"is no down double: {got} (hand, cut)")
+    print("close hit: the pose before it is set up for the shout" if not fails else "close hit: FAILED")
+    return fails
+
+
+def placement_r1_copied_burst_checks() -> list[str]:
+    """A part's arced burst is copied to the part's repeat only where the voice sings there from each syllable to
+    the next (at least BURST_LINK_SUNG of the way, by its loudness, as audit.py asks of a burst's link): until
+    1.9.1 a moment the voice does not sing passed where the voice started a note 0.05 s from it, and the burst's
+    arc went over a breath. A made-up voice: a held note, then three syllables; the part sung again, once with a
+    breath where its middle syllable was, once sung through."""
+    import types
+    from unittest import mock
+    import placement as P
+    fails = []
+    hop = 0.01
+    for breath in (True, False):
+        rms = np.zeros(1000)
+        for t0, t1 in ((0.2, 0.8), (1.0, 1.6), (4.2, 4.8)) + (((5.0, 5.1), (5.3, 5.6)) if breath else ((5.0, 5.6),)):
+            rms[int(round(t0 / hop)):int(round(t1 / hop)) + 1] = 1.0
+        onsets = np.array([0.2, 1.0, 1.25, 1.5, 4.2, 5.0, 5.299, 5.5])     # (5.299: the note after the breath)
+        voice = types.SimpleNamespace(a=types.SimpleNamespace(rms=rms, hop_s=hop, frame=lambda t: int(round(t / hop)),
+                                                              onsets=onsets),
+                                      holds=[{"t": 0.2, "end": 0.8}, {"t": 4.2, "end": 4.8}],
+                                      runs=[[{"t": 1.0}, {"t": 1.25}, {"t": 1.5}]], notes=[], rough=None)
+        a = types.SimpleNamespace(voice=voice, lyrics=[], words=[], duration=60.0, voice_attacks=None)
+        moms = [{"t": p / 4, "pos": p / 2, "sub": 0.25} for p in range(32)]
+        with mock.patch.object(P, "line_end_phrases", lambda *a_, **k_: []), \
+                mock.patch.object(P, "line_end_arcs", lambda *a_, **k_: []), \
+                mock.patch.object(P, "repeat_twins", lambda *a_, **k_: {1: 0}):     # (the second part repeats the first)
+            P.mark_voice_runs(moms, a, "Expert", 0.2)
+        own = [m["t"] for m in moms if m.get("run") and m["t"] < 4.0]
+        copied = [m["t"] for m in moms if m.get("run") and m["t"] >= 4.0]
+        if own != [1.0, 1.25, 1.5]:
+            fails.append(f"copied burst: the part's own made-up burst is not marked ({own})")
+        if breath and copied:
+            fails.append(f"copied burst: a part's burst is copied to its repeat over a breath the voice takes there "
+                         f"(5.0-5.25 s sung 42%; copied {copied})")
+        if not breath and copied != [5.0, 5.25, 5.5]:
+            fails.append(f"copied burst: a part's burst is not copied to its repeat sung the same ({copied})")
+    print("copied burst: copied only where the voice sings it through" if not fails else "copied burst: FAILED")
     return fails
 
 
@@ -14647,6 +14856,12 @@ def main() -> int:
         fails += placement_r1_made_up_marks_checks()
         fails += placement_r1_ending_beat_checks()
         fails += placement_r1_on_the_music_checks()
+        fails += placement_r1_finale_shout_checks()
+        fails += placement_r1_even_finale_checks()
+        fails += placement_r1_arc_before_shout_checks()
+        fails += placement_r1_power_run_checks()
+        fails += placement_r1_close_hit_checks()
+        fails += placement_r1_copied_burst_checks()
         fails += danced_again_checks()
         fails += flow_dot_reset_checks()
         fails += hook_attack_checks()
