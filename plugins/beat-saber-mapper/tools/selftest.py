@@ -8813,6 +8813,146 @@ def fixers_r1_arc_spb_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def _r193_blocks(rows):
+    """Made-up blocks (t seconds, x, y, colour, cut) at 120 BPM."""
+    from bsmap import Note
+    out = []
+    for t, x, y, c, d in rows:
+        n = Note(t * 2.0, x, y, c, d)
+        n.t = t
+        out.append(n)
+    return out
+
+
+def fixers_r193_wall_entry_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py turns and moves no block so that a wall stands on the side its swing comes from (check.py's
+    rule, elements.wall_entry_blocks): blue "right, dot, left" in lane 2 breaks the flow after the dot; the
+    turn that mends it on a level with no walls (the left cut to up-left, its swing from lane 3, the bottom row)
+    is not taken with a 1-wide wall there at that moment, and another way mends it (until 1.9.3 fix_cubes did
+    not look at the walls)."""
+    import contextlib
+    import io
+    import elements as EL
+    import fix_cubes as FC
+    from metrics import flow_breaks
+    fails = []
+    rows = [(2.0, 2, 1, 1, 3), (3.0, 2, 1, 1, 8), (4.0, 2, 1, 1, 2), (2.0, 0, 0, 0, 1), (4.0, 0, 0, 0, 0)]
+    song = _mini_song(tmp / "fixers-r193" / "Self Test - Wall Side",
+                      {"Expert": ("ExpertStandard.generated.dat", _v3(rows, walls=[(3.8, 3, 0, 0.4, 1, 1)]))})
+    with contextlib.redirect_stdout(io.StringIO()):
+        FC.main([str(song.folder)])
+    lv = load_song(song.folder).levels[0]
+    into = [(n.b, n.x, n.d) for n, _ in EL.wall_entry_blocks(lv.notes, lv.walls)]
+    if into or flow_breaks(lv.notes):
+        fails.append(f"fix_cubes: blocks with a wall on their swing's side {into}, flow breaks {len(flow_breaks(lv.notes))} "
+                     f"(want none of either)")
+    print("fixers r193, fix_cubes: no block turned with a wall on its swing's side" if not fails
+          else "fixers r193, fix_cubes walls: FAILED")
+    return fails
+
+
+def fixers_r193_smooth_dot_checks() -> list[str]:
+    """placement.smooth_turns reads a dot as check.py's flow rule does (metrics.flow_break_info), in the build and
+    in fix_cubes.py: blue "down, down" a quarter second apart, a dot, then down; the second down becomes a dot
+    (no way turns far enough), and the last down after the two dots, read up then down, is turned to flow; and
+    "right, dot, left, right" ends with no break (until 1.9.3 a dot was cut either way there: the pass left the
+    break after the dots, or turned a cut after a dot that fix_cubes had mended back into one)."""
+    import placement as PL
+    from metrics import flow_breaks
+    fails = []
+    for rows in ([(1.0, 2, 0, 1, 1), (1.25, 2, 0, 1, 1), (1.75, 2, 0, 1, 8), (2.25, 2, 0, 1, 1)],
+                 [(1.0, 3, 0, 1, 3), (1.5, 3, 0, 1, 8), (2.0, 3, 0, 1, 2), (2.5, 3, 0, 1, 3)]):
+        notes = _r193_blocks(rows)
+        PL.smooth_turns(notes, "Expert", 16.0)
+        left = [(p[0].t, s[0].t) for p, s in flow_breaks(notes)]
+        if left:
+            fails.append(f"placement.smooth_turns: {[(n.t, n.d) for n in notes]} left flow breaks {left}")
+    print("fixers r193, smooth_turns: dots read as the flow rule reads them" if not fails
+          else "fixers r193, smooth_turns dots: FAILED")
+    return fails
+
+
+def fixers_r193_torn_sharp_checks() -> list[str]:
+    """fix_cubes.py pass 11 (_TornHand) counts a sharp turn after a dot as check.py does (metrics.sharp_turns):
+    blue "down, dot, down" 0.2 s apart is no sharp turn (the dot is cut up), so keeping it costs nothing (until
+    1.9.3 the plan skipped the dot and charged down after down as one)."""
+    import fix_cubes as FC
+    fails = []
+    notes = _r193_blocks([(1.0, 2, 0, 1, 1), (1.2, 2, 0, 1, 8), (1.4, 2, 0, 1, 1), (1.0, 1, 0, 0, 1), (1.4, 1, 0, 0, 0)])
+    hand = FC._TornHand(notes, 1, "Expert", 0.3, [], [], [], (0.0, 5.0), 1.0)
+    cost, _ = hand._step((1, 0, "back", (0, 0)), 2, 0)
+    if cost >= hand.scale * FC.W_SHARP:
+        fails.append(f"fix_cubes pass 11: \"down, dot, down\" kept costs {cost} (a sharp turn charged after the dot)")
+    print("fixers r193, fix_cubes pass 11: sharp turns read dots as check.py does" if not fails
+          else "fixers r193, fix_cubes pass 11 sharp: FAILED")
+    return fails
+
+
+def fixers_r193_trailing_checks(tmp: Path) -> list[str]:
+    """fix_timing.py moves or drops a block's trailing dot (a slider's, same hand within SWING_MERGE_S) with it,
+    and not the other hand's block on that dot's beat: red down at beat 8 with its dot at 8.125, blue's own
+    block at 8.125 (until 1.9.3 by beat: blue's block moved, or went, with red's dot)."""
+    import fix_timing as FT
+    fails = []
+    notes = [(8.0, 1, 0, 0, 1), (8.125, 1, 0, 0, 8), (8.125, 2, 1, 1, 0), (10.0, 1, 0, 0, 0), (10.0, 2, 0, 1, 1)]
+    song = _mini_song(tmp / "fixers-r193" / "Self Test - Trailing Dot", {"Expert": ("ExpertStandard.dat", _v3(notes))})
+    lv = song.levels[0]
+    t8 = round(next(n.t for n in lv.notes if n.b == 8.0), 4)
+    moved, _, _ = FT._apply_plan(song, lv, {t8: round(t8 + 0.05, 4)}, set())
+    dropped, _, _ = FT._apply_plan(song, lv, {}, {t8})
+    want = (sorted([(8.1, 0, 1), (8.125, 1, 0), (8.225, 0, 8), (10.0, 0, 0), (10.0, 1, 1)]),
+            sorted([(8.125, 1, 0), (10.0, 0, 0), (10.0, 1, 1)]))
+    got = tuple(sorted((round(n.b, 3), n.c, n.d) for n in out.notes) for out in (moved, dropped))
+    if got != want:
+        fails.append(f"fix_timing: red's block and trailing dot moved / dropped: {got[0]} / {got[1]}, want {want[0]} / {want[1]}")
+    print("fixers r193, fix_timing: a trailing dot moves alone, not the other hand's block on its beat" if not fails
+          else "fixers r193, fix_timing trailing: FAILED")
+    return fails
+
+
+def fixers_r193_v2_twice_checks(tmp: Path) -> list[str]:
+    """fix_cubes.py works on a v2 level with a block drawn twice (one colour, spot and moment, cut two ways): its
+    blocks are paired with their own entries as a v3 level's are (_entries_of), and its fixes are written (until
+    1.9.3 such a level was "skipped" and nothing written)."""
+    import contextlib
+    import io
+    import fix_cubes as FC
+    fails = []
+    rows = [(2.0 + k, 1 + k % 2, 0, k % 2, 1 if k // 2 % 2 == 0 else 0) for k in range(20) if k not in (8, 9)]
+    rows += [(10.0, 1, 0, 0, 1), (10.0, 1, 0, 0, 0), (10.5, 1, 0, 1, 1)]   # (blue right behind red: a vision block)
+    raw = {"_version": "2.0.0", "_events": [], "_obstacles": [],
+           "_notes": [{"_time": b, "_lineIndex": x, "_lineLayer": y, "_type": c, "_cutDirection": d} for b, x, y, c, d in sorted(rows)]}
+    song = _mini_song(tmp / "fixers-r193" / "Self Test - V2 Twice", {"Expert": ("ExpertStandard.generated.dat", raw)})
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        FC.main([str(song.folder)])
+    after = json.loads((song.folder / "ExpertStandard.generated.dat").read_text(encoding="utf-8"))
+    if "skipped" in out.getvalue() or after["_notes"] == raw["_notes"]:
+        fails.append(f"fix_cubes: a v2 level with a block drawn twice not fixed: {out.getvalue().strip()[:160]}")
+    print("fixers r193, fix_cubes: a v2 level with a block drawn twice is fixed and written" if not fails
+          else "fixers r193, fix_cubes v2 twice: FAILED")
+    return fails
+
+
+def fixers_r193_v4_wall_data_checks() -> list[str]:
+    """bsmap reads a v4 wall's custom data from its moment and its shape row both (the moment's over the shape's),
+    so fix_walls.py's mod_positioned sees a Noodle wall placed in its shape row when its moment has custom data
+    of its own (until 1.9.3 only one of them: the moment's hid the shape's coordinates)."""
+    from bsmap import mod_positioned, parse_beatmap
+    fails = []
+    raw = {"version": "4.0.0", "colorNotes": [], "colorNotesData": [], "bombNotes": [], "bombNotesData": [],
+           "obstacles": [{"b": 4.0, "r": 0, "i": 0, "customData": {"track": "wallB"}}],
+           "obstaclesData": [{"x": 1, "y": 0, "d": 2.0, "w": 1, "h": 5, "customData": {"coordinates": [-6, 0]}}],
+           "arcs": [], "arcsData": [], "chains": [], "chainsData": []}
+    walls = parse_beatmap(raw)[3]
+    cd = walls[0].src.get("customData") if walls else None
+    if not walls or not mod_positioned(walls[0].src) or (cd or {}).get("track") != "wallB":
+        fails.append(f"bsmap: a v4 wall's custom data read as {cd} (want the moment's track and the shape's coordinates)")
+    print("fixers r193, bsmap: a v4 wall carries its moment's and its shape's custom data" if not fails
+          else "fixers r193, bsmap v4 wall data: FAILED")
+    return fails
+
+
 def torn_pose_fix_checks() -> list[str]:
     """fix_cubes.py pass 11 on a made-up Hard level (120 BPM): red cuts down and up on every beat; blue
     cuts with it, rests 2.5 s and comes back on the other swing, so its next six blocks are cut opposite
@@ -16570,6 +16710,12 @@ def main() -> int:
         fails += fixers_r1_flow_dot_checks(Path(tmp))
         fails += fixers_r1_pair_checks()
         fails += fixers_r1_arc_spb_checks(Path(tmp))
+        fails += fixers_r193_wall_entry_checks(Path(tmp))
+        fails += fixers_r193_smooth_dot_checks()
+        fails += fixers_r193_torn_sharp_checks()
+        fails += fixers_r193_trailing_checks(Path(tmp))
+        fails += fixers_r193_v2_twice_checks(Path(tmp))
+        fails += fixers_r193_v4_wall_data_checks()
         fails += one_saber_ladder_checks(song, Path(tmp))
         fails += format_checks(wav, Path(tmp))
         fails += loudness_checks()
