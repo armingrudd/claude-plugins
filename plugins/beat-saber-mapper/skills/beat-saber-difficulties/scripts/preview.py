@@ -46,7 +46,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, MOMENT_S, WALL_HIDE_S, WALL_REACH_S, _version_of, arc_end_spots,  # noqa: E402
+from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, MOMENT_S, WALL_HIDE_S, WALL_REACH_S, OutsideFolder, _version_of,  # noqa: E402
+                   arc_end_spots, folder_file,
                    blocked_entry, default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window, swing_clash,
                    wall_covers, wall_hides, wall_keeps_out)
 import elements as E  # noqa: E402
@@ -2011,18 +2012,15 @@ AUDIO_SUFFIXES = {".egg", ".ogg", ".wav", ".mp3", ".flac", ".m4a"}
 
 
 def song_path(song, name, suffixes=None) -> Path | None:
-    """A file the song's Info.dat names, only when it is in the song's own folder (or a folder in it)
-    and, with `suffixes`, of one of those types; None otherwise, as if it were missing. (Until 1.9.1 the
-    name was joined to the folder as it was: "../" or an absolute path reached any file on the
-    computer, packed into the page and served by --serve.)"""
-    if not name or not isinstance(name, str):
-        return None
+    """A file the song's Info.dat names, only when it is in the song's own folder (or a folder in it:
+    bsmap.folder_file) and, with `suffixes`, of one of those types; None otherwise, as if it were missing.
+    (Until 1.9.1 the name was joined to the folder as it was: "../" or an absolute path reached any file
+    on the computer, packed into the page and served by --serve.)"""
     try:
-        root = Path(song.folder).resolve()
-        p = (Path(song.folder) / name).resolve()
-        if root not in p.parents or not p.is_file():
-            return None
-    except (OSError, ValueError, RuntimeError):
+        p = folder_file(song.folder, name)
+    except OutsideFolder:
+        return None
+    if p is None or not p.is_file():
         return None
     return p if suffixes is None or p.suffix.lower() in suffixes else None
 
