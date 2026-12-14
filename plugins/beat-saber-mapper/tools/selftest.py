@@ -6056,6 +6056,30 @@ def songbuild_r1_ladder_on_map_checks(wav: Path, tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_voice_record_checks(tmp: Path) -> list[str]:
+    """create_song.save_voice_record when a level is written again with no record of its own (--into --replace
+    --derived: derived from Expert+, as a made-up song's Hard is here): the record an earlier build of its place
+    left is dropped, the song's other levels keep theirs. Until 1.9.1 the old one was kept, and audit.py listed
+    the new level's singing with no arc as left so by design."""
+    import types
+    import audit
+    fails = []
+    f = tmp / "voice-record"
+    f.mkdir()
+    egg = f / "song.egg"
+    egg.write_bytes(b"\x00" * 1000)
+    rec = types.SimpleNamespace(voice_record={"held": [[12.0, 13.5]], "hooks": []})
+    create_song.save_voice_record(f, [("Standard", "Hard", "HardStandard.audio.generated.dat", rec),
+                                      ("Standard", "Expert", "ExpertStandard.audio.generated.dat", rec)], egg)
+    create_song.save_voice_record(f, [("Standard", "Hard", "HardStandard.audio.generated.dat", types.SimpleNamespace())], egg)
+    got = json.loads((f / ".bsmapper" / audit.RECORD_FILE).read_text(encoding="utf-8")).get("levels") or {}
+    if sorted(got) != ["Standard/Expert"]:
+        fails.append(f"voice record: a level written again with no record of its own keeps the old one: {sorted(got)}")
+    print("voice record: a level written again without one drops its old record" if not fails
+          else "voice record: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9402,6 +9426,7 @@ def main() -> int:
         fails += songbuild_r1_into_marks_checks(Path(tmp))
         fails += songbuild_r1_docstring_checks()
         fails += songbuild_r1_ladder_on_map_checks(wav, Path(tmp))
+        fails += songbuild_r1_voice_record_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

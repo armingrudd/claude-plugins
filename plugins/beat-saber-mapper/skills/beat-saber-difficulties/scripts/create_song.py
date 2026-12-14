@@ -1350,12 +1350,14 @@ def save_voice_record(folder: Path, levels, audio: Path) -> None:
     audit.py: .bsmapper/voice_record.json, by "<characteristic>/<difficulty>",
     with the level's file (a mapper's level put in its place later is judged without it) and the size of
     the audio it was built on (after swap_audio.py the song is judged without it). levels: (characteristic,
-    difficulty, file name, Level); the song's other levels keep theirs."""
+    difficulty, file name, Level); the song's other levels keep theirs. A level written with no record of its
+    own (derived from another: --derived) drops the one an earlier build of its place left; until 1.9.1 that
+    was kept, and audit.py listed the new level's singing with no arc as left so by design."""
     import audit
     recs = {f"{ch}/{d}": {"file": fn, **lv.voice_record} for ch, d, fn, lv in levels if getattr(lv, "voice_record", None)}
-    if not recs:
-        return
     p = Path(folder) / ".bsmapper" / audit.RECORD_FILE
+    if not recs and not p.exists():
+        return
     size = Path(audio).stat().st_size
     try:
         old = json.loads(p.read_text(encoding="utf-8"))
@@ -1363,8 +1365,11 @@ def save_voice_record(folder: Path, levels, audio: Path) -> None:
         old = {}
     if old.get("audio_size") != size:
         old = {}                                            # (built on other audio: nothing of it holds)
-    keep = old.get("levels") or {}
+    written = {f"{ch}/{d}" for ch, d, _, _ in levels}
+    keep = {k: v for k, v in (old.get("levels") or {}).items() if k not in written}
     keep.update(recs)
+    if not recs and keep == (old.get("levels") or {}):
+        return
     p.parent.mkdir(exist_ok=True)
     p.write_text(json.dumps({"about": "what each level's build left without an arc on purpose (audit.py lists it "
                                       "by design): held notes past its budget of voice arcs, singing a dance danced on "
