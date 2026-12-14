@@ -1068,7 +1068,8 @@ design. The rules and numbers come from human-made maps (`difficulty-rules.md`,
     show: 1 for notes of two beats or more, 2 for a beat, 4 for half a beat, 6 for shorter ones
     (a step slower for the highest fifth of the notes), 0 for staccato ones and closed hi-hats; a
     speed is written only where it changes (each speed event turns the lasers to new places). The
-    song is split into sections by loudness (calm, building, loud, peak): each section has a
+    song is split into sections by loudness (calm, building, loud, peak; its bars counted from the
+    music's bar line, as the blocks count them): each section has a
     dominant colour, the next one the other, and a long loud one swaps it every eight bars; a calm
     section lights only its strongest sounds, a building or loud one nearly every one, a peak its
     key sounds, brighter, with its strongest kick flashing white once a bar and the boost colours

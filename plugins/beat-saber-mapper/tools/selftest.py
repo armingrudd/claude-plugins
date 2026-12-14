@@ -3462,8 +3462,9 @@ def looks_r1_njs_opening_checks() -> list[str]:
 
 def looks_r1_danced_twice_checks() -> list[str]:
     """figures.danced_twice says what plan_bars dances: a long part named with one figure mixes in the song's
-    other figures (not danced twice in a row), and where every figure is named, a stretch between two
-    sections dances them in turn, a one-bar figure twice. Until 1.9.1 it left out both."""
+    other figures (not danced twice in a row; check_moves judges the joins with them), and where every
+    figure is named, a stretch between two sections dances them in turn, a one-bar figure twice. Until
+    1.9.1 it left out both, and only a section's own figures were joined."""
     import random
     import figures as FG
     fails = []
@@ -3486,6 +3487,8 @@ def looks_r1_danced_twice_checks() -> list[str]:
         said = {n for n in figs if FG.danced_twice(c, n, figs[n].length)}
         if said != twice:
             fails.append(f"figures: {label}: danced twice in a row by the plan {sorted(twice)}, by danced_twice {sorted(said)}")
+        if label == "a long part with one figure" and not any("slow then quick" in e for e in FG.check_moves(c)):
+            fails.append(f"figures: {label}: the joins with the figures mixed in not judged ({FG.check_moves(c)})")
     print("figures: danced_twice as the bars' plan dances (long parts mixed, stretches between sections)"
           if not fails else "figures (danced twice): FAILED")
     return fails

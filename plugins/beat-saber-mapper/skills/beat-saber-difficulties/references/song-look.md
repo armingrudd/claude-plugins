@@ -68,9 +68,10 @@ older environments are lit by light events alone (the back lasers, the rings, th
 the centre lights...); the newer ones (*) mostly by light groups, which only the v3 and v4 formats
 have. So a song written as v2 is played in an older environment: when its look names a newer one,
 the tool takes the older one for its type of music and mood instead, and the report's `look`
-(`why`) says so (the song's look file keeps the newer one, for a later build in v3 or v4). With no look file the tool picks from both kinds (`look.py`, `_ENV_BY_MOOD`: a
-bright and a dark, a calm and a lively one for each type of music). How the lights follow the
-music: `how-levels-are-built.md`, "Lights".
+(`why`) says so (the song's look file keeps the newer one, for a later build in v3 or v4). With
+no look file the tool picks from both kinds (`look.py`, `_ENV_BY_MOOD`: a bright and a dark, a
+calm and a lively one for each type of music). How the lights follow the music:
+`how-levels-are-built.md`, "Lights".
 
 ## 3. Choose the colours
 
@@ -120,11 +121,11 @@ pure white or black hands, or two hands of one colour, changes: pick colours tha
 
 Only `environment` is required. `colors` needs `left` and `right` if given; the rest are made
 from those when left out. Colours are `#rrggbb`. A key the tool does not know (a misspelt one) is
-left out, and the report's `look` names it (`look_notes`; `color_notes` for a colour). `source`, `observed` and `why` are for the
-user: they show where the look came from. The colours go into the song's Info.dat as its colour
-scheme (a v4 Info.dat marks it for the blocks and walls and for the lights, `overrideNotes` and
-`overrideLights`: from Info.dat 4.0.1 on the game uses a scheme's colours only with those). The
-game's white light stays pure white with any scheme.
+left out, and the report's `look` names it (`look_notes`; `color_notes` for a colour). `source`,
+`observed` and `why` are for the user: they show where the look came from. The colours go into
+the song's Info.dat as its colour scheme (a v4 Info.dat marks it for the blocks and walls and for
+the lights, `overrideNotes` and `overrideLights`: from Info.dat 4.0.1 on the game uses a scheme's
+colours only with those). The game's white light stays pure white with any scheme.
 
 ## 5. Use it
 
@@ -136,5 +137,6 @@ python scripts/create_song.py --into "<song folder>" --look "<look file>"
 The file is copied to `<song folder>/.bsmapper/look.json` as it is (one naming Glass Desert with
 Origins), so later runs find it by themselves. A new song gets the look for all its levels. Levels
 added to an existing song with `--into` get the look only when the song has a look file; otherwise
-they keep the song's own (its human mapper chose it). The song's own levels keep theirs either way. The report's `look` says which look was used and why, and `mood` what the
-audio suggests. Then open the preview: it plays the levels in that environment and those colours.
+they keep the song's own (its human mapper chose it). The song's own levels keep theirs either way.
+The report's `look` says which look was used and why, and `mood` what the audio suggests. Then
+open the preview: it plays the levels in that environment and those colours.
