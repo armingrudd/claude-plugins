@@ -3127,6 +3127,431 @@ SELFTEST_MOVES = {
 }
 
 
+def looks_r1_light_bar_checks() -> list[str]:
+    """lightshow.py: the show's bars start on the music's bar line, the beat the blocks count their bars
+    from (0-3 into the grid), so a drop on the music's beat 1 flashes there, the beat before it dark;
+    create_song.light_show gives the show the build's bar line (the audio's bar_starts_on_beat, else
+    placement.music_bar). Until 1.9.1 the bars started on the grid's first beat: a drop 1-3 beats into
+    them came at the next bar line."""
+    from types import SimpleNamespace
+    import lightshow as LS
+    fails = []
+    spb = 0.5
+    beats = [k * spb for k in range(240)]
+    notes = [SimpleNamespace(t=float(t)) for t in np.arange(2.0, 110.0, 0.5)]
+    for bar in range(4):
+        drop = (64 + bar) * spb                 # (the music turns loud on a beat 1, `bar` beats into the grid's bars)
+
+        def loudness(t0, t1, d=drop):
+            return 0.1 if t1 <= t0 else 0.1 + 0.9 * max(0.0, t1 - max(t0, d)) / (t1 - t0)
+        try:
+            plan = LS._plan(notes, beats, SimpleNamespace(duration=120.0, loudness=loudness), 120.0, bar=bar)
+        except TypeError as e:
+            fails.append(f"lights: the show takes no bar line ({e})")
+            break
+        got = [round(t / spb, 2) for t, _ in plan.drops]
+        if got != [64 + bar]:
+            fails.append(f"lights: a drop on the music's beat 1 (beat {64 + bar}, the bars from beat {bar}) lit at "
+                         f"beats {got}")
+    seen = []
+    make, music_bar = LS.make, create_song.music_bar
+    LS.make = lambda *args, **kw: seen.append(kw.get("bar"))
+    create_song.music_bar = lambda *args, **kw: (2, [], "a stand-in")
+    try:
+        create_song.light_show([], beats, SimpleNamespace(bar_starts_on_beat=3, duration=120.0), 120.0)
+        create_song.light_show([], beats, SimpleNamespace(duration=120.0), 120.0)
+    finally:
+        LS.make, create_song.music_bar = make, music_bar
+    if seen != [3, 2]:
+        fails.append(f"lights: light_show did not give the show the build's bar line ({seen}, not [3, 2])")
+    print("lights: the bars from the music's bar line, a drop on its beat 1 whichever beat of the grid that is"
+          if not fails else "lights (bar line): FAILED")
+    return fails
+
+
+def looks_r1_light_field_checks() -> list[str]:
+    """lightshow.v3_parts writes every field of the light groups' v3 events, defaults too, as v4_lightshow
+    does (the wiki's "write every field": some mods on Quest read omitted ones wrongly). Until 1.9.1 the
+    defaults were left out."""
+    import lightshow as LS
+    show = LS.Show("WeaveEnvironment", cues=[LS.Cue(1.0, 0, "color", [(0.0, "on", 0, 1.0), (1.0, "to", 1, 0.5)]),
+                                            LS.Cue(2.0, 1, "rotation", [(0.0, 3, 45.0, 0)], axis=1)])
+    got = LS.v3_parts(show, LS.plain_beats(120.0))
+    cbox, rbox = got["lightColorEventBoxGroups"][0]["e"][0], got["lightRotationEventBoxGroups"][0]["e"][0]
+    want = {"filter": set("fptrcnsld"), "colour box": {"f", "w", "d", "r", "t", "b", "i", "e"},
+            "colour event": {"b", "i", "c", "s", "f", "sb", "sf"},
+            "rotation box": {"f", "w", "d", "s", "t", "b", "i", "a", "r", "l"},
+            "rotation event": {"b", "p", "e", "l", "r", "o"}}
+    have = {"filter": set(cbox["f"]) & set(rbox["f"]), "colour box": set(cbox),
+            "colour event": set.intersection(*(set(e) for e in cbox["e"])), "rotation box": set(rbox),
+            "rotation event": set.intersection(*(set(e) for e in rbox["l"]))}
+    fails = [f"lights: a v3 {k} leaves out {sorted(want[k] - have[k])}" for k in want if want[k] - have[k]]
+    print("lights: every field of the v3 light groups' events written" if not fails else "lights (v3 fields): FAILED")
+    return fails
+
+
+def looks_r1_figure_length_checks() -> list[str]:
+    """figures.figure_from_spec: a figure with poses at their own beats lasts the whole bars its poses are in
+    (a pose at beat 3.5 ends in the first bar). Until 1.9.1 a whole count was added after the last pose: one
+    after beat 3 made the figure two bars long, its second bar danced nothing."""
+    import figures as FG
+    fails = []
+    for at, want in (([0, 1.5, 2, 3.5], 4.0), ([0, 3.75], 4.0), ([0, 1.5, 2, 3], 4.0), ([0, 4], 8.0), ([0.5, 7.5], 8.0)):
+        poses = [[b, ("....|....|.d..", "....|.u..|....")[i % 2]] for i, b in enumerate(at)]
+        got = FG.figure_from_spec("made_up", {"poses": poses}).length
+        if got != want:
+            fails.append(f"figures: poses at beats {at} make a figure {got} beats long, not {want}")
+    print("figures: poses at their own beats fill the bars they are in" if not fails else "figures (length): FAILED")
+    return fails
+
+
+LOOKS_R1_PHRASE = [{"L": [1, 0, 1], "R": [2, 0, 1]}, {"L": [1, 1, 0], "R": [2, 1, 0]}] * 2
+
+
+def _looks_r1_moves_folder(tmp: Path, name: str) -> tuple[Path, dict]:
+    """A made-up song folder with a moves file of figures (one named by a section)."""
+    folder = tmp / name
+    (folder / ".bsmapper").mkdir(parents=True)
+    moves = {"version": 2, "figures": {"rise": {"poses": ["....|....|.d..", "....|.u..|....", "....|....|.d..", "....|.u..|...."]},
+                                       "fall": {"poses": ["....|....|..D.", "....|..U.|....", "....|....|..D.", "....|..U.|...."]}},
+             "sections": [{"from": "0:10", "to": "0:30", "figures": ["rise"]}]}
+    (folder / ".bsmapper" / "moves.json").write_text(json.dumps(moves), encoding="utf-8")
+    return folder, moves
+
+
+def looks_r1_mapper_figure_checks(tmp: Path) -> list[str]:
+    """mapper_moves.add_to_song: a human mapper's phrases added to a moves file with figures are danced
+    (as figures danced hit by hit, named by no section: where no section is), and the file stays usable.
+    Until 1.9.1 they went into move_defs, which a file with figures never dances."""
+    import random
+    import figures as FG
+    import mapper_moves as MM
+    folder, _ = _looks_r1_moves_folder(tmp, "looks-r1-mapper-figures")
+    m = MM.add_to_song(folder, {"mapper_1": {"about": "a made-up phrase", "steps": LOOKS_R1_PHRASE}}, "made up")
+    found = FG.check_moves(m)
+    figs, secs = FG.song_figures(m, None, None)
+    plan = FG.plan_bars({k: 2.0 * k for k in range(60)}, {}, figs, secs, random.Random(1))
+    danced = sum(1 for v in plan.values() if v["fig"] == "mapper_1")
+    fails = []
+    if [e for e in found if not FG.is_note(e)] or not danced:
+        fails.append(f"mapper moves: a mapper's phrase added to a file with figures is danced in {danced} of 60 bars "
+                     f"({[e for e in found if not FG.is_note(e)]})")
+    print(f"mapper moves: a phrase added to a file with figures danced in {danced} of 60 bars" if not fails
+          else "mapper moves (figures): FAILED")
+    return fails
+
+
+def looks_r1_mapper_backup_checks(tmp: Path) -> list[str]:
+    """mapper_moves.add_to_song keeps the moves file as it was before its first mapper_* moves: a later run
+    leaves that backup alone. Until 1.9.1 each run copied the file over it, the earlier run's moves and all."""
+    import mapper_moves as MM
+    folder, moves = _looks_r1_moves_folder(tmp, "looks-r1-mapper-backup")
+    for _ in range(2):
+        MM.add_to_song(folder, {"mapper_1": {"about": "a made-up phrase", "steps": LOOKS_R1_PHRASE}}, "made up")
+    back = json.loads((folder / ".bsmapper" / "moves.before-mapper.json").read_text(encoding="utf-8"))
+    fails = [] if back == moves else ["mapper moves: a second run copied its moves over the backup of the file as it was"]
+    print("mapper moves: the backup kept as the file was before its first mapper moves" if not fails
+          else "mapper moves (backup): FAILED")
+    return fails
+
+
+def looks_r1_mapper_grid_checks() -> list[str]:
+    """mapper_moves.mapper_moves learns no phrase off the grid (a level of Mapping Extensions puts blocks at
+    lanes of 1000 and more), which no moves file takes. Until 1.9.1 it learnt them, and the song's moves
+    file could no longer be read."""
+    from types import SimpleNamespace
+    import mapper_moves as MM
+    notes, t = [], 1.0
+    for lanes in ((1, 2), (1500, 2500)):                   # the grid's lanes, then Mapping Extensions'
+        for _ in range(6):
+            for y, d in ((0, 1), (1, 0), (0, 1), (1, 0)):
+                notes += [SimpleNamespace(t=t, c=0, x=lanes[0], y=y, d=d), SimpleNamespace(t=t, c=1, x=lanes[1], y=y, d=d)]
+                t += 0.5
+        t += 4.0
+    song = SimpleNamespace(levels=[SimpleNamespace(characteristic="Standard", difficulty="Expert", notes=notes, generated=False)])
+    got = MM.mapper_moves(song)
+    off = [k for k, v in got.items() if any(not (0 <= x <= 3 and 0 <= y <= 2 and 0 <= d <= 7)
+                                            for st in v["steps"] for x, y, d in st.values())]
+    fails = []
+    if off or not got:
+        fails.append(f"mapper moves: phrases learnt off the grid {off} (of {sorted(got)})")
+    print("mapper moves: no phrase learnt off the grid" if not fails else "mapper moves (grid): FAILED")
+    return fails
+
+
+def looks_r1_game_scheme_checks() -> list[str]:
+    """look.tidy_colors keeps every colour scheme the game ships as it is, all seven colours, with no note
+    (song-look.md: walls the colour of a hand stay). Until 1.9.1 walls near a hand's colour were made a
+    shade darker or lighter, which changed 13 of the game's own schemes."""
+    import look as LK
+    keys = {"left": "saberA", "right": "saberB", "lightsLeft": "env0", "lightsRight": "env1",
+            "boostLeft": "env0Boost", "boostRight": "env1Boost", "walls": "walls"}
+    hx = lambda c: LK.to_hex(tuple(round(float(v) * 255) for v in c[:3]))  # noqa: E731
+    changed = []
+    for env, e in LK.environments().items():
+        cols = {k: hx(e[n]) for k, n in keys.items() if e.get(n)}
+        if "left" not in cols or "right" not in cols:
+            continue
+        got, notes = LK.tidy_colors(cols)
+        if notes or any(LK.to_rgb(got[k]) != LK.to_rgb(v) for k, v in cols.items()):
+            changed.append(env)
+    fails = [f"colours: the game's own schemes changed by tidy_colors: {changed}"] if changed else []
+    print("colours: every scheme the game ships kept as it is, walls and all" if not fails
+          else "colours (game schemes): FAILED")
+    return fails
+
+
+def looks_r1_unknown_key_checks(tmp: Path) -> list[str]:
+    """A key a moves file or a look file does not know (misspelt, or one of the other kind of section's) is
+    named in a note (check_moves; load_look's look_notes and color_notes): it is left out. Until 1.9.1 such
+    keys were left out without a word."""
+    import figures as FG
+    import look as LK
+    fails = []
+    pose = ["....|....|.dD.", ".uU.|....|...."]
+    moves = {"figures": {"sway": {"poses": pose, "lenght": 8}, "dip": {"poses": pose}, "nod": {"poses": pose}},
+             "sections": [{"from": "0:00", "to": "0:20", "figures": ["sway", "dip"], "repeats": 1, "bars": 2},
+                          {"words": "vo ra", "figures": ["nod"], "bar": 2}],
+             "bar_change": ["0:10"]}
+    found = FG.check_moves(moves)
+    for key in ("lenght", "repeats", "bars", "bar", "bar_change"):
+        said = [e for e in found if repr(key) in e]
+        if not said or not all(FG.is_note(e) for e in said):
+            fails.append(f"moves: the unknown key {key!r} not named in a note ({found})")
+    lf = tmp / "looks-r1-keys.json"
+    lf.write_text(json.dumps({"environment": "NiceEnvironment", "environmentName": "NiceEnvironment",
+                              "colors": {"left": "#c81e1e", "right": "#1e50c8", "wall": "#404040"}}), encoding="utf-8")
+    lk = LK.load_look(None, str(lf))
+    if not any("'wall'" in n for n in lk.get("color_notes") or []) \
+            or not any("'environmentName'" in n for n in lk.get("look_notes") or []):
+        fails.append(f"look: unknown keys not named ({lk.get('look_notes')}, {lk.get('color_notes')})")
+    print("moves and looks: unknown keys named in a note" if not fails else "moves and looks (unknown keys): FAILED")
+    return fails
+
+
+def looks_r1_shape_checks(tmp: Path) -> list[str]:
+    """A moves file or a look file of the wrong shape (a list for an object, a number for a colour) is a
+    mistake said in words: check_moves lists it, load_look stops with "cannot be used". Until 1.9.1 such
+    files stopped the build with a Python error, and a section's figures given as one name were taken."""
+    import figures as FG
+    import look as LK
+    fails = []
+    pose = {"poses": ["....|....|.dD.", ".uU.|....|...."]}
+    for label, bad in (("a list for the file", [{"figures": {"a": pose}}]), ("a list of figures", {"figures": [pose]}),
+                       ("a figure as a list", {"figures": {"a": ["....|....|.d.."]}}),
+                       ("an object of sections", {"figures": {"a": pose}, "sections": {"from": "0:00", "to": "0:10"}}),
+                       ("a section's figures as one name",
+                        {"figures": {"a": pose}, "sections": [{"from": "0:00", "to": "0:10", "figures": "a"}]})):
+        try:
+            said = [e for e in FG.check_moves(bad) if not FG.is_note(e)]
+        except Exception as e:                              # noqa: BLE001 (any Python error is the fault)
+            said = [f"{type(e).__name__}: {e}"]
+            fails.append(f"moves: {label} stops with a Python error ({said[0]})")
+            continue
+        if not said:
+            fails.append(f"moves: {label} not named as a mistake")
+    for label, bad in (("a list for the file", [{"environment": "NiceEnvironment"}]),
+                       ("colours as a list", {"environment": "NiceEnvironment", "colors": ["#c81e1e", "#1e50c8"]}),
+                       ("a colour as a number", {"environment": "NiceEnvironment", "colors": {"left": 5, "right": "#1e50c8"}})):
+        lf = tmp / f"looks-r1-shape-{label.replace(' ', '-')}.json"
+        lf.write_text(json.dumps(bad), encoding="utf-8")
+        try:
+            LK.load_look(None, str(lf))
+            fails.append(f"look: {label} taken")
+        except SystemExit as e:
+            if "cannot be used" not in str(e):
+                fails.append(f"look: {label} stops without saying why ({e})")
+        except Exception as e:                              # noqa: BLE001
+            fails.append(f"look: {label} stops with a Python error ({type(e).__name__}: {e})")
+    print("moves and looks: files of the wrong shape named as mistakes" if not fails else "moves and looks (shapes): FAILED")
+    return fails
+
+
+def looks_r1_time_checks() -> list[str]:
+    """figures.parse_time keeps the sign of a time before the song ("-0:05") and takes 0-59.99 seconds after
+    the minutes; a bar line before the song is a mistake. Until 1.9.1 "-0:05" read as +5 s, "-1:05" as -55 s
+    and "0:75" as 75 s."""
+    import figures as FG
+    fails = []
+    for s, want in (("-0:05", -5.0), ("-1:05", -65.0), ("1:09.5", 69.5), ("0:59.99", 59.99), (" 2:00 ", 120.0)):
+        try:
+            got = FG.parse_time(s)
+        except ValueError as e:
+            got = str(e)
+        if got != want:
+            fails.append(f"figures: the time {s!r} read as {got!r}, not {want}")
+    for s in ("0:75", "1:60"):
+        try:
+            fails.append(f"figures: the time {s!r} read as {FG.parse_time(s)}")
+        except ValueError:
+            pass
+    found = FG.check_moves({"figures": {"a": {"poses": ["....|....|.dD.", ".uU.|....|...."]}},
+                            "sections": [{"from": "0:00", "to": "0:10", "figures": ["a"]}], "bar_line": "-0:05"})
+    if not any("bar" in e and not FG.is_note(e) for e in found):
+        fails.append(f"figures: a bar line at -0:05 not a mistake ({found})")
+    print("figures: times before the song and seconds over 59 read right" if not fails else "figures (times): FAILED")
+    return fails
+
+
+def looks_r1_save_look_checks(tmp: Path) -> list[str]:
+    """look.save_look keeps the look file as it was given: an environment lit by light groups that a v2
+    build played in an older one stays the file's, for a later v4 build; only Glass Desert is kept as
+    Origins. Until 1.9.1 a v2 build kept the older environment, and a later v4 build lost the chosen one."""
+    import lightshow as LS
+    import look as LK
+    fails = []
+    src = tmp / "looks-r1-look.json"
+    src.write_text(json.dumps({"environment": "WeaveEnvironment", "why": "made up",
+                               "colors": {"left": "#c81e1e", "right": "#1e50c8"}}), encoding="utf-8")
+    song = tmp / "looks-r1-look-song"
+    song.mkdir()
+    used = LK.for_format(LK.load_look(None, str(src)), "v2", {"music_type": "pop", "valence": 0.5})
+    LK.save_look(song, str(src), used)
+    later = LK.for_format(LK.load_look(song), "v4")
+    if LS.has_groups(used["environment"]) or later["environment"] != "WeaveEnvironment":
+        fails.append(f"look: a v2 build played {used['environment']}, a later v4 build {later['environment']} "
+                     f"(the file's: WeaveEnvironment)")
+    glass, song2 = tmp / "looks-r1-glass.json", tmp / "looks-r1-glass-song"
+    glass.write_text(json.dumps({"environment": "GlassDesertEnvironment"}), encoding="utf-8")
+    song2.mkdir()
+    LK.save_look(song2, str(glass), LK.load_look(None, str(glass)))
+    kept = json.loads((song2 / ".bsmapper" / "look.json").read_text(encoding="utf-8"))["environment"]
+    if kept != "OriginsEnvironment":
+        fails.append(f"look: a look file naming Glass Desert kept as {kept}")
+    print("look: the song keeps its look file as given (Glass Desert as Origins)" if not fails else "look (saved): FAILED")
+    return fails
+
+
+def looks_r1_colour_number_checks() -> list[str]:
+    """look.to_rgb reads a colour of numbers as 0-1 where none is over 1 or one has a fraction (a light's
+    0-1 colour can go over 1), whole numbers over 1 as 0-255. Until 1.9.1 the largest number alone decided:
+    [1.2, 0.5, 0.5] was read as 0-255, nearly black."""
+    import look as LK
+    fails = []
+    for c, want in (([1.2, 0.5, 0.5], (255, 128, 128)), ({"r": 2, "g": 0.2, "b": 0.2}, (255, 51, 51)),
+                    ([0.91, 0.16, 0.23], (232, 41, 59)), ([1, 0, 0], (255, 0, 0)), ([232, 41, 59], (232, 41, 59)),
+                    ([255.0, 128.0, 0.0], (255, 128, 0)), ("#e8293b", (232, 41, 59))):
+        got = LK.to_rgb(c)
+        if tuple(got) != want:
+            fails.append(f"colours: {c} read as {tuple(got)}, not {want}")
+    print("colours: colours of numbers read as 0-1 or 0-255 by their numbers" if not fails else "colours (numbers): FAILED")
+    return fails
+
+
+def looks_r1_njs_opening_checks() -> list[str]:
+    """njs_events.faults: a level that opens on a calm passage starts at its lower NJS, which is no sudden
+    change in play (a sudden change later still is). Until 1.9.1 check.py called the plugin's own dip at
+    0.00 s sudden."""
+    from types import SimpleNamespace
+    import njs_events as NE
+    calm = (0.0, 20.0)
+    a = SimpleNamespace(loudness=lambda t0, t1: 0.5 if calm[0] <= (t0 + t1) / 2 <= calm[1] else 1.0)
+    times, t = [], 0.5
+    while t < 90.0:
+        times.append(round(t, 3))
+        t += 1.0 if calm[0] <= t <= calm[1] else 0.25
+    ev = [(x["t"], x["p"], x["e"], x["d"]) for x in NE.plan(SimpleNamespace(difficulty="Expert", njs=16.0), a, 120.0, 0.6, times)]
+    said = NE.faults(ev, 16.0, 0.6, times)
+    sudden = NE.faults([(0.0, 0, -1, 0.0), (10.0, 0, -1, -2.0)], 16.0, 0.6, times)
+    fails = []
+    if not ev or ev[0][0] != 0.0 or ev[0][3] >= 0 or any("sudden" in f for f in said) or not any("sudden" in f for f in sudden):
+        fails.append(f"NJS: a level opening on a calm passage ({ev[:2]}): {said}; a sudden change later: {sudden}")
+    print("NJS: a level opening on its calm passage is no sudden change" if not fails else "NJS (opening): FAILED")
+    return fails
+
+
+def looks_r1_danced_twice_checks() -> list[str]:
+    """figures.danced_twice says what plan_bars dances: a long part named with one figure mixes in the song's
+    other figures (not danced twice in a row), and where every figure is named, a stretch between two
+    sections dances them in turn, a one-bar figure twice. Until 1.9.1 it left out both."""
+    import random
+    import figures as FG
+    fails = []
+    one_bar = {"poses": ["....|....|.dD.", ".uU.|....|....", "....|....|.dD."]}
+    other = {"poses": [".uU.|....|....", "....|....|.dD."]}
+    two_bar = {"poses": ["....|....|.dD.", ".uU.|....|...."] * 4}
+    for label, c, bars in (
+            ("a long part with one figure", {"figures": {"slow": two_bar, "quick": other},
+                                             "sections": [{"from": "0:00", "to": "1:20", "figures": ["slow"]}]}, 60),
+            ("a stretch between two sections", {"figures": {"tick": one_bar, "tock": other},
+                                                "sections": [{"from": "0:00", "to": "0:16", "figures": ["tick", "tock"], "repeat": 1},
+                                                             {"from": "0:24", "to": "0:40", "figures": ["tick", "tock"], "repeat": 1}]}, 20),
+            ("two sections back to back", {"figures": {"tick": one_bar, "tock": other},
+                                           "sections": [{"from": "0:00", "to": "0:16", "figures": ["tick", "tock"], "repeat": 1},
+                                                        {"from": "0:16", "to": "0:40", "figures": ["tick", "tock"], "repeat": 1}]}, 20)):
+        figs, secs = FG.song_figures(c, None, None)
+        plan = FG.plan_bars({k: 2.0 * k for k in range(bars)}, {}, figs, secs, random.Random(1))
+        starts = [plan[k]["fig"] for k in sorted(plan) if plan[k]["phase"] == 0.0]
+        twice = {x for x, y in zip(starts, starts[1:]) if x == y}
+        said = {n for n in figs if FG.danced_twice(c, n, figs[n].length)}
+        if said != twice:
+            fails.append(f"figures: {label}: danced twice in a row by the plan {sorted(twice)}, by danced_twice {sorted(said)}")
+    print("figures: danced_twice as the bars' plan dances (long parts mixed, stretches between sections)"
+          if not fails else "figures (danced twice): FAILED")
+    return fails
+
+
+def looks_r1_doc_count_checks() -> list[str]:
+    """song-look.md counts the environments of its table as the table lists them. Until 1.9.1 it said 51
+    of a table of 50."""
+    import re
+    doc = (SCRIPTS.parent / "references" / "song-look.md").read_text(encoding="utf-8")
+    said = re.search(r"the (\d+) in\s+the table below", doc)
+    table = {n for line in doc.splitlines() if line.startswith("| ") for n in re.findall(r"`(\w+Environment)`", line)}
+    fails = [] if said and int(said.group(1)) == len(table) else \
+        [f"song-look.md: the table counted as {said.group(1) if said else '?'}, it lists {len(table)}"]
+    print(f"song-look.md: the table's {len(table)} environments counted right" if not fails else "song-look.md (count): FAILED")
+    return fails
+
+
+def looks_r1_doc_example_checks() -> list[str]:
+    """song-moves.md's example moves file passes the checks it teaches: no mistake and no note. Until 1.9.1
+    its figures joined the same way twice (a redesign note when built)."""
+    import re
+    import figures as FG
+    doc = (SCRIPTS.parent / "references" / "song-moves.md").read_text(encoding="utf-8")
+    block = re.search(r"## 6\. The file\s*```json\n(.*?)```", doc, re.S)
+    found = FG.check_moves(json.loads(block.group(1))) if block else ["no example file found"]
+    fails = [f"song-moves.md: the example moves file gets {found}"] if found else []
+    print("song-moves.md: the example moves file passes its own checks" if not fails else "song-moves.md (example): FAILED")
+    return fails
+
+
+def looks_r1_apply_into_checks() -> list[str]:
+    """look.apply_look on levels added to a song keeps what the song's own levels play: their environment
+    where a 2.1.0 Info.dat has no environment list (its _environmentName), their colours where the song
+    has no colour scheme (-1: the environment's own). Until 1.9.1 the look's environment and scheme took
+    the index 0 those levels point at."""
+    import copy
+    from types import SimpleNamespace
+    import look as LK
+    import preview
+    look = {"environment": "NiceEnvironment", "colors": LK.tidy_colors({"left": "#c81e1e", "right": "#1e50c8"})[0]}
+
+    def seen(info, diff):
+        song = SimpleNamespace(info=info, info_version=str(info.get("version") or info.get("_version")))
+        lv = SimpleNamespace(characteristic="Standard", difficulty=diff)
+        return preview.environment_of(song, lv), tuple(preview.level_colors(song, lv)["left"])
+    v21 = {"_version": "2.1.0", "_environmentName": "BigMirrorEnvironment",
+           "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+               {"_difficulty": "ExpertPlus", "_beatmapFilename": "ExpertPlus.dat", "_environmentNameIdx": 0,
+                "_beatmapColorSchemeIdx": 0},
+               {"_difficulty": "Hard", "_beatmapFilename": "Hard.dat"}]}]}
+    v4 = {"version": "4.0.1", "environmentNames": ["BigMirrorEnvironment"], "colorSchemes": [],
+          "difficultyBeatmaps": [{"characteristic": "Standard", "difficulty": d, "beatmapDataFilename": f"{d}.dat",
+                                  "environmentNameIdx": 0, "beatmapColorSchemeIdx": 0} for d in ("ExpertPlus", "Hard")]}
+    fails = []
+    for label, info in (("a 2.1.0 Info.dat with no environment list", v21), ("a v4 song with no colour scheme", v4)):
+        info = copy.deepcopy(info)
+        before = seen(info, "ExpertPlus")
+        LK.apply_look(info, look, ["Hard.dat"])
+        after, added = seen(info, "ExpertPlus"), seen(info, "Hard")
+        if after != before or added != ("NiceEnvironment", LK.to_rgb(look["colors"]["left"])):
+            fails.append(f"look: levels added to {label}: the song's own level {before} -> {after}, the added one {added}")
+    print("look: levels added with a look leave the song's own levels as they were" if not fails else "look (added levels): FAILED")
+    return fails
+
+
 def figure_checks() -> list[str]:
     """figures.py: poses read and written back, two hands cutting the same way lined up like one
     blade (sideways: stacked in the outer lane, a hand playing that alone on its own side), a moves
@@ -7535,7 +7960,8 @@ def _ls_colours() -> list[str]:
     if rgb(reds["left"]) != (0xd0, 0x18, 0x18) or LK.colour_gap(rgb(reds["left"]), rgb(reds["right"])) < lim["pair_gap"] - 0.5:
         fails.append(f"colours: two red hands not parted as far as the game's closest pair ({reds['left']}, {reds['right']})")
     # walls show: none darker than the game's own darkest walls (a near-black wall is lifted, its hue
-    # kept), and none that look like a block (a shade darker, or lighter where darker would not show)
+    # kept); walls the colour of a hand stay, as three of the game's own schemes have them (until 1.9.1
+    # they were made a shade darker, or lighter where darker would not show)
     for w in ("#0a0a0a", "#2a0f3a", "#140604"):
         got = rgb(LK.tidy_colors({"left": "#d01818", "right": "#2060ff", "walls": w})[0]["walls"])
         h0, h1 = LK._hls(rgb(w))[0], LK._hls(got)[0]
@@ -7543,9 +7969,8 @@ def _ls_colours() -> list[str]:
             fails.append(f"colours: dark walls {w} not made as bright as the game's darkest walls, hue kept ({LK.to_hex(got)})")
     for hands, w in ((("#d01818", "#2060ff"), "#d41a1a"), (("#6e1010", "#2060ff"), "#701212")):
         got = rgb(LK.tidy_colors({"left": hands[0], "right": hands[1], "walls": w})[0]["walls"])
-        lh = LK._hls(rgb(hands[0]))[1]
-        if abs(LK._hls(got)[1] - lh) < 0.08 or LK._hls(got)[1] < lim["walls_darkest"] - 0.005:
-            fails.append(f"colours: walls the colour of a hand ({w} by {hands[0]}) not parted from it where they show ({LK.to_hex(got)})")
+        if got != rgb(w):
+            fails.append(f"colours: walls the colour of a hand ({w} by {hands[0]}) changed ({LK.to_hex(got)})")
     return fails
 
 
@@ -9022,6 +9447,23 @@ def main() -> int:
         fails += merge_score_checks(Path(tmp))
         fails += footprint_checks(Path(tmp))
         fails += figure_checks()
+        fails += looks_r1_light_bar_checks()
+        fails += looks_r1_light_field_checks()
+        fails += looks_r1_figure_length_checks()
+        fails += looks_r1_mapper_figure_checks(Path(tmp))
+        fails += looks_r1_mapper_backup_checks(Path(tmp))
+        fails += looks_r1_mapper_grid_checks()
+        fails += looks_r1_game_scheme_checks()
+        fails += looks_r1_unknown_key_checks(Path(tmp))
+        fails += looks_r1_shape_checks(Path(tmp))
+        fails += looks_r1_time_checks()
+        fails += looks_r1_save_look_checks(Path(tmp))
+        fails += looks_r1_colour_number_checks()
+        fails += looks_r1_njs_opening_checks()
+        fails += looks_r1_danced_twice_checks()
+        fails += looks_r1_doc_count_checks()
+        fails += looks_r1_doc_example_checks()
+        fails += looks_r1_apply_into_checks()
         fails += hole_checks()
         fails += music_wall_checks()
         fails += sung_line_checks(Path(tmp))
