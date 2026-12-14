@@ -896,19 +896,30 @@ class TempoMap:
         return r[0] + (beat - r[2]) * (r[1] - r[0]) / (r[3] - r[2])
 
 
+BEAT_CLEAR = 0.25        # a gap between two tracked beats this near a whole number of the music's beats is that many
+
+
 def beat_count(beats, spb: float) -> np.ndarray:
     """The music's beat number of each tracked beat (0 at the first): each gap counted in the music's own beats
     there (the median of the gaps near it, 8 each way, that are one beat at a tempo within TEMPO_STEP of the song's;
-    the song's beat where none are), what a gap leaves over carried on (the tracker taking a beat half a beat late,
-    then early again, gains and loses none). Until 1.9.0 the beats were numbered by the music's place against the
-    song's one tempo, unwrapped from window to window: a part 3% or more faster or slower (a 120 -> 124 step, a 96
-    BPM chorus) gained or lost a beat every 16, and its map's grid lines went off the music."""
+    the song's beat where none are), a gap within BEAT_CLEAR of a whole number of them as that many, what any other
+    gap leaves over carried on (the tracker taking a beat half a beat late, then early again, gains and loses none).
+    Until 1.9.0 the beats were numbered by the music's place against the song's one tempo, unwrapped from window to
+    window: a part 3% or more faster or slower (a 120 -> 124 step, a 96 BPM chorus) gained or lost a beat every 16,
+    and its map's grid lines went off the music. Until 1.9.1 what every gap left over was carried on: the tracked
+    beats lie on the analysis's frames (11.6 ms), so a steady beat's gaps are two whole numbers of frames by turns
+    and their median is one of the two, up to a frame off the music's beat; that 0.5-2% of a beat, carried on, made
+    a beat of its own every 50-200 beats (a song at a steady 118.2 BPM lost five), and the tempo map gave each a
+    region that counted 16 beats where the music has 17 (112 BPM in a 118 BPM song), its grid lines up to half a
+    beat off the music until the next region caught up."""
     d = np.diff(np.asarray(beats, dtype=float))
     one = (d > spb / (1 + TEMPO_STEP)) & (d < spb * (1 + TEMPO_STEP))
     out, cum = [0], 0.0
     for k in range(len(d)):
         near = d[max(0, k - 8):k + 9][one[max(0, k - 8):k + 9]]
-        cum += float(d[k]) / (float(np.median(near)) if len(near) else spb)
+        x = float(d[k]) / (float(np.median(near)) if len(near) else spb)
+        whole = round(x)
+        cum += whole if whole >= 1 and abs(x - whole) < BEAT_CLEAR else x
         out.append(int(np.floor(cum + 0.5)))
     return np.asarray(out, dtype=float)
 
@@ -983,11 +994,14 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     """A tempo map for a new song whose band drifts from its one tempo (recorded without a click): regions
     (sec0, sec1, beat0, beat1), the first from the song's start (beat 0 at 0 s: one tempo from there when it
     keeps the music's first TEMPO_MIN_BEATS, else a lead-in up to the bar line at or before the music's first
-    beat, and from there the tempo the music starts at, the line through its first windows), each a steady tempo that
+    beat, ending on the music's beat there, and from there the tempo the music starts at, the line through its
+    first windows), each a steady tempo that
     keeps the music's beat (music_phase) within TEMPO_TOL_S of its grid, at least TEMPO_MIN_BEATS long and
     changing on a bar line (beat 1 of a bar: the tracked beats whose index is `bar` + 4n), each ending on
     the music: as few as do that (the wiki: BPM changes at downbeats, few and far apart, jumps not ramps;
-    a stretch that one tempo cannot follow keeps the nearest and its blocks off the lines). [] when the
+    a stretch that one tempo cannot follow keeps the nearest and its blocks off the lines). No region counts
+    a beat more or fewer than the music between its first and last windows (counted_regions: merged, else no
+    map). [] when the
     music keeps within TEMPO_DRIFT_S of the one tempo's grid (grid_lead put it there), when the song's own
     sounds keep one place in the beat that close (onset_grid: a studio band; the tracker wanders), and when the map
     would not put TEMPO_GAIN more of the song's sounds (a.onsets, where its blocks go; the tracked beats when
@@ -996,9 +1010,10 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     on a map): none of these, the map is made. The
     map times nothing: every object is written at the map's beat of its moment and read back at that
     moment; it puts the grid's lines on the music, and grid_beats the beats the levels are built on.
-    Where the music's first tempo, carried back, puts a whole beat at the song's start, the map counts
-    its beats from there (the first tempo from 0 s, no lead-in); `first` gets the line of the music's
-    first tempo ("line": seconds a beat, and the moment of beat 0), for grid_lead to put it there.
+    The music's beats are counted from its first beat, the beat its place puts it on at its first tempo
+    from 0 s: where that tempo, carried back, puts a whole beat at the song's start, the map counts its
+    beats from there (the first tempo from 0 s, no lead-in); `first` gets the line of the music's first
+    tempo ("line": seconds a beat, and the moment of beat 0), for grid_lead to put it there.
     Until 1.9.0 such a song's grid drifted off the music, half a beat at times."""
     spb = 60.0 / bpm
     bt = np.sort(np.asarray(beats, dtype=float))
@@ -1009,6 +1024,17 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
         return []
     K = np.array([k for k, _ in samples], dtype=float)
     T = np.array([t for _, t in samples], dtype=float)
+    # (the tracked beats numbered as the samples count them, all from the music's first beat, the beat its place
+    # puts it on at the music's first tempo from 0 s; until 1.9.1 the beats were numbered by the one tempo's grid
+    # where the first window that keeps one tempo lies, or where the line through the first windows, carried back,
+    # put a whole beat at 0 s, and a song whose intro wavers at another tempo for half a minute or more had its
+    # first region count a beat or two more or fewer than the music there)
+    cnt = beat_count(bt, spb)
+    kt = K[0] + cnt - cnt[int(np.argmin(np.abs(bt - T[0])))]
+    d0 = np.diff(bt[:TEMPO_MIN_BEATS + 1])
+    d0 = d0[(d0 > spb / (1 + TEMPO_STEP)) & (d0 < spb * (1 + TEMPO_STEP))]
+    shift = int(round(float(bt[0]) / (float(np.median(d0)) if len(d0) else spb))) - int(kt[0])
+    K, kt = K + shift, kt + shift
     P = T - K * spb
     if not keep and float(P.max() - P.min()) <= TEMPO_DRIFT_S:
         return []
@@ -1045,28 +1071,34 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
     line = None
     if reach < TEMPO_MIN_BEATS or first is not None:
         # (the music's first tempo, the line through as many of its first windows as one tempo keeps; one
-        # tempo from 0 s not far enough: where that line puts a whole beat at 0 s, the beats counted from
-        # there, else a lead-in to the bar line at or before the music's first beat, and that tempo from there)
+        # tempo from 0 s not far enough: a lead-in to the bar line at or before the music's first beat, and
+        # that tempo from there)
         for j in range(1, n):
             s_, c_ = np.polyfit(K[:j + 1], T[:j + 1], 1)
             if not lo_b <= s_ <= hi_b or float(np.max(np.abs(T[:j + 1] - (c_ + s_ * K[:j + 1])))) > TEMPO_TOL_S:
                 break
             line = (float(s_), float(c_))
-        if line is not None and reach < TEMPO_MIN_BEATS:
-            n0 = int(round(-line[1] / line[0]))             # (the first tempo's count at 0 s, one tempo's grid's
-            if n0 and abs(line[1] + n0 * line[0]) <= TEMPO_TOL_S:   # beats away: counted from there)
-                K, m = K - n0, (m - n0) % 4
-                P = T - K * spb
-                line = (line[0], line[1] + n0 * line[0])
-                reach = reach_of()
         if first is not None and line is not None:
             first["line"] = line
     if reach < TEMPO_MIN_BEATS:
-        kb = int(round((bt[0] - float(np.interp(bt[0], T, P))) / spb))
+        # (the lead-in ends on the music's own beat: the tracked beat the bar line's number gives, or before the
+        # music's first beat the first tempo carried back from that beat; until 1.9.1 the first tempo's line was
+        # carried back from the first windows that keep one tempo, half a minute and more into a song whose intro
+        # wavers, and the lead-in ended up to a beat off the music, it and the next region each counting most of a
+        # beat the music does not have there)
+        kb = int(kt[0])
         ka = kb - ((kb - m) % 4)
         while ka < 1:
             ka += 4
-        ta = line[1] + line[0] * ka if line is not None else 0.0
+        ku, iu = np.unique(kt, return_index=True)
+        if line is None:
+            ta = 0.0
+        elif ka < kb:
+            ta = float(bt[0]) - (kb - ka) * line[0]
+        elif ka <= ku[-1]:
+            ta = float(np.interp(ka, ku, bt[iu]))
+        else:
+            ta = line[1] + line[0] * ka
         if line is not None and ka < K[0] and 0.0 < ta and spb / 2 <= ta / ka <= 2 * spb:
             regions.append((0.0, float(ta), 0.0, float(ka)))
             k0, t0 = ka, float(ta)
@@ -1116,6 +1148,9 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
         if i >= n:
             regions.append((t0, float(end_s), float(k0), k0 + (float(end_s) - t0) / beta))
             break
+    regions = counted_regions(regions, bt, K, T)
+    if not regions:
+        return []
     regions = [tuple(round(float(v), 6) for v in r) for r in regions]
     tm = TempoMap(regions)
     ons = getattr(a, "onsets", None)
@@ -1126,6 +1161,54 @@ def fit_tempo_map(beats, bpm: float, a: A.Audio, end_s: float, bar: int = 0,
             < on_grid_share(pts, lambda t: (t - ph) / spb, spb, parts) + TEMPO_GAIN:
         return []
     return regions
+
+
+def map_count_off(regions, beats, span: tuple[float, float]) -> list[float]:
+    """How many beats each tempo region counts over the music's (below 0: fewer) from span[0] to span[1]: each gap
+    between two tracked beats there taken as the whole number of the map's beats it is near (within BEAT_CLEAR; a
+    gap near none, the tracker off the beat or at another level of it for a while, counts as the map counts it),
+    the map's beats across it less that number, summed in the region the gap's middle is in."""
+    tm = TempoMap(regions)
+    bt = np.sort(np.asarray(beats, dtype=float))
+    bt = bt[(bt >= span[0] - 1e-6) & (bt <= span[1] + 1e-6)]
+    mb = [tm.sec_to_beat(float(t)) for t in bt]
+    off = [0.0] * len(tm.regions)
+    for n in range(len(bt) - 1):
+        x = mb[n + 1] - mb[n]
+        whole = round(x)
+        if whole >= 1 and abs(x - whole) < BEAT_CLEAR:
+            mid = (bt[n] + bt[n + 1]) / 2
+            off[next((j for j, r in enumerate(tm.regions) if mid < r[1]), len(tm.regions) - 1)] += x - whole
+    return off
+
+
+def counted_regions(regions: list, beats, K, T) -> list:
+    """fit_tempo_map's regions with none counting half a beat or more over or under the music between the first
+    and the last of its samples (K, T: the music's beat K at T s; map_count_off): such a region merged with the
+    neighbour that leaves the merged region least off, from the one's start to the other's end (the last region
+    then at the tempo that keeps the music's last sample, on to the song's end); [] when one region is left and
+    it still is off: no map, a song's grid on one tempo rather than a beat lost. Until 1.9.1 nothing checked a
+    region's count, and a map gave a region 16 beats where the music had 17 (beat_count)."""
+    regions = [tuple(float(v) for v in r) for r in sorted(regions)]
+    span = (float(T[0]), float(T[-1]))
+
+    def merged(a_: int) -> list:
+        r, s = regions[a_], regions[a_ + 1]
+        b1 = s[3]
+        if a_ + 2 == len(regions) and r[0] < span[1] and K[-1] > r[2]:
+            b1 = r[2] + (float(K[-1]) - r[2]) * (s[1] - r[0]) / (span[1] - r[0])
+        return regions[:a_] + [(r[0], s[1], r[2], b1)] + regions[a_ + 2:]
+    while True:
+        off = map_count_off(regions, beats, span)
+        bad = [n for n, x in enumerate(off) if abs(x) >= 0.5]
+        if not bad:
+            return regions
+        if len(regions) == 1:
+            return []
+        n = bad[0]
+        tries = [(abs(map_count_off(rs, beats, span)[a_]), a_, rs)
+                 for a_ in (n - 1, n) if 0 <= a_ < len(regions) - 1 for rs in [merged(a_)]]
+        regions = min(tries)[2]
 
 
 def on_grid_share(times, to_beat, spb: float, parts=(4, 3)) -> float:

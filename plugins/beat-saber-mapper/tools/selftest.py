@@ -5764,6 +5764,78 @@ def grid_alignment_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_tempo_count_checks() -> list[str]:
+    """A tempo map counts every beat of the music (create_song.fit_tempo_map): a steady click track at 118.2 BPM
+    whose tracked beats lie on the analysis's frames (11.6 ms, a beat 43.7 frames long, so its gaps are 43 and 44
+    frames by turns) gets no region that counts 16 beats where the music has 17 (1.9.0's dips to 112 BPM: the
+    count carried what each gap left over against their median, a whole frame off); where the count goes wrong
+    anyway (that carry put back for the test) no map rather than a lost beat; and an intro that wavers at
+    another tempo for 24 s, before the first window that keeps one, is counted beat for beat from the lead-in's
+    end, at every place of the bar line."""
+    import types
+    CS = create_song
+    fails = []
+    hop = 512 / 44100
+
+    def song(times):
+        end = float(times[-1]) + 2.0
+        a = types.SimpleNamespace(hop_s=hop, flux_low=np.zeros(int((end + 2.0) / hop)), duration=end,
+                                  onsets=np.asarray(times, float))
+        for t in times:
+            a.flux_low[int(round(t / hop))] = 1.0
+        return a
+
+    def stray(regions, music, start=0.0):
+        """The most a music beat at or after `start` lies off its own number on the map (the numbers lined up on
+        the middle third of the song)."""
+        tm = CS.TempoMap(regions)
+        mb = np.array([tm.sec_to_beat(float(t)) for t in music])
+        n = np.arange(len(music), dtype=float)
+        mid = slice(len(music) // 3, 2 * len(music) // 3)
+        d = mb - (n + float(np.round(np.median(mb[mid] - n[mid]))))
+        return float(np.max(np.abs(d[np.asarray(music) >= start])))
+    music = 1.0 + np.arange(600) * 60.0 / 118.2
+    tracked = np.round(music / hop) * hop
+    a = song(music)
+    regs = CS.fit_tempo_map(tracked, 118.59, a, a.duration, 0, keep=True)
+    if not regs or stray(regs, music) > 0.25:
+        fails.append(f"tempo map: a steady 118.2 BPM click track tracked on the frames counted off the music: "
+                     f"{[round((r[3] - r[2]) / (r[1] - r[0]) * 60, 1) for r in regs]} BPM, a click up to "
+                     f"{stray(regs, music) if regs else 0:.2f} beats off its number")
+
+    def carried(beats, spb):
+        d = np.diff(np.asarray(beats, dtype=float))
+        one = (d > spb / (1 + CS.TEMPO_STEP)) & (d < spb * (1 + CS.TEMPO_STEP))
+        out, cum = [0], 0.0
+        for k in range(len(d)):
+            near = d[max(0, k - 8):k + 9][one[max(0, k - 8):k + 9]]
+            cum += float(d[k]) / (float(np.median(near)) if len(near) else spb)
+            out.append(int(np.floor(cum + 0.5)))
+        return np.asarray(out, dtype=float)
+    own = CS.beat_count
+    CS.beat_count = carried
+    try:
+        regs_c = CS.fit_tempo_map(tracked, 118.59, a, a.duration, 0, keep=True)
+    finally:
+        CS.beat_count = own
+    if regs_c and stray(regs_c, music) >= 0.5:
+        fails.append(f"tempo map: a count that lost beats made a map that loses them "
+                     f"({stray(regs_c, music):.2f} beats off) instead of none")
+    rng = np.random.default_rng(3)
+    intro = 0.42 + np.arange(50) * 0.48 + rng.uniform(-0.04, 0.04, 50)
+    music2 = np.concatenate([intro, intro[-1] + 0.48 + np.arange(200) * 0.5])
+    a2 = song(music2)
+    for bar in range(4):
+        regs2 = CS.fit_tempo_map(np.round(music2 / hop) * hop, 121.0, a2, a2.duration, bar, keep=True)
+        start = regs2[1][0] if len(regs2) > 1 and regs2[0][3] <= 8 else 0.0    # (beats in a lead-in squeezed)
+        if not regs2 or stray(regs2, music2, start) >= 0.5:
+            fails.append(f"tempo map: an intro wavering at 125 BPM before a steady 120 counted off the music (bar "
+                         f"line at {bar}): a beat up to {stray(regs2, music2, start) if regs2 else 0:.2f} beats off its number")
+    print("tempo map: every beat counted (a click track on the frames, a wavering intro), no map rather than a lost "
+          "beat" if not fails else "tempo map: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -9060,6 +9132,7 @@ def main() -> int:
         fails += music_phase_checks()
         fails += grid_alignment_checks(Path(tmp))
         fails += studio_grid_checks()
+        fails += songbuild_r1_tempo_count_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
