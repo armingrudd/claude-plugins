@@ -471,7 +471,7 @@ speed (NJS): say so rather than filling it with blocks on no sound.
 - `--seed N` gives a different but equally valid variation.
 - `--force` builds again over a song folder this tool made earlier (any other folder of that
   name is refused). The whole folder goes, its `.bsmapper` too: pass the same moves, look and
-  lyrics files again. Ask the user first when they approved that song.
+  lyrics files again (the copies in its `.bsmapper` will do). Ask the user first when they approved that song.
 - Writes the newest format the user's game reads (`--format`: Limits), walls, a lightshow made for the song's
   environment with the lights it has, following the music by the BSMG wiki's lighting guides (the report's
   `lights`: what they follow, the drops with a dark beat before them; a v2 song is put in an older environment,

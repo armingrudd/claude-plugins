@@ -6624,6 +6624,629 @@ def grid_alignment_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_tempo_count_checks() -> list[str]:
+    """A tempo map counts every beat of the music (create_song.fit_tempo_map): a steady click track at 118.2 BPM
+    whose tracked beats lie on the analysis's frames (11.6 ms, a beat 43.7 frames long, so its gaps are 43 and 44
+    frames by turns) gets no region that counts 16 beats where the music has 17 (1.9.0's dips to 112 BPM: the
+    count carried what each gap left over against their median, a whole frame off); where the count goes wrong
+    anyway (that carry put back for the test) no map rather than a lost beat; and an intro that wavers at
+    another tempo for 24 s, before the first window that keeps one, is counted beat for beat from the lead-in's
+    end, at every place of the bar line."""
+    import types
+    CS = create_song
+    fails = []
+    hop = 512 / 44100
+
+    def song(times):
+        end = float(times[-1]) + 2.0
+        a = types.SimpleNamespace(hop_s=hop, flux_low=np.zeros(int((end + 2.0) / hop)), duration=end,
+                                  onsets=np.asarray(times, float))
+        for t in times:
+            a.flux_low[int(round(t / hop))] = 1.0
+        return a
+
+    def stray(regions, music, start=0.0):
+        """The most a music beat at or after `start` lies off its own number on the map (the numbers lined up on
+        the middle third of the song)."""
+        tm = CS.TempoMap(regions)
+        mb = np.array([tm.sec_to_beat(float(t)) for t in music])
+        n = np.arange(len(music), dtype=float)
+        mid = slice(len(music) // 3, 2 * len(music) // 3)
+        d = mb - (n + float(np.round(np.median(mb[mid] - n[mid]))))
+        return float(np.max(np.abs(d[np.asarray(music) >= start])))
+    music = 1.0 + np.arange(600) * 60.0 / 118.2
+    tracked = np.round(music / hop) * hop
+    a = song(music)
+    regs = CS.fit_tempo_map(tracked, 118.59, a, a.duration, 0, keep=True)
+    if not regs or stray(regs, music) > 0.25:
+        fails.append(f"tempo map: a steady 118.2 BPM click track tracked on the frames counted off the music: "
+                     f"{[round((r[3] - r[2]) / (r[1] - r[0]) * 60, 1) for r in regs]} BPM, a click up to "
+                     f"{stray(regs, music) if regs else 0:.2f} beats off its number")
+
+    def carried(beats, spb):
+        d = np.diff(np.asarray(beats, dtype=float))
+        one = (d > spb / (1 + CS.TEMPO_STEP)) & (d < spb * (1 + CS.TEMPO_STEP))
+        out, cum = [0], 0.0
+        for k in range(len(d)):
+            near = d[max(0, k - 8):k + 9][one[max(0, k - 8):k + 9]]
+            cum += float(d[k]) / (float(np.median(near)) if len(near) else spb)
+            out.append(int(np.floor(cum + 0.5)))
+        return np.asarray(out, dtype=float)
+    own = CS.beat_count
+    CS.beat_count = carried
+    try:
+        regs_c = CS.fit_tempo_map(tracked, 118.59, a, a.duration, 0, keep=True)
+    finally:
+        CS.beat_count = own
+    if regs_c and stray(regs_c, music) >= 0.5:
+        fails.append(f"tempo map: a count that lost beats made a map that loses them "
+                     f"({stray(regs_c, music):.2f} beats off) instead of none")
+    rng = np.random.default_rng(3)
+    intro = 0.42 + np.arange(50) * 0.48 + rng.uniform(-0.04, 0.04, 50)
+    music2 = np.concatenate([intro, intro[-1] + 0.48 + np.arange(200) * 0.5])
+    a2 = song(music2)
+    for bar in range(4):
+        regs2 = CS.fit_tempo_map(np.round(music2 / hop) * hop, 121.0, a2, a2.duration, bar, keep=True)
+        start = regs2[1][0] if len(regs2) > 1 and regs2[0][3] <= 8 else 0.0    # (beats in a lead-in squeezed)
+        if not regs2 or stray(regs2, music2, start) >= 0.5:
+            fails.append(f"tempo map: an intro wavering at 125 BPM before a steady 120 counted off the music (bar "
+                         f"line at {bar}): a beat up to {stray(regs2, music2, start) if regs2 else 0:.2f} beats off its number")
+    print("tempo map: every beat counted (a click track on the frames, a wavering intro), no map rather than a lost "
+          "beat" if not fails else "tempo map: FAILED")
+    return fails
+
+
+def songbuild_r1_singing_order_checks() -> list[str]:
+    """build_levels reads the voice's syllable attacks and the lead line off the lyric lines as it sings them
+    (a made-up voice and aligner, the build stopped where it tracks the beats): plain lyrics once the voice has
+    timed them, a line given 1.5 s late once moved to where the voice sings it. Until 1.9.1 plain lyrics gave no
+    attacks at all and a moved line kept those of where it had been."""
+    import types
+    import align
+    import vocals
+    CS = create_song
+    hop = 0.01
+    fails = []
+
+    class Stop(Exception):
+        pass
+
+    def voice_of(onsets):
+        t_ = np.arange(3000) * hop                       # (it sings from its first attack to its last)
+        va = types.SimpleNamespace(hop_s=hop, onsets=np.asarray(onsets, dtype=float),
+                                   rms=np.where((t_ >= onsets[0]) & (t_ <= onsets[-1] + 0.25), 0.5, 0.0))
+        return types.SimpleNamespace(a=va, notes=[{"t": float(t), "strength": 1.0, "joined": False} for t in onsets],
+                                     holds=[], runs=[], split_holds=lambda onsets_: None)
+
+    def run(lyrics, voice, placed, moved_to):
+        """a's lyric lines, attacks and the lines attach_lead saw, after build_levels' singing steps."""
+        a = types.SimpleNamespace(hop_s=hop, flux=np.zeros(3000), onsets=np.arange(0.0, 30.0, 0.5), duration=30.0,
+                                  frame=lambda t: int(max(0, min(2999, round(t / hop)))))
+        seen = {}
+        real = (vocals.available, vocals.voice, vocals.cached_stem, vocals.stem_model, vocals.parts, vocals.stem_path,
+                align.time_plain, align.voice_words, align.sung_after_pause, CS.A.track_beats, CS.attach_lead)
+
+        def words(path, lines):
+            got = moved_to or list(lines)
+            return ([{"t": t0 + 0.1, "end": t0 + 0.4, "score": 0.9, "line": i, "word": "x"}
+                     for i, (t0, _, _) in enumerate(got)], got, [bool(moved_to)] * len(got),
+                    {"own": len(got) if moved_to else 0, "median": -1.5 if moved_to else 0.0, "stopped": []})
+
+        def stop(*args_, **kw_):
+            raise Stop()
+
+        def lead(a_, info_=None):
+            seen["lead_lines"] = [round(x[0], 2) for x in a_.lyrics]
+            a_.lead = None
+        try:
+            vocals.available, vocals.voice = (lambda: True), (lambda p: voice)
+            vocals.cached_stem, vocals.stem_model = (lambda p: None), (lambda p: "made-up")
+            vocals.parts, vocals.stem_path = (lambda p, pitch=False: None), (lambda p, folder=None: Path("voice.flac"))
+            align.time_plain = lambda path, plain: {"lines": list(placed), "left_out": []}
+            align.voice_words, align.sung_after_pause = words, (lambda given, w: [])
+            CS.A.track_beats, CS.attach_lead = stop, lead
+            try:
+                CS.build_levels(Path("made-up song.ogg"), [], bpm=120.0, a=a, lyrics=lyrics, title="Made Up", info={})
+            except Stop:
+                pass
+        finally:
+            (vocals.available, vocals.voice, vocals.cached_stem, vocals.stem_model, vocals.parts, vocals.stem_path,
+             align.time_plain, align.voice_words, align.sung_after_pause, CS.A.track_beats, CS.attach_lead) = real
+        return a, seen
+
+    lines = [(10.0, "Mira tolu vani", 14.8), (15.0, "Vela hoka suna", 19.8)]
+    a, _ = run(CS.Lyrics([], plain=[t for _, t, _ in lines]), voice_of(np.arange(10.0, 20.0, 0.5)), lines, None)
+    att = len(getattr(a, "voice_attacks", []))
+    if [x[0] for x in a.lyrics] != [10.0, 15.0] or att != 20 or int(np.sum(getattr(a, "syll", 0))) != 20:
+        fails.append(f"singing: plain lyrics timed from the voice give {att} of its 20 syllable attacks")
+    late = [(11.5, "Mira tolu vani", 15.5)]
+    a, seen = run(CS.Lyrics(late), voice_of(np.arange(10.0, 14.0, 0.25)), [], [(10.0, "Mira tolu vani", 14.0)])
+    va = sorted(float(x) for x in getattr(a, "voice_attacks", []))
+    if len(va) != 16 or (va and va[0] != 10.0) or seen.get("lead_lines") != [10.0]:
+        fails.append(f"singing: a line moved 1.5 s earlier onto the voice keeps {len(va)} of its 16 attacks "
+                     f"(first {va[0] if va else None}), the lead line read off the lines at {seen.get('lead_lines')}")
+    print("singing: the voice's attacks and the lead line read off the lines as sung (plain lyrics timed, lines "
+          "moved onto the voice)" if not fails else "singing: FAILED")
+    return fails
+
+
+def songbuild_r1_force_given_checks(wav: Path, tmp: Path) -> list[str]:
+    """create_song.py --force over a song it made, given the moves, lyrics and look that song keeps in its own
+    .bsmapper (SKILL.md: pass the same files again): the new song keeps all three, the moves and lyrics where the
+    first build put them (on the song's audio already: not moved by its lead-in a second time). Until 1.9.1 they
+    were gone with the old folder before they were kept (the build stopped, or kept none) and were moved twice."""
+    import contextlib
+    import io
+    fails = []
+    out = tmp / "force-given"
+    out.mkdir()
+    mf, lf, kf = tmp / "force-moves.json", tmp / "force-lyrics.lrc", tmp / "force-look.json"
+    mf.write_text(json.dumps(SELFTEST_MOVES), encoding="utf-8")
+    lf.write_text("[00:08.00]Tavi mora lun\n[00:12.00]Sena kilo dava\n[00:16.00]\n", encoding="utf-8")
+    kf.write_text(json.dumps({"environment": "TheWeekndEnvironment",
+                              "colors": {"left": "#e8293b", "right": "#2f7bff", "walls": "#a0182a"}}), encoding="utf-8")
+    base = [str(wav), "--out", str(out), "--seed", "1", "--format", "v3", "--difficulties", "Normal"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        create_song.main(base + ["--moves", str(mf), "--lyrics", str(lf), "--look", str(kf)])
+    keep = next(out.iterdir()) / ".bsmapper"
+    names = ("moves.json", "lyrics.lrc", "look.json")
+    first = {n: (keep / n).read_text(encoding="utf-8") for n in names}
+    err = None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main(base + ["--force", "--moves", str(keep / names[0]), "--lyrics", str(keep / names[1]),
+                                     "--look", str(keep / names[2])])
+    except (Exception, SystemExit) as e:                    # noqa: BLE001  (the old build stopped here)
+        err = e
+    again = {n: (keep / n).read_text(encoding="utf-8") if (keep / n).exists() else None for n in names}
+    moved = [n for n in names if again[n] is not None and again[n] != first[n]]
+    if err is not None or None in again.values() or moved:
+        fails.append(f"--force given the song's own moves, lyrics and look: {err!r}; kept "
+                     f"{[n for n in names if again[n] is not None]}, moved again {moved}")
+    # (--into a song with a 2 s lead-in, given another song's saved files, 1.5 s on that song's audio: 0.5 s on)
+    into, other = tmp / "force-into", tmp / "force-other"
+    for f_, sh in ((into, 2.0), (other, 1.5)):
+        (f_ / ".bsmapper").mkdir(parents=True)
+        (f_ / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"shift_s": sh}), encoding="utf-8")
+    sm = create_song.moves_shift(into, str(other / ".bsmapper" / "moves.json"))
+    sl = create_song.lyrics_shift(into, str(other / ".bsmapper" / "lyrics.lrc"))
+    if abs(sm - 0.5) > 1e-9 or abs(sl - 0.5) > 1e-9:
+        fails.append(f"--into given another song's saved moves and lyrics: moved {sm:+.2f} s and {sl:+.2f} s, not "
+                     "+0.50 s (they are on that song's audio)")
+    print("--force: the song's own moves, lyrics and look given again are kept where they were" if not fails
+          else "--force: FAILED")
+    return fails
+
+
+def songbuild_r1_into_marks_checks(tmp: Path) -> list[str]:
+    """create_song.py --into a made-up song that has every Standard level, given --music-type and --instrumental
+    (SKILL.md: that sets the type for a song already in the library): nothing is built, both are kept with the
+    song and said; with --dry-run nothing is written. Until 1.9.1 such a song kept neither."""
+    import contextlib
+    import io
+    fails = []
+    diffs = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"]
+    level = {"_version": "2.0.0", "_notes": [{"_time": 4, "_lineIndex": 1, "_lineLayer": 0, "_type": 0,
+                                              "_cutDirection": 1}], "_obstacles": [], "_events": []}
+    info = {"_version": "2.0.0", "_songName": "Made Up Tune", "_songAuthorName": "Nobody", "_beatsPerMinute": 120,
+            "_songTimeOffset": 0, "_songFilename": "song.egg", "_coverImageFilename": "cover.png",
+            "_environmentName": "DefaultEnvironment",
+            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": [
+                {"_difficulty": d, "_difficultyRank": r, "_beatmapFilename": f"{d}Standard.dat",
+                 "_noteJumpMovementSpeed": 10, "_noteJumpStartBeatOffset": 0} for d, r in zip(diffs, (1, 3, 5, 7, 9))]}]}
+    got = {}
+    for name, extra in (("dry", ["--dry-run"]), ("kept", [])):
+        f = tmp / f"into-marks-{name}"
+        f.mkdir()
+        for d in diffs:
+            (f / f"{d}Standard.dat").write_text(json.dumps(level), encoding="utf-8")
+        (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            create_song.main(["--into", str(f), "--music-type", "rock", "--instrumental"] + extra)
+        got[name] = (create_song.song_music_type(f), create_song.song_instrumental(f), said.getvalue())
+    if got["kept"][:2] != ("rock", True) or "rock" not in got["kept"][2] or got["dry"][:2] != (None, False):
+        fails.append(f"--into --music-type on a song with every level: kept {got['kept'][:2]} ({got['kept'][2]!r}), "
+                     f"with --dry-run {got['dry'][:2]}")
+    print("--into --music-type and --instrumental kept on a song with every level" if not fails
+          else "--into marks: FAILED")
+    return fails
+
+
+def songbuild_r1_docstring_checks() -> list[str]:
+    """What create_song.py --help says of the format (its module docstring) is what --format does: the newest the
+    game reads, exit code 3 when it is not found (until 1.9.1: "v3 by default"); beat_model.three_halves' docstring
+    says what it returns without downbeats (an empty array; until 1.9.1: None)."""
+    import beat_model as BM
+    import game as G
+    fails = []
+    doc = " ".join((create_song.__doc__ or "").split())
+    if "v3 by default" in doc or "newest the installed Beat Saber reads" not in doc or f"exit code {G.ASK_EXIT}" not in doc:
+        fails.append("create_song.py --help: the format paragraph does not say what --format does (the newest the "
+                     f"game reads, exit code {G.ASK_EXIT} when it is not found)")
+    got = BM.three_halves(np.arange(0.0, 10.0, 0.5), [])
+    hd = " ".join((BM.three_halves.__doc__ or "").split())
+    if not isinstance(got, np.ndarray) or len(got) or "None without downbeats" in hd or "empty array" not in hd:
+        fails.append(f"beat_model.three_halves without downbeats returns {got!r}, its docstring says otherwise")
+    print("docstrings: create_song.py's format and three_halves' return say what they do" if not fails
+          else "docstrings: FAILED")
+    return fails
+
+
+def songbuild_r1_ladder_on_map_checks(wav: Path, tmp: Path) -> list[str]:
+    """A new song on a tempo map (made up: 120 BPM, then 123 from 30 s while the drums keep 120): the build evens
+    its ladder on the ratings its levels get as written, their beats counted on the map as the report, check.py
+    and ladder.py count them. Until 1.9.1 it rated them on the plain grid, where the blocks after 30 s fall off
+    every subdivision: the ladder was evened on other ratings than the report's."""
+    import contextlib
+    import copy
+    import io
+    import difficulty
+    from metrics import level_metrics
+    fails = []
+    real_fit, real_even, seen = create_song.fit_tempo_map, create_song.even_finished_ladder, []
+
+    def made_up(beats, bpm, a, end_s, bar=0, first=None, keep=False):
+        return [(0.0, 30.0, 0.0, 60.0), (30.0, float(end_s), 60.0, round(60.0 + (float(end_s) - 30.0) * 123.0 / 60.0, 6))]
+
+    def even(levels, finished, measure, pushes, info=None):
+        seen.extend((d, measure(lv)[0], copy.deepcopy(lv)) for d, lv in levels.items())
+        return real_even(levels, finished, measure, pushes, info)
+    out = tmp / "ladder-on-map"
+    out.mkdir()
+    try:
+        create_song.fit_tempo_map, create_song.even_finished_ladder = made_up, even
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main([str(wav), "--out", str(out), "--seed", "1", "--format", "v3", "--difficulties", "Normal,Hard"])
+    finally:
+        create_song.fit_tempo_map, create_song.even_finished_ladder = real_fit, real_even
+    song_ = load_song(next(out.iterdir()))
+    off = []
+    for d, r, lv in seen:
+        for n in lv.notes:
+            n.b = song_.sec_to_beat(n.t)                    # (its blocks' beats as the written song counts them)
+        written = difficulty.score(level_metrics(song_, lv)) or 0.0
+        if abs(r - written) > 0.005:
+            off.append(f"{d} {r:.3f}, as written {written:.3f}")
+    if len(seen) != 2 or not song_.regions or off:
+        fails.append(f"ladder on a tempo map: the build rated {len(seen)} levels other than as written ({'; '.join(off)}; "
+                     f"map {len(song_.regions)} regions)")
+    print("ladder on a tempo map: the build rates its levels as their files count their beats" if not fails
+          else "ladder on a tempo map: FAILED")
+    return fails
+
+
+def songbuild_r1_voice_record_checks(tmp: Path) -> list[str]:
+    """create_song.save_voice_record when a level is written again with no record of its own (--into --replace
+    --derived: derived from Expert+, as a made-up song's Hard is here): the record an earlier build of its place
+    left is dropped, the song's other levels keep theirs. Until 1.9.1 the old one was kept, and audit.py listed
+    the new level's singing with no arc as left so by design."""
+    import types
+    import audit
+    fails = []
+    f = tmp / "voice-record"
+    f.mkdir()
+    egg = f / "song.egg"
+    egg.write_bytes(b"\x00" * 1000)
+    rec = types.SimpleNamespace(voice_record={"held": [[12.0, 13.5]], "hooks": []})
+    create_song.save_voice_record(f, [("Standard", "Hard", "HardStandard.audio.generated.dat", rec),
+                                      ("Standard", "Expert", "ExpertStandard.audio.generated.dat", rec)], egg)
+    create_song.save_voice_record(f, [("Standard", "Hard", "HardStandard.audio.generated.dat", types.SimpleNamespace())], egg)
+    got = json.loads((f / ".bsmapper" / audit.RECORD_FILE).read_text(encoding="utf-8")).get("levels") or {}
+    if sorted(got) != ["Standard/Expert"]:
+        fails.append(f"voice record: a level written again with no record of its own keeps the old one: {sorted(got)}")
+    print("voice record: a level written again without one drops its old record" if not fails
+          else "voice record: FAILED")
+    return fails
+
+
+def _made_up_jpeg(fill: int) -> bytes:
+    """A few bytes a reader takes for a JPEG (its start, an 0xFF 0xE0 marker, its end), told apart by `fill`."""
+    return b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + bytes([fill]) * 40 + b"\xff\xd9"
+
+
+def _id3_tag(ver: int, frames: bytes, flags: int = 0) -> bytes:
+    n = len(frames)
+    return b"ID3" + bytes([ver, 0, flags]) + bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) + frames
+
+
+def songbuild_r1_cover_pic_checks(tmp: Path) -> list[str]:
+    """cover_art reads a v2.2 tag's PIC frame (encoding, a 3-letter format, the picture type, then the
+    description): one of type 0 ("other") and one with a UTF-16 description are found. Until 1.9.1 the
+    description was read from the picture type's byte, and neither was found (the song got a gradient)."""
+    import cover_art as CA
+    fails = []
+    img = _made_up_jpeg(7)
+    for name, enc, ptype, desc in (("type 0", 0, 0, b"\x00"), ("utf-16", 1, 3, b"\xff\xfeA\x00\x00\x00")):
+        body = bytes([enc]) + b"JPG" + bytes([ptype]) + desc + img
+        f = tmp / f"made-up pic {name.replace(' ', '-')}.mp3"
+        f.write_bytes(_id3_tag(2, b"PIC" + len(body).to_bytes(3, "big") + body) + b"\xff\xfb" + b"\x00" * 64)
+        got = CA.embedded_cover(f)
+        if not got or got[0] != img:
+            fails.append(f"cover: a v2.2 PIC picture ({name}) not found")
+    print("cover: v2.2 PIC pictures of type 0 and with a UTF-16 description found" if not fails else "cover pic: FAILED")
+    return fails
+
+
+def songbuild_r1_cover_tags_checks(tmp: Path) -> list[str]:
+    """cover_art takes the front cover (picture type 3) over a back cover stored before it (ID3 and FLAC), and
+    reads an unsynchronised v2.3 tag and a v2.4 frame with a data length and its own unsynchronisation. Until 1.9.1
+    the first picture was taken whatever it showed, and the stored extra bytes stayed in the picture (it broke)."""
+    import cover_art as CA
+    fails = []
+    back, front = _made_up_jpeg(4), _made_up_jpeg(3)
+
+    def unsync(b: bytes) -> bytes:
+        out = bytearray()
+        for k, x in enumerate(b):
+            out.append(x)
+            if x == 0xFF and (k + 1 == len(b) or b[k + 1] >= 0xE0 or b[k + 1] == 0):
+                out.append(0)
+        return bytes(out)
+
+    def apic(ver: int, ptype: int, img: bytes, fmt_flags: int = 0) -> bytes:
+        body = b"\x00image/jpeg\x00" + bytes([ptype]) + b"\x00" + img
+        if fmt_flags & 0x02:
+            body = unsync(body)
+        if fmt_flags & 0x01:
+            n = len(b"\x00image/jpeg\x00" + bytes([ptype]) + b"\x00" + img)
+            body = bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) + body
+        n = len(body)
+        size = (bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) if ver == 4 else n.to_bytes(4, "big"))
+        return b"APIC" + size + bytes([0, fmt_flags]) + body
+
+    def flac_picture(ptype: int, img: bytes, last: bool) -> bytes:
+        b = (ptype.to_bytes(4, "big") + len(b"image/jpeg").to_bytes(4, "big") + b"image/jpeg" + (0).to_bytes(4, "big")
+             + bytes(16) + len(img).to_bytes(4, "big") + img)
+        return bytes([(0x80 if last else 0) | 6]) + len(b).to_bytes(3, "big") + b
+    cases = {
+        "an ID3 back cover before the front": (".mp3", _id3_tag(3, apic(3, 4, back) + apic(3, 3, front))),
+        "an unsynchronised v2.3 tag": (".mp3", _id3_tag(3, unsync(apic(3, 3, front)), flags=0x80)),
+        "a v2.4 frame with a data length, unsynchronised": (".mp3", _id3_tag(4, apic(4, 3, front, fmt_flags=0x03))),
+        "a FLAC back cover before the front": (".flac", b"fLaC" + bytes([0]) + (34).to_bytes(3, "big") + bytes(34)
+                                               + flac_picture(4, back, False) + flac_picture(3, front, True)),
+    }
+    for n, (name, (ext, data)) in enumerate(cases.items()):
+        f = tmp / f"made-up cover {n}{ext}"
+        f.write_bytes(data + (b"\xff\xfb" + b"\x00" * 64 if ext == ".mp3" else b""))
+        got = CA.embedded_cover(f)
+        if not got or got[0] != front:
+            fails.append(f"cover: {name}: {'the back cover' if got and got[0] == back else 'no or a broken picture'}")
+    print("cover: the front cover first (ID3, FLAC), unsynchronised tags and v2.4 frame data read" if not fails
+          else "cover tags: FAILED")
+    return fails
+
+
+def songbuild_r1_short_clip_checks(tmp: Path) -> list[str]:
+    """audio.find_beats on a made-up clip of 2 s (a click every half second): no tempo tracks 8 beats there, and
+    it gives its first estimate, tracked. Until 1.9.1 it stopped with a TypeError."""
+    import audio as A
+    fails = []
+    sr = 44100
+    y = np.zeros(2 * sr, dtype=np.float32)
+    burst = (np.random.default_rng(1).uniform(-0.8, 0.8, 400) * np.exp(-np.arange(400) / 80)).astype(np.float32)
+    for t in np.arange(0.1, 2.0, 0.5):
+        y[int(t * sr):int(t * sr) + 400] += burst
+    clip = tmp / "made-up short clip.wav"
+    sf.write(str(clip), y, sr)
+    try:
+        bpm, beats = A.find_beats(A.analyze(clip))
+        if not A.BPM_RANGE[0] <= bpm <= A.BPM_RANGE[1] or len(beats) >= 8:
+            fails.append(f"short clip: find_beats gave {bpm} BPM and {len(beats)} beats")
+    except Exception as e:                                  # noqa: BLE001  (the old reader stopped here)
+        fails.append(f"short clip: find_beats stopped: {e!r}")
+    print("short clip: a tempo found for a clip too short to track 8 beats" if not fails else "short clip: FAILED")
+    return fails
+
+
+def songbuild_r1_blank_tags_checks(tmp: Path) -> list[str]:
+    """create_song.tags on made-up files whose title and artist tags are spaces only: taken as none, so the
+    title and artist come from the file's name ("Artist - Title"), the artist "Unknown" without one. Until
+    1.9.1 they were taken: an empty title and artist, and a song folder named "-  (generated)"."""
+    fails = []
+    for name, want in (("Vela Suni - Mira Tolu", ("Mira Tolu", "Vela Suni")), ("Kesu Lemi", ("Kesu Lemi", "Unknown"))):
+        f = tmp / f"{name}.flac"
+        with sf.SoundFile(str(f), "w", 44100, 1, format="FLAC") as w:
+            w.title, w.artist = "   ", "   "
+            w.write(np.zeros(4410, dtype=np.float32))
+        got = create_song.tags(f)
+        if got != want:
+            fails.append(f"tags: a file {name!r} with tags of spaces only read as {got}, not {want}")
+    print("tags: a title or artist of spaces only is none" if not fails else "tags: FAILED")
+    return fails
+
+
+def songbuild_r1_built_before_checks(tmp: Path) -> list[str]:
+    """create_song.built_before with two made-up albums of one artist ripped as "01.wav" (10 s and 12 s): a song
+    this tool built from the first (0.5 s of lead-in added) is found again for that file under another title,
+    not for the other album's. Until 1.9.1 the file's name was enough: the other song took its folder's name, and
+    --force replaced it."""
+    fails = []
+    sr = 8000
+    place = tmp / "built-before"
+    song = place / "Vela Suni - Mira Tolu (generated)"
+    (song / ".bsmapper").mkdir(parents=True)
+    (song / ".bsmapper-created").write_text("made by beat-saber-mapper create_song.py\n", encoding="utf-8")
+    (song / "Info.dat").write_text(json.dumps({"_version": "2.0.0", "_songName": "Mira Tolu", "_songSubName": "",
+                                               "_songAuthorName": "Vela Suni"}), encoding="utf-8")
+    (song / ".bsmapper" / "audio_prep.json").write_text(json.dumps({"source": "01.wav", "pad_s": 0.5, "cut_start_s": 0.0,
+                                                                    "cut_end_s": 0.0, "shift_s": 0.5}), encoding="utf-8")
+    sf.write(str(song / "song.egg"), np.zeros(int(10.5 * sr), dtype=np.float32), sr, format="WAV")
+    found = {}
+    for album, secs, title in (("album one", 10.0, "Mira Tolu (Edit)"), ("album two", 12.0, "Kesu Lemi")):
+        src = tmp / album / "01.wav"
+        src.parent.mkdir()
+        sf.write(str(src), np.zeros(int(secs * sr), dtype=np.float32), sr)
+        found[album] = [p.name for p in create_song.built_before([place], src, title, "", "Vela Suni")]
+    if found != {"album one": [song.name], "album two": []}:
+        fails.append(f"built before: the song built from one album's 01.wav found for {found}")
+    print("built before: a song's own recording found again, another of the same file name not" if not fails
+          else "built before: FAILED")
+    return fails
+
+
+def songbuild_r1_time_offset_checks(song, tmp: Path) -> list[str]:
+    """create_song.py --into a copy of the self-test's song given a time offset (_songTimeOffset 0.35 s) and no
+    Easy: it stops and says why (levels built from the audio would be 0.35 s off the song's own in the game),
+    with nothing written. Until 1.9.1 it built them on the audio's seconds, the offset left out."""
+    import contextlib
+    import io
+    import shutil
+    fails = []
+    f = tmp / "time-offset"
+    shutil.copytree(song.folder, f)
+    info = json.loads((f / "Info.dat").read_text(encoding="utf-8"))
+    if "_songTimeOffset" not in info:
+        return [f"time offset: the self-test's song has no v2 Info.dat to give one ({info.get('version')})"]
+    info["_songTimeOffset"] = 0.35
+    for st in info["_difficultyBeatmapSets"]:
+        st["_difficultyBeatmaps"] = [e for e in st["_difficultyBeatmaps"] if e["_difficulty"] != "Easy"]
+    (f / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    said, code = io.StringIO(), None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
+            code = create_song.main(["--into", str(f), "--difficulties", "Easy", "--dry-run"])
+    except SystemExit as e:
+        code = e.code
+    after = {p.name: p.read_bytes() for p in f.iterdir() if p.is_file()}
+    if "time offset" not in str(code) or after != before:
+        fails.append(f"time offset: --into a song with _songTimeOffset 0.35 s not stopped ({str(code)[:80]!r}), "
+                     f"or it wrote files")
+    print("time offset: --into stops on a song whose levels the game plays off its audio" if not fails
+          else "time offset: FAILED")
+    return fails
+
+
+def songbuild_r1_lrc_reader_checks(tmp: Path) -> list[str]:
+    """create_song's lrc reader on made-up files: an [offset:+500] is taken off every line (half a second earlier)
+    and move_lrc writes the times it gives (no [offset:] row left to take off again); of a bilingual file's two
+    lines under one tag the first is the line (no line of no length); a line tagged with hours is read. Until
+    1.9.1 the offset was left out, each same-tag pair gave a line of no length, and an hour tag's line was gone."""
+    fails = []
+    files = {"offset": "[ar:Nobody]\n[offset:+500]\n[00:10.00]Mira tolu\n[00:14.00]Vela hoka\n",
+             "bilingual": "[00:10.00]Mira tolu\n[00:10.00](Kesu lemi dava)\n[00:14.00]Vela hoka\n[00:14.00]Sena kilo\n",
+             "hours": "[01:02:03.45]Mira tolu\n[00:10.00]Vela hoka\n"}
+    want = {"offset": [(9.5, "Mira tolu", 13.5), (13.5, "Vela hoka", 23.5)],
+            "bilingual": [(10.0, "Mira tolu", 14.0), (14.0, "Vela hoka", 24.0)],
+            "hours": [(10.0, "Vela hoka", 20.0), (3723.45, "Mira tolu", 3733.45)]}
+    for name, text in files.items():
+        f = tmp / f"made-up {name}.lrc"
+        f.write_text(text, encoding="utf-8")
+        got = [(round(a, 3), t, round(b, 3)) for a, t, b in (create_song.song_lyrics(None, str(f)) or [])]
+        if got != want[name]:
+            fails.append(f"lrc ({name}): read as {got}, not {want[name]}")
+    moved = create_song.move_lrc(files["offset"], lambda t: t + 1.0)
+    if "[offset:" in moved or "[00:10.50]Mira tolu" not in moved:
+        fails.append(f"lrc: an lrc with an [offset:] moved 1 s later written as {moved!r}")
+    print("lrc: [offset:] taken off, one line per tag of a bilingual file, hour tags read" if not fails
+          else "lrc: FAILED")
+    return fails
+
+
+def songbuild_r1_bar_for_lights_checks(wav: Path) -> list[str]:
+    """build_levels keeps the bar its blocks are built on with the analysis (a.bar_starts_on_beat), where the
+    lights read it (light_show): a made-up moves file's bar line on a beat the music's own guess does not take
+    sets it, as it sets the blocks' bar. Until 1.9.1 only the report had it, and the lights guessed their own."""
+    import contextlib
+    import io
+    import audio
+    from placement import bar_phase
+    fails = []
+    a = audio.analyze(wav)
+    beats = audio.track_beats(a, BPM)
+    k = next(i for i in range(20, 40) if i % 4 == (bar_phase(a, beats) + 1) % 4)
+    moves = {**DANCE_WORDS_MOVES, "bar_line": f"0:{float(beats[k]):05.2f}",
+             "sections": [{"from": "0:00", "to": "1:10", "figures": ["open"], "about": "made-up part"}]}
+    used, real = [], create_song.music_bar
+
+    def blocks_bar(*args_, **kw_):
+        got = real(*args_, **kw_)
+        if "mapper_grid" in kw_:                                # (the call whose bar the blocks are built on)
+            used.append(got[0])
+        return got
+    create_song.music_bar = blocks_bar
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            create_song.build_levels(wav, ["Normal"], bpm=BPM, seed=1, title="Made Up Tune", artist="Nobody", a=a,
+                                     choreo=moves, info={})
+    finally:
+        create_song.music_bar = real
+    got = getattr(a, "bar_starts_on_beat", None)
+    if not used or got != used[-1] or got != k % 4:
+        fails.append(f"bar for the lights: the analysis keeps bar {got}, the blocks were built on {used[-1:]} "
+                     f"(the moves file's bar line on beat {k % 4})")
+    print("bar for the lights: the blocks' bar kept with the analysis" if not fails else "bar for the lights: FAILED")
+    return fails
+
+
+def songbuild_r1_moves_shape_checks(tmp: Path) -> list[str]:
+    """song_moves on made-up moves files of the wrong shape (a list for the whole file; an old-style move, and a
+    step, that are lists, not objects): each stops with "is not a usable moves file", no Python error. Until 1.9.1
+    each stopped with AttributeError."""
+    fails = []
+    cases = {"a list for the file": [{"figures": {}, "sections": []}],
+             "a move that is a list": {"move_defs": {"wave": [{"L": [1, 0, 1]}]}},
+             "a step that is a list": {"move_defs": {"wave": {"steps": [["L", "R"]]}}}}
+    for name, body in cases.items():
+        f = tmp / f"made-up moves ({name}).json"
+        f.write_text(json.dumps(body), encoding="utf-8")
+        try:
+            create_song.song_moves(None, str(f))
+            said = "read as moves"
+        except SystemExit as e:
+            said = str(e.code)
+        except Exception as e:                                  # (what the old code stopped with)
+            said = f"{e.__class__.__name__}: {e}"
+        if "is not a usable moves file" not in said:
+            fails.append(f"moves file of {name}: {said[:120]}")
+    print("moves files of the wrong shape: said so" if not fails else "moves files of the wrong shape: FAILED")
+    return fails
+
+
+def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
+    """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
+    save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
+    0:00.00, a words section's place in the cut and a bar change there are left out, the bar line there gives way
+    to the first bar change after the cut, and the saved file reads with no error (until 1.9.1 the section was
+    saved as 0:00.00-0:00.00 and every later build stopped on it: it ends before it starts)."""
+    import figures as FG
+    CS = create_song
+    fails = []
+    c = {"figures": {"wave": {"poses": ["....|...E|....", "....|....|z..."]},
+                     "twirl": {"poses": ["....|q...|....", "....|....|...C"]}},
+         "bar_line": "0:01.00", "bar_changes": ["0:02.50", "0:21.00"],
+         "sections": [{"from": "0:00", "to": "0:03", "figures": ["wave"], "about": "opening sway"},
+                      {"from": "0:03", "to": "0:40", "figures": ["twirl"], "about": "middle twirl"},
+                      {"words": "dombo kela", "figures": ["wave"], "except": ["0:03.50", "0:30.00"]}]}
+    got = CS.shift_moves(c, -4.0)
+    errs = [e for e in FG.check_moves(got) if not FG.is_note(e)]
+    spans = [(x.get("from"), x.get("to")) for x in got["sections"] if "from" in x]
+    words = next((x for x in got["sections"] if "words" in x), {})
+    if errs or spans != [("0:00.00", "0:36.00")] or words.get("except") != ["0:26.00"] \
+            or got.get("bar_line") != "0:17.00" or got.get("bar_changes"):
+        fails.append(f"moves: a moves file moved onto audio cut by 4 s at the start: sections {spans}, except "
+                     f"{words.get('except')}, bar line {got.get('bar_line')}, bar changes {got.get('bar_changes')}, "
+                     f"errors {errs}")
+    src = tmp / "made-up moves.json"
+    src.write_text(json.dumps(c), encoding="utf-8")
+    song = tmp / "Made Up Song"
+    song.mkdir()
+    import contextlib
+    import io
+    said = io.StringIO()
+    with contextlib.redirect_stderr(said):
+        CS.save_song_moves(song, str(src), -4.0)
+    saved = json.loads((song / ".bsmapper" / CS.MOVES_FILE).read_text(encoding="utf-8"))
+    if [e for e in FG.check_moves(saved) if not FG.is_note(e)] or not all(
+            x in said.getvalue() for x in ("0:00-0:03", "0:03.50", "0:02.50", "0:01.00")):
+        fails.append(f"moves: the saved moves of a song whose start was cut do not read, or what was left out is "
+                     f"not said: {[e for e in FG.check_moves(saved) if not FG.is_note(e)]}, said {said.getvalue()!r}")
+    print("moves: what lies in the audio cut from the start left out of the moved moves file" if not fails
+          else "moves: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -10780,6 +11403,23 @@ def main() -> int:
         fails += music_phase_checks()
         fails += grid_alignment_checks(Path(tmp))
         fails += studio_grid_checks()
+        fails += songbuild_r1_tempo_count_checks()
+        fails += songbuild_r1_shift_moves_checks(Path(tmp))
+        fails += songbuild_r1_singing_order_checks()
+        fails += songbuild_r1_force_given_checks(wav, Path(tmp))
+        fails += songbuild_r1_into_marks_checks(Path(tmp))
+        fails += songbuild_r1_docstring_checks()
+        fails += songbuild_r1_ladder_on_map_checks(wav, Path(tmp))
+        fails += songbuild_r1_voice_record_checks(Path(tmp))
+        fails += songbuild_r1_cover_pic_checks(Path(tmp))
+        fails += songbuild_r1_cover_tags_checks(Path(tmp))
+        fails += songbuild_r1_short_clip_checks(Path(tmp))
+        fails += songbuild_r1_blank_tags_checks(Path(tmp))
+        fails += songbuild_r1_built_before_checks(Path(tmp))
+        fails += songbuild_r1_time_offset_checks(song, Path(tmp))
+        fails += songbuild_r1_lrc_reader_checks(Path(tmp))
+        fails += songbuild_r1_bar_for_lights_checks(wav)
+        fails += songbuild_r1_moves_shape_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()

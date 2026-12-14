@@ -240,7 +240,8 @@ BPM_WHOLE_DRIFT_S = 0.005
 def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
     """Tempo + beat times. Tries tempos related by 3:2 / 4:3 (the usual mistakes
     with swung or triplet-feel music) and keeps the one whose beats land on the
-    strongest sounds."""
+    strongest sounds. When none of them tracks 8 beats (a clip of a few seconds): the
+    first estimate, tracked as it is (until 1.9.1 that stopped with a TypeError)."""
     base = estimate_tempo(a)
     env = a.flux
     mean_env = env.mean() + 1e-9
@@ -260,6 +261,8 @@ def find_beats(a: "Audio") -> tuple[float, np.ndarray]:
         if best is None or s > best[0]:
             ibi = np.median(np.diff(beats))
             best = (s, 60.0 / ibi, beats)
+    if best is None:
+        return round(float(base), 3), track_beats(a, base)
     bpm, beats = refine_tempo(best[2], best[1]), best[2]
     exact = comb_tempo(a, bpm)
     exact = comb_tempo(a, exact, span=0.0004)              # then finer, around it (~0.001%)
