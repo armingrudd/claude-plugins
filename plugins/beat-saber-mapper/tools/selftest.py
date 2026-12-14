@@ -4969,11 +4969,11 @@ def elements_r1_hook_down_checks() -> list[str]:
     fails = []
     for diff in ("Easy", "Hard", "Expert"):
         rest = PL.RESET_S[diff]
-        for what, t_a, t_b in (("the final hit after the finale's", 9.5, 9.93), ("a shout after a hook", 9.5, 10.1)):
+        for what, t_a, t_b in (("the final hit after the finale's", 9.5, 9.93), ("a shout after a hook's", 9.5, 10.1)):
             ns = [Note(t * 2.0, 1 if c == 0 else 2, 0, c, d, 0, t) for t, d in ((9.0, 0), (t_a, 1), (t_b, 1)) for c in (0, 1)]
             choreo.mend_flow(ns, rest, [t_a, t_b], min(rest, PL.MUST_RESET_S))
             if any(n.d != 1 for n in ns if n.t >= t_a):
-                fails.append(f"flow: {diff} turned the down double of {what} up "
+                fails.append(f"flow: {diff} turned up the down double of {what} "
                              f"({[(n.t, n.c, n.d) for n in ns if n.t >= t_a]})")
     print("elements r1: hooks, shouts and the final hit keep their down cuts" if not fails else "elements r1: hook down FAILED")
     return fails
@@ -5001,7 +5001,7 @@ def elements_r1_burst_link_checks() -> list[str]:
             if quiet:
                 rms[int(round(quiet[0] * 100)):int(round(quiet[1] * 100))] = 0.0
             voice = types.SimpleNamespace(a=types.SimpleNamespace(rms=rms, frame=lambda t: int(round(t * 100))))
-            song = types.SimpleNamespace(voice=voice, lyrics=[(0.0, "la la", 9.0)], sing=None, lead=None)
+            song = types.SimpleNamespace(voice=voice, lyrics=[(0.0, "zuvo kerat", 9.0)], sing=None, lead=None)
             ts = [round(5.0 + 0.3 * k, 2) for k in range(int(round((last - 5.0) / 0.3)) + 1)]
             notes = [Note(t * 2.0, 2, k % 2, 1, 1 if k % 2 == 0 else 0, 0, t) for k, t in enumerate(ts)]
             notes += [Note(2.0, 1, 0, 0, 1, 0, 1.0), Note(18.0, 1, 0, 0, 0, 0, 9.0)]
