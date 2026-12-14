@@ -515,6 +515,47 @@ def _write_merged(tmp: Path, base, kept_items: list, base_entries: dict, files: 
             shutil.copy2(base.folder / ".bsmapper" / n, bdir / n)
 
 
+def _same(a, b) -> bool:
+    return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+
+
+def record_problem(songs_dir, man) -> str | None:
+    """Why a merge record (merge.json) of a merged song in `songs_dir` cannot be followed, naming the field; None
+    when it is as merge.py writes it: each original "from" a song folder beside the merged one (in `songs_dir`),
+    each "archived_to" in one archive folder (not `songs_dir`) under the original's name (or that name and the
+    merge's time), a song folder there, the archive a folder next to `songs_dir` (as merge.py's default and
+    --archive are), and the player data a PlayerData.dat. unmerge.py moves folders and
+    writes the player data where its record says: until 1.9.3 a crafted record moved folders anywhere."""
+    from bsmap import OutsideFolder, folder_file
+    origs = man.get("originals") if isinstance(man, dict) else None
+    if not isinstance(origs, list):
+        return "merge.json's originals are not a list"
+    archive = None
+    for i, o in enumerate(origs):
+        if not isinstance(o, dict) or not all(isinstance(o.get(k), str) and o[k].strip() for k in ("from", "archived_to")):
+            return f"merge.json's originals[{i}] names no folders"
+        f, a = Path(o["from"]), Path(o["archived_to"])
+        try:
+            folder_file(songs_dir, f.name, f"originals[{i}].from", "merge.json")
+        except OutsideFolder as e:
+            return str(e)
+        if not _same(f.parent, songs_dir):
+            return f"merge.json's originals[{i}].from {o['from']!r} is not beside the merged song (in {songs_dir})"
+        if a.name not in (f.name, f"{f.name} {man.get('merged')}"):
+            return f"merge.json's originals[{i}].archived_to {o['archived_to']!r} is not the original's own name"
+        if archive is None:
+            archive = a.parent
+        if not _same(a.parent, archive) or _same(a.parent, songs_dir) \
+                or not _same(Path(a.parent).resolve().parent, Path(songs_dir).resolve().parent):
+            return f"merge.json's originals[{i}].archived_to {o['archived_to']!r} is not in the merge's archive folder"
+        if a.is_dir() and not any(p.name.lower() == "info.dat" for p in a.iterdir()):
+            return f"merge.json's originals[{i}].archived_to {o['archived_to']!r} is no song folder"
+    pd = man.get("playerdata")
+    if isinstance(pd, dict) and pd.get("path") and Path(str(pd["path"])).name.lower() != "playerdata.dat":
+        return f"merge.json's playerdata.path {pd['path']!r} is no PlayerData.dat"
+    return None
+
+
 def _save_merge(bdir: Path, manifest: dict) -> None:
     bdir.mkdir(parents=True, exist_ok=True)
     (bdir / "merge.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
@@ -589,7 +630,8 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-fill", action="store_true")
     ap.add_argument("--playerdata", default=str(DEFAULT_PD))
-    ap.add_argument("--archive", help="where to move the original folders (default: '<CustomLevels> (merged originals)' next to CustomLevels)")
+    ap.add_argument("--archive", help="where to move the original folders, a folder next to CustomLevels (default: "
+                    "'<CustomLevels> (merged originals)'; until 1.9.3 anywhere)")
     ap.add_argument("--out", help="create the merged song in this folder instead of next to the originals (originals stay, no PlayerData changes)")
     args = ap.parse_args(argv)
 
@@ -684,6 +726,14 @@ def main(argv=None):
     new_name = re.sub(r'[\\/:*?"<>|]', "", f"{artist} - {title} ({', '.join(mappers) or 'merged'})")
     parent = Path(args.out) if args.out else base.folder.parent
     new_folder = merged_folder(parent, new_name, [s.folder for s in songs])
+    if not args.out:                                    # (the record unmerge.py follows: as record_problem wants it)
+        away = [s.folder.name for s in songs if not _same(s.folder.parent, parent)]
+        if away:
+            sys.exit(f"Merge versions from one songs folder ({parent}): {', '.join(away)} is elsewhere (or use --out).")
+        if args.archive and (_same(args.archive, parent) or not _same(Path(args.archive).resolve().parent, Path(parent).resolve().parent)):
+            sys.exit(f"--archive must be a folder next to the songs folder ({parent}), as unmerge.py follows only such.")
+        if Path(args.playerdata).name.lower() != "playerdata.dat":
+            sys.exit("--playerdata must name a PlayerData.dat.")
     fills = {}
     if not args.no_fill and any(gaps_of[it["song"].folder] for it in kept_items):
         from create_song import build_levels
@@ -778,6 +828,9 @@ def main(argv=None):
                 if dst.exists():
                     dst = archive / f"{s.folder.name} {stamp}"
                 manifest["originals"].append({"from": str(s.folder), "archived_to": str(dst)})
+                why = record_problem(parent, manifest)
+                if why:                                     # (never a record unmerge.py would refuse)
+                    raise SystemExit(f"{s.folder.name}: {why}")
                 _save_merge(bdir, manifest)
                 shutil.move(str(s.folder), str(dst))
             pd = Path(args.playerdata)

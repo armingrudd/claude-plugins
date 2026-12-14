@@ -12858,6 +12858,105 @@ def security_r1_device_names_checks() -> list[str]:
     return fails
 
 
+def security_r1_unmerge_record_checks() -> list[str]:
+    """1.9.3, security: unmerge.py follows merge.json only as merge.py writes it: each original "from" beside the
+    merged song, each "archived_to" in one archive folder under the original's name and a song folder, the player
+    data a PlayerData.dat. A crafted record pointing elsewhere is refused before anything moves, naming the field
+    (the folders and the file it names keep their contents and times, the merged song stays); and merge.py
+    refuses to write such a record: versions from another folder, the archive in the songs folder, player data
+    that is no PlayerData.dat (made-up songs)."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        import contextlib
+        import io
+        import os
+        import shutil
+        import merge
+        import unmerge
+        fails = []
+        root = tmp / "sec-unmerge"
+        cl = root / "CustomLevels"
+        precious, other = root / "precious", root / "elsewhere"
+        for d in (precious, other / "Zq B"):
+            d.mkdir(parents=True)
+            (d / "Info.dat").write_text('{"_songName": "Zq"}', encoding="utf-8")
+            (d / "notes.txt").write_text("zq made-up", encoding="utf-8")
+        victim = root / "victim.json"
+        victim.write_text(json.dumps({"localPlayers": []}, indent=4), encoding="utf-8")
+        arc = root / "archive"
+        (arc / "Zq A").mkdir(parents=True)
+        (arc / "Zq A" / "Info.dat").write_text('{"_songName": "Zq"}', encoding="utf-8")
+        for p in [*root.rglob("*")]:
+            os.utime(p, (1_000_000_000, 1_000_000_000))
+
+        def state() -> dict:
+            return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else None, p.stat().st_mtime_ns)
+                    for p in sorted(root.rglob("*")) if "CustomLevels" not in p.parts}
+        ok = {"from": str(cl / "Zq A"), "archived_to": str(arc / "Zq A")}
+        crafted = {
+            "originals[0].from": {"originals": [{"from": str(other / "Zq A"), "archived_to": str(arc / "Zq A")}]},
+            "originals[0].archived_to": {"originals": [{"from": str(cl / "precious"), "archived_to": str(precious)}]},
+            "originals[1].archived_to": {"originals": [ok, {"from": str(cl / "Zq B"), "archived_to": str(other / "Zq B")}]},
+            "playerdata.path": {"originals": [ok], "playerdata": {"path": str(victim)}, "score_moves": []},
+            "originals[0].from ": {"originals": [{"from": "..", "archived_to": str(arc / "..")}]},
+        }
+        with _er1_patch([(unmerge, "game_running", lambda: False)]):
+            for field, man in crafted.items():
+                m = cl / "Zq Merged"
+                if m.exists():
+                    shutil.rmtree(m)
+                (m / ".bsmapper").mkdir(parents=True)
+                (m / "Info.dat").write_text('{"_songName": "Zq"}', encoding="utf-8")
+                (m / ".bsmapper" / "merge.json").write_text(json.dumps({"merged": "20260101-000000", **man}), encoding="utf-8")
+                was = state()
+                said = ""
+                try:
+                    with _er1_patch([(sys, "argv", ["unmerge.py", str(m)])]), contextlib.redirect_stdout(io.StringIO()):
+                        unmerge.main()
+                except SystemExit as e:
+                    said = str(e)
+                except Exception as e:  # noqa: BLE001
+                    said = f"{e.__class__.__name__}: {e}"
+                if state() != was or not (m / "Info.dat").is_file():
+                    fails.append(f"unmerge record: a crafted {field.strip()} moved or changed folders outside the merged song")
+                if field.strip() not in said:
+                    fails.append(f"unmerge record: a crafted {field.strip()} is not refused by name ({said[:120]!r})")
+                for p in [*root.rglob("*")]:
+                    if "CustomLevels" not in p.parts and p.exists():
+                        os.utime(p, (1_000_000_000, 1_000_000_000))
+        # merge.py writes no such record
+        shutil.rmtree(cl / "Zq Merged")
+        _er1_clicks(root / "song.egg", 12.0, fmt="vorbis")
+        a = _er1_v2_song(cl / "Zq - Lirun (Mapa)", {"Standard": {"Hard": ("HardStandard.dat", _v3(_er1_rows(0.5, last=20)), 10.0)}},
+                         _songName="Lirun", _songAuthorName="Zq", _levelAuthorName="Mapa")
+        b = _er1_v2_song(other / "Zq - Lirun (Mapo)", {"Standard": {"Expert": ("ExpertStandard.dat", _v3(_er1_rows(0.25, last=20)), 16.0)}},
+                         _songName="Lirun", _songAuthorName="Zq", _levelAuthorName="Mapo")
+        b2 = _er1_v2_song(cl / "Zq - Lirun (Mapo)", {"Standard": {"Expert": ("ExpertStandard.dat", _v3(_er1_rows(0.25, last=20)), 16.0)}},
+                          _songName="Lirun", _songAuthorName="Zq", _levelAuthorName="Mapo")
+        for d in (a, b, b2):
+            shutil.copy2(root / "song.egg", d / "song.egg")
+        pd = root / "PlayerData.dat"
+        pd.write_text(json.dumps({"localPlayers": []}), encoding="utf-8")
+        cases = {"versions from another folder": [str(a), str(b), "--no-fill", "--playerdata", str(pd), "--archive", str(arc)],
+                 "the archive in the songs folder": [str(a), str(b2), "--no-fill", "--playerdata", str(pd), "--archive", str(cl)],
+                 "player data that is no PlayerData.dat": [str(a), str(b2), "--no-fill", "--playerdata", str(victim), "--archive", str(arc)]}
+        with _er1_patch([(merge, "game_running", lambda: False)]):
+            for what, args in cases.items():
+                before = sorted(p.name for p in cl.iterdir())
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        merge.main(args)
+                    fails.append(f"merge record: merge.py merged with {what}")
+                except SystemExit as e:
+                    if not any(w in str(e) for w in ("one songs folder", "--archive must", "--playerdata must")):
+                        fails.append(f"merge record: merge.py with {what} stopped for another reason ({e})")
+                except Exception as e:  # noqa: BLE001
+                    fails.append(f"merge record: {what}: {e.__class__.__name__}: {e}")
+                if sorted(p.name for p in cl.iterdir()) != before or not b.is_dir():
+                    fails.append(f"merge record: merge.py with {what} moved folders")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -16539,6 +16638,7 @@ def main() -> int:
         fails += security_r1_missing_value_checks()
         fails += security_r1_undo_records_checks()
         fails += security_r1_device_names_checks()
+        fails += security_r1_unmerge_record_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()
