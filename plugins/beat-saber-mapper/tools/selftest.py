@@ -5218,11 +5218,16 @@ def fixers_r1_idle_wall_checks(tmp: Path) -> list[str]:
     early = sorted(round(w["b"] * 0.5, 2) for w in walls if w["b"] * 0.5 < IW.LEAD_S)
     if not walls or early:
         fails.append(f"idle_walls: with a time offset, walls in the level's first {IW.LEAD_S} s: {early} s")
-    heard = types.SimpleNamespace(duration=60.0, loudness=lambda t0, t1: 1.0 if t1 - t0 > 20 or t0 >= 9.0 else 0.0)
-    walls, _ = IW.plan(song, lvl, heard, 8.0)
+    asked = []
+
+    def loudness(t0, t1):
+        asked.append((round(t0, 3), round(t1, 3)))
+        return 1.0 if t1 - t0 > 20 or t0 >= 9.0 else 0.0
+    walls, _ = IW.plan(song, lvl, types.SimpleNamespace(duration=60.0, loudness=loudness), 8.0)
     bars = {b0: [w for w in walls if b0 <= w["b"] < b0 + 4] for b0 in (8.0, 12.0)}
-    if bars[8.0] or not bars[12.0]:
-        fails.append(f"idle_walls: with a time offset, the bars heard at the level's clock, not the audio's: walls in the "
+    heard = [w for w in asked if w[1] - w[0] <= 20]          # (each bar's 2 s, at the audio's time: the level's + 3 s)
+    if bars[8.0] or not bars[12.0] or heard != [(7.0, 9.0), (9.0, 11.0), (11.0, 13.0), (13.0, 15.0)]:
+        fails.append(f"idle_walls: with a time offset, the bars not heard at the audio's time ({heard}): walls in the "
                      f"bar from 4 s {len(bars[8.0])} (silent), from 6 s {len(bars[12.0])} (sounding)")
     print("fixers r1, idle_walls: lead-in on the level's clock, bars heard at the audio's"
           if not fails else "fixers r1, idle_walls: FAILED")
