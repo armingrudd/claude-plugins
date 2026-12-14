@@ -1942,6 +1942,48 @@ def checkers_r1_view_tempo_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def checkers_r1_sharp_dot_checks() -> list[str]:
+    """check.py's sharp turns (metrics.sharp_turns, fix_cubes.sharp_per100 too) take a dot as the swing the flow
+    needs, as the flow rule does: "down, dot, down" 0.2 s apart is no sharp turn (until 1.9.1 dots were left
+    out and each such down-down counted), "down, down" still is. Made-up Hard, the left hand alone."""
+    import fix_cubes as FC
+    import metrics
+    import placement as PL
+    from bsmap import Level, Song
+    fails = []
+    reset_s = PL.reset_window("Hard")
+    song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", BPM, "song.egg", 0.0)
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    for name, cuts, want in (("down, dot, down", (1, 8), 0), ("down, down", (1,), 1)):
+        notes = [_cube(1.0 + 0.2 * i, 1, 0, 0, cuts[i % len(cuts)]) for i in range(41)]
+        n_arrows = sum(1 for n in notes if n.d != 8)
+        meant = 0 if not want else n_arrows - 1
+        lv = Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 10.0, 0.0, notes, [], [])
+        got = metrics.sharp_turns(notes, reset_s)
+        told = [w for w in check.check_level(song, lv, stats, None)["warnings"] if "sharp turns" in w]
+        per100 = FC.sharp_per100(notes, "Hard")
+        if got != meant or bool(told) != bool(want) or abs(per100 - 100.0 * meant / len(notes)) > 1e-9:
+            fails.append(f"sharp turns: {name}: {got} counted, meant {meant}; check.py says {told}; fix_cubes {per100:.1f} per 100")
+    print("sharp turns: a dot is the swing the flow needs" if not fails else "sharp turns: FAILED")
+    return fails
+
+
+def checkers_r1_sharp_angle_checks() -> list[str]:
+    """check.py's sharp-turn count passes over a Mapping Extensions angle (a cut of none of the nine
+    directions), as the flow rule does: until 1.9.1 it raised KeyError and stopped check.py. Made-up Hard."""
+    from bsmap import Level, Song
+    song = Song(Path("."), Path("Info.dat"), {}, "2.0.0", "", "", BPM, "song.egg", 0.0)
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    notes = [_cube(1.0 + 0.4 * i, 1, 0, 0, (1, 1045, 0)[i % 3]) for i in range(30)]
+    lv = Level("Hard", "Standard", "HardStandard.dat", "3.3.0", 10.0, 0.0, notes, [], [])
+    try:
+        check.check_level(song, lv, stats, None)
+    except Exception as e:  # noqa: BLE001
+        return [f"sharp turns: an angle stopped check.py ({type(e).__name__}: {e})"]
+    print("sharp turns: an angle passed over")
+    return []
+
+
 def audit_arc_kind_checks() -> list[str]:
     """The audit judges an arced burst's links (one saber's block on each syllable, each linked to the
     next) as a burst, also on a hook word, not as one hook arc that lands early; and a hook arc landing
@@ -15688,6 +15730,8 @@ def main() -> int:
         fails += checkers_r1_wall_index_checks()
         fails += checkers_r1_ending_gave_way_checks()
         fails += checkers_r1_view_tempo_checks(Path(tmp))
+        fails += checkers_r1_sharp_dot_checks()
+        fails += checkers_r1_sharp_angle_checks()
         fails += ladder_room_checks()
         fails += quiet_tail_checks(song, Path(tmp))
         fails += lesson_rule_checks()

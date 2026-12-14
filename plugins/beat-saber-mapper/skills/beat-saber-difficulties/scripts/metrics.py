@@ -141,6 +141,34 @@ def flow_breaks(notes: list[Note], reset_s: float = FLOW_RESET_S) -> list[tuple[
     return sorted(out, key=lambda p: (p[1][0].t, p[1][0].c))
 
 
+def sharp_turns(notes: list[Note], reset_s: float) -> int:
+    """check.py's sharp turns: one hand's next cut turning less than 135 degrees within 0.3 s, or less than 90
+    within reset_s. A dot is the swing the flow needs, as in flow_breaks: cut the other way from the hand's cut
+    before it, either way DOT_FRESH_S after it (until 1.9.1 dots were left out, and "down, dot, down" counted as
+    a sharp turn); a block with the hand's block before (0.02 s) is the same hit. A Mapping Extensions angle is
+    not judged across (until 1.9.1 a KeyError stopped check.py)."""
+    sharp = 0
+    for c in (0, 1):
+        prev = None                     # (the way the hand's last cut goes, its time, the time of the cut before a dot)
+        for q in sorted((n for n in notes if n.c == c), key=lambda n: n.t):
+            if q.d == 8:
+                if prev is not None and q.t - prev[1] <= 0.02:
+                    continue            # (a dot in the same hit)
+                prev = None if prev is None or q.t - prev[2] >= DOT_FRESH_S else (OPPOSITE[prev[0]], q.t, q.t)
+                continue
+            if q.d not in DIR_VEC:
+                prev = None             # (a Mapping Extensions angle)
+                continue
+            if prev is not None:
+                dt = q.t - prev[1]
+                if 0.02 < dt < reset_s + 1e-6:
+                    (x0, y0), (x1, y1) = DIR_VEC[prev[0]], DIR_VEC[q.d]
+                    ang = math.degrees(math.acos(max(-1, min(1, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
+                    sharp += (dt < 0.3 and ang < 135) or ang < 90
+            prev = (q.d, q.t, q.t)
+    return sharp
+
+
 TURN_WINDOW_S = 1.5      # cuts of one hand this close follow each other (a longer gap: the hand starts fresh)
 _VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
 

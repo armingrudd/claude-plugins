@@ -32,7 +32,7 @@ import placement as PL  # noqa: E402
 import timing as TM  # noqa: E402
 from bsmap import (DIFF_RANK, DIFFS, arc_ends, blocked_entry, default_njs, hands_clash, level_names, load_song,  # noqa: E402
                    mode_entry_window, opposite_cuts, two_hand_pairs, wall_hides, wall_index, wall_keeps_out)
-from metrics import FLOW_RESET_S, flow_breaks, level_metrics  # noqa: E402
+from metrics import FLOW_RESET_S, flow_breaks, level_metrics, sharp_turns  # noqa: E402
 
 STATS_PATH = Path(__file__).resolve().parent.parent / "references" / "corpus-stats.json"
 VEC = {0: (0, 1), 1: (0, -1), 2: (-1, 0), 3: (1, 0), 4: (-1, 1), 5: (1, 1), 6: (-1, -1), 7: (1, -1)}
@@ -274,18 +274,9 @@ def check_level(song, lvl, stats, audio, music=None, grid=None, audio_timed: boo
     # sharp turns: one hand's next cut turning less than 135 degrees within 0.3 s (or < 90 within 1 s;
     # on Easy and Normal a hand that rested 0.8 or 0.9 s may cut any way: as human Easy maps play
     # 85% of their same-way cuts, placement.reset_window)
-    sharp = 0
+    # (a dot the swing the flow needs and an angle not judged, as in the flow rule: metrics.sharp_turns)
     reset_s = PL.reset_window(d) if d in PL.RESET_S else 1.0
-    for c in (0, 1):
-        hand = [n for n in lvl.notes if n.c == c and n.d != 8]
-        for p, q in zip(hand, hand[1:]):
-            dt = q.t - p.t
-            if dt <= 0.02 or dt >= reset_s + 1e-6:
-                continue
-            (x0, y0), (x1, y1) = VEC[p.d], VEC[q.d]
-            ang = math.degrees(math.acos(max(-1, min(1, (x0 * x1 + y0 * y1) / (math.hypot(x0, y0) * math.hypot(x1, y1))))))
-            if (dt < 0.3 and ang < 135) or ang < 90:
-                sharp += 1
+    sharp = sharp_turns(lvl.notes, reset_s)
     if sharp:
         rate = 100 * sharp / max(len(lvl.notes), 1)
         if rate > 2:

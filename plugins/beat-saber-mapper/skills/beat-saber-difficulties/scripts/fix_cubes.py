@@ -556,16 +556,12 @@ def _sharp(d0: int, d1: int, dt: float) -> bool:
 
 
 def sharp_per100(notes, diff: str) -> float:
-    """Sharp turns per 100 blocks as check.py counts them: one hand's next cut (dots left out) turning less
-    than 90 degrees within placement.reset_window, or less than 135 within 0.3 s."""
+    """Sharp turns per 100 blocks as check.py counts them (metrics.sharp_turns): one hand's next cut turning less
+    than 90 degrees within placement.reset_window, or less than 135 within 0.3 s, a dot the swing the flow
+    needs (until 1.9.1 dots were left out)."""
+    import metrics
     reset_s = PL.reset_window(diff) if diff in PL.RESET_S else 1.0
-    count = 0
-    for c in (0, 1):
-        hand = [n for n in sorted(notes, key=lambda n: n.t) if n.c == c and n.d != 8]
-        for p, q in zip(hand, hand[1:]):
-            dt = q.t - p.t
-            count += 0.02 < dt < reset_s + 1e-6 and _sharp(p.d, q.d, dt)
-    return 100.0 * count / max(1, len(notes))
+    return 100.0 * metrics.sharp_turns(notes, reset_s) / max(1, len(notes))
 
 
 class _TornHand:
