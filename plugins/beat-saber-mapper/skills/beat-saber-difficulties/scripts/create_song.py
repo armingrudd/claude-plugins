@@ -1379,14 +1379,22 @@ def moves_shift(folder: Path, path: str | None) -> float:
 # ---------------------------------------------------------------------------
 # lights
 # ---------------------------------------------------------------------------
-def light_show(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3", bombs=()):
+def light_show(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3", bombs=(),
+               bar: int | None = None):
     """The song's lights for its environment `env` (lightshow.py): planned from the music (the audio and
     its beats, in seconds), lit from where it comes in to the last cut of `notes` (the final hit, which
     every light flashes and fades out of), a drop's dark beat only dim while one of `bombs` is in view;
-    lightshow's writers put it into the file format.
+    lightshow's writers put it into the file format. Its bars start on the beat `bar` of `beats` (0-3):
+    by default the one the blocks count from (the audio's `bar_starts_on_beat`, as build_levels found
+    it), else the music's own (placement.music_bar: the beat model's downbeats, else the bass drum).
+    (Until 1.9.1 the lights counted their bars from the grid's first beat, whatever the music's.)
     (How hard a cut is swung follows the lights' strikes, which never depend on the bombs: make_lights.)"""
     import lightshow as LS
-    return LS.make(notes, beats, a, bpm, env, fmt, bombs=bombs)
+    if bar is None:
+        bar = getattr(a, "bar_starts_on_beat", None)
+    if bar is None:
+        bar = music_bar(a, beats, (), downbeats=getattr(a, "model_downbeats", None))[0]
+    return LS.make(notes, beats, a, bpm, env, fmt, bombs=bombs, bar=int(bar))
 
 
 def make_lights(notes: list[Note], beats, a: A.Audio, bpm: float, env: str | None = None, fmt: str = "v3") -> list[dict]:
