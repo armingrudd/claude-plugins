@@ -6013,6 +6013,49 @@ def songbuild_r1_docstring_checks() -> list[str]:
     return fails
 
 
+def songbuild_r1_ladder_on_map_checks(wav: Path, tmp: Path) -> list[str]:
+    """A new song on a tempo map (made up: 120 BPM, then 123 from 30 s while the drums keep 120): the build evens
+    its ladder on the ratings its levels get as written, their beats counted on the map as the report, check.py
+    and ladder.py count them. Until 1.9.1 it rated them on the plain grid, where the blocks after 30 s fall off
+    every subdivision: the ladder was evened on other ratings than the report's."""
+    import contextlib
+    import copy
+    import io
+    import difficulty
+    from metrics import level_metrics
+    fails = []
+    real_fit, real_even, seen = create_song.fit_tempo_map, create_song.even_finished_ladder, []
+
+    def made_up(beats, bpm, a, end_s, bar=0, first=None, keep=False):
+        return [(0.0, 30.0, 0.0, 60.0), (30.0, float(end_s), 60.0, round(60.0 + (float(end_s) - 30.0) * 123.0 / 60.0, 6))]
+
+    def even(levels, finished, measure, pushes, info=None):
+        seen.extend((d, measure(lv)[0], copy.deepcopy(lv)) for d, lv in levels.items())
+        return real_even(levels, finished, measure, pushes, info)
+    out = tmp / "ladder-on-map"
+    out.mkdir()
+    try:
+        create_song.fit_tempo_map, create_song.even_finished_ladder = made_up, even
+        with contextlib.redirect_stdout(io.StringIO()):
+            create_song.main([str(wav), "--out", str(out), "--seed", "1", "--format", "v3", "--difficulties", "Normal,Hard"])
+    finally:
+        create_song.fit_tempo_map, create_song.even_finished_ladder = real_fit, real_even
+    song_ = load_song(next(out.iterdir()))
+    off = []
+    for d, r, lv in seen:
+        for n in lv.notes:
+            n.b = song_.sec_to_beat(n.t)                    # (its blocks' beats as the written song counts them)
+        written = difficulty.score(level_metrics(song_, lv)) or 0.0
+        if abs(r - written) > 0.005:
+            off.append(f"{d} {r:.3f}, as written {written:.3f}")
+    if len(seen) != 2 or not song_.regions or off:
+        fails.append(f"ladder on a tempo map: the build rated {len(seen)} levels other than as written ({'; '.join(off)}; "
+                     f"map {len(song_.regions)} regions)")
+    print("ladder on a tempo map: the build rates its levels as their files count their beats" if not fails
+          else "ladder on a tempo map: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9358,6 +9401,7 @@ def main() -> int:
         fails += songbuild_r1_force_given_checks(wav, Path(tmp))
         fails += songbuild_r1_into_marks_checks(Path(tmp))
         fails += songbuild_r1_docstring_checks()
+        fails += songbuild_r1_ladder_on_map_checks(wav, Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
