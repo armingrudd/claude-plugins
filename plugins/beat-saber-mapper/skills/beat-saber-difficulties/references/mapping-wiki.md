@@ -291,8 +291,8 @@ shorter; bigger moves → longer. For example, 120 BPM at NJS 16 gives a base HJ
 offset of -0.5 makes it 1.5 beats = 750 ms, and the JD 24 m. A half jump duration on whole quarter
 beats is a fair alternative (blocks spawn in time). Community ranges, NJS / JD (m): Easy and Normal
 10-12 / 25-30, Hard 10-15 / 23-30, Expert 12-18 / 21-27, Expert+ 15-23 / 19-27. In the plugin: each
-level's NJS and reaction time start from the human maps of its difficulty
-(`references/difficulty-rules.md`), then the reaction time is held to 1200 ms at most and the JD to
+level's NJS starts at 10/11/12 on Easy to Hard (`generate.NJS_BASE`) and at the human medians from
+Expert up, its reaction time from the human maps of its difficulty (`references/difficulty-rules.md`), then the reaction time is held to 1200 ms at most and the JD to
 24-30 m (the downmapping guide's range, below; `bsmap.reaction_in_range`): at NJS 10 the two meet only
 at 1200 ms and 24 m, so Easy to Hard get 1200 ms at most where the official maps use 1.28-1.33 s, and
 Expert+ keeps about 0.6-0.7 s (the long band: at its NJS 24 m needs that); the spawn offset follows by
@@ -399,7 +399,7 @@ Expert+.
   level comfortable with the Closer setting, over 30 with Farther), so stay inside the range.
 
 In the plugin: `references/difficulty-rules.md` (numbers per level, from official and human levels),
-`ladder.py` (each step about 20% less), placement's per-level rules, check.py's lower-level checks, the
+`ladder.py` (each step clearly harder: at least 0.35 apart on the 1-5 rating), placement's per-level rules, check.py's lower-level checks, the
 jump distance held to 24-30 m (`bsmap.reaction_in_range`: smaller on each level below Hard, while Expert
 and Expert+ stay near 24-26 m with the human maps' reaction times).
 
@@ -553,7 +553,7 @@ spins that wind up or down (their interval shrinking or growing with the sound).
 - **Schemas**: v2 (long `_` names), v3 (short keys, game 1.20), v4 (1.34.5: objects point into shared
   data arrays; lights in their own lightshow file; 4.1.0 in 1.40 adds NJS events and drops spawn
   rotations). The game reads the older ones through a compatibility layer; new features and fixes
-  come only in the newest, but mods and tools lag behind (the plugin's default stays v3; `--format`).
+  come only in the newest, but mods and tools lag behind (the plugin writes the newest format the installed game reads; `--format` for another).
   Any file name works except `Info.dat`. Keep blocks, bombs, walls and events sorted by beat
   (unsorted blocks spawn stacks wrongly, unsorted events break a level) and on common precisions (no
   floating-point leftovers). Write every field: omitted values fall back to defaults in the

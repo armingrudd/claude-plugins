@@ -16,7 +16,7 @@ A **swing** is one hit with one hand. Notes of the same hand that are less than 
 | Swings per second | 1.35 (1.23-1.58) | 2.13 (1.87-2.42) | 3.14 (2.70-3.46) | 4.19 (3.60-4.66) | 4.88 (4.39-5.44) |
 | Busiest 4 seconds (swings/s) | 2.5 | 3.5 | 4.75 | 6.5 | 7.75 |
 | Share of the hardest level's swings | 28% | 42% | 64% | 86% | – |
-| Note speed (NJS) | 10 | 10 | 10 | 14 | 17 |
+| Note speed (NJS; generated levels: below) | 10 | 10 | 10 | 14 | 17 |
 | Reaction time | 1.33 s | 1.29 s | 1.26 s | 0.91 s | 0.70 s |
 | Fastest same-hand gap (5th pct.) | 0.57 s | 0.40 s | 0.26 s | 0.23 s | 0.19 s |
 | Typical same-hand gap | 1.11 s | 0.78 s | 0.50 s | 0.42 s | 0.32 s |
@@ -33,7 +33,8 @@ A **swing** is one hit with one hand. Notes of the same hand that are less than 
 | Wall-seconds per minute | 5.8 | 5.5 | 4.9 | 4.7 | 4.1 |
 | Notes inside walls | never | never | never | never | never |
 
-Generated levels take these note speeds and reaction times as their start, then hold the reaction
+Generated levels start from note speeds 10/11/12 on Easy to Hard (`generate.NJS_BASE`) and these
+medians from Expert up, and from these reaction times, then hold the reaction
 time to 1200 ms at most and the jump distance (2 × note speed × reaction time) to 24-30 m, as the
 mapping wiki wants (`mapping-wiki.md`, jump settings): Easy to Hard get 1200 ms at most, Expert+ about
 0.6-0.7 s.

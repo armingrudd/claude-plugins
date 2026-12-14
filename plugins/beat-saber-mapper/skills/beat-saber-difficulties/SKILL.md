@@ -135,7 +135,7 @@ caches (separated voices, word times) in `%LOCALAPPDATA%/beat-saber-mapper` or
 **Optional: follow the voice and the instruments** (`vocals.py`). With a free separator
 installed, the generator splits the song into its voice and its instruments and follows them:
 where each sung note starts, notes the singer holds (an arc: one saber follows the voice while
-the other keeps the beat), syllables sung again and again ("to-o-o-o": an arced burst, one saber
+the other keeps the beat), syllables sung again and again ("ku-u-u-u": an arced burst, one saber
 cutting a block on each syllable as fast as it is sung, the blocks linked by arcs), flow arcs from
 one cut to the next while the voice sings on or a lead instrument holds its note, chains on bass
 hits and instrument flourishes, more of them on harder levels. Two separators, both large
@@ -427,7 +427,7 @@ speed (NJS): say so rather than filling it with blocks on no sound.
   are aligned to the separated voice (Meta's MMS aligner, a one-time 1.2 GB download; ask the user
   first), giving when each word is sung. Where it is sure, each chorus line's words get their place
   after the line's first hook word, and that place is used on every repeat. A word sung twice in a
-  row ("dance dance", "move move") is an arced burst of doubles: both sabers cut both words, each
+  row ("zim zim", "tesh tesh") is an arced burst of doubles: both sabers cut both words, each
   carried by an arc from the first to the second (strong, not the strongest). A word it is not sure
   of gets no double rather than a wrong one. Lyrics in other scripts are romanized for it.
   `python scripts/align.py "<song>"` lists every word's time. The lines then start where the voice
@@ -515,6 +515,10 @@ python scripts/create_song.py --into "<song folder>" [--difficulties Hard,Expert
   (a "Normal" that plays like a Hard, a human "Expert" that rates like an Expert+, two levels the
   same), so the new levels are squeezed between them as labelled. Tell the user and offer
   `ladder.py` (section H) instead: it relabels or sets those aside and makes the rest evenly.
+- A song with a **time offset** (a v2 Info.dat's `_songTimeOffset`) is refused: the game plays its
+  levels that much off the audio, so levels built from the audio would be off its own levels by as
+  much. `swap_audio.py` works the offset into every level when it moves the song onto audio (ask the
+  user first).
 - A level whose slot is taken is left alone even if it is empty (some mappers put a
   lightshow with no blocks in the Easy slot). Say so; replace it only if the user asks.
 - **No lead-in** (the report's `lead_in`): the song's music starts at once, so the new levels
@@ -841,8 +845,11 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
 - Marked: every problem check.py reports for a level, by check.py's own rules, on its block (or
   at its moment: a wall's, a bomb's, an NJS event's): blocks in walls, outside the grid or turned
   off their direction, two blocks on one spot, bombs on a block, hands swinging into each other,
-  crossed hands, a swing blocked by another block, blocks hidden behind a wall, a wall on the side a
-  block's swing comes from, blocks a wall keeps out of reach, a red block in a One Saber level,
+  crossed hands, a swing blocked by another block, flow breaks (a hand cutting the same way, < 90°
+  apart, within 0.75 s; a dot is the swing the flow needs, the other way from the hand's cut before
+  it, as the plugin builds levels; a dot the hand comes in on after a rest of 2 s goes either way),
+  blocks hidden behind a wall, a wall on the side a block's swing comes from, blocks a wall keeps
+  out of reach, a red block in a One Saber level,
   multi-note hits and sliders against the mapping wiki and the ranking criteria, NJS events against
   the wiki, arcs curving through a block, ending with no block or swinging the same way, more than
   five arcs at once, bombs where a hand reaches or stacked on one spot, walls against the format's
@@ -853,10 +860,7 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
   right there); and
   the timing against the song (as check.py: blocks with no sound under them or off the beat on
   a faint sound in levels made from the audio, and where its blocks sit on the music's beat, a
-  level or stretch early or late in any level). And the page's own: bombs on an arc's path, and
-  flow breaks, a hand cutting the same way, < 90° apart, within 0.75 s (a dot is the swing the flow
-  needs, the other way from the hand's cut before it, as the plugin builds levels and check.py
-  counts the flow; a dot the hand comes in on after a rest of 2 s goes either way). check.py's
+  level or stretch early or late in any level). And the page's own: bombs on an arc's path. check.py's
   notes (warnings) are not marked: rates and shares over the whole level, bombs right next to a
   block, two hands cutting opposite ways in the top row, odd or cluttered hits, towers one after
   another, the song's end; nor the song's own problems (Info.dat, files, look) and the ladder's:
@@ -1023,7 +1027,7 @@ new walls keep clear of the mapper's own. v2, v3 and v4 levels without tempo cha
 
 Levels the generator builds have this built in, following the music: a stretch with no beat to
 play (no drums, no singing, weak beats or hardly any sound) gets walls on its sounds instead of
-blocks, the song's loudest eight bars show the beat with walls beside the track, and a stretch of
+blocks, the song's loudest four bars show the beat with walls beside the track, and a stretch of
 8 s or more still left without blocks while the music sounds (a held chord) gets this tool's walls
 (`how-levels-are-built.md`, walls). This tool is for human maps and for songs built before that.
 

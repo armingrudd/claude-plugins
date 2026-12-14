@@ -14198,7 +14198,7 @@ def main() -> int:
                 fails.append(f"{lv.difficulty}: the song's last hit ({final:.2f} s) is not played (the last block is at {last_t:.2f} s)")
             if final is not None and abs(last_t - final) < 0.05 and (len(by_t[last_t]) != 2 or any(n.d != 1 for n in by_t[last_t])):
                 fails.append(f"{lv.difficulty}: the final hit is not a two-hand down cut ({[(n.c, n.d) for n in by_t[last_t]]})")
-        # a line the voice sings on after the final hit (a tag, "..., oh, those days" after the band's last hit):
+        # a line the voice sings on after the final hit (a tag, "..., oh, zelan mori" after the band's last hit):
         # the level ends on its last syllable and the other sounds after the hit still ring (no block); the hit's
         # own word, a quiet sung outro, a syllable after a long pause and a song without lyrics have no tag
         import types as types_t
@@ -14267,19 +14267,19 @@ def main() -> int:
         # is not sung on gets none, never one on the words after it
         import placement as PLL
         rms_ = np.zeros(6000)
-        rms_[1050:1150] = 1.0                                # "Moonbeam" held 10.5-11.5 s
-        rms_[2135:2200] = 1.0                                # the syllables after "moon" sung on, 21.35-22.0 s
+        rms_[1050:1150] = 1.0                                # "Moruni" held 10.5-11.5 s
+        rms_[2135:2200] = 1.0                                # the syllables after "mor" sung on, 21.35-22.0 s
         va_ = types.SimpleNamespace(voice=types.SimpleNamespace(a=types.SimpleNamespace(
             rms=rms_, hop_s=0.01, frame=lambda t: int(round(t / 0.01)), onsets=np.array([]))))
         mom = lambda t, s: {"t": t, "sub": 1.0, "sing": s, "low": s}
         moms_ = [mom(10.5, 1.0), mom(11.0, 0.0), mom(12.0, 1.0), mom(21.35, 1.0)]
-        # ("moon" is put at 20.5-21.0 s by its syllables: 21.35 is the syllables after it)
-        lyr_ = [(9.8, "Mr Moonbeam", 0.0), (13.0, "we glide all night", 0.0),
-                (20.0, "Sweet moon ta ri ve no ki su do", 0.0), (24.5, "and on we go", 0.0)]
-        got_ = [m["t"] for m in PLL.hooks_from_lines(moms_, va_, [], lyr_, {"moonbeam"})]
+        # ("mor" is put at 20.5-21.0 s by its syllables: 21.35 is the syllables after it)
+        lyr_ = [(9.8, "Vel Moruni", 0.0), (13.0, "sa-mo ke-li do-mi", 0.0),
+                (20.0, "Ke mor ta ri ve no ki su do", 0.0), (24.5, "and on we go", 0.0)]
+        got_ = [m["t"] for m in PLL.hooks_from_lines(moms_, va_, [], lyr_, {"moruni"})]
         if got_ != [10.5]:
             fails.append(f"voice: a title-only line's hook is not on the word sung on from it ({got_}, want [10.5])")
-        if [m["t"] for m in PLL.hooks_from_lines(moms_, va_, [mom(10.2, 1.0)], lyr_, {"moonbeam"})] != [10.2]:
+        if [m["t"] for m in PLL.hooks_from_lines(moms_, va_, [mom(10.2, 1.0)], lyr_, {"moruni"})] != [10.2]:
             fails.append("voice: a hook line that has its hook got another one")
         # a line followed by a pause (an empty time tag), then a long instrumental part where the
         # separated "voice" goes on (a lead instrument): its sung ending is its own held word, not the solo
@@ -14301,7 +14301,7 @@ def main() -> int:
             if PLL.hook_in_ending(h0, h1, endings_) != want_:
                 fails.append(f"voice: a hook arc {h0}-{h1} against a sung ending 20.0-22.6 {'kept' if want_ else 'dropped'}")
         # the voice singing where the timed lyrics have no line (a skipped chorus) is reported
-        va_.lyrics = [(9.8, "Mr Moonbeam", 0.0), (13.0, "we glide all night", 0.0)]
+        va_.lyrics = [(9.8, "Vel Moruni", 0.0), (13.0, "sa-mo ke-li do-mi", 0.0)]
         rms2 = np.zeros(6000)
         rms2[3000:4000] = 1.0                                # sung 30-40 s, no line there
         rms2[1000:1200] = 1.0                                # sung inside the lines
@@ -14385,7 +14385,7 @@ def main() -> int:
             fails.append(f"arcs: a same-way arc whose first block turned would swing onto the other hand's blocks not turned "
                          f"at its last block ({arc6}, {[(n.t, n.d) for n in ns6 if n.c == 0]})")
         # the hook word in the middle of a line: searched where it is sung, not at the line's start
-        hw = PLH.hook_word_times([(10.0, "You took me up, you took me up tomorrow, tomorrow", 14.0)], {"tomorrow"})
+        hw = PLH.hook_word_times([(10.0, "Sena vo meli, sena vo meli kalindor, kalindor", 14.0)], {"kalindor"})
         if len(hw) != 2 or not 12.0 <= hw[0] < hw[1] < 14.0:
             fails.append(f"lyrics: hook words inside a line are placed at {hw}")
         import placement as PL_
@@ -14423,8 +14423,8 @@ def main() -> int:
             fails.append("audit: blocks off any sound: " + "; ".join(x.strip() for x in off))
         # a hook word's arc is judged as one anywhere in a line that sings the hook (timed lyrics
         # place a word late in a long line seconds off; the generator finds it by its sound)
-        lyr_ = [(10.0, "we twirl and we glide all night long, captain moonbeam", 14.0), (14.0, "spin me round", 16.0)]
-        if not (AU.in_hook_line(11.0, lyr_, {"moonbeam"}) and not AU.in_hook_line(15.0, lyr_, {"moonbeam"})
+        lyr_ = [(10.0, "sa-mo ke-li do-mi ta-le-so ni-ra-ve, Vel Moruni", 14.0), (14.0, "teli ka nu", 16.0)]
+        if not (AU.in_hook_line(11.0, lyr_, {"moruni"}) and not AU.in_hook_line(15.0, lyr_, {"moruni"})
                 and not AU.in_hook_line(11.0, lyr_, set())):
             fails.append("audit: a hook word's arc early in a long hook line is not judged as the hook's")
         # no wall beside a block on the side its swing comes from, and none fix_walls.py would cut

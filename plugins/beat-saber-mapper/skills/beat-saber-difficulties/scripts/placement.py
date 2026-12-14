@@ -2706,7 +2706,7 @@ def hook_word_spans(a: A.Audio, hits: list[float]) -> list[dict]:
     most). The same on each repeat of the hook. The word starts (word_attack, its "attack") at
     most VOICE_WORD_LEAD_S after the hit: a hit with the voice silent longer after it (the word
     sung later) has no arc over that silence. And the arc is sung, not waited for: the word from
-    its attack and the syllables before it sung softer ("ka-lin-" before "dooor"; _sung_time) make
+    its attack and the syllables before it sung softer (the "ka-lin-" of "ka-lin-dooor"; _sung_time) make
     HOOK_ARC_MIN_S of it at least, and HOOK_ARC_SUNG of it. A hit that waits over silence for a
     word sung briefly (a backing vocal's first syllable) has no arc."""
     v = getattr(a, "voice", None)

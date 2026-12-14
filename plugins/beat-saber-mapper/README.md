@@ -198,7 +198,9 @@ in December 2026.
 **Does it play like a human map?** (`tools/audit.py`) 51 features of each generated level
 (swing directions, rows and lanes, rhythm, two-hand shapes, hand travel, variety,
 arcs/chains/bombs/walls) are compared with the 689 levels of the 138 official songs. All five
-levels were built for each of 47 test songs (`--simulate`, nothing written); the table counts
+levels were built for each of 47 test songs (`--simulate`, nothing written; before 1.9.1 it built them
+without the songs' saved lyrics, type of music and own grid, so these numbers have no hooks, shouts,
+sung endings or voice arcs in them); the table counts
 the features whose median over those levels falls inside the official 10th-90th percentile
 range:
 
@@ -256,7 +258,7 @@ with no arc 33 to 8, hook words sung on with no arc 13 to 8 (arcs that do not fi
 54), with each difficulty's mean rating within 0.05 of before.
 
 **The second method, easier levels thinned from the hardest one** (`tools/evaluate.py`,
-53 human Easy/Normal/Hard levels):
+53 human Easy/Normal/Hard levels; measured before 1.9.1, which builds them as generate.py does):
 
 | median | Generated | Naive (every n-th note) | Human |
 |---|---|---|---|
@@ -283,9 +285,9 @@ and gives a song a lead-in (each undone too), runs fixers in turns and checks th
 upgrade's `--undo` leaves another tool's later change alone), moves made-up scores through a merge
 and back, and checks the preview server (ranges, other host names refused, the page's security
 policy) and the footprint check (it refuses a folder with no songs, finds a title, a remixer and a
-quoted piece of a lyric line, and passes the game's own name, a docstring's prose and everyday
-speech). Not covered: merging itself (it needs two recordings of one song) and `mapper_moves.py` (the
-test song has no human levels to learn from). Uses no real music; run it after any change.
+quoted piece of a lyric line, two words or one sung word too, and passes the game's own name, a docstring's prose and everyday
+speech), and runs `mapper_moves.py` on a made-up human level. Not covered: merging itself (it needs
+two recordings of one song). Uses no real music; run it after any change.
 
 Caveats: numbers cannot say whether a level is *fun*; play one before trusting it for many
 songs. The Easy to Hard rules mostly describe Beat Games' house style, because few custom
@@ -408,7 +410,7 @@ is used here only to say what the tool is for.
 
 ```
 python tools/selftest.py                               # builds a song from a synthetic drum track and checks it
-python tools/footprint_check.py "<CustomLevels>"       # before pushing: no title, artist, mapper, lyric line or quoted lyric of your library in the plugin
+python tools/footprint_check.py "<CustomLevels>"       # before pushing: no title, artist, mapper, lyric line or quoted lyric (three words, two, or one sung word) of your library in the files git would push or their names
 claude plugin validate --strict .                      # manifest and layout
 claude plugin eval . --scaffold --allow-tools Bash     # behaviour: three cases in evals/ (uses your Claude account)
 ```
@@ -429,6 +431,9 @@ checkout of this repository:
   into `SKILL.md`, add a case to `tools/selftest.py`, then build the song again to check it.
 - **After a change to the generator, measure it** (nothing is written with `--simulate`):
   `python tools/audit.py --ref "<folder of human-made songs>" --gen "<CustomLevels>" --simulate 14`.
+  It builds each song's five levels as create_song.py does, from its audio and what is saved with it
+  (lyrics, type of music, instrumental mark, the audio prep's move, its own grid); a song with no saved
+  lyrics is built without them, and the run names those songs.
   The bar to keep: no feature outside the human range but the known, deliberate ones (above).
 - **Re-learning the rules** (the skill's folder is `skills/beat-saber-difficulties`):
   `python <skill>/scripts/analyze_corpus.py "<CustomLevels>" --out <folder>`, copy
