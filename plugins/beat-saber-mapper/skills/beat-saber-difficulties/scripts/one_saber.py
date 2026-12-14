@@ -197,7 +197,7 @@ def build_one_saber_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: f
     gap = max(GAP_SHARE[diff] * tg["min_hand_gap"], 0.12)
     moms = P.candidate_moments(a, beats, bar)
     P.mark_lyric_lines(moms, a)
-    P.mark_voice_runs(moms, a, diff, gap, bar)
+    P.mark_voice_runs(moms, a, diff, gap, bar, None, 60.0 / bpm)     # (on the level's beat, as the two-hand levels)
     P.mark_voice_holds(moms, a, diff)
     faded = P.audible_end(a)
     ring_out = P.mark_final_hit(moms, a, faded)
