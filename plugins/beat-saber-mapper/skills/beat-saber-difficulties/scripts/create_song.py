@@ -3679,6 +3679,21 @@ def refuse_time_offset(song) -> None:
                  f"{offset_fix(song.folder, song.song_file)}.")
 
 
+def _all_or_nothing(run):
+    """add_into all or nothing (restore.all_or_nothing): when it stops half way (an error, an exit), the song's
+    files and records go back as they were (until 1.9.1 the levels and Info.dat written so far stayed, with no
+    record for restore.py)."""
+    import functools
+
+    @functools.wraps(run)
+    def go(folder, *a, **k):
+        import restore
+        with restore.all_or_nothing(folder, restore.song_files(folder), made_go=True):
+            return run(folder, *a, **k)
+    return go
+
+
+@_all_or_nothing
 def add_into(folder: Path, args, wanted: list[str] | None) -> int:
     """Add audio-based levels to an existing song (its own audio and BPM), with the
     same backup/manifest as generate.py, so restore.py undoes it."""
