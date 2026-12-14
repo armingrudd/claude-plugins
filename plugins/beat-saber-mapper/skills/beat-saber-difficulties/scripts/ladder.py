@@ -34,10 +34,14 @@ One Saber levels have a ladder of their own, rated the same way (without the cro
 one saber cannot cross). Of two One Saber levels closer than MIN_STEP or out of order, the one this
 plugin made (the higher one when both are) is made again from the audio (create_song.py --into
 --one-saber --replace), built between the One Saber levels that stay, a step or two busier or
-calmer; a mapper's or an official One Saber level is never changed.
+calmer; a mapper's or an official One Saber level is never changed. The old file of a level made
+again is set aside with the rest (the new one can have another name). A level made again that still
+rates less than REMADE_LITTLE further its way (the song has no more sounds for a busier one) is named
+in the result's "one_saber_notes", a pair still closer than MIN_STEP in "one_saber_uneven".
 
-Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat and the song's records a build
-writes (RECORDS: its restore point, the levels' build records); --undo puts them back, only while the
+Set-aside files go to .bsmapper/ladder-<time>/ with the old Info.dat and copies of the song's records
+in .bsmapper (a build writes its restore point, manifest and build records there) and of the build's
+files it writes over (BUILT: Lightshow.generated.dat); --undo puts them back, only while the
 files the ladder left (Info.dat, the levels it made) are still as it left them: when another tool
 changed one since, the song is left as it is and the files are named (undo that change first, or
 --undo --force, which loses it). --apply is all or nothing: a build that fails puts the song back.

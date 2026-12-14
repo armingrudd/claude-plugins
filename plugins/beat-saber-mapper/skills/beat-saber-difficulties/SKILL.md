@@ -578,16 +578,20 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
   (`--no-fill` to leave gaps), each hand's swings alternating across the joins (a
   generated swing that would cut the way the mapper's last one did is left out). The
   labels say so, e.g. "Hard (<mapper> + generated)".
-- Writes `<Artist> - <Title> (<mappers>)`, moves the originals to
+- Writes `<Artist> - <Title> (<mappers>)` (`(<mappers>, merged)` when that is a version's own
+  folder: a song's id is its folder), moves the originals to
   `CustomLevels (merged originals)` next to CustomLevels (the game doesn't see
   it), and moves scores/favourites in PlayerData.dat (backup inside the merged
   folder's `.bsmapper/`). Scores of dropped levels stay with the archived originals. The merged
-  song's other modes (One Saber, ...) are the base version's, so only its scores there move.
+  song's other modes (One Saber, ...) are the base version's, so only its scores there move, and so
+  are its records (moves, look, lyrics, type of music). A merge that fails half way puts the
+  originals and PlayerData.dat back.
 - Always show the dry-run table first (from → was → rated → now) and say which
   levels would be dropped; ask before merging if a dropped level matters.
 - Undo: `python scripts/unmerge.py "<merged folder>"`. The originals come back, and each score
   of the merged song moves back to the level it was made from (PlayerData.dat is backed up first;
-  a score with nowhere to go stays under the merged song's id).
+  a score with nowhere to go stays under the merged song's id). A merge written with `--out` moved
+  nothing: there is nothing to put back (delete the copy).
 
 ## E. Check and rate
 
@@ -779,9 +783,10 @@ first); v3 and v4 files (a v2 level is listed and left).
 python scripts/fix_wiki.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_wiki.py "<song folder>" --undo      # put the levels back as they were
 ```
-Each fixer's `--undo` puts back the files as they were before that tool first changed them. A
-file another fixer, `idle_walls.py` or an evened ladder (`ladder.py`, not undone) changed after
-it stays as it is, and the message says which tool to undo first; while a swapped recording
+Each fixer's `--undo` puts back the files as they were before that tool first changed them (when
+another tool changed a file between two of its runs: before its latest run, and the message says
+what to undo next). A file another fixer, `idle_walls.py` or an evened ladder (`ladder.py`, not
+undone) changed after it stays as it is, and the message says which tool to undo first; while a swapped recording
 waits, `--undo` or `--finish` that first. `restore.py` puts back the original of every file and
 takes out the added levels.
 
@@ -880,6 +885,7 @@ python scripts/swap_audio.py "<song folder>" --undo                     # or put
 python scripts/swap_audio.py "<song folder>" "<audio file>" --remake    # not the same recording
 python scripts/swap_audio.py "<song folder>" --refill 96.6-194.2        # make filled parts again
 python scripts/swap_audio.py "<song folder>" --retempo [BPM]           # exact BPM, nothing moves
+python scripts/swap_audio.py "<song folder>" --retempo --undo          # put back what --retempo changed (--refill --undo too)
 python scripts/swap_audio.py "<song folder>" --lead-in [--dry-run] [--no-fill]   # silence before the music, levels move
 python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the same, the audio made from the user's copy
 ```
@@ -887,8 +893,9 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
   built): when the music starts at once, silence is added before it so it starts about 2 s in, in
   whole beats, so every level keeps its beat grid; a much longer silence at the start or end is cut,
   never into a level's objects (the first stays 2 s in or more, the last ends a second before the
-  end or more). Every object of every level and mode, the lights, the song's lyrics file, the
-  preview start and a Cinema video's offset (`cinema-video.json`) move by exactly as much, and the
+  end or more). Every object of every level and mode, the lights, the song's lyrics and moves files,
+  the preview start and a Cinema video's offset (`cinema-video.json`) move by exactly as much (what
+  falls before a cut start goes), and the
   voice separated from the old audio moves with it, as do the sounds heard in it
   (`.bsmapper/sounds.json`: the moved audio, analysed again, misses a few faint hits, and the checks
   would call their blocks off the music). The report gives `lead_in_s` (in beats: `lead_in_beats`),
@@ -929,12 +936,16 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
 - **Different recording** (another remix or edit, a sped-up rip; the swap refuses with "not the
   same recording"): `--remake` makes the Standard levels again from the new audio at its own
   tempo, and borrows the phrases the old human mapper used most as moves of the song
-  (`mapper_moves.py`; `--no-style` to skip). The level author becomes beat-saber-mapper.
+  (`mapper_moves.py`; `--no-style` to skip). The level author becomes beat-saber-mapper. The levels
+  of other modes (One Saber...) were mapped to the old recording: they wait with it (the report's
+  `other_modes_set_aside`); offer `create_song.py --into --one-saber` for the new one.
 - AI-made levels (`*.generated.dat`) from an edit that was much shorter are better made again
   from the new audio (`create_song.py --into ... --replace`) than filled.
 - The old audio and files wait in `.bsmapper/audio-swap-pending/` until `--finish` (the user
-  checks the song in the preview first) or `--undo`. Earlier restore points belong to the old
-  timing, so they wait there too and go with `--finish`.
+  checks the song in the preview first) or `--undo`, which puts back the whole song, `.bsmapper`
+  too. Earlier restore points belong to the old timing, so they wait there too and go with
+  `--finish`; the song's own records stay (its moves, look, type of music and instrumental mark).
+  `--dry-run` works with every action (`--finish`, `--undo`, `--retempo`, `--refill` too).
 
 ## H. Even out a song's ladder (its difficulty spread)
 
@@ -961,11 +972,15 @@ python scripts/ladder.py "<song folder>" --undo
   plugin made (the higher one when both are) is made again from the audio, built between the One
   Saber levels that stay, a step or two busier or calmer; a mapper's or an official One Saber level
   is never changed (two of theirs too close: said, and left as they are). The plan's `one_saber`
-  lists the ratings and what is made again and why, the result's `one_saber_now` the new ratings.
+  lists the ratings and what is made again and why, the result's `one_saber_now` the new ratings,
+  `one_saber_notes` a level made again that gained little (the song has no more sounds for a busier
+  one) and `one_saber_uneven` a pair still too close. The old file of a level made again is set
+  aside with the rest.
 - Show the plan and ask before `--apply` when human levels would be set aside: they are the
   mapper's work (kept in `.bsmapper/ladder-<time>/`, `--undo` puts them back).
-- `--undo` puts the latest ladder back only while the files it left (Info.dat, the levels it made)
-  are still as it left them. When another tool changed one since (a fixer, levels added with
+- `--apply` is all or nothing: a build that fails puts the song back. `--undo` puts back the whole
+  song (the song's records in `.bsmapper` and a lightshow the build wrote over too), the latest
+  ladder only while the files it left (Info.dat, the levels it made) are still as it left them. When another tool changed one since (a fixer, levels added with
   `--into`, `upgrade_song.py`), it changes nothing and names the files: undo that change first, or
   `--undo --force`, which loses it (say so and ask first). Neither runs while an audio swap waits.
 - Check every swapped or new song's ladder; mention flat spots and offer this.
@@ -998,7 +1013,7 @@ python scripts/upgrade_song.py "<song folder or CustomLevels>" --dry-run   # wha
 python scripts/upgrade_song.py "<song folder or CustomLevels>"             # --loudness, --length and --tail
 python scripts/upgrade_song.py "<song folder>" --mark-custom               # or --unmark-custom
 python scripts/upgrade_song.py "<song folder or CustomLevels>" --cover     # a cover square and 256-512 px
-python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the latest run, put back
+python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the latest run, put back (--dry-run: what it would)
 ```
 - **`--loudness`**: the game plays its own songs at -11 LUFS and turns every custom song down 5 dB,
   as if it were at -6. A custom song made quieter or louder than that sounds quieter or louder
@@ -1010,12 +1025,15 @@ python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the
   analysis come along (no new separation). `python scripts/loudness.py "<folder>"` measures songs
   without changing them (`vs_game_songs_db`: how much louder (+) or quieter (-) than the game's own).
   A song whose loudness falls inside the song (a quiet verse, a breakdown) keeps that: it is how the
-  artist made it, and the game's own songs do the same.
+  artist made it, and the game's own songs do the same. Audio that is not Ogg (a `.wav`, `.mp3`)
+  goes into a new `.egg` file that Info.dat names; the song's build record follows the new file
+  (nothing moved in time), so `audit.py` keeps reading it.
 - **`--length`**: the game shows a song's length in the song list only for an Info.dat in the v4
   format. This writes Info.dat v4 (with AudioData.dat and an empty lightshow file it needs) and
   leaves every level file as it is: the game reads v2 and v3 level files under a v4 Info.dat as
   before (their own lights and tempo). Needs Beat Saber 1.34.5 or later (`game.py`); when the
-  version cannot be found it stops with exit code 3: ask the user which version they play.
+  version cannot be found it stops with exit code 3: ask the user which version they play. The
+  mods' data in Info.dat (labels, needed mods, contributors) keeps its meaning under v4's names.
 - **`--tail`**: the game's own songs end about a second after their music is last heard (at most
   2.6 s); many custom songs go on for several seconds of a fade-out nobody hears any more, a long
   ring or noise, with nothing to play. This ends the song 1.5 s after its music is last heard (30 dB
