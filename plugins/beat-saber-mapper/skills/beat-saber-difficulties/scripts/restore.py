@@ -1,6 +1,6 @@
 """Undo generate.py / create_song.py --into / fix_walls.py / fix_arcs.py / fix_cubes.py / fix_timing.py /
-idle_walls.py: remove the generated levels, put the original Info.dat back, and put back the original
-of any level file those tools changed in place.
+fix_wiki.py / idle_walls.py / swap_audio.py --retempo and --refill: remove the generated levels, put the original
+Info.dat back, and put back the original of any file those tools changed in place.
 
 Usage:
     python restore.py <song folder> [<song folder> ...]
@@ -49,16 +49,57 @@ def changed_since(folder: Path, left: dict | None, names, record: Path) -> list[
 
 
 # ---------------------------------------------------------------------------
-# level files changed in place (fix_walls, fix_cubes, fix_timing, fix_arcs, idle_walls)
+# files changed in place (fix_walls, fix_cubes, fix_timing, fix_arcs, fix_wiki, idle_walls; swap_audio.py
+# --retempo and --refill)
 #
-# Before a tool first changes a level file it copies it to .bsmapper/<file><suffix>; later runs of
-# the same tool keep that copy (it is the file as it was before the tool). manifest.json records
-# each copy under "edited": {"file", "backup", "what" (the tool), "when" (when the copy was made),
-# "last" (the tool's latest change to the file), "stats"}. restore() puts each file back from its
-# oldest copy; a tool's --undo puts back its own copy, but never over a change another tool made
-# after it (that change would be lost without a word): another of these tools, an evened ladder
-# still waiting in .bsmapper/ladder-<time> (ladder.py), or a level built again (--replace: its
-# records go, see forget_edits).
+# Before a tool first changes a file it copies it to .bsmapper/<file><suffix>; later runs of the same
+# tool keep that copy (it is the file as it was before the tool) while the file is still as the tool
+# left it. manifest.json records each copy under "edited": {"file", "backup", "what" (the tool), "when"
+# (when the copy was made), "last" (the tool's latest change to the file), "left" (the file's fingerprint
+# as the tool left it, when the tool says so: record_left), "stats"}. When another tool changed the file
+# after the tool's copy, or it was changed outside the plugin (in an editor), the tool's next change gets a
+# record and a copy of its own: the copies form a stack, so the latest change can always be undone (until
+# 1.9.1 the tool's first record took the change over: two fixers run in turns, A, B, A, could then neither
+# be undone, each waiting for the other). restore() puts each file back from its oldest copy; a tool's
+# --undo puts back its own copies, latest first, but never over a change made after it (that change would
+# be lost without a word; with force it is): another of these tools, an evened ladder still waiting in
+# .bsmapper/ladder-<time> (ladder.py), a change outside the plugin (until 1.9.1 put back over without a
+# word), or a level built again (--replace: its records go, see forget_edits).
+
+LEFT_SLACK_S = 2.0      # (a record without the file's fingerprint: a write this soon after the tool's change is its own)
+
+
+def _time(e: dict, key: str = "last") -> str:
+    """A record's time: its tool's latest change ("last") or when its copy was made ("when")."""
+    return str(e.get(key) or e.get("when") or "")
+
+
+def as_left(folder: Path, e: dict) -> bool:
+    """Is the file of record `e` still as e's tool left it? By the fingerprint the tool kept (record_left),
+    else by time: not written more than LEFT_SLACK_S after the tool's latest change (a coarse clock; a copy
+    put back keeps the time it had, as it should: it is the file as it was then). A file that is gone is
+    not as it was left; a record from before 1.4.5 (no time of its tool's latest change) is taken as left."""
+    p = Path(folder) / str(e.get("file", ""))
+    if e.get("left"):
+        return fingerprint(p) == e["left"]
+    if not p.is_file():
+        return False
+    try:
+        t = datetime.fromisoformat(str(e["last"])).timestamp()
+    except (KeyError, ValueError):
+        return True
+    return p.stat().st_mtime <= t + LEFT_SLACK_S
+
+
+def _free_copy(bdir: Path, name: str, ed: list) -> Path:
+    """.bsmapper/<name>, or <name>-2, -3 ... when that is taken by a file or another record's copy (a
+    copy of before 1.9.1 kept with no record: --refill's, an older tool's) or another record names it."""
+    k, cand = 1, name
+    while (bdir / cand).exists() or any(e.get("backup") == cand for e in ed):
+        k += 1
+        cand = f"{name}-{k}"
+    return bdir / cand
+
 
 def _stamp(man: dict) -> str:
     """Now, later than every time already in the song's records (two quick runs keep their order)."""
@@ -106,38 +147,72 @@ def _tool(e: dict, legacy: str | None = None) -> str | None:
     return e.get("what", legacy)
 
 
+def _mine(ed: list, filename: str, what: str, legacy: str | None = None) -> list:
+    """`what`'s records of `filename`, the oldest copy first."""
+    return sorted((e for e in ed if e.get("file") == filename and _tool(e, legacy) == what), key=lambda e: _time(e, "when"))
+
+
+def _after(ed: list, e: dict) -> list:
+    """The other records of e's file with a change later than e's copy (one whose own copy is older and
+    that changed the file again after e's: tools run in turns before 1.9.1, each keeping one record)."""
+    t = _time(e, "when")
+    return [o for o in ed if o is not e and o.get("file") == e.get("file") and _time(o) > t]
+
+
 def record_edit(folder: Path, filename: str, what: str, suffix: str, stats=None, info_file: str = "Info.dat",
                 legacy: str | None = None) -> Path:
-    """Call before `what` writes its change to `filename`. Unless this tool already holds a copy of
-    the file (made before its earlier change), copy it to .bsmapper; record the change either way.
-    Returns the copy's path."""
+    """Call before `what` writes its change to `filename` (and record_left after the write). The tool's
+    latest record of the file takes the change when its copy is there, nothing changed the file after
+    it (another tool, a waiting ladder, an editor) and the file is as the tool left it; else the file is
+    copied to .bsmapper as it is now, under a record of its own. Returns the copy's path."""
     folder = Path(folder)
     bdir = folder / BACKUP_DIR
     bdir.mkdir(exist_ok=True)
     man = load_manifest(folder) or {"info_file": info_file, "generated": []}
     ed = man.setdefault("edited", [])
-    mine = [e for e in ed if e.get("file") == filename and _tool(e, legacy) == what]
-    rec = next((e for e in reversed(mine) if e.get("backup") and (bdir / e["backup"]).is_file()), None)
-    ed[:] = [e for e in ed if e is rec or not any(e is m for m in mine)]       # one record per file and tool
+    # (a record of the tool whose copy is gone puts nothing back: it goes)
+    ed[:] = [e for e in ed if not (e.get("file") == filename and _tool(e, legacy) == what)
+             or (e.get("backup") and (bdir / e["backup"]).is_file() and (bdir / e["backup"]).parent == bdir)]
+    mine = _mine(ed, filename, what, legacy)
+    rec = mine[-1] if mine else None
+    if rec is not None and (_after(ed, rec) or any(filename in names and when > _time(rec, "when")
+                                                   for when, names in _ladder_changes(bdir))
+                            or not as_left(folder, rec)):
+        rec = None                                             # (changed since: this change gets a copy of its own)
     now = _stamp(man)
     if rec is None:
-        backup = bdir / (filename + suffix)
-        if any(e.get("backup") == backup.name for e in ed):    # another tool's copy by that name (before 1.4.5)
-            backup = bdir / f"{filename}{suffix}-{datetime.now():%Y%m%d-%H%M%S}"
+        backup = _free_copy(bdir, filename + suffix, ed)
         shutil.copy2(folder / filename, backup)
         ed.append({"file": filename, "backup": backup.name, "what": what, "stats": stats, "when": now, "last": now})
     else:
         backup = bdir / rec["backup"]
         rec.update({"what": what, "stats": stats, "last": now})
+        rec.pop("left", None)                                  # (record_left keeps the file as this change leaves it)
         rec.setdefault("when", now)                            # (the copy's own time: restore's order)
     save_manifest(folder, man)
     return backup
 
 
-def undo_edits(folder: Path, what: str, files: set | None = None, legacy: str | None = None) -> list[str]:
-    """Put back the level files `what` changed (all, or those named in `files`), each as it was
-    before `what` first changed it. A file another tool changed after that stays as it is, and the
-    message says what to undo first. Returns one line per file."""
+def record_left(folder: Path, filename: str, what: str, legacy: str | None = None) -> None:
+    """Call after `what` wrote its change to `filename` (record_edit before it): the record keeps the
+    file's fingerprint, so an --undo knows when the file was changed after it outside these tools (in an
+    editor: until 1.9.1 an --undo put its copy back over that change without a word)."""
+    folder = Path(folder)
+    man = load_manifest(folder)
+    mine = _mine(man.get("edited", []), filename, what, legacy)
+    if mine:
+        mine[-1]["left"] = fingerprint(folder / filename)
+        save_manifest(folder, man)
+
+
+def undo_edits(folder: Path, what: str, files: set | None = None, legacy: str | None = None,
+               force: bool = False) -> list[str]:
+    """Put back the files `what` changed (all, or those named in `files`), each as it was before `what`
+    changed it, its latest change first. A file changed after one of `what`'s changes stays as it is from
+    there, and the message says what to undo first: another of these tools (undo it first), an evened
+    ladder still waiting (ladder.py --undo first), or a change outside these tools. With `force` the copy
+    goes back over another tool's or an outside change (the line names what was lost); never over a
+    waiting ladder. Returns one line per file."""
     folder = Path(folder)
     bdir = folder / BACKUP_DIR
     if (bdir / "audio-swap-pending").exists():
@@ -145,29 +220,57 @@ def undo_edits(folder: Path, what: str, files: set | None = None, legacy: str | 
     man = load_manifest(folder)
     ed = man.get("edited", [])
     ladders = _ladder_changes(bdir)
-    out, keep = [], []
-    for e in ed:
-        if _tool(e, legacy) != what or (files is not None and e.get("file") not in files):
-            keep.append(e)
-            continue
-        later = sorted({_tool(o) or "another tool" for o in ed if o is not e and o.get("file") == e.get("file")
-                        and o.get("last", o.get("when", "")) > e.get("when", "")}
-                       | {"ladder.py" for when, names in ladders if e.get("file") in names and when > e.get("when", "")})
-        b = bdir / str(e.get("backup", ""))
-        if later:
-            out.append(f"{folder.name}: {e['file']} left as it is: {' and '.join(later)} changed it after {what}. "
-                       f"Undo {' and '.join(later)} first, or put back the original with restore.py")
-            keep.append(e)
-        elif not e.get("backup") or not b.is_file() or b.parent != bdir:
-            out.append(f"{folder.name}: {e.get('file')}: its copy {e.get('backup')} is missing, nothing put back")
-            keep.append(e)
+    out = []
+    names = dict.fromkeys(e.get("file") for e in ed if _tool(e, legacy) == what and (files is None or e.get("file") in files))
+    for name in names:
+        mine = _mine(ed, name, what, legacy)
+        done, lost, why = 0, set(), None
+        while mine and why is None:
+            e = mine.pop()                                     # (the latest change first)
+            later = _after(ed, e)
+            tools = " and ".join(sorted({_tool(o) or "another tool" for o in later}))
+            b = bdir / str(e.get("backup", ""))
+            if any(name in names_ and when > _time(e, "when") for when, names_ in ladders):
+                why = (f"ladder.py changed it after {what}. Undo ladder.py first (ladder.py --undo), "
+                       "or put back the original with restore.py")
+            elif later and not force:
+                if any(_time(o, "when") < _time(e, "when") for o in later):
+                    # (records from before 1.9.1: each tool kept one copy, and they changed the file in turns)
+                    why = (f"{what} and {tools} changed it in turns, and one copy of each is kept. --undo --force puts it "
+                           f"back as it was before {what} ({tools}'s change after it goes too), or put back the original "
+                           "with restore.py")
+                else:
+                    why = f"{tools} changed it after {what}. Undo {tools} first, or put back the original with restore.py"
+            elif not e.get("backup") or not b.is_file() or b.parent != bdir:
+                why = f"its copy {e.get('backup')} is missing, nothing put back"
+            elif not later and not as_left(folder, e) and not force:
+                why = (f"it was changed after {what} outside these tools (in an editor?), or is gone. --undo --force puts "
+                       f"it back as it was before {what} (that change is lost), or put back the original with restore.py")
+            else:
+                if force and (later or not as_left(folder, e)):
+                    lost |= ({f"{_tool(o) or 'another tool'}'s change after it" for o in later}
+                             or {"the change after it outside these tools"})
+                shutil.copy2(b, folder / name)
+                # (the copies made after this one hold a change that is gone now: they go with it)
+                gone = [e] + [o for o in later if _time(o, "when") > _time(e, "when")]
+                ed[:] = [o for o in ed if not any(o is g for g in gone)]
+                for g in gone:
+                    gb = bdir / str(g.get("backup", ""))
+                    if g.get("backup") and gb.is_file() and gb.parent == bdir and not any(o.get("backup") == g["backup"] for o in ed):
+                        gb.unlink()
+                done += 1
+        gone_too = f" (--force: {' and '.join(sorted(lost))} is lost)" if lost else ""
+        if why is None:
+            out.append(f"{folder.name}: put back {name} as it was before {what}{gone_too}")
+        elif done:
+            out.append(f"{folder.name}: put back {name} as it was before {what}'s latest change{gone_too}; "
+                       f"its earlier change is left as it is: {why}")
+        elif why.startswith("its copy"):
+            out.append(f"{folder.name}: {name}: {why}")
         else:
-            shutil.copy2(b, folder / e["file"])
-            if not any(o is not e and o.get("backup") == e["backup"] for o in ed):
-                b.unlink()
-            out.append(f"{folder.name}: put back {e['file']} as it was before {what}")
+            out.append(f"{folder.name}: {name} left as it is: {why}")
     if man:
-        man["edited"] = keep
+        man["edited"] = ed
         save_manifest(folder, man)
     return out or [f"{folder.name}: nothing {what} changed to put back"]
 
