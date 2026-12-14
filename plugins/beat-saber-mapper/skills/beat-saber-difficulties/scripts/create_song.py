@@ -1881,6 +1881,9 @@ def pad_end(src: Path, workdir: Path, seconds: float) -> Path:
 
 
 def tags(src: Path) -> tuple[str, str]:
+    """(title, artist) from the audio file's tags, else from its name ("Artist - Title"), the artist "Unknown"
+    when neither has one. A tag of spaces only is none (until 1.9.1 it was taken: an empty title or artist,
+    and a song folder named "-  (generated)")."""
     title = artist = ""
     try:
         with sf.SoundFile(str(src)) as f:
@@ -1888,14 +1891,14 @@ def tags(src: Path) -> tuple[str, str]:
             title, artist = md.get("title", ""), md.get("artist", "")
     except Exception:  # noqa: BLE001
         pass
+    title, artist = str(title or "").strip(), str(artist or "").strip()
     if not title:
-        stem = src.stem
+        stem = src.stem.strip()
         if " - " in stem:
-            artist2, title = stem.split(" - ", 1)
+            artist2, title = (x.strip() for x in stem.split(" - ", 1))
             artist = artist or artist2
-        else:
-            title = stem
-    return title.strip(), (artist or "Unknown").strip()
+        title = title or stem
+    return title, artist or "Unknown"
 
 
 def preview_start(a: A.Audio) -> float:

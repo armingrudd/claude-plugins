@@ -6179,6 +6179,23 @@ def songbuild_r1_short_clip_checks(tmp: Path) -> list[str]:
     return fails
 
 
+def songbuild_r1_blank_tags_checks(tmp: Path) -> list[str]:
+    """create_song.tags on made-up files whose title and artist tags are spaces only: taken as none, so the
+    title and artist come from the file's name ("Artist - Title"), the artist "Unknown" without one. Until
+    1.9.1 they were taken: an empty title and artist, and a song folder named "-  (generated)"."""
+    fails = []
+    for name, want in (("Vela Suni - Mira Tolu", ("Mira Tolu", "Vela Suni")), ("Kesu Lemi", ("Kesu Lemi", "Unknown"))):
+        f = tmp / f"{name}.flac"
+        with sf.SoundFile(str(f), "w", 44100, 1, format="FLAC") as w:
+            w.title, w.artist = "   ", "   "
+            w.write(np.zeros(4410, dtype=np.float32))
+        got = create_song.tags(f)
+        if got != want:
+            fails.append(f"tags: a file {name!r} with tags of spaces only read as {got}, not {want}")
+    print("tags: a title or artist of spaces only is none" if not fails else "tags: FAILED")
+    return fails
+
+
 def songbuild_r1_shift_moves_checks(tmp: Path) -> list[str]:
     """A moves file moved onto a song whose silent start was cut by 4 s (create_song.shift_moves, saved by
     save_song_moves): a section that lies in the cut is left out and named, one that starts in it starts at
@@ -9529,6 +9546,7 @@ def main() -> int:
         fails += songbuild_r1_cover_pic_checks(Path(tmp))
         fails += songbuild_r1_cover_tags_checks(Path(tmp))
         fails += songbuild_r1_short_clip_checks(Path(tmp))
+        fails += songbuild_r1_blank_tags_checks(Path(tmp))
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
