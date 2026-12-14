@@ -1460,8 +1460,10 @@ function drawArc(a, t, M, far) {
   }
   ctx.restore();
 }
+// a chain's links after its head (its slice count holds the head: one slice is the head alone, no links;
+// until 1.9.1 it got one link at the tail)
 function chainLinks(ch) {
-  const out = [], n = Math.max(2, ch.n | 0), s = ch.s || 1;
+  const out = [], n = ch.n | 0, s = ch.s || 1;
   for (let i = 1; i < n; i++) { const f = i / (n - 1); out.push([ch.t + (ch.tt - ch.t) * f, ch.x + (ch.tx - ch.x) * f * s, ch.y + (ch.ty - ch.y) * f * s, ch.c]); }
   return out;
 }

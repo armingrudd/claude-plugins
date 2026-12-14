@@ -19,7 +19,9 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   brightest, so one lit laser of sixteen still shows. Turning light groups swing the lasers and turn
   the structure. A level with no lightshow gets lights that pulse with the hits; in a level lit by
   light groups, a light its show leaves dark takes the brightest of the others, dimmer (the scene's
-  shapes are not the environment's own). Walls are clear boxes with white-hot edges glowing in the
+  shapes are not the environment's own). A show of more than 30,000 basic events plays coarser in time
+  all through (each light's last event in each short step), and the report says so. Walls are clear
+  boxes with white-hot edges glowing in the
   wall colour and crackling lines of light across their faces, as in the game (a very dark wall colour
   is lifted to a readable one, its hue kept, and the review panel says "walls too dark" when it is
   darker than any of the game's own schemes: the game all but hides such walls); bombs are dark glossy

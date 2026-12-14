@@ -558,7 +558,30 @@ def environment_palette(name: str) -> dict | None:
 # light event types the page shows: back lasers, ring lights, left/right lasers, centre lights,
 # ring rotation, ring zoom, left/right laser speed
 LIGHT_TYPES = {0, 1, 2, 3, 4, 8, 9, 12, 13}
-MAX_LIGHT_EVENTS = 30000
+MAX_LIGHT_EVENTS = 30000     # a busier lightshow reads coarser in time on the page (thin_lights)
+
+
+def thin_lights(ev: list, cap: int = MAX_LIGHT_EVENTS) -> list:
+    """A lightshow's events ([seconds, type or slot, value, ...], in time order) cut down to `cap` evenly
+    over the song: each light's last event in each time step kept, the step as short as fits, so a busy
+    show reads coarser in time all through (until 1.9.1 the events past the cap were cut off, and the
+    lights froze on their last state from there to the end)."""
+    if len(ev) <= cap:
+        return ev
+    t0 = ev[0][0]
+
+    def thinned(step: float) -> list:
+        last: dict = {}
+        for e in ev:
+            last[(e[1], math.floor((e[0] - t0) / step))] = e          # (the last of each light in each step)
+        return sorted(last.values(), key=lambda e: e[0])
+    lo, hi = 0.0, max(ev[-1][0] - t0, 1e-3)
+    while len(thinned(hi)) > cap:
+        hi *= 2
+    for _ in range(24):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if len(thinned(mid)) <= cap else (mid, hi)
+    return thinned(hi)
 
 
 def _rgb(c) -> list[int] | None:
@@ -683,7 +706,7 @@ def group_lit(song, lvl, env: str | None = None) -> bool:
     return False
 
 
-def light_events(song, lvl) -> list[list]:
+def light_events(song, lvl, cap: int | None = MAX_LIGHT_EVENTS) -> list[list]:
     """The level's basic lighting events as [seconds, type, value, brightness] (v2 _events, v3
     basicBeatmapEvents, v4 the song's lightshow file). Group lighting (v3/v4 event boxes) is
     not read; the page then makes lights that pulse with the hits. A v3/v4 event with no
@@ -715,7 +738,7 @@ def light_events(song, lvl) -> list[list]:
                 if d.get("t", 0) in LIGHT_TYPES:
                     out.append([sec(e.get("b", 0)), d.get("t", 0), int(d.get("i", 0)), float(d.get("f", 0))])
     out.sort(key=lambda e: e[0])
-    return out[:MAX_LIGHT_EVENTS]
+    return thin_lights(out, cap) if cap else out      # (until 1.9.1 cut off after MAX_LIGHT_EVENTS)
 
 
 # ---------------------------------------------------------------------------
@@ -1731,6 +1754,14 @@ def audio_length(song) -> float | None:
         return None
 
 
+def _lights_of(song, lvl) -> dict:
+    """The level's basic light events as the page gets them (thin_lights), and how many it has when they
+    were thinned (for the report: build_page takes it out)."""
+    ev = light_events(song, lvl, cap=None)
+    lights = thin_lights(ev)
+    return {"lights": lights, **({"lightsAll": len(ev)} if len(lights) < len(ev) else {})}
+
+
 def level_data(song, lvl, timing: dict | None = None, blades=None, duration: float | None = None) -> dict:
     sec = lambda b: round(song.beat_to_sec(b, lvl.bpm_changes), 4)  # noqa: E731
     njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
@@ -1762,7 +1793,7 @@ def level_data(song, lvl, timing: dict | None = None, blades=None, duration: flo
         "move": move,
         "colors": level_colors(song, lvl),
         "environment": environment_of(song, lvl),
-        "lights": light_events(song, lvl),
+        **_lights_of(song, lvl),
         "groupLit": group_lit(song, lvl, environment_of(song, lvl)),
         "show": show_key(song, lvl),
     }
@@ -1794,8 +1825,11 @@ def show_data(song, lvl) -> dict:
     except Exception as e:                      # (a nice-to-have: say so, show the rest)
         print(f"light groups not read: {e}", file=sys.stderr)
         grp, turns = {}, {}
-    return {"ev": ev[:MAX_LIGHT_EVENTS], "roles": {str(k): v for k, v in roles.items()}, "boost": boost,
-            "groups": grp, "turns": turns}
+    out = {"ev": thin_lights(ev), "roles": {str(k): v for k, v in roles.items()}, "boost": boost,   # (until 1.9.1 cut off)
+           "groups": grp, "turns": turns}
+    if len(out["ev"]) < len(ev):
+        out["evAll"] = len(ev)                  # (for the report: build_page takes it out)
+    return out
 
 
 def vendor_files() -> dict[str, Path]:
@@ -1875,6 +1909,11 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
         if key not in shows:
             shows[key] = show_data(song, lv)
     data["shows"] = shows
+    # (a lightshow too busy for the page, thinned: thin_lights; the report says so)
+    thinned = {f"{lv['mode']} {lv['label']}".strip(): (lv.pop("lightsAll"), len(lv["lights"]))
+               for lv in data["levels"] if "lightsAll" in lv}
+    thinned.update({"lightshow " + k.split(":", 1)[1].split("@")[0]: (sh.pop("evAll"), len(sh["ev"]))
+                    for k, sh in shows.items() if "evAll" in sh})
     # (the game's own darkest walls: the review says when a level's walls are darker, as the game then
     # all but hides them; the page still draws them as bright as that, to be read)
     import look as LK
@@ -1922,6 +1961,9 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
               "start": data["start"], "audio": data["audio"]}
     if note:
         report["note"] = note
+    if thinned:
+        report["lights"] = ("busy lightshows read coarser in time on the page (" +
+                            ", ".join(f"{k}: {a} events thinned to {b}" for k, (a, b) in thinned.items()) + ")")
     if difficulty and not asked:
         report["difficulty"] = (f"no level {difficulty!r} in this song (its levels: "
                                 f"{', '.join(lv['id'] for lv in data['levels'])}): it opens on {data['start']}")

@@ -7346,6 +7346,62 @@ def preview_r1_view_motion_checks() -> list[str]:
     return fails
 
 
+def preview_r1_light_thin_checks() -> list[str]:
+    """1.9.1, the preview's audit: a lightshow busier than the page takes (MAX_LIGHT_EVENTS) reads coarser in
+    time all through, each light ending as the show leaves it, and the report says so (until then the events
+    past the cap were cut off: the lights froze on their last state). Made-up song, 120 BPM: 40,000 events
+    switching five lights on and off, each switched off at the end."""
+    import re
+    import preview as PV
+    fails = []
+    ev = [{"b": 4 + i * 0.01, "et": i % 5, "i": 1 + i % 3, "f": 1.0} for i in range(40000)]
+    ev += [{"b": 410.0, "et": k, "i": 0, "f": 0.0} for k in range(5)]
+    raw = {"version": "3.3.0", "colorNotes": [{"b": 8, "x": 1, "y": 0, "c": 0, "d": 1}], "basicBeatmapEvents": ev}
+    with tempfile.TemporaryDirectory() as tmp:
+        song = _mini_song(Path(tmp) / "Zq", {"Hard": ("HardStandard.dat", raw)})
+        lv = song.levels[0]
+        got = PV.light_events(song, lv)
+        end = {}
+        for e in got:
+            end[e[1]] = e[2]
+        if len(got) > PV.MAX_LIGHT_EVENTS or not got or abs(got[-1][0] - 205.0) > 1e-6 or end != {k: 0 for k in range(5)} \
+                or got[len(got) // 2][0] < 60.0:
+            fails.append(f"preview r1: a busy lightshow read as {len(got)} events, the last at {got[-1][0] if got else None} s, "
+                         f"the lights ending {end} (meant at most {PV.MAX_LIGHT_EVENTS}, spread to 205 s, every light off)")
+        html, report = PV.build_page(song.folder, with_audio=False)
+        data = json.loads(re.search(r"const SONG = (\{.*?\});\n", html).group(1))
+        sh = next(iter(data["shows"].values()))
+        if len(sh["ev"]) > PV.MAX_LIGHT_EVENTS or abs(sh["ev"][-1][0] - 205.0) > 1e-6 or "thinned" not in str(report.get("lights")) \
+                or "lightsAll" in data["levels"][0] or "evAll" in sh:
+            fails.append(f"preview r1: the page's lightshow has {len(sh['ev'])} events to {sh['ev'][-1][0]} s, the report says "
+                         f"{report.get('lights')!r}")
+    return fails
+
+
+def preview_r1_scene_code_checks() -> list[str]:
+    """1.9.1, the preview's audit, the page's code: the 3D tunnel's end glow is in the scene (it sat inside a
+    comment); the 3D view's pools grow with a busy stretch (bombs past 64, walls past 48, cubes past 320 and
+    chain links past 200 of a colour on screen were left out); a chain of one slice has no links (one was
+    drawn at its tail)."""
+    import re
+    import preview as PV
+    gl = PV.GL_CODE.read_text(encoding="utf-8")
+    page = PV.TEMPLATE.read_text(encoding="utf-8")
+    fails = []
+    if not re.search(r"^\s*scene\.add\(endGlow\);", gl, re.M):
+        fails.append("preview r1: the 3D tunnel's end glow is never added to the scene")
+    caps = [c for c in ("nb < 64", "nw >= MAXW", "cnt[cc] >= MAXN", "ln[cc] >= 200") if c in gl]
+    grown = [m for m in ("cubes[cc] = room(cubes[cc]", "arrows = room(arrows", "dots = room(dots", "bombs = room(bombs",
+                         "spikes = room(spikes", "walls = room(walls", "edges = room(edges", "glows = room(glows",
+                         "links[cc] = room(links[cc]") if m not in gl]
+    if caps or grown or "function room(mesh, i)" not in gl:
+        fails.append(f"preview r1: the 3D view's pools have fixed caps {caps} (not grown: {grown})")
+    body = re.search(r"function chainLinks\(ch\) \{(.*?)\n\}", page, re.S)
+    if not body or "Math.max(2" in body.group(1) or "n = ch.n | 0" not in body.group(1):
+        fails.append("preview r1: a chain of one slice is drawn with a link")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9550,6 +9606,8 @@ def main() -> int:
         fails += preview_r1_flow_dot_checks()
         fails += preview_r1_light_f_checks()
         fails += preview_r1_view_motion_checks()
+        fails += preview_r1_light_thin_checks()
+        fails += preview_r1_scene_code_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()
