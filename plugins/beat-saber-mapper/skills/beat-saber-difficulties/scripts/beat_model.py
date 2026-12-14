@@ -413,7 +413,7 @@ def three_halves(bt, db) -> np.ndarray:
     """Of the beats of a model that counts two eighths of a 6/8 song's dotted beat (the song's beat is a
     beat and a half of its: its beats fall on the song's beats and on their thirds alike), the song's: each
     of its bars' first beats (its downbeats) and every beat and a half after it, up to the next bar (a
-    half: the middle between two of its beats). None without downbeats."""
+    half: the middle between two of its beats). An empty array without downbeats (until 1.9.1 this said None)."""
     bt = np.asarray(bt, float)
     db = np.asarray(db, float)
     k = np.unique(np.searchsorted(bt, db - 0.03))

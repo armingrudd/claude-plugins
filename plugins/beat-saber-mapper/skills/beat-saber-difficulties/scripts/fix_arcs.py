@@ -4,7 +4,7 @@
 Usage:
     python fix_arcs.py <song folder> [<song folder> ...] [--levels Normal,Hard] [--follow-voice] [--strict] [--dry-run] [--undo]
 
---follow-voice (levels this plugin made from the audio, v3 files, with the song's voice separated
+--follow-voice (levels this plugin made from the audio, v3 and v4 files, with the song's voice separated
 already and its timed lyrics in .bsmapper/lyrics.lrc): every held note, hook word and sung line
 ending audit.py lists with no arc gets one, as the song builder makes them (voice_arcs.py: one saber
 follows the voice, its blocks there taken out, a landing block where the singing stops; the other keeps
@@ -17,7 +17,8 @@ other way, how many landings a preview mark or the audit refused).
 
 An arc that ends with no block reads as broken. (One that runs on into another arc of its colour,
 a ribbon of arcs, is fine: the ribbon's last arc needs the block.) For each one, whichever suits:
-  1. snap  - a block of its colour sits right there, a hair off (rounding): the arc ends on it.
+  1. snap  - a block of its colour sits right there, a hair off (rounding): the arc ends on it (on one at
+             another spot only where the way to it is clear).
   2. land  - the hand's next block comes within a beat (0.6 s) after the end and the way to it is
              clear: the arc runs on to it (mappers often let an arc trail off just past the beat).
   3. add   - nothing there, but a block fits: on the map's beat grid (1/4 beat), that hand with no other
@@ -70,11 +71,21 @@ def _arcs(raw: dict, v4: bool) -> list[dict]:
     return out
 
 
+def _sec_of(song, lvl):
+    """beat -> seconds on the level's own clock (its tempo changes, the song's tempo regions), as its blocks'
+    times are; for a stand-in song with only a BPM, that BPM. (Until 1.9.1 always the song's one BPM: in a
+    song whose tempo changes, an arc's end was judged at another moment than its own.)"""
+    to_sec = getattr(song, "beat_to_sec", None)
+    if to_sec is None:
+        return lambda b: b * 60.0 / song.bpm
+    return lambda b: to_sec(b, lvl.bpm_changes)
+
+
 def plan(lvl, song) -> list[tuple]:
     """[(arc, action, detail)] for every arc of the level that ends with no block of its colour."""
     raw, v4 = lvl.raw, lvl.version.startswith("4")
     notes = lvl.notes
-    spb = 60.0 / song.bpm
+    sec = _sec_of(song, lvl)
     out = []
     arcs = _arcs(raw, v4)
     heads = [(a_["c"], float(a_["src"].get("hb", a_["src"].get("b", 0)))) for a_ in arcs]
@@ -86,14 +97,18 @@ def plan(lvl, song) -> list[tuple]:
         if any(hc == c and abs(hb - tb) < 2e-3 for hc, hb in heads):
             continue                                        # (it runs on into the next arc: one ribbon)
         near = min(same, key=lambda n: abs(n.b - tb), default=None)
-        if near is not None and abs(near.b - tb) < SNAP_B:
+        # (a block on another spot moves the arc's end there: only with its way there clear, as "land" asks;
+        # until 1.9.1 the arc's end went to any block a hair off, its curve unchecked)
+        if near is not None and abs(near.b - tb) < SNAP_B \
+                and ((near.x, near.y) == (arc["tx"], arc["ty"]) or _clear(arc, near, lvl, sec)):
             out.append((arc, "snap", near))
             continue
-        nxt = min((n for n in same if 0 < n.b - tb <= LAND_B and (n.b - tb) * spb <= LAND_S), key=lambda n: n.b, default=None)
-        if nxt is not None and nxt.d != 8 and _clear(arc, nxt, lvl, spb):
+        t_end = sec(tb)
+        nxt = min((n for n in same if 0 < n.b - tb <= LAND_B and n.t - t_end <= LAND_S), key=lambda n: n.b, default=None)
+        if nxt is not None and nxt.d != 8 and _clear(arc, nxt, lvl, sec):
             out.append((arc, "land", nxt))
             continue
-        out.append((arc, "add" if _fits(arc, lvl, spb) else "drop", None))
+        out.append((arc, "add" if _fits(arc, lvl, sec) else "drop", None))
     if lvl.strict:
         # (a level held to the plugin's own rules promises no marks: an arc with a block in its way, on its
         # curve or crowding where it lands, goes; its blocks stay. Judged as check.py judges it)
@@ -105,8 +120,9 @@ def plan(lvl, song) -> list[tuple]:
     return out
 
 
-def _clear(arc, tail, lvl, spb: float) -> bool:
-    """Is the way from the arc's first block to `tail` clear (nothing on the curve, nothing where it lands)?"""
+def _clear(arc, tail, lvl, sec) -> bool:
+    """Is the way from the arc's first block to `tail` clear (nothing on the curve, nothing where it lands)?
+    sec(b): the seconds of beat b on the level's clock."""
     import elements as E
     s = arc["src"]
     hb = float(s.get("hb", s.get("b", 0)))
@@ -119,13 +135,14 @@ def _clear(arc, tail, lvl, spb: float) -> bool:
             hx, hy, hd = h.get("x", 0), h.get("y", 0), h.get("d", 0)
         else:
             hx, hy, hd = s.get("x", 0), s.get("y", 0), s.get("d", 0)
-        head = Note(hb, hx, hy, arc["c"], hd, 0, hb * spb)
+        head = Note(hb, hx, hy, arc["c"], hd, 0, sec(hb))
     if any(n.c == arc["c"] and head.b < n.b < tail.b for n in lvl.notes):
         return False
     return E.arc_path_clear(head, tail, lvl.notes)
 
 
-def _fits(arc, lvl, spb: float) -> bool:
+def _fits(arc, lvl, sec) -> bool:
+    """Does a block of the arc's colour fit where it ends ("add")? sec(b): the seconds of beat b on the level's clock."""
     c, tb, x, y, d = arc["c"], arc["tb"], arc["tx"], arc["ty"], arc["tc"]
     # (on the map's own grid: a map may sit a little off whole beats, its blocks all shifted alike)
     import numpy as np
@@ -136,7 +153,7 @@ def _fits(arc, lvl, spb: float) -> bool:
     g = tb * GRID - phase
     if abs(g - round(g)) > 0.03 or not (0 <= x <= 3 and 0 <= y <= 2):
         return False
-    t = tb * spb
+    t = sec(tb)
     near = [n for n in lvl.notes if abs(n.t - t) <= ADD_GAP_S]
     if any(n.c == c for n in near):
         return False                                        # (the hand is busy right there)
@@ -241,8 +258,11 @@ def follow_voice(song, lvl, ctx, music, grid) -> tuple[dict | None, dict]:
     raw = copy.deepcopy(lvl.raw)
     arcs = [{k: s.get(k, 1 if k in ("mu", "tmu") else 0) for k in ARC_KEYS} for s in raw.get("sliders", [])]
     chains = [dict(s) for s in raw.get("burstSliders", [])]
-    lv = Level(lvl.difficulty, lvl.characteristic, lvl.filename, lvl.version, lvl.njs, lvl.offset, list(lvl.notes),
-               list(lvl.bombs), list(lvl.walls), lvl.arcs, lvl.chains, raw, lvl.bpm_changes)
+    # (copies of the blocks: voice_arcs turns a first block, steps the other hand's blocks aside and takes
+    # blocks out in place; until 1.9.1 the caller's level kept the turned and stepped blocks of the spans it
+    # kept, and its checks before and after compared against that mix)
+    lv = Level(lvl.difficulty, lvl.characteristic, lvl.filename, lvl.version, lvl.njs, lvl.offset, copy.deepcopy(lvl.notes),
+               copy.deepcopy(lvl.bombs), copy.deepcopy(lvl.walls), lvl.arcs, lvl.chains, raw, lvl.bpm_changes)
     beat_of = _beat_of(song, lvl)
     sec_of = lambda b: song.beat_to_sec(b, lvl.bpm_changes)  # noqa: E731
     before = VA.level_audit(ctx, lv, arcs, sec_of)
@@ -299,13 +319,16 @@ def cube_entries(entries: list[dict], notes: list) -> list[dict]:
     """A v3 level's blocks as file entries, in beat order: a block that was in the file keeps its own
     entry (with all it carries), a new one gets a plain one. An entry is a block's own only with its
     cut too: a landing block can take the spot of a block taken out for it, on the same beat, with
-    another cut (written with the old entry, the arc's two blocks would swing the same way)."""
+    another cut (written with the old entry, the arc's two blocks would swing the same way). Of two entries
+    alike (a block drawn twice) each block takes its own, in file order (until 1.9.1 both took the last)."""
     key = lambda b, c, x, y, d: (round(float(b), 3), int(c), int(x), int(y), int(d))  # noqa: E731
-    by_key = {key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0), o.get("d", 0)): o for o in entries}
+    free: dict = {}
+    for o in entries:
+        free.setdefault(key(o.get("b", 0), o.get("c", 0), o.get("x", 0), o.get("y", 0), o.get("d", 0)), []).append(o)
     out = []
     for n in sorted(notes, key=lambda n: n.b):
-        o = by_key.get(key(n.b, n.c, n.x, n.y, n.d))
-        out.append(o if o is not None else {"b": round(n.b, 4), "x": n.x, "y": n.y, "c": n.c, "d": n.d, "a": 0})
+        q = free.get(key(n.b, n.c, n.x, n.y, n.d))
+        out.append(q.pop(0) if q else {"b": round(n.b, 4), "x": n.x, "y": n.y, "c": n.c, "d": n.d, "a": 0})
     return out
 
 

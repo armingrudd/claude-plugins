@@ -7,8 +7,8 @@ of you, and it is saved with that song, like its moves (`references/song-moves.m
 
 A look is two things:
 
-- **The environment**: one of the game's environments (the scene around the track): the 51 in
-  the table below (the game's other two, Multiplayer and Tutorial, are left out).
+- **The environment**: one of the game's environments (the scene around the track): the 50 in
+  the table below (the game's other three, Glass Desert, Multiplayer and Tutorial, are left out).
 - **The colours**: each hand's blocks, the two light colours (and their brighter "boost"
   versions), and the walls. Optional: without them the environment's own palette is used.
 
@@ -68,9 +68,10 @@ older environments are lit by light events alone (the back lasers, the rings, th
 the centre lights...); the newer ones (*) mostly by light groups, which only the v3 and v4 formats
 have. So a song written as v2 is played in an older environment: when its look names a newer one,
 the tool takes the older one for its type of music and mood instead, and the report's `look`
-(`why`) says so. With no look file the tool picks from both kinds (`look.py`, `_ENV_BY_MOOD`: a
-bright and a dark, a calm and a lively one for each type of music). How the lights follow the
-music: `how-levels-are-built.md`, "Lights".
+(`why`) says so (the song's look file keeps the newer one, for a later build in v3 or v4). With
+no look file the tool picks from both kinds (`look.py`, `_ENV_BY_MOOD`: a bright and a dark, a
+calm and a lively one for each type of music). How the lights follow the music:
+`how-levels-are-built.md`, "Lights".
 
 ## 3. Choose the colours
 
@@ -92,8 +93,8 @@ becomes a silver, a tint keeps its tint), one darker than its darkest is made br
 less unlike than the game's own closest pair (by how unlike they look, CIE76) have the right hand
 changed the least that parts them (its hue turned, its lightness moved, a grey given colour); walls
 darker than the game's darkest walls (Origins' deep teal, lightness 0.23) are made that bright, their
-hue kept, and walls that look like a block are made a shade darker (lighter where darker would not
-show). The report's `color_notes` says what it changed. A look with
+hue kept (walls the colour of a hand stay as they are: three of the game's own schemes have them). The
+report's `color_notes` says what it changed. A look with
 pure white or black hands, or two hands of one colour, changes: pick colours that read on their own.
 
 ## 4. The file
@@ -119,11 +120,12 @@ pure white or black hands, or two hands of one colour, changes: pick colours tha
 ```
 
 Only `environment` is required. `colors` needs `left` and `right` if given; the rest are made
-from those when left out. Colours are `#rrggbb`. `source`, `observed` and `why` are for the
-user: they show where the look came from. The colours go into the song's Info.dat as its colour
-scheme (a v4 Info.dat marks it for the blocks and walls and for the lights, `overrideNotes` and
-`overrideLights`: from Info.dat 4.0.1 on the game uses a scheme's colours only with those). The
-game's white light stays pure white with any scheme.
+from those when left out. Colours are `#rrggbb`. A key the tool does not know (a misspelt one) is
+left out, and the report's `look` names it (`look_notes`; `color_notes` for a colour). `source`,
+`observed` and `why` are for the user: they show where the look came from. The colours go into
+the song's Info.dat as its colour scheme (a v4 Info.dat marks it for the blocks and walls and for
+the lights, `overrideNotes` and `overrideLights`: from Info.dat 4.0.1 on the game uses a scheme's
+colours only with those). The game's white light stays pure white with any scheme.
 
 ## 5. Use it
 
@@ -132,8 +134,9 @@ python scripts/create_song.py "<audio file>" --out "<CustomLevels>" --moves "<mo
 python scripts/create_song.py --into "<song folder>" --look "<look file>"
 ```
 
-The file is copied to `<song folder>/.bsmapper/look.json`, so later runs find it by themselves.
-A new song gets the look for all its levels. Levels added to an existing song with `--into` get
-the look only when the song has a look file; otherwise they keep the song's own (its human
-mapper chose it). The report's `look` says which look was used and why, and `mood` what the
-audio suggests. Then open the preview: it plays the levels in that environment and those colours.
+The file is copied to `<song folder>/.bsmapper/look.json` as it is (one naming Glass Desert with
+Origins), so later runs find it by themselves. A new song gets the look for all its levels. Levels
+added to an existing song with `--into` get the look only when the song has a look file; otherwise
+they keep the song's own (its human mapper chose it). The song's own levels keep theirs either way.
+The report's `look` says which look was used and why, and `mood` what the audio suggests. Then
+open the preview: it plays the levels in that environment and those colours.

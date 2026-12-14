@@ -471,7 +471,7 @@ speed (NJS): say so rather than filling it with blocks on no sound.
 - `--seed N` gives a different but equally valid variation.
 - `--force` builds again over a song folder this tool made earlier (any other folder of that
   name is refused). The whole folder goes, its `.bsmapper` too: pass the same moves, look and
-  lyrics files again. Ask the user first when they approved that song.
+  lyrics files again (the copies in its `.bsmapper` will do). Ask the user first when they approved that song.
 - Writes the newest format the user's game reads (`--format`: Limits), walls, a lightshow made for the song's
   environment with the lights it has, following the music by the BSMG wiki's lighting guides (the report's
   `lights`: what they follow, the drops with a dark beat before them; a v2 song is put in an older environment,
@@ -578,16 +578,20 @@ python scripts/merge.py "<folder 1>" "<folder 2>" [...] [--base "<folder>"]
   (`--no-fill` to leave gaps), each hand's swings alternating across the joins (a
   generated swing that would cut the way the mapper's last one did is left out). The
   labels say so, e.g. "Hard (<mapper> + generated)".
-- Writes `<Artist> - <Title> (<mappers>)`, moves the originals to
+- Writes `<Artist> - <Title> (<mappers>)` (`(<mappers>, merged)` when that is a version's own
+  folder: a song's id is its folder), moves the originals to
   `CustomLevels (merged originals)` next to CustomLevels (the game doesn't see
   it), and moves scores/favourites in PlayerData.dat (backup inside the merged
   folder's `.bsmapper/`). Scores of dropped levels stay with the archived originals. The merged
-  song's other modes (One Saber, ...) are the base version's, so only its scores there move.
+  song's other modes (One Saber, ...) are the base version's, so only its scores there move, and so
+  are its records (moves, look, lyrics, type of music). A merge that fails half way puts the
+  originals and PlayerData.dat back.
 - Always show the dry-run table first (from → was → rated → now) and say which
   levels would be dropped; ask before merging if a dropped level matters.
 - Undo: `python scripts/unmerge.py "<merged folder>"`. The originals come back, and each score
   of the merged song moves back to the level it was made from (PlayerData.dat is backed up first;
-  a score with nowhere to go stays under the merged song's id).
+  a score with nowhere to go stays under the merged song's id). A merge written with `--out` moved
+  nothing: there is nothing to put back (delete the copy).
 
 ## E. Check and rate
 
@@ -646,13 +650,15 @@ sync in the middle" is a drifting stretch. `fix_timing.py` puts it right (dry ru
 python scripts/fix_timing.py "<song folder>" --dry-run   # what it would re-time or move
 python scripts/fix_timing.py "<song folder>"             # then for real (undo: --undo)
 ```
-It re-times a drifting level or stretch as a whole (every block, bomb, wall, arc and chain, and
-in v2/v3 files its lights, by the measured lag, so the patterns stay exactly as mapped; a level
-thinned from it takes the same correction), and in levels made from the audio moves each off-time
-block onto the nearest sound in time within 0.2 s (one on the beat first, else a clear hit or a
-sung syllable) or takes it out (an arc's landing block only snaps onto the beat; an arc's or
-chain's first block is never taken out), then smooths the flow as fix_cubes does and cuts a wall a
-moved block now stands beside. A block still off time after that gets a second look, smallest
+It works on the Standard and One Saber levels, as check.py checks them. It re-times a drifting level
+or stretch as a whole (every block, bomb, wall, arc and chain, and in v2/v3 files its lights, by the
+measured lag, so the patterns stay exactly as mapped; what the correction does not reach keeps its
+beats exactly; a level thinned from it takes the same correction), and in levels made from the audio
+moves each off-time block onto the nearest sound in time within 0.2 s (one on the beat first, else a
+clear hit or a sung syllable) or takes it out (an arc's landing block only snaps onto the beat; an
+arc's or chain's first block is never taken out), then smooths the flow as fix_cubes does and cuts
+the walls as `fix_walls.py --only-generated` would (a wall a moved block now stands beside, and any
+other it would cut). A block still off time after that gets a second look, smallest
 change first: onto another sound in time, or onto a beat (a quarter or third) with a sound within
 50 ms, up to 0.25 s away, else taken out. A bomb a moved block leaves on a saber's path moves to a
 free cell or goes, as in fix_cubes. A level is changed only when its timing gets better and nothing
@@ -677,7 +683,7 @@ design", and so does what the build left without an arc on purpose (a held note 
 of voice arcs, singing under a dance danced on its words, a sung ending or hook word whose arc would take
 a powerful double's down cut, singing the arc maker found no way to follow, with each hand's reason: the
 build's record in the song's `.bsmapper/voice_record.json`, read while the song keeps the audio it was
-built on). Read those reasons too: a reason that comes up again and again is a fault to fix. Users notice arcs
+built on, or that audio written again on the same clock by `upgrade_song.py`). Read those reasons too: a reason that comes up again and again is a fault to fix. Users notice arcs
 that start or end off the voice and blocks off the beat at once, and stop
 reviewing. Mention problems in the user's human-made levels; fix them only when the user asks. For
 "notes inside walls" use `fix_walls.py` (dry run first). It removes mod-placed wall art
@@ -736,7 +742,8 @@ python scripts/fix_cubes.py "<song folder>" --undo      # put the levels back as
 ```
 Arcs that end with no block of their colour read as broken (check.py reports them; in a
 human-made level as a note). `fix_arcs.py` (dry run first, any level, v3 and v4) ends each on a
-block or takes it out, whichever suits: a block a hair off (rounding) becomes its end; the hand's
+block or takes it out, whichever suits: a block a hair off (rounding) becomes its end (one on another
+spot only with the way to it clear); the hand's
 next block within a beat, the way to it clear, becomes its end (mappers let arcs trail off just
 past the beat); else a block is added at its end where one fits (on the map's beat grid, read
 from its own blocks there; the hand free, the spot free, the flow still alternating); else the arc
@@ -779,9 +786,10 @@ first); v3 and v4 files (a v2 level is listed and left).
 python scripts/fix_wiki.py "<song folder>" --dry-run   # then without --dry-run
 python scripts/fix_wiki.py "<song folder>" --undo      # put the levels back as they were
 ```
-Each fixer's `--undo` puts back the files as they were before that tool first changed them. A
-file another fixer, `idle_walls.py` or an evened ladder (`ladder.py`, not undone) changed after
-it stays as it is, and the message says which tool to undo first; while a swapped recording
+Each fixer's `--undo` puts back the files as they were before that tool first changed them (when
+another tool changed a file between two of its runs: before its latest run, and the message says
+what to undo next). A file another fixer, `idle_walls.py` or an evened ladder (`ladder.py`, not
+undone) changed after it stays as it is, and the message says which tool to undo first; while a swapped recording
 waits, `--undo` or `--finish` that first. `restore.py` puts back the original of every file and
 takes out the added levels.
 
@@ -827,20 +835,34 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
   option on, hit sounds on, and the page opens on Hard (or the level nearest to it) at the start
   of the song; change these only when the user asks (`--difficulty`, or address settings such as
   `&sabers=0`).
-- Marked: flow breaks (a hand must cut the same way, < 90° apart, within 0.75 s), blocks in
-  walls, two blocks on one spot, bombs on a block, hands swinging into each other, crossed
-  hands, a swing blocked by another block, blocks hidden behind a wall, a wall on the side a
-  block's swing comes from, blocks a wall keeps out of reach, arcs curving through a block; bombs
+- Marked: every problem check.py reports for a level, by check.py's own rules, on its block (or
+  at its moment: a wall's, a bomb's, an NJS event's): blocks in walls, outside the grid or turned
+  off their direction, two blocks on one spot, bombs on a block, hands swinging into each other,
+  crossed hands, a swing blocked by another block, blocks hidden behind a wall, a wall on the side a
+  block's swing comes from, blocks a wall keeps out of reach, a red block in a One Saber level,
+  multi-note hits and sliders against the mapping wiki and the ranking criteria, NJS events against
+  the wiki, arcs curving through a block, ending with no block or swinging the same way, more than
+  five arcs at once, bombs where a hand reaches or stacked on one spot, walls against the format's
+  rules, a hot start, objects outside the song; bombs
   on a saber's path (`sabers.py` moves the sabers exactly as the page does: in a generated level
   a bomb a blade swings within 0.4 m of, winding up, cutting, following through or waiting
   between cuts; in a human one a bomb the sabers cannot get around even dodging, a block cut
   right there); and
   the timing against the song (as check.py: blocks with no sound under them or off the beat on
-  a faint sound in levels made from the audio, a level or stretch early or late in any level).
+  a faint sound in levels made from the audio, and where its blocks sit on the music's beat, a
+  level or stretch early or late in any level). And the page's own: bombs on an arc's path, and
+  flow breaks, a hand cutting the same way, < 90° apart, within 0.75 s (a dot is the swing the flow
+  needs, the other way from the hand's cut before it, as the plugin builds levels and check.py
+  counts the flow; a dot the hand comes in on after a rest of 2 s goes either way). check.py's
+  notes (warnings) are not marked: rates and shares over the whole level, bombs right next to a
+  block, two hands cutting opposite ways in the top row, odd or cluttered hits, towers one after
+  another, the song's end; nor the song's own problems (Info.dat, files, look) and the ladder's:
+  run check.py for those.
   With Dodge on the sabers ease aside around every bomb they can, keeping 0.4 m from its centre
   (its spikes reach 0.3 m). An older generated song with bombs on a saber's path: `fix_cubes.py`
   moves each to a free cell at the same moment, or takes it out.
-  **Severity**: a block in a wall, two blocks on one spot, a bomb on a block and anything out of
+  **Severity**: a block in a wall or outside the grid, two blocks on one spot, a bomb on a block,
+  a red block in One Saber and anything out of
   time are problems in any level; everything else is a problem in a
   generated level (it promises the strict rules) but only a **style note** in a human one,
   where mappers break those rules on purpose (Y hides style notes). Say it that way to
@@ -852,7 +874,8 @@ python scripts/preview.py "<song folder>" [--out <file.html>]            # one s
 you only, not shown to the user (no switch, no key): **hand paths** (each hand's line to its
 next block: long reaches, crossovers, zig-zags), the **contact sheet** (the next 12 hit moments
 in one picture) and the **loop** (play a stretch again and again):
-- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`), `&compare=Expert`, `&strip=12`
+- Settings go in the address: `#level=Hard&t=62.5` (or `beat=128`: beats on the level's tempo map, as
+  `seekBeat` and `problems()` count them), `&compare=Expert`, `&strip=12`
   (contact sheet from that moment), `&sabers=0` (sabers off), `&paths=1`, `&loop=60-68` (seconds),
   `&style=0`, `&fx=0` (plain look), `&dodge=0` (a still view). One screenshot of a contact sheet
   with sabers shows 12 hit moments, where both blades are, and any marks.
@@ -880,6 +903,7 @@ python scripts/swap_audio.py "<song folder>" --undo                     # or put
 python scripts/swap_audio.py "<song folder>" "<audio file>" --remake    # not the same recording
 python scripts/swap_audio.py "<song folder>" --refill 96.6-194.2        # make filled parts again
 python scripts/swap_audio.py "<song folder>" --retempo [BPM]           # exact BPM, nothing moves
+python scripts/swap_audio.py "<song folder>" --retempo --undo          # put back what --retempo changed (--refill --undo too)
 python scripts/swap_audio.py "<song folder>" --lead-in [--dry-run] [--no-fill]   # silence before the music, levels move
 python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the same, the audio made from the user's copy
 ```
@@ -887,8 +911,9 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
   built): when the music starts at once, silence is added before it so it starts about 2 s in, in
   whole beats, so every level keeps its beat grid; a much longer silence at the start or end is cut,
   never into a level's objects (the first stays 2 s in or more, the last ends a second before the
-  end or more). Every object of every level and mode, the lights, the song's lyrics file, the
-  preview start and a Cinema video's offset (`cinema-video.json`) move by exactly as much, and the
+  end or more). Every object of every level and mode, the lights, the song's lyrics and moves files,
+  the preview start and a Cinema video's offset (`cinema-video.json`) move by exactly as much (what
+  falls before a cut start goes), and the
   voice separated from the old audio moves with it, as do the sounds heard in it
   (`.bsmapper/sounds.json`: the moved audio, analysed again, misses a few faint hits, and the checks
   would call their blocks off the music). The report gives `lead_in_s` (in beats: `lead_in_beats`),
@@ -929,12 +954,16 @@ python scripts/swap_audio.py "<song folder>" "<audio file>" --lead-in   # the sa
 - **Different recording** (another remix or edit, a sped-up rip; the swap refuses with "not the
   same recording"): `--remake` makes the Standard levels again from the new audio at its own
   tempo, and borrows the phrases the old human mapper used most as moves of the song
-  (`mapper_moves.py`; `--no-style` to skip). The level author becomes beat-saber-mapper.
+  (`mapper_moves.py`; `--no-style` to skip). The level author becomes beat-saber-mapper. The levels
+  of other modes (One Saber...) were mapped to the old recording: they wait with it (the report's
+  `other_modes_set_aside`); offer `create_song.py --into --one-saber` for the new one.
 - AI-made levels (`*.generated.dat`) from an edit that was much shorter are better made again
   from the new audio (`create_song.py --into ... --replace`) than filled.
 - The old audio and files wait in `.bsmapper/audio-swap-pending/` until `--finish` (the user
-  checks the song in the preview first) or `--undo`. Earlier restore points belong to the old
-  timing, so they wait there too and go with `--finish`.
+  checks the song in the preview first) or `--undo`, which puts back the whole song, `.bsmapper`
+  too. Earlier restore points belong to the old timing, so they wait there too and go with
+  `--finish`; the song's own records stay (its moves, look, type of music and instrumental mark).
+  `--dry-run` works with every action (`--finish`, `--undo`, `--retempo`, `--refill` too).
 
 ## H. Even out a song's ladder (its difficulty spread)
 
@@ -961,11 +990,15 @@ python scripts/ladder.py "<song folder>" --undo
   plugin made (the higher one when both are) is made again from the audio, built between the One
   Saber levels that stay, a step or two busier or calmer; a mapper's or an official One Saber level
   is never changed (two of theirs too close: said, and left as they are). The plan's `one_saber`
-  lists the ratings and what is made again and why, the result's `one_saber_now` the new ratings.
+  lists the ratings and what is made again and why, the result's `one_saber_now` the new ratings,
+  `one_saber_notes` a level made again that gained little (the song has no more sounds for a busier
+  one) and `one_saber_uneven` a pair still too close. The old file of a level made again is set
+  aside with the rest.
 - Show the plan and ask before `--apply` when human levels would be set aside: they are the
   mapper's work (kept in `.bsmapper/ladder-<time>/`, `--undo` puts them back).
-- `--undo` puts the latest ladder back only while the files it left (Info.dat, the levels it made)
-  are still as it left them. When another tool changed one since (a fixer, levels added with
+- `--apply` is all or nothing: a build that fails puts the song back. `--undo` puts back the whole
+  song (the song's records in `.bsmapper` and a lightshow the build wrote over too), the latest
+  ladder only while the files it left (Info.dat, the levels it made) are still as it left them. When another tool changed one since (a fixer, levels added with
   `--into`, `upgrade_song.py`), it changes nothing and names the files: undo that change first, or
   `--undo --force`, which loses it (say so and ask first). Neither runs while an audio swap waits.
 - Check every swapped or new song's ladder; mention flat spots and offer this.
@@ -998,7 +1031,7 @@ python scripts/upgrade_song.py "<song folder or CustomLevels>" --dry-run   # wha
 python scripts/upgrade_song.py "<song folder or CustomLevels>"             # --loudness, --length and --tail
 python scripts/upgrade_song.py "<song folder>" --mark-custom               # or --unmark-custom
 python scripts/upgrade_song.py "<song folder or CustomLevels>" --cover     # a cover square and 256-512 px
-python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the latest run, put back
+python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the latest run, put back (--dry-run: what it would)
 ```
 - **`--loudness`**: the game plays its own songs at -11 LUFS and turns every custom song down 5 dB,
   as if it were at -6. A custom song made quieter or louder than that sounds quieter or louder
@@ -1010,12 +1043,15 @@ python scripts/upgrade_song.py "<song folder or CustomLevels>" --undo      # the
   analysis come along (no new separation). `python scripts/loudness.py "<folder>"` measures songs
   without changing them (`vs_game_songs_db`: how much louder (+) or quieter (-) than the game's own).
   A song whose loudness falls inside the song (a quiet verse, a breakdown) keeps that: it is how the
-  artist made it, and the game's own songs do the same.
+  artist made it, and the game's own songs do the same. Audio that is not Ogg (a `.wav`, `.mp3`)
+  goes into a new `.egg` file that Info.dat names; the song's build record follows the new file
+  (nothing moved in time), so `audit.py` keeps reading it.
 - **`--length`**: the game shows a song's length in the song list only for an Info.dat in the v4
   format. This writes Info.dat v4 (with AudioData.dat and an empty lightshow file it needs) and
   leaves every level file as it is: the game reads v2 and v3 level files under a v4 Info.dat as
   before (their own lights and tempo). Needs Beat Saber 1.34.5 or later (`game.py`); when the
-  version cannot be found it stops with exit code 3: ask the user which version they play.
+  version cannot be found it stops with exit code 3: ask the user which version they play. The
+  mods' data in Info.dat (labels, needed mods, contributors) keeps its meaning under v4's names.
 - **`--tail`**: the game's own songs end about a second after their music is last heard (at most
   2.6 s); many custom songs go on for several seconds of a fade-out nobody hears any more, a long
   ring or noise, with nothing to play. This ends the song 1.5 s after its music is last heard (30 dB

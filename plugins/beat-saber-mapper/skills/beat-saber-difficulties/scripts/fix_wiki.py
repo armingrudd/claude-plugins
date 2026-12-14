@@ -461,7 +461,10 @@ def fix_level(song, lvl) -> tuple[dict | None, dict, list[str]]:
                                 continue
 
                             def apply(p=p, q=q, dd=dd, cx=cx, cy=cy, rest=rest):
-                                if W.chained(p) and p.d not in (8, dd):
+                                # (a chain's first block keeps its cut: its links go its way. Until 1.9.1 the
+                                # block already on the stack's other spot was turned even when a chain starts
+                                # on it, its links left pointing the old way)
+                                if any(W.chained(n) and n.d not in (8, dd) for n in (p, q)):
                                     return None
                                 u = [W.remove(n) for n in rest]
                                 if p.d not in (8, dd):
