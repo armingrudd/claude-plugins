@@ -10867,6 +10867,60 @@ def songbuild_r3_into_round_checks() -> list[str]:
     return fails
 
 
+def songbuild_r3_model_wrong_checks() -> list[str]:
+    """beat_model.on_beat where the model is wrong for a while (made-up onsets, faked model): a model whose beat wavers,
+    used by its downbeats, has them half a beat off the kick from 16 s to 30 s, where the tracked beat sits on the kick
+    and the separated drums; the mix alone can't tell (beats and off-beats alike). The beat stays on the kick there
+    (prior_wrong: the model's beats not followed in those windows). A model right on the kick where the drums part's
+    hi-hats sit on the off-beats (the tracked beat on them) still pulls the beat onto the kick. Until 1.9.3 the
+    model's downbeats were followed everywhere, and the beat went half a beat off the kick there."""
+    import types
+    import beat_model as BM
+    import vocals as V
+    fails = []
+    hop, dur, per = 0.01, 44.0, 0.5
+    n = int(dur / hop)
+    kick = 1.0 + per * np.arange(int((dur - 2.0) / per))
+    off = kick + per / 2
+    rng = np.random.default_rng(3)
+
+    def spikes(ts, v):
+        f = np.zeros(n)
+        i = np.round(np.asarray(ts) / hop).astype(int)
+        f[i[(i >= 0) & (i < n)]] = v
+        return f
+    sp = [0.4, 0.6, 0.45, 0.55, 1.0, 1.0] * (len(kick) // 4)    # (no level of the song's beat holds)
+    bt = kick[0] + 0.02 + per * np.concatenate([[0.0], np.cumsum(sp)])
+    bt = bt[bt < kick[-1] + 0.1]
+    real = BM.beats
+    try:
+        for hats in (False, True):
+            lev = np.ones(n)
+            drums = spikes(off, 1.0) + spikes(kick, 0.4) if hats else spikes(kick, 1.0) + spikes(off, 0.4)
+            parts = {"drums": V.Part("drums", hop, drums, np.zeros(n), lev, kick),
+                     "other": V.Part("other", hop, np.zeros(n), np.zeros(n), lev, [])}
+            a = types.SimpleNamespace(flux=spikes(kick, 0.5) + spikes(off, 0.5) + 0.2 * rng.random(n),
+                                      flux_low=spikes(kick, 1.0) + 0.05 * rng.random(n), hop_s=hop, duration=dur,
+                                      parts=parts)
+            inside = (kick >= 16.0) & (kick < 30.0)
+            raw = np.where(inside & (not hats), kick, off)
+            db = kick[::4] + 0.02
+            if not hats:
+                db = np.where((db >= 16.0) & (db < 30.0), db + per / 2, db)
+            BM.beats = lambda src, db=db: (bt, db)
+            got, how = BM.on_beat(a, Path("made-up.wav"), 120.0, raw)
+            sel = kick[(kick > 3.0) & (kick < 40.0)] if hats else kick[(kick >= 17.0) & (kick < 29.0)]
+            on = float(np.mean(np.abs(np.asarray(got)[None, :] - sel[:, None]).min(axis=1) < 0.03))
+            if how.get("status") != "used" or on < 0.9:
+                fails.append(f"model wrong: {'a model right on the kick under off-beat hi-hats' if hats else 'downbeats half a beat off the kick for a while'}: "
+                             f"{on:.0%} of the beats on the kick ({how.get('status')}, {how.get('not_followed')})")
+    finally:
+        BM.beats = real
+    print("model wrong: its downbeats not followed where they sit off the kick and the drums; a model on the kick "
+          "under off-beat hi-hats still followed" if not fails else "model wrong: FAILED")
+    return fails
+
+
 def studio_grid_checks() -> list[str]:
     """A studio band's beat (create_song.studio_beats): where the song's sounds keep one place in the beat over
     the song, the tracked beats are its one grid's, at the place most of the beats' sounds are
@@ -16513,6 +16567,7 @@ def main() -> int:
         fails += songbuild_r2_tempo_inner_checks()
         fails += songbuild_r3_tempo_drums_checks()
         fails += songbuild_r3_into_round_checks()
+        fails += songbuild_r3_model_wrong_checks()
         fails += tempo_map_file_checks(wav, Path(tmp))
         fails += fade_end_checks(wav, Path(tmp))
         fails += move_wall_checks()
