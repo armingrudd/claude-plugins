@@ -46,7 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
-from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, WALL_HIDE_S, WALL_REACH_S, _version_of, blocked_entry,  # noqa: E402
+from bsmap import (DIFFS, DIR_NAMES, DIR_VEC, WALL_HIDE_S, WALL_REACH_S, _version_of, arc_end_spots, blocked_entry,  # noqa: E402
                    default_njs, arm_cross, half_jump_beats, load_song, mode_entry_window, wall_covers, wall_hides,
                    wall_keeps_out)
 import elements as E  # noqa: E402
@@ -65,6 +65,9 @@ MAX_AUDIO_MB = 40
 PAGE_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; "
             "media-src 'self' blob:; connect-src 'self' blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'")
 FLOW_RESET_S = 0.75   # less time than this to cut the same way again counts as a flow break
+DOT_FRESH_S = 2.0     # a dot this long after the hand's last swing is a fresh swing, cut either way; sooner it is
+#                       the swing the flow needs (metrics.parity_breaks' max_gap, as check.py counts the flow)
+OPPOSITE = {0: 1, 1: 0, 2: 3, 3: 2, 4: 7, 7: 4, 5: 6, 6: 5}   # the cut the other way (up / down, up-left / down-right...)
 
 
 def _g(d: dict, k: str, default=0):
@@ -106,9 +109,10 @@ def arcs_and_chains(raw: dict) -> tuple[list[dict], list[dict]]:
     return arcs, chains
 
 
-# wrong in any level (everything else is a style choice in human maps): a block in a wall, two
-# blocks on one spot, a bomb on a block, and blocks out of time with the music (timing.py)
-ALWAYS_ERRORS = {"wall", "spot", "bomb", "silent", "offbeat", "drift"}
+# wrong in any level (everything else is a style choice in human maps), as check.py reports them: a block
+# in a wall or outside the grid, two blocks on one spot, a bomb on a block, a red block in a One Saber
+# level, and blocks out of time with the music (timing.py)
+ALWAYS_ERRORS = {"wall", "grid", "spot", "bomb", "red", "silent", "offbeat", "drift", "offplace"}
 
 
 def timing_problems(lvl, tf: dict | None) -> list[tuple]:
@@ -127,6 +131,8 @@ def timing_problems(lvl, tf: dict | None) -> list[tuple]:
         text = ("No sound under this block (it should sit on a hit or a sung syllable)" if o["kind"] == "silent"
                 else f"Off the beat ({o['beat_ms']} ms) on a faint sound")
         out.append((o["kind"], at[0], text, at[1:]))
+    if tf.get("off_place"):            # (the first level built from the audio: where its blocks sit, as check.py)
+        out.append(("offplace", notes[0], tf["off_place"][:1].upper() + tf["off_place"][1:], ()))
     dr = tf.get("drift") or {}
     if dr.get("whole") is not None:
         out.append(("drift", notes[0], f"The whole level is {TM.describe_lag(dr['whole'])} against the music", ()))
@@ -217,19 +223,27 @@ def arc_block(notes: list, s: dict, tail: bool = False):
                                                           key=lambda n: abs(n.b - b), default=None)
 
 
-def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | None = None) -> list[dict]:
+def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | None = None, *, song=None,
+                  duration: float | None = None) -> list[dict]:
     """What a reviewer should look at, each tied to its moment and blocks (indices into
-    lvl.notes): the checks of check.py, pinned to the block so the page can mark it. `timing`:
-    the level's timing findings (check.timing_findings), when the song's audio was measured;
-    `blades`: the level's sabers (sabers.level_blades), for bombs on a saber's path; `bpm`: the
-    song's tempo, for One Saber blocks hidden on screen behind a nearer one (view.py); not given,
-    the tempo of the song that timed the level (Level.bpm).
+    lvl.notes): the problems check.py reports for a level (check_marks says which of its notes are
+    left out), pinned to the block so the page can mark it, and the preview's own flow breaks (a
+    hand cutting the same way again within FLOW_RESET_S) and bombs on an arc's path. `timing`: the
+    level's timing findings
+    (check.timing_findings), when the song's audio was measured; `blades`: the level's sabers
+    (sabers.level_blades), for bombs on a saber's path; `bpm`: the song's tempo, for One Saber
+    blocks hidden on screen behind a nearer one (view.py), sliders and NJS events; not given, the
+    song's (`song`) or the tempo of the song that timed the level (Level.bpm); `song`: the level's
+    song, for the moments of arcs and NJS events (without it they are read off the level's own
+    timed objects: level_clock); `duration`: the song's audio length (s), for objects after it.
 
-    Severity, as check.py rates them: "error" for what is wrong in any level (a block in a
-    wall, two blocks on one spot, a bomb on a block, blocks out of time with the music) and for
-    everything in a generated level (it promises to follow the strict rules); "style" for the
-    rest in human-made levels, where mappers break the strict rules on purpose."""
-    bpm = bpm or getattr(lvl, "bpm", None)
+    Severity, as check.py rates them: "error" for what is wrong in any level (ALWAYS_ERRORS: a
+    block in a wall or outside the grid, two blocks on one spot, a bomb on a block, a red block in
+    One Saber, blocks out of time with the music) and for everything in a generated level (it
+    promises to follow the strict rules); "style" for the rest in human-made levels, where mappers
+    break the strict rules on purpose."""
+    bpm = bpm or (song.bpm if song is not None else None) or getattr(lvl, "bpm", None)
+    sec = (lambda b: song.beat_to_sec(b, lvl.bpm_changes)) if song is not None else level_clock(lvl, bpm)
     notes = lvl.notes
     idx = {id(n): i for i, n in enumerate(notes)}
     out: list[dict] = []
@@ -249,20 +263,28 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             add("wallside", n, "A wall on the side this block's swing comes from (the saber goes through it)")
 
     # flow: one hand has to cut (nearly) the same way again with no time to bring the saber
-    # back (a reset). Turns of 90 degrees or more flow; slower resets are normal mapping.
+    # back (a reset). Turns of 90 degrees or more flow; slower resets are normal mapping. A dot is a
+    # swing too, the one the flow needs (the other way from the hand's cut before it), as the plugin
+    # builds levels and check.py counts the flow (metrics.parity_breaks): the cut after it must swing the
+    # other way from it; a dot the hand comes in on DOT_FRESH_S after its last swing is a fresh swing,
+    # either way. (Until 1.9.1 every dot was taken as either way: "down, dot, up" was not marked.)
     for c in (0, 1):
-        prev = None
+        prev = None                  # (the way the hand's last swing leaves, its last and first block's time, a dot's)
         for sw in (s for s in swings(notes) if s[0].c == c):
             d = swing_dir(sw)
             if d == 8:
-                prev = None          # a dot can be hit either way
+                fresh = prev is None or sw[0].t - prev[2] >= DOT_FRESH_S
+                prev = None if fresh else (OPPOSITE[prev[0]], sw[-1].t, sw[0].t, prev[0])
                 continue
             if prev is not None and sw[0].t - prev[1] < FLOW_RESET_S:
                 (x0, y0), (x1, y1) = DIR_VEC[prev[0]], DIR_VEC[d]
                 if x0 * x1 + y0 * y1 > 0.01:       # less than 90 degrees apart
-                    add("flow", sw[0], f"{'Left' if c == 0 else 'Right'} hand cuts {DIR_NAMES[prev[0]]} then {DIR_NAMES[d]} "
-                                       f"{sw[0].t - prev[1]:.2f} s later (no time to reset)")
-            prev = (swing_exit_dir(sw), sw[-1].t)     # (a flick leaves the way its last block is cut)
+                    hand, gap = "Left" if c == 0 else "Right", sw[0].t - prev[1]
+                    add("flow", sw[0], f"{hand} hand cuts {DIR_NAMES[prev[0]]} then {DIR_NAMES[d]} {gap:.2f} s later (no time to reset)"
+                        if prev[3] is None else
+                        f"{hand} hand's dot is cut {DIR_NAMES[prev[0]]} (the other way from the {DIR_NAMES[prev[3]]} cut before it), "
+                        f"then it cuts {DIR_NAMES[d]} {gap:.2f} s later (no time to reset)")
+            prev = (swing_exit_dir(sw), sw[-1].t, sw[0].t, None)     # (a flick leaves the way its last block is cut)
     # blocks inside a wall (in_wall: check.py's rule)
     for n in notes:
         if any(in_wall(w, n) for w in near.at(n.t)):
@@ -341,8 +363,150 @@ def find_problems(lvl, timing: dict | None = None, blades=None, bpm: float | Non
             side = "left" if c == 0 else "right"
             add("bombpath", n, f"A bomb {d:.2f} m from the {side} saber as it swings (generated bombs keep {SB.BLADE_CLEAR} m off)"
                 if why == "path" else f"A bomb the {side} saber cannot get around (it is cutting a block right there)", t=o.t)
+    check_marks(lvl, add, bpm, sec, duration)
     out.sort(key=lambda p: p["t"])
     return out
+
+
+def level_clock(lvl, bpm: float | None = None):
+    """Seconds for a beat of a timed level (Song.timeline) without its song: the line through its two
+    nearest timed objects (blocks, bombs, walls), `bpm` with one or none. Exact with one tempo, and
+    between objects with a tempo change between them only near it."""
+    pts: dict = {}
+    for o in (*lvl.notes, *lvl.bombs, *lvl.walls):
+        pts.setdefault(round(o.b, 6), o.t)
+    bs = sorted(pts)
+    ts = [pts[b] for b in bs]
+
+    def sec(b: float) -> float:
+        if len(bs) >= 2:
+            i = min(max(bisect.bisect_right(bs, b) - 1, 0), len(bs) - 2)
+            return ts[i] + (b - bs[i]) * (ts[i + 1] - ts[i]) / (bs[i + 1] - bs[i])
+        b0, t0 = (bs[0], ts[0]) if bs else (0.0, 0.0)
+        return t0 + (b - b0) * 60.0 / bpm if bpm else t0
+    return sec
+
+
+def check_marks(lvl, add, bpm: float | None, sec, duration: float | None = None) -> None:
+    """The marks for check.py's problems that are not marked above, by check.py's own rules (check_level),
+    each on its block, or at its moment where it has none (a wall's, a bomb's, an NJS event's). (Until
+    1.9.1 the page never marked them: a red block in a One Saber level, blocks outside the grid or turned off
+    their direction, multi-note hits and sliders against the wiki, NJS events, arcs ending with no block or
+    swinging the same way, more than five arcs at once, bombs where a hand reaches or stacked on one spot,
+    walls against the format's rules, a hot start, objects outside the song, and blocks built off the
+    music's beat.) check.py's notes (its warnings) are not marked: rates and shares over the whole level
+    (its quickest gaps, flow breaks and sharp turns per 100, swings on a sound, the top row's share, empty
+    stretches, how it rates and feels), bombs right next to a block, two hands cutting opposite ways in the
+    top row, hits that are not a stack, window or tower, a dot beside an arrow, towers one after another,
+    the song's end, NJS events in a human level; nor the song's own problems (Info.dat, its files, its
+    look) and the ladder's."""
+    import multihits as MH
+    import music_walls as MW
+    notes, d = lvl.notes, lvl.difficulty
+    by_b = sorted(notes, key=lambda n: n.b)
+    bb = [n.b for n in by_b]
+
+    def near_beat(b: float, tol: float) -> list:
+        return by_b[bisect.bisect_left(bb, b - tol):bisect.bisect_right(bb, b + tol)]
+
+    for n in notes:
+        if not (0 <= n.x <= 3 and 0 <= n.y <= 2):
+            add("grid", n, "Block outside the grid (lanes 0-3, rows 0-2)")
+    if lvl.characteristic == "OneSaber":                 # (One Saber turns the left saber off)
+        for n in notes:
+            if n.c == 0:
+                add("red", n, "A red block in a One Saber level: the left saber is off, it cannot be cut")
+    for n in notes:
+        if n.a % 45 if n.d == 8 else n.a:
+            add("turned", n, "A block turned off its direction (an arrow's angle offset must be 0, a dot's a multiple of 45)")
+    # multi-note hits and sliders (multihits.py, the mapping wiki and the ranking criteria)
+    hits = [(g, MH.shape(g)) for g in MH.groups(notes)]
+    runs = MH.sliders(notes, bpm) if bpm else []
+    for g, k in hits:
+        if k == "across":
+            add("hit", g[0], "One hand's blocks side by side across their cut (hitbox abuse)", g[1:])
+        elif k == "awkward":
+            add("hit", g[0], "One hand's arrows pointing different ways in one hit (an awkward curve)", g[1:])
+    if d == "Easy":
+        for g, _ in hits:
+            add("hit", g[0], "A multi-note hit on Easy (the mapping wiki: none on Easy)", g[1:])
+        for r in runs:
+            add("hit", r[0][0], "A slider on Easy (the mapping wiki: none on Easy)", [n for m in r for n in m][1:])
+    elif d in ("Normal", "Hard"):
+        for g, k in hits:
+            if len(g) >= 3 or k == "window":
+                add("hit", g[0], f"A {'window' if k == 'window' else 'hit of three blocks or more'} on {d} (the mapping wiki: "
+                                 "stacks and sliders two blocks long at most)", g[1:])
+        for r in runs:
+            if sum(len(m) for m in r) >= 3:
+                add("hit", r[0][0], f"A slider of three blocks or more on {d} (the mapping wiki: two at most)",
+                    [n for m in r for n in m][1:])
+    for r in runs:
+        f = MH.slider_faults(r, bpm)
+        if f:
+            add("slider", r[0][0], f"A slider breaking the ranking criteria's rules ({', '.join(f)})", [n for m in r for n in m][1:])
+    # NJS events (v4.1): within 25% of the base NJS, a smooth easing where blocks are in view, rises spread out
+    if bpm and lvl.raw and str(lvl.version).startswith("4"):
+        import njs_events as NE
+        nev = NE.read(lvl.raw)
+        if nev:
+            import timing as TM
+            base = lvl.njs if lvl.njs > 0.01 else default_njs(d)
+            hj_s = half_jump_beats(bpm, base, lvl.offset) * 60.0 / bpm
+            for f in NE.faults([(sec(b), p_, e_, d_) for b, p_, e_, d_ in nev], base, hj_s, TM.cut_times(notes)):
+                m = re.search(r" at (-?\d+(?:\.\d+)?) s", f)
+                add("njs", None, f"NJS events: {f}", t=float(m.group(1)) if m else sec(nev[0][0]))
+    # arcs: ending with no block of their colour (not running on into another arc), two blocks swinging the
+    # same way, more than five going at once for one hand
+    arcs = [{"b": hb, "c": c, "tb": tb, "x": h[0], "y": h[1], "tx": e[0], "ty": e[1]}     # (as check.py reads them: arc_ends)
+            for hb, c, tb, h, e in arc_end_spots(lvl.raw)] if lvl.raw else []
+    for s in arcs:
+        if not any(n.c == s["c"] and abs(n.b - s["tb"]) < 2e-3 for n in near_beat(s["tb"], 2e-3)) \
+                and not any(o["c"] == s["c"] and abs(o["b"] - s["tb"]) < 2e-3 for o in arcs):
+            add("arcend", arc_block(notes, s), "An arc that ends with no block (it reads as broken)", t=sec(s["tb"]))
+        if E.same_way_arcs(near_beat((s["b"] + s["tb"]) / 2, abs(s["tb"] - s["b"]) / 2 + 2e-3), [s]):
+            head = arc_block(notes, s)
+            add("arcway", head, "An arc whose two blocks swing the same way (the saber must come back along it with "
+                                "nothing to cut)", t=head.t if head is not None else sec(s["b"]))
+    for c in (0, 1):
+        going = 0
+        for b, step, i in sorted([(s["b"], 1, i) for i, s in enumerate(arcs) if s["c"] == c]
+                                 + [(s["tb"], -1, i) for i, s in enumerate(arcs) if s["c"] == c]):
+            going += step
+            if going > 5:
+                add("arcs", arc_block(notes, arcs[i]), f"More than five arcs going at once for the {'left' if c == 0 else 'right'} "
+                                                       "hand (the ranking criteria: five at most)", t=sec(b))
+                break
+    # bombs: where a hand reaches up for its next block; less than 20 ms after another on the same spot
+    by_t = sorted(notes, key=lambda n: n.t)
+    tt = [n.t for n in by_t]
+    for o in lvl.bombs:
+        n = E.in_reach(o.x, o.y, o.t, by_t[bisect.bisect_left(tt, o.t):bisect.bisect_right(tt, o.t + E.BOMB_REACH_S + 1e-6)])
+        if n is not None:
+            add("bombreach", n, "A bomb where a hand reaches for its next block", t=o.t)
+    last_at: dict = {}
+    for o in sorted(lvl.bombs, key=lambda o: o.t):
+        if (o.x, o.y) in last_at and o.t - last_at[(o.x, o.y)] < E.BOMB_STACK_S:
+            add("bombstack", None, "A bomb less than 20 ms after another on the same spot", t=o.t)
+        last_at[(o.x, o.y)] = o.t
+    # walls the map format and the ranking criteria rule out
+    for w in lvl.walls:
+        if w.d < 0 or w.w < 0 or w.h < 0:
+            add("badwall", None, "A wall with a negative length, width or height", t=w.t)
+        if w.w > 0 and w.h > 0 and 0 <= w.t_end - w.t < 0.015 and MW._moving(w):
+            add("badwall", None, "A wall to dodge that lasts under 15 ms", t=w.t)
+        if w.d > 0 and w.w > 0 and w.h > 0 and wall_covers(w, 1, 1) and wall_covers(w, 2, 1):
+            add("badwall", None, "A wall over both middle lanes, too low to crouch under", t=w.t)
+    # the first thing to hit or dodge at least 1.5 s in (no hot start), nothing before the song or after its audio
+    acts = ([(n.t, n) for n in notes] + [(o.t, None) for o in lvl.bombs] + [(w.t, None) for w in lvl.walls if MW._moving(w)])
+    if acts:
+        first = min(acts, key=lambda a_: a_[0])
+        if first[0] < 1.5:
+            add("hotstart", first[1], f"The first thing to hit or dodge comes {first[0]:.2f} s in (a hot start: the ranking "
+                                      "criteria ask 1.5 s at least, the mapping wiki plans about 2 s)", t=first[0])
+        for a_, n in acts:
+            if a_ < 0 or (duration and a_ > duration):
+                add("outside", n, "Before the song starts or after its audio ends (BeatSaver rejects such a map)", t=a_)
 
 
 def rating_and_movement(song, lvl) -> tuple[float | None, dict]:
@@ -1474,7 +1638,14 @@ def song_timing(song, levels: list) -> dict:
             return {}
         grid = TM.grid_of(music, song.bpm)
         ht = TM.human_timed(levels)
-        return {id(lv): timing_findings(song, lv, music, grid, lv.generated and id(lv) not in ht) for lv in levels if lv.notes}
+        out = {id(lv): timing_findings(song, lv, music, grid, lv.generated and id(lv) not in ht) for lv in levels if lv.notes}
+        # (the easiest Standard level built from the audio: where its blocks sit on the music's beat, as check.py
+        # judges it; until 1.9.1 not marked)
+        first = next((lv for lv in sorted(levels, key=lambda lv: DIFFS.index(lv.difficulty) if lv.difficulty in DIFFS else 99)
+                      if lv.characteristic == "Standard" and lv.generated and id(lv) not in ht and lv.notes), None)
+        if first is not None:
+            out[id(first)]["off_place"] = TM.off_place(TM.cut_times(first.notes), grid)
+        return out
     except Exception as e:                      # (a nice-to-have: say so, show the rest)
         print(f"timing not measured: {e}", file=sys.stderr)
         return {}
@@ -1538,7 +1709,20 @@ def njs_events_s(song, lvl) -> list:
     return [[round(song.beat_to_sec(b, lvl.bpm_changes), 4), p, e, d] for b, p, e, d in NE.read(lvl.raw)]
 
 
-def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
+def audio_length(song) -> float | None:
+    """The song's audio length in seconds, as check.py takes it for objects after the audio ends: None
+    without the audio file (or the libraries), or with a v2 song time offset."""
+    p = song_audio(song)
+    if p is None or song.song_offset:
+        return None
+    try:
+        import soundfile as sf
+        return float(sf.info(str(p)).duration)
+    except Exception:  # noqa: BLE001  (an unreadable file: check.py says so)
+        return None
+
+
+def level_data(song, lvl, timing: dict | None = None, blades=None, duration: float | None = None) -> dict:
     sec = lambda b: round(song.beat_to_sec(b, lvl.bpm_changes), 4)  # noqa: E731
     njs = lvl.njs if lvl.njs > 0.01 else default_njs(lvl.difficulty)
     hj_s = half_jump_beats(song.bpm, njs, lvl.offset) * 60.0 / song.bpm
@@ -1564,7 +1748,7 @@ def level_data(song, lvl, timing: dict | None = None, blades=None) -> dict:
         "walls": [[round(w.t, 4), round(w.t_end, 4), w.x, w.y, w.w, w.h] for w in lvl.walls if w.d > 0 and w.w and w.h],
         "arcs": arcs,
         "chains": chains,
-        "problems": find_problems(lvl, timing, blades, song.bpm),
+        "problems": find_problems(lvl, timing, blades, song.bpm, song=song, duration=duration),
         "rated": rated,
         "move": move,
         "colors": level_colors(song, lvl),
@@ -1664,6 +1848,7 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
         raise SystemExit("This song has no levels the preview can play (Standard, One Saber, No Arrows or Lawless).")
     timings = song_timing(song, levels)
     blades = song_blades(song, levels)
+    length = audio_length(song)
     data = {
         "title": song.title or song.folder.name,
         "artist": song.artist,
@@ -1672,7 +1857,7 @@ def build_page(folder: str | Path, difficulty: str | None = None, with_audio: bo
         # same address later starts afresh, on the first level and at the start)
         "song": f"{zlib.crc32(song.folder.resolve().name.encode('utf-8')):08x}",
         "bpm": song.bpm,
-        "levels": [level_data(song, lv, timings.get(id(lv)), blades.get(id(lv))) for lv in levels],
+        "levels": [level_data(song, lv, timings.get(id(lv)), blades.get(id(lv)), length) for lv in levels],
         "live": bool(audio_url),
     }
     shows: dict = {}

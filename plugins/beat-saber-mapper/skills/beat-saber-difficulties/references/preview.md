@@ -37,8 +37,11 @@ What `preview.py` shows (SKILL.md section F has the commands and the review loop
   · count of style notes; a review panel with stats (blocks per second, busiest 16/8/4 beats, swings
   per second, speed, reaction time, cut turns: degrees a cut turns from swinging straight back, part
   of the rating; saber travel: lanes and rows the hands move a second, for comparison) and the
-  **problems list** (click one to jump there); problem blocks pulse yellow and are marked on the
-  timeline. Besides the playing rules the review measures each level's timing against the song
+  **problems list** (click one to jump there): every problem check.py reports for the level, by its
+  own rules, and the page's own flow breaks (SKILL.md section F lists them, and check.py's notes it
+  leaves out); problem blocks pulse yellow and are marked on the
+  timeline (a wall's, a bomb's or an NJS event's problem has no block: its moment is marked). Besides
+  the playing rules the review measures each level's timing against the song
   (`timing.py`, as check.py does): blocks with no sound under them and blocks off the beat on a faint
   sound (in levels made from the audio), and a level or a stretch of it that comes early or late (in
   any level: both an error); the first page of a song takes a few seconds longer while its audio is

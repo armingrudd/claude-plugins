@@ -283,7 +283,9 @@ const DIR_VEC = [[0, 1], [0, -1], [-1, 0], [1, 0], [-0.7071, 0.7071], [0.7071, 0
 const COLORS = [[232, 67, 74], [59, 140, 240]];
 const rgb = (c, k = 1, a = 1) => `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${a})`;
 const KIND = { flow: "Flow break", wall: "Block in a wall", spot: "Two blocks on one spot", clash: "Hands swing into each other", crossed: "Crossed hands", blocked: "Swing blocked by another block", bomb: "Bomb on a block", bombpath: "Bomb on a saber's path", hidden: "Hidden behind a wall", reach: "Out of reach behind a wall", arc: "Arc through a block", arcbomb: "Bomb on an arc path",
-               vision: "Hidden behind a block", view: "Hidden on screen behind a nearer block", cross: "Quick crossover", wallside: "Wall on the swing's side", silent: "No sound under the block", offbeat: "Off the beat", drift: "Out of sync" };
+               vision: "Hidden behind a block", view: "Hidden on screen behind a nearer block", cross: "Quick crossover", wallside: "Wall on the swing's side", silent: "No sound under the block", offbeat: "Off the beat", drift: "Out of sync",
+               grid: "Block outside the grid", red: "Red block in One Saber", turned: "Block turned off its direction", hit: "Multi-note hit against the wiki", slider: "Slider against the ranking rules", njs: "NJS event against the wiki",
+               arcend: "Arc ending with no block", arcway: "Arc swinging the same way", arcs: "More than five arcs at once", bombreach: "Bomb where a hand reaches", bombstack: "Bombs on one spot", badwall: "Wall against the rules", hotstart: "Hot start", outside: "Outside the song", offplace: "Blocks off the music's beat" };
 
 const $ = id => document.getElementById(id);
 // the usual difficulty colours (as on BeatSaver): Easy green, Normal blue, Hard orange, Expert red, Expert+ purple

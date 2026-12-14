@@ -7158,6 +7158,112 @@ def preview_r1_tempo_checks() -> list[str]:
     return fails
 
 
+def preview_r1_check_mark_checks() -> list[str]:
+    """1.9.1, the preview's audit: every problem check.py reports for a level is marked on the page too, on
+    its block or at its moment (made-up generated levels, 120 BPM: a block outside the grid, a red block in
+    One Saber, a turned block, hits across their cut and on Easy, a slider with an arrow after a dot, NJS
+    events past the wiki's limit, an arc ending with no block, an arc between two down cuts, six arcs at once,
+    a bomb where a hand reaches, bombs stacked on one spot, a wall with a negative width, a hot start, a block
+    before the song; and blocks built off the music's beat, from the timing findings)."""
+    import preview as PV
+    stats = json.loads(check.STATS_PATH.read_text(encoding="utf-8"))
+    fails = []
+    flow = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(8, 40)]   # (the blue hand alone, flowing)
+
+    def arc(b, x, y, d, tb, tx, ty, tc, c=0):
+        return {"b": b, "c": c, "x": x, "y": y, "d": d, "mu": 1, "tb": tb, "tx": tx, "ty": ty, "tc": tc, "tmu": 1, "m": 0}
+    cases = [
+        ("grid", "Expert", flow + [(20.5, 4, 0, 0, 1)], {}, "outside the grid"),
+        ("red", "Expert", flow + [(20.5, 0, 0, 0, 1)], {"mode": "OneSaber"}, "red blocks in a One Saber level"),
+        ("turned", "Expert", flow + [(17.0, 0, 0, 0, 1, 10)], {}, "turned off their direction"),
+        ("hit", "Expert", flow + [(20.5, 0, 1, 0, 1), (20.5, 1, 1, 0, 1)], {}, "side by side across their cut"),
+        ("hit", "Easy", flow + [(20.5, 0, 0, 0, 1), (20.5, 0, 1, 0, 1)], {}, "multi-note hits or sliders on Easy"),
+        ("slider", "Expert", flow + [(20.5, 0, 2, 0, 8), (20.5625, 0, 1, 0, 1), (20.625, 0, 0, 0, 8)], {}, "an arrow after a dot"),
+        ("njs", "Expert", flow, {"v4": True, "njs": {"njsEvents": [{"b": 16.0, "i": 0}], "njsEventData": [{"p": 0, "e": 1, "d": 6.0}]}},
+         "NJS events: the NJS is"),
+        ("arcend", "Expert", flow + [(20.0, 0, 0, 0, 1)], {"arcs": [arc(20.0, 0, 0, 1, 22.0, 1, 2, 0)]}, "arcs that end with no block"),
+        ("arcway", "Expert", flow + [(20.0, 0, 0, 0, 1), (22.0, 0, 0, 0, 1)], {"arcs": [arc(20.0, 0, 0, 1, 22.0, 0, 0, 1)]},
+         "arcs whose two blocks swing the same way"),
+        ("arcs", "Expert", flow + [(20.0 + k / 4, 0, 0, 0, 1 if k % 2 == 0 else 0) for k in range(6)] + [(30.0, 0, 0, 0, 1)],
+         {"arcs": [arc(20.0 + k / 4, 0, 0, 1 if k % 2 == 0 else 0, 30.0, 0, 0, 1) for k in range(6)]}, "arcs going at once for the left hand"),
+        ("bombreach", "Expert", flow + [(21.0, 0, 1, 0, 1)], {"bombs": [(20.0, 1, 1)]}, "bombs where a hand reaches"),
+        ("bombstack", "Expert", flow, {"bombs": [(20.5, 0, 0), (20.51, 0, 0)]}, "bombs less than 20 ms after another"),
+        ("badwall", "Expert", flow, {"walls": [(20.0, 0, 0, 1.0, -1, 1)]}, "walls with a negative length, width or height"),
+        ("hotstart", "Expert", [(2.0, 3, 0, 1, 0)] + flow, {}, "hot start"),
+        ("outside", "Expert", [(-1.0, 3, 0, 1, 0)] + flow, {}, "before the song starts"),
+        ("outside", "Expert", flow + [(130.0, 0, 0, 0, 1)], {}, "after its audio ends"),
+    ]
+    for kind, diff, notes, extra, said_part in cases:
+        mode = extra.get("mode", "Standard")
+        if extra.get("v4"):
+            from bsmap import v3_to_v4
+            raw = v3_to_v4(_v3(notes), {"version": "4.1.0", **extra["njs"]})
+        else:
+            raw = _v3([n[:5] for n in notes], bombs=extra.get("bombs", ()), walls=extra.get("walls", ()), arcs=extra.get("arcs", ()))
+            for o, n in zip(raw["colorNotes"], notes):
+                if len(n) > 5:
+                    o["a"] = n[5]
+        with tempfile.TemporaryDirectory() as tmp:
+            song = _mini_song(Path(tmp) / "Zq", {diff: (f"{diff}{mode}.generated.dat", raw)})
+            if mode != "Standard":
+                info = json.loads((song.folder / "Info.dat").read_text(encoding="utf-8"))
+                info["_difficultyBeatmapSets"][0]["_beatmapCharacteristicName"] = mode
+                (song.folder / "Info.dat").write_text(json.dumps(info), encoding="utf-8")
+                song = load_song(song.folder)
+            lv = song.levels[0]
+            kw = {"duration": 60.0} if "duration" in PV.find_problems.__code__.co_varnames else {}
+            got = PV.find_problems(lv, bpm=song.bpm, song=song, **kw) if kw else PV.find_problems(lv, bpm=song.bpm)
+            got_clock = PV.find_problems(lv, bpm=song.bpm, **kw)      # (no song: the level's own clock)
+            r = check.check_level(song, lv, stats, None, duration=60.0)
+        told = any(said_part in x for x in r["problems"])
+        marked = [p for p in got if p["kind"] == kind and p["sev"] == "error"]
+        marked_clock = [p for p in got_clock if p["kind"] == kind]
+        if not told or not marked or len(marked_clock) != len(marked):
+            fails.append(f"preview r1: {kind} ({diff} {mode}): check.py {'reports' if told else 'does not report'} it "
+                         f"({said_part!r}), the preview marks it {len(marked)} times ({len(marked_clock)} on the level's clock)")
+    # objects after the song's audio, on the page: build_page measures the audio's length as check.py does
+    import re
+    import numpy as np
+    import soundfile as sf
+    with tempfile.TemporaryDirectory() as tmp:
+        rows = [(float(b), 3, 0, 1, 1 if b % 2 == 0 else 0) for b in range(4, 11)] + [(14.0, 0, 0, 0, 1)]
+        song = _mini_song(Path(tmp) / "Zq", {"Expert": ("ExpertStandard.generated.dat", _v3(rows))})
+        sf.write(str(song.folder / "song.egg"), np.full((6 * 8000, 1), 0.01, dtype="float32"), 8000, format="OGG", subtype="VORBIS")
+        html, _ = PV.build_page(song.folder, with_audio=False)
+        data = json.loads(re.search(r"const SONG = (\{.*?\});\n", html).group(1))
+        got = [p["t"] for lv in data["levels"] for p in lv["problems"] if p["kind"] == "outside"]
+        if got != [7.0]:
+            fails.append(f"preview r1: the page marks objects after a 6 s song's audio at {got}, meant [7.0]")
+    # blocks built off the music's beat (timing.off_place, from the timing findings check.py's main adds)
+    from bsmap import Level
+    lv = Level("Expert", "Standard", "ExpertStandard.generated.dat", "3.3.0", 16, 0, [_cube(5.0, 1, 0, 0, 1)], [], [])
+    got = PV.timing_problems(lv, {"off_time": [], "drift": {}, "off_place": "its blocks sit on the half beats of the music's beat"})
+    if [k for k, *_ in got] != ["offplace"] or "offplace" not in PV.ALWAYS_ERRORS:
+        fails.append(f"preview r1: blocks built off the music's beat are not marked ({got})")
+    return fails
+
+
+def preview_r1_flow_dot_checks() -> list[str]:
+    """1.9.1, the preview's audit: the flow mark takes a dot as the swing the flow needs, as the plugin's docs
+    and check.py count the flow (the cut after it swings the other way from it), and a dot the hand comes in
+    on after a rest of 2 s as a fresh swing (made-up generated Expert, 120 BPM: the red hand alone)."""
+    import preview as PV
+    from bsmap import Level
+    fails = []
+    for name, cuts, flagged in (("down, dot, up", [(8.0, 1), (9.0, 8), (10.0, 0)], True),
+                                ("down, dot, down", [(8.0, 1), (9.0, 8), (10.0, 1)], False),
+                                ("down, dot 1 s later, up right after it", [(8.0, 1), (10.0, 8), (10.5, 0)], True),
+                                ("down, a rest, dot, up", [(8.0, 1), (14.0, 8), (15.0, 0)], False),
+                                ("down, dot, dot, down", [(8.0, 1), (9.0, 8), (10.0, 8), (11.0, 1)], True),
+                                ("down, up", [(8.0, 1), (9.0, 0)], False)):
+        notes = [_cube(b / 2, 1, 0, 0, d) for b, d in cuts]
+        lv = Level("Expert", "Standard", "ExpertStandard.generated.dat", "3.3.0", 16, 0, notes, [], [])
+        got = [p for p in PV.find_problems(lv, bpm=120.0) if p["kind"] == "flow"]
+        if bool(got) != flagged:
+            fails.append(f"preview r1: flow {name}: marked {[p['text'] for p in got]}, meant {'a flow break' if flagged else 'none'}")
+    return fails
+
+
 def preview_light_checks() -> list[str]:
     """preview.py's scene lights: each environment's own layout of basic lights (a newer environment's
     lights and switches by the game's names; the classic types in a classic one), the roles light
@@ -9358,6 +9464,8 @@ def main() -> int:
         fails += preview_r1_wall_index_checks()
         fails += preview_r1_arc_bomb_checks()
         fails += preview_r1_tempo_checks()
+        fails += preview_r1_check_mark_checks()
+        fails += preview_r1_flow_dot_checks()
         fails += pair_arc_checks()
         fails += voice_arc_keep_checks()
         fails += template_line_checks()
