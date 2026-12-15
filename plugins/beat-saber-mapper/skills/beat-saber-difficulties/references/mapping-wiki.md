@@ -296,7 +296,8 @@ Expert up, its reaction time from the human maps of its difficulty (`references/
 24-30 m (the downmapping guide's range, below; `bsmap.reaction_in_range`): at NJS 10 the two meet only
 at 1200 ms and 24 m, so Easy to Hard get 1200 ms at most where the official maps use 1.28-1.33 s, and
 Expert+ keeps about 0.6-0.7 s (the long band: at its NJS 24 m needs that); the spawn offset follows by
-the game's own rule (`bsmap.offset_for_reaction`).
+the game's own rule (`bsmap.offset_for_reaction`). Every level's NJS then stays in its difficulty's range (`bsmap.NJS_RANGE`: 10, 11-12,
+12-14, 14-17, 16-19), a step above the level below it (`fix_speed.py` for an existing song).
 
 **NJS events** (format 4.1): change the speed only with a purpose (calmer, floatier blocks in a calm
 part), within ±25% of the base, eased smoothly where blocks are in view, rises spread out (a quick

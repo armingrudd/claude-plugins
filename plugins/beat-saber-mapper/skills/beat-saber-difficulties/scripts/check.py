@@ -523,6 +523,21 @@ def look_findings(song) -> tuple[list[str], list[str]]:
 LONG_INTRO_S = 10.0   # an intro this long with nothing to do: the mapping wiki recommends trimming it
 
 
+def info_texts(song) -> list[tuple[str, str]]:
+    """(what, text) for the names the game shows: the title, subtitle, artist and the mappers and lighters."""
+    i = song.info
+    if song.info_version.startswith("4"):
+        s_ = i.get("song") or {}
+        out = [("title", s_.get("title")), ("subtitle", s_.get("subTitle")), ("artist", s_.get("author"))]
+        for e in i.get("difficultyBeatmaps") or []:
+            au = e.get("beatmapAuthors") or {}
+            out += [("mapper", m) for m in au.get("mappers") or []] + [("lighter", m) for m in au.get("lighters") or []]
+    else:
+        out = [("title", i.get("_songName")), ("subtitle", i.get("_songSubName")), ("artist", i.get("_songAuthorName")),
+               ("mapper", i.get("_levelAuthorName"))]
+    return list(dict.fromkeys((w, t) for w, t in out if isinstance(t, str) and t.strip()))
+
+
 def intro_note(levels) -> str | None:
     """A note when even the levels' first thing to hit or dodge comes after a long intro (LONG_INTRO_S):
     the mapping wiki recommends trimming a long, uneventful intro so the first blocks come within about
@@ -632,6 +647,26 @@ def main(argv=None):
             if rhi - rlo < MIN_STEP:
                 ladder_notes.append(f"{shown}{lo} ({rlo:.2f}) and {hi} ({rhi:.2f}) are "
                                     f"{'out of order' if rhi < rlo else 'about the same level'}: ladder.py evens the ladder")
+    # each mode's note speeds: in the difficulty's range and a step faster than the level below
+    # (bsmap.NJS_RANGE): a level the plugin made out of them is a problem, a mapper's or an official one a note
+    for mode in (dict.fromkeys(lv.characteristic for lv in song.levels) if not wanted else ()):
+        lvs = sorted((lv for lv in song.levels if lv.characteristic == mode), key=lambda lv: DIFF_RANK.get(lv.difficulty, 0))
+        for i, why in bsmap.speed_faults([(lv.difficulty, lv.njs) for lv in lvs]):
+            lv = lvs[i]
+            r = next((r for r in results if r["difficulty"] == lv.difficulty
+                      and r.get("characteristic", "Standard") == mode), None)
+            if lv.generated and r is not None:
+                r["problems"].append(f"{why} (fix_speed.py)")
+            else:
+                ladder_notes.append(f"{'' if mode == 'Standard' else mode + ' '}{lv.difficulty}: {why} "
+                                    "(fix_speed.py --all-levels)")
+    # the song's names as the song list shows them: a letter the game's font has not is a "?" there
+    if not wanted:
+        for what, text in info_texts(song):
+            gone = bsmap.undrawn(text)
+            if gone:
+                song_notes.append(f"the song list shows \"?\" for {gone} in the {what} ({text}): write it in Latin letters "
+                                  f"in Info.dat (bsmap.game_text: {bsmap.game_text(text)})")
     bad = bool(info_problems) or any(r["problems"] for r in results)
     if args.json:
         print(json.dumps({"song": song.folder.name, "shift_s": bsmap.audio_shift(song.folder),

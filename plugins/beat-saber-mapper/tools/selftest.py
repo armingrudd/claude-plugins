@@ -2016,6 +2016,93 @@ def m192_dot_reading_checks() -> list[str]:
     return fails
 
 
+def m194_checks(song, tmp: Path) -> list[str]:
+    """1.9.4: every level's note speed in its difficulty's range and a step faster than the one below
+    (bsmap.speed_ladder; the generator's levels, check.py's notes, fix_speed.py and its --undo), the jump held to
+    the wiki's limits when a speed changes; a two-hand hit cut towards each other in one lane is a clash
+    (bsmap.vertical_clash, fix_cubes' rule too); Cyrillic and Greek names in Latin letters for the game's font.
+    Made-up names."""
+    import json as _json
+    import bsmap as B
+    import check
+    import fix_cubes as FC
+    import fix_speed as FS
+    fails = []
+    lad = B.speed_ladder([("Easy", 10, True), ("Normal", 10, True), ("Hard", 10, True), ("Expert", 14.5, True),
+                          ("ExpertPlus", 21, True)])
+    if lad != [10.0, 11.0, 12.0, 14.5, 19.0]:
+        fails.append(f"speed: an official-like ladder 10/10/10/14.5/21 became {lad}")
+    if B.speed_ladder([("Normal", 12, True), ("Hard", 12, True)]) != [12.0, 13.0]:
+        fails.append("speed: a Hard as fast as its Normal is not a step faster")
+    if B.speed_ladder([("Normal", 11, True), ("Hard", 13, True), ("Expert", 16, True)]) != [11.0, 13.0, 16.0]:
+        fails.append("speed: a ladder in range was changed")
+    if B.speed_ladder([("Hard", 16, False), ("Expert", 15, True)]) != [16.0, 17.0]:
+        fails.append("speed: a level is not fitted above a kept level below it")
+    if [i for i, _ in B.speed_faults([("Easy", 10), ("Normal", 11), ("Hard", 11), ("Expert", 20)])] != [2, 3]:
+        fails.append("speed: speed_faults misses a level")
+    for bpm, n0, o0, n1 in ((120, 10, 0.5, 11), (90, 10, 1.0, 12), (128, 18, -0.5, 17), (174, 10, 2.0, 12), (75, 21, 0, 19)):
+        off = B.jump_for_speed(bpm, n0, o0, n1)
+        jd, rt = B.jump_distance(bpm, n1, off), B.reaction_time_ms(bpm, n1, off)
+        if not 24.0 <= jd <= 30.0 or (rt > 1200.0 + 1.0):
+            fails.append(f"speed: jump at {bpm} BPM {n0}->{n1} is {jd:.2f} m, {rt:.0f} ms")
+    if B.njs_in_range("Hard", 12, below=12.0) != 13.0 or B.njs_in_range("Normal", 12, above=12.0) != 11.0:
+        fails.append("speed: njs_in_range does not keep a step from its neighbours")
+    # fix_speed on a copy of the self-test's song: its Hard as slow as its Normal
+    f = _copy_song(song, tmp, "m194-speed")
+    ip = next(q for q in f.iterdir() if q.name.lower() == "info.dat")
+    info = _json.loads(ip.read_text(encoding="utf-8"))
+    ents = [(e, "noteJumpMovementSpeed") for e in info.get("difficultyBeatmaps") or []] or \
+        [(b, "_noteJumpMovementSpeed") for st in info.get("_difficultyBeatmapSets") or [] for b in st["_difficultyBeatmaps"]]
+    diffs = {(e.get("difficulty") or e.get("_difficulty")): (e, k) for e, k in ents}
+    if "Normal" in diffs and "Hard" in diffs:
+        diffs["Hard"][0][diffs["Hard"][1]] = diffs["Normal"][0][diffs["Normal"][1]]
+        ip.write_text(_json.dumps(info, indent=2), encoding="utf-8")
+        before = ip.read_bytes()
+        rep = FS.fix(f, False, False)
+        got = {c["level"]: c for c in rep.get("changes", [])}
+        if "Hard" not in got or got["Hard"]["njs"][1] < got["Hard"]["njs"][0] + 1:
+            fails.append(f"fix_speed: a Hard as fast as its Normal was left ({rep})")
+        elif not 24.0 <= got["Hard"]["jump_m"][1] <= 30.0:
+            fails.append(f"fix_speed: the Hard's jump is {got['Hard']['jump_m'][1]} m")
+        s2 = B.load_song(f)
+        for mode in {lv.characteristic for lv in s2.levels}:
+            lvs = sorted((lv for lv in s2.levels if lv.characteristic == mode), key=lambda lv: B.DIFF_RANK[lv.difficulty])
+            if B.speed_faults([(lv.difficulty, lv.njs) for lv in lvs]):
+                fails.append(f"fix_speed: {mode} still out of the speeds after it")
+        if FS.fix(f, False, False).get("changed") != "nothing":
+            fails.append("fix_speed: a second run changes the song again")
+        ip.write_text(ip.read_text(encoding="utf-8") + " ", encoding="utf-8")         # (a later change)
+        if "left as it is" not in FS.undo(f).get("undo", ""):
+            fails.append("fix_speed: --undo went over a later change")
+        FS.undo(f, force=True)
+        if ip.read_bytes() != before:
+            fails.append("fix_speed: --undo --force did not put Info.dat back byte for byte")
+    else:
+        fails.append("fix_speed: the self-test's song has no Normal and Hard")
+    # the generator's own levels: in range and rising
+    lvs = sorted((lv for lv in song.levels if lv.characteristic == "Standard"), key=lambda lv: B.DIFF_RANK[lv.difficulty])
+    if B.speed_faults([(lv.difficulty, lv.njs) for lv in lvs]):
+        fails.append(f"speed: the generated levels' speeds {[(lv.difficulty, lv.njs) for lv in lvs]}")
+    # one lane, cut towards each other: a clash; cut apart (as official maps play it): none
+    R, Bl = B.Note(0.0, 1, 2, 0, 1), B.Note(0.0, 1, 0, 1, 0)                  # red row 2 cut down, blue row 0 cut up
+    if not (B.vertical_clash(1, 2, 1, 1, 0, 0) and B.hands_clash(R, Bl) and FC._clash(R, Bl)):
+        fails.append("clash: one lane cut towards each other is no clash")
+    if B.vertical_clash(1, 2, 0, 1, 0, 1) or B.vertical_clash(1, 1, 1, 2, 0, 0):
+        fails.append("clash: hands parting in a lane, or in two lanes, taken for a clash")
+    # names
+    if B.game_text("Олег Сидоров & ΝΙΚΟΣ") != "Oleg Sidorov & NIKOS" or B.game_text("Café Noir") != "Café Noir":
+        fails.append(f"names: game_text gave {B.game_text('Олег Сидоров & ΝΙΚΟΣ')!r}")
+    if B.undrawn("Beyoncé’s – ok") or B.undrawn("Олег") != "Олег":
+        fails.append("names: undrawn misjudges the game's font")
+    fake = B.Song(Path("."), Path("Info.dat"), {"version": "4.0.1", "song": {"title": "Ночь", "subTitle": "", "author": "Kai"},
+                                                "difficultyBeatmaps": []}, "4.0.1", "", "", 120.0, "", 0.0)
+    if [w for w, t in check.info_texts(fake) if B.undrawn(t)] != ["title"]:
+        fails.append("names: check.py's names miss the title")
+    print("1.9.4: speeds in range and rising, fix_speed, one-lane clash, names in Latin letters" if not fails
+          else "1.9.4: FAILED")
+    return fails
+
+
 def checkers_r1_sharp_angle_checks() -> list[str]:
     """check.py's sharp-turn count passes over a Mapping Extensions angle (a cut of none of the nine
     directions), as the flow rule does: until 1.9.1 it raised KeyError and stopped check.py. Made-up Hard."""
@@ -4389,7 +4476,7 @@ def tools_r1_audit_checks(tmp: Path) -> list[str]:
             (s_src, s_want, s_kw), (i_src, i_want, i_kw) = calls[0], calls[-1]
             same = lambda v: ("song", Path(v.folder)) if hasattr(v, "levels") else v  # noqa: E731  (a Song: by its folder)
             # (by design otherwise: all five levels are made, finished as a new song's, with no levels kept)
-            by_design = {"neighbours", "neighbour_sps", "njs_above", "finish_ladder", "info"}
+            by_design = {"neighbours", "neighbour_sps", "njs_above", "njs_below", "finish_ladder", "info"}
             differ = sorted(k for k in set(s_kw) | set(i_kw) if k not in by_design
                             and same(s_kw.get(k, defaults.get(k))) != same(i_kw.get(k, defaults.get(k))))
             if (s_src, s_want) != (i_src, i_want) or differ or s_kw.get("finish_ladder") is not True:
@@ -17022,6 +17109,7 @@ def main() -> int:
         fails += checkers_r1_view_tempo_checks(Path(tmp))
         fails += checkers_r1_sharp_dot_checks()
         fails += m192_dot_reading_checks()
+        fails += m194_checks(song, Path(tmp))
         fails += checkers_r1_sharp_angle_checks()
         fails += ladder_room_checks()
         fails += quiet_tail_checks(song, Path(tmp))

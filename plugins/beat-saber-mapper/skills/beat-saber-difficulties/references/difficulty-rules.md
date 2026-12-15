@@ -37,7 +37,10 @@ Generated levels start from note speeds 10/11/12 on Easy to Hard (`generate.NJS_
 medians from Expert up, and from these reaction times, then hold the reaction
 time to 1200 ms at most and the jump distance (2 × note speed × reaction time) to 24-30 m, as the
 mapping wiki wants (`mapping-wiki.md`, jump settings): Easy to Hard get 1200 ms at most, Expert+ about
-0.6-0.7 s.
+0.6-0.7 s. Each level's note speed stays in its difficulty's range (`bsmap.NJS_RANGE`: Easy 10, Normal 11-12,
+Hard 12-14, Expert 14-17, Expert+ 16-19) and a step (1) above the level below it; a new level made under a
+song's own level that is slower than that (an old map's Expert at 10) is never faster than it, and
+`fix_speed.py --all-levels` then puts the whole song in the ranges (only when the user asks for it).
 
 ## Where blocks go (official maps)
 

@@ -198,11 +198,26 @@ MOMENT_S = 0.011                       # (s) blocks of both hands this close are
 def swing_clash(rx: int, ry: int, rd: int, bx: int, by: int, bd: int) -> bool:
     """A two-hand hit whose hands swing into each other: the left hand's block (rx, ry, cut rd) and the
     right hand's (bx, by, cut bd) side by side with one cutting towards the other, or both cutting
-    inwards at heights where they meet (one high and one low, two rows apart, pass each other). Stricter
+    inwards at heights where they meet (one high and one low, two rows apart, pass each other), or one above
+    the other in one lane cutting towards each other (vertical_clash). Stricter
     than check.py's rule (hands_clash): crossed hands cutting apart count too, so a block turned or moved
     by the generator's passes never makes such a pair (check.py judges it by the crossed-arms rule)."""
     return (ry == by and bx - rx == 1 and (rd in INWARD_CUTS[0] or bd in INWARD_CUTS[1])) or \
-        (rd in INWARD_CUTS[0] and bd in INWARD_CUTS[1] and abs(ry - by) < 2)
+        (rd in INWARD_CUTS[0] and bd in INWARD_CUTS[1] and abs(ry - by) < 2) or vertical_clash(rx, ry, rd, bx, by, bd)
+
+
+UP_CUTS, DOWN_CUTS = (0, 4, 5), (1, 6, 7)
+
+
+def vertical_clash(rx: int, ry: int, rd: int, bx: int, by: int, bd: int) -> bool:
+    """A two-hand hit in one lane, one block above the other, the upper cut down and the lower cut up: the two
+    swings run into each other (each starts where the other's block is). Human and official maps never play it
+    (the other way round, the upper cut up and the lower down, the hands part: official maps play that). Until
+    1.9.4 no rule had it, and 7 of a library's generated levels did."""
+    if rx != bx or ry == by:
+        return False
+    (_, td), (_, ld) = ((ry, rd), (by, bd)) if ry > by else ((by, bd), (ry, rd))
+    return td in DOWN_CUTS and ld in UP_CUTS
 
 
 def hands_clash(r, b) -> bool:
@@ -1177,3 +1192,118 @@ def offset_for_reaction(bpm: float, njs: float, target_ms: float) -> float:
     base = half_jump_beats(bpm, njs, 0.0)
     want = target_ms / 1000.0 * bpm / 60.0
     return round(want - base, 3)
+
+
+# the note speed (NJS) of each difficulty, the plugin's ranges: Easy to Hard from the generator's own
+# 10/11/12 (generate.NJS_BASE) up to what human maps of the difficulty keep, Expert and Expert+ around the
+# human medians (14 and 17, difficulty-rules.md); and each level of a song flies faster than the one below
+# it, by NJS_STEP at least (as the generator climbs from Easy to Hard). The generator keeps its levels in
+# them, check.py notes a level out of them, fix_speed.py puts a song's levels in them. Each range leaves
+# room for a step up from the top of the one below.
+NJS_RANGE = {"Easy": (10.0, 10.0), "Normal": (11.0, 12.0), "Hard": (12.0, 14.0), "Expert": (14.0, 17.0),
+             "ExpertPlus": (16.0, 19.0)}
+NJS_STEP = 1.0
+
+
+def njs_in_range(diff: str, njs: float, below: float | None = None, above: float | None = None) -> float:
+    """The note speed nearest `njs` in the difficulty's NJS_RANGE, faster than the level below (`below`: its
+    NJS) by NJS_STEP at least, and slower than the level above (`above`, a song's own level a new one is made
+    under) by as much. A level above too slow for that (an old map's Expert at 10) still wins: the new level is
+    never faster than it (as before 1.9.4), and the song is out of the ranges as a whole (check.py notes it,
+    fix_speed.py --all-levels mends it). A difficulty with no range (a custom name) keeps its speed."""
+    rng = NJS_RANGE.get(diff)
+    if rng is None:
+        return float(njs) if above is None else float(min(njs, above))
+    lo, hi = rng
+    floor = lo if below is None else min(max(lo, below + NJS_STEP), hi)
+    ceil = hi if above is None else min(hi, above - NJS_STEP)
+    if ceil < floor:
+        return float(min(max(njs, floor), above))
+    return float(min(max(njs, floor), ceil))
+
+
+def speed_ladder(levels: list[tuple[str, float, bool]]) -> list[float]:
+    """Each level's note speed in the plugin's ranges, from a characteristic's levels (difficulty, NJS (0: the
+    game's default), may it change) in order from the easiest: a level that may change goes to the nearest
+    speed in its difficulty's range that is faster than the level below it by NJS_STEP (njs_in_range); one
+    that may not keeps its own. A level already in its range and faster than the one below keeps its speed."""
+    out, prev = [], None
+    for diff, njs, may in levels:
+        cur = float(njs) if njs and njs > 0.01 else float(default_njs(diff))
+        new = njs_in_range(diff, cur, prev) if may else cur
+        out.append(new)
+        prev = new
+    return out
+
+
+def speed_faults(levels: list[tuple[str, float]]) -> list[tuple[int, str]]:
+    """A characteristic's levels (difficulty, NJS) in order from the easiest that are out of the plugin's
+    speeds: (index, why) for a level outside its difficulty's NJS_RANGE or not faster than the level below
+    it by NJS_STEP."""
+    out, prev = [], None
+    for i, (diff, njs) in enumerate(levels):
+        cur = float(njs) if njs and njs > 0.01 else float(default_njs(diff))
+        rng = NJS_RANGE.get(diff)
+        if rng and not rng[0] - 1e-6 <= cur <= rng[1] + 1e-6:
+            out.append((i, f"note speed {cur:g} is outside {diff}'s {rng[0]:g}-{rng[1]:g}"))
+        elif prev is not None and cur < prev[1] + NJS_STEP - 1e-6:
+            out.append((i, f"note speed {cur:g} is not faster than the {prev[0]}'s {prev[1]:g}"))
+        prev = (diff, cur)
+    return out
+
+
+def game_draws(ch: str) -> bool:
+    """Whether the game's font has the character: Latin letters (accented and extended ones too), their
+    punctuation and the common symbols. The song list shows "?" for any other (a Cyrillic, Greek, Persian or
+    Japanese title or name)."""
+    o = ord(ch)
+    return o <= 0x024F or 0x1E00 <= o <= 0x1EFF or 0x2000 <= o <= 0x20CF or 0x2100 <= o <= 0x214F
+
+
+def undrawn(text: str) -> str:
+    """The characters of `text` the game shows as "?" (game_draws), each once, in order."""
+    return "".join(dict.fromkeys(ch for ch in (text or "") if not ch.isspace() and not game_draws(ch)))
+
+
+def game_text(text: str) -> str:
+    """`text` with its Cyrillic and Greek letters written in Latin letters (align's letter tables: "Иван" ->
+    "Ivan"), a capital as a capital (a word all in capitals stays so); the game's font has neither script.
+    Letters of other scripts stay (written by their letters alone, a Persian or Arabic word loses its vowels:
+    a name in them is better spelled by hand)."""
+    if not text or not undrawn(text):
+        return text
+    import align
+    out = []
+    for i, ch in enumerate(text):
+        if not (0x0370 <= ord(ch) <= 0x03FF or 0x1F00 <= ord(ch) <= 0x1FFF or 0x0400 <= ord(ch) <= 0x04FF):
+            out.append(ch)
+            continue
+        t = align._letter(ch.lower())
+        if ch.isupper() and t:
+            near = [c for c in (text[i - 1] if i else "", text[i + 1] if i + 1 < len(text) else "") if c.isalpha()]
+            t = t.upper() if near and all(c.isupper() for c in near) else t[0].upper() + t[1:]
+        out.append(t)
+    return "".join(out)
+
+
+def jump_for_speed(bpm: float, njs_old: float, offset_old: float, njs_new: float) -> float:
+    """The note offset (noteJumpStartBeatOffset) for a level whose note speed goes from njs_old to njs_new:
+    its reaction time as it was, held to the mapping wiki's jump (reaction_in_range: at most
+    REACTION_MAX_MS, the jump distance in JUMP_DISTANCE_M), the offset rounded to 3 decimals and then
+    stepped by 0.001 until the jump is within those limits as the game computes it (the jump distance first:
+    at note speed 10 the two meet at 1200 ms and 24 m)."""
+    rt = reaction_in_range(njs_new, reaction_time_ms(bpm, njs_old, offset_old))
+    off = offset_for_reaction(bpm, njs_new, rt)
+    lo, hi = JUMP_DISTANCE_M
+    for _ in range(200):
+        jd = jump_distance(bpm, njs_new, off)
+        if jd < lo:
+            off = round(off + 0.001, 3)
+        elif jd > hi:
+            off = round(off - 0.001, 3)
+        elif (reaction_time_ms(bpm, njs_new, off) > REACTION_MAX_MS
+              and jump_distance(bpm, njs_new, round(off - 0.001, 3)) >= lo):
+            off = round(off - 0.001, 3)
+        else:
+            break
+    return off

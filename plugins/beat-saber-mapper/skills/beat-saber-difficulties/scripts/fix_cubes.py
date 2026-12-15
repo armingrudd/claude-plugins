@@ -89,7 +89,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import v3_to_v4, v4_to_v3  # noqa: E402
 from bsmap import (CUT_DOWNS, CUT_UPS, DIFF_RANK, DIR_STEP, DIR_VEC, FLIP, STACK_S, opposite_cuts, turned_like, arm_cross, blocked_entry, clear_entry_sides, entry_cells,  # noqa: E402
-                   bad_crosses, hands_clash, load_song, mode_entry_window, swing_parity, two_hand_pairs, wall_index)
+                   bad_crosses, hands_clash, load_song, mode_entry_window, swing_clash, swing_parity, two_hand_pairs,
+                   wall_index)
 from metrics import DOT_FRESH_S, DOT_LEAD_S, OPPOSITE, SWING_MERGE_S, dot_ways, flow_breaks, parity_breaks, swing_dir, swing_exit_dir, swings  # noqa: E402
 from preview import FLOW_RESET_S  # noqa: E402
 import placement as PL  # noqa: E402
@@ -243,10 +244,10 @@ INWARD = ((3, 5, 7), (2, 4, 6))     # red cutting right, blue cutting left: towa
 
 
 def _clash(r, b) -> bool:
-    """A two-hand hit whose hands swing into each other (the preview's rule; both inward one high
-    and one low, two rows apart, pass each other)."""
-    return (r.y == b.y and b.x - r.x == 1 and (r.d in INWARD[0] or b.d in INWARD[1])) or \
-        (r.d in INWARD[0] and b.d in INWARD[1] and abs(r.y - b.y) < 2)
+    """A two-hand hit whose hands swing into each other (bsmap.swing_clash, the preview's rule: both inward
+    one high and one low, two rows apart, pass each other; one above the other in a lane cutting towards each
+    other, which until 1.9.4 this rule did not have, and a block moved for it could stay so)."""
+    return swing_clash(r.x, r.y, r.d, b.x, b.y, b.d)
 
 
 def _clashes(notes) -> list:

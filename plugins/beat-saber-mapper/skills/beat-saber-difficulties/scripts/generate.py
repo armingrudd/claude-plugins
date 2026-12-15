@@ -33,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import userpkgs  # noqa: E402,F401  (python -I: the user's own packages folder)
 from bsmap import (DIFF_RANK, DIFF_SHOWN, DIFFS, FLIP, GENERATED_LABEL, Level, Note, Song, Wall,  # noqa: E402
-                   load_song, offset_for_reaction, reaction_in_range, swing_parity)
+                   default_njs, load_song, njs_in_range, offset_for_reaction, reaction_in_range, swing_parity)
 from metrics import grid_phase, level_metrics, metrical_weight, swing_dir, swings  # noqa: E402
 import restore  # noqa: E402
 
@@ -75,6 +75,17 @@ def njs_of_next_harder(song, diff: str, making=()) -> float | None:
     above = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and lv.difficulty not in making
              and DIFF_RANK.get(lv.difficulty, -1) > DIFF_RANK.get(diff, 99) and lv.njs]
     return float(min(above, key=lambda lv: DIFF_RANK[lv.difficulty]).njs) if above else None
+
+
+def njs_of_next_easier(song, diff: str, making=()) -> float | None:
+    """The note speed of the nearest easier Standard level the song keeps (not one being made now): a new
+    level flies a step faster than it (bsmap.njs_in_range). None when there is none."""
+    below = [lv for lv in song.levels if lv.characteristic == "Standard" and lv.notes and lv.difficulty not in making
+             and -1 < DIFF_RANK.get(lv.difficulty, -1) < DIFF_RANK.get(diff, -1)]
+    if not below:
+        return None
+    lv = max(below, key=lambda lv: DIFF_RANK[lv.difficulty])
+    return float(lv.njs) if lv.njs > 0.01 else float(default_njs(lv.difficulty))
 
 
 def targets_for(stats: dict, diff: str, src_sps: float, src_diff: str) -> dict:
@@ -531,6 +542,7 @@ def _generate(args, folder: Path, dst: Path | None) -> int:
     report = {"song": folder.name, "source": src.difficulty, "audio": audio is not None, "levels": {},
               **({"would_write_to": str(dst)} if dst is not None and args.dry_run else {})}
     new_files, built = [], {}
+    out_levels: dict = {}                                   # (the levels made in this run, for the next one's speed)
     from bsmap import set_level_entry
     v4 = song.info_version.startswith("4")
 
@@ -539,7 +551,9 @@ def _generate(args, folder: Path, dst: Path | None) -> int:
         chosen = choose_swings(song, src, tg, audio)
         notes = plan_notes(chosen, diff, tg)
         above = njs_of_next_harder(song, diff, targets)
-        njs = min(tg["njs"], above) if above else tg["njs"]
+        made = [lv.njs for d_, lv in out_levels.items() if DIFF_RANK[d_] < DIFF_RANK[diff]]
+        below = max(made + [x for x in [njs_of_next_easier(song, diff, targets)] if x is not None], default=None)
+        njs = njs_in_range(diff, tg["njs"], below, above)    # (in its range, a step faster than the level below)
         for n in notes:
             n.t = song.beat_to_sec(n.b, src.bpm_changes)
         notes = tidy_notes(notes, diff, njs)
@@ -548,6 +562,7 @@ def _generate(args, folder: Path, dst: Path | None) -> int:
         lvl = Level(diff, "Standard", f"{diff}Standard.generated.dat", src.version, njs, offset, notes, [], walls,
                     bpm_changes=src.bpm_changes)   # the new file copies the source's bpmEvents
         song.timeline(lvl)
+        out_levels[diff] = lvl
         m = level_metrics(song, lvl, audio)
         report["levels"][diff] = {
             "file": lvl.filename, "notes": len(notes), "swings_per_s": round(m.get("sps", 0), 2),

@@ -24,9 +24,9 @@ from statistics import median
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "skills" / "beat-saber-difficulties" / "scripts"))
-from bsmap import DIFF_RANK, Level, Note, load_song, offset_for_reaction, reaction_in_range  # noqa: E402
+from bsmap import DIFF_RANK, Level, Note, load_song, njs_in_range, offset_for_reaction, reaction_in_range  # noqa: E402
 from check import check_level  # noqa: E402
-from generate import (choose_swings, choose_walls, load_stats, njs_of_next_harder, plan_notes,  # noqa: E402
+from generate import (choose_swings, choose_walls, load_stats, njs_of_next_easier, njs_of_next_harder, plan_notes,  # noqa: E402
                       targets_for, tidy_notes)
 from metrics import level_metrics, swings  # noqa: E402
 
@@ -76,7 +76,7 @@ def build_level(song, src: Level, d: str, stats: dict, aud, making=()) -> Level:
     tg = targets_for(stats, d, level_metrics(song, src)["sps"], src.difficulty)
     notes = plan_notes(choose_swings(song, src, tg, aud), d, tg)
     above = njs_of_next_harder(song, d, making)
-    njs = min(tg["njs"], above) if above else tg["njs"]
+    njs = njs_in_range(d, tg["njs"], njs_of_next_easier(song, d, making), above)
     for n in notes:
         n.t = song.beat_to_sec(n.b, src.bpm_changes)
     notes = tidy_notes(notes, d, njs)

@@ -40,7 +40,7 @@ import music_walls as MW
 import timing as TM
 import words as LW
 from bsmap import (DIR_VEC, FLIP, Level, Note, arm_cross, cross_fault, blocked_entry, clear_entry_sides, entry_cells, entry_window,
-                   offset_for_reaction, opposite_cuts, swing_parity)
+                   offset_for_reaction, opposite_cuts, swing_parity, vertical_clash)
 from metrics import DOT_FRESH_S, DOT_LEAD_S, FLOW_RESET_S, OPPOSITE, SWING_MERGE_S, dot_ways, swings
 
 MIRROR_DIR = {0: 0, 1: 1, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6, 8: 8}
@@ -452,7 +452,8 @@ def _clashes(red_xy, red_d: int, blue_xy, blue_d: int) -> bool:
     """Two blocks hit together whose swings run into each other (side by side and one swings
     toward the other, or both swing toward each other at heights where they meet)."""
     return ((red_xy[1] == blue_xy[1] and blue_xy[0] - red_xy[0] == 1 and (red_d in TOWARD_OTHER[0] or blue_d in TOWARD_OTHER[1]))
-            or _inward(red_xy[1], red_d, blue_xy[1], blue_d))
+            or _inward(red_xy[1], red_d, blue_xy[1], blue_d)
+            or vertical_clash(red_xy[0], red_xy[1], red_d, blue_xy[0], blue_xy[1], blue_d))
 
 
 def smooth_turns(notes: list[Note], diff: str, njs: float, keep_ids=frozenset(), fixed_ids=frozenset()) -> int:
@@ -6001,6 +6002,18 @@ def build_level(a: A.Audio, beats, stats: dict, diff: str, rng, bpm: float, tg: 
                 if (r.y == b.y and b.x - r.x == 1) or _inward(r.y, r.d, b.y, b.d):
                     r.d = TOWARD_OTHER[0].get(r.d, r.d)
                     b.d = TOWARD_OTHER[1].get(b.d, b.d)
+                if vertical_clash(r.x, r.y, r.d, b.x, b.y, b.d):
+                    # one above the other in a lane, cut towards each other: a hand steps a lane outward where
+                    # the spot is free (its cut, which the flow chose, stays), else the lower block is cut the
+                    # other way (the hands part, as official maps play it)
+                    for n, x in ((r, r.x - 1), (b, b.x + 1)):
+                        if 0 <= x <= 3 and not any(o is not n and abs(o.t - n.t) <= VISION_S[diff]
+                                                   and (o.x, o.y) == (x, n.y) for o in notes):
+                            n.x = x
+                            break
+                    else:
+                        low = r if r.y < b.y else b
+                        low.d = {0: 1, 4: 6, 5: 7}.get(low.d, low.d)
     def arc_starts():
         """ids of the blocks the voice arcs followed so far start on (elements.make_arcs: the hand's
         arrow where it starts; where it lands a dot takes it too)."""

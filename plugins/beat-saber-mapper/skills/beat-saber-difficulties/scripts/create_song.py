@@ -49,9 +49,10 @@ import soundfile as sf
 import audio as A  # noqa: E402
 import look as LK  # noqa: E402
 import words as LW  # noqa: E402
-from bsmap import (DIFF_RANK, DIFF_SHOWN, DIFFS, GENERATED_LABEL, Level, Note, Song, offset_for_reaction,  # noqa: E402
-                   reaction_in_range)
-from generate import choose_swings, load_stats, njs_of_next_harder, plan_notes, q, targets_for, tidy_notes  # noqa: E402
+from bsmap import (DIFF_RANK, DIFF_SHOWN, DIFFS, GENERATED_LABEL, NJS_RANGE, Level, Note, Song,  # noqa: E402
+                   jump_for_speed, njs_in_range, offset_for_reaction, reaction_in_range)
+from generate import (choose_swings, load_stats, njs_of_next_easier, njs_of_next_harder, plan_notes, q,  # noqa: E402
+                      targets_for, tidy_notes)
 from metrics import level_metrics  # noqa: E402
 from placement import bar_phase, beat_division, build_level, load_library, mmss, music_bar  # noqa: E402
 
@@ -405,7 +406,7 @@ SECTION_LABEL = re.compile(r"(?i)^\W*(?:chorus|chrous|verse|pre-?chorus|bridge|i
 # most the next level's base speed (generate.NJS_BASE), so a busier level may match the level
 # above but never pass it; Easy stays at 10 like every official Easy map, Expert+ up to 20 (the
 # 90th percentile of human maps)
-NJS_CAP = {"Easy": 10.0, "Normal": 12.0, "Hard": 14.0, "Expert": 17.0, "ExpertPlus": 20.0}
+NJS_CAP = {d: hi for d, (_, hi) in NJS_RANGE.items()}   # (the top of each difficulty's range: bsmap.NJS_RANGE)
 TRANSLATED_SHARE = 0.25  # this share of the lines ending in a bracketed phrase of 3+ words: those are translations
 BRACKET_NOTE = re.compile(r"\[[^\[\]]*\]")    # a line that is only this is a note about the song, not sung
 
@@ -3018,8 +3019,12 @@ def add_elements(lv: Level, a: A.Audio, beats, bpm: float, stats: dict, seed: in
     lv.version = "3.3.0"
 
 
-def level_targets(stats: dict, d: str, push: float = 0.0, njs_max: float | None = None) -> dict:
-    """A level's targets from human maps of its difficulty; push steps busier (> 0) or calmer."""
+def level_targets(stats: dict, d: str, push: float = 0.0, njs_max: float | None = None,
+                  njs_min: float | None = None) -> dict:
+    """A level's targets from human maps of its difficulty; push steps busier (> 0) or calmer. Its note speed
+    stays in the difficulty's range (bsmap.NJS_RANGE), faster than the song's level below (njs_min: its
+    NJS) and slower than the one above (njs_max) by bsmap.NJS_STEP: until 1.9.4 a Normal built busier
+    flew as fast as its Hard (12 and 12), and one built calmer as slow as its Easy."""
     tg = targets_for(stats, d, q(stats, d, "sps"), d)
     tg["push"] = float(push)                                # (placement: a busier build follows fewer lead phrases)
     if push:
@@ -3027,13 +3032,10 @@ def level_targets(stats: dict, d: str, push: float = 0.0, njs_max: float | None 
         tg["sps"] *= f
         tg["min_any_gap"] = max(0.09, tg["min_any_gap"] / f)
         tg["min_hand_gap"] = max(0.14, tg["min_hand_gap"] / f)
-        # (note speed stays where human maps of this difficulty keep it: NJS_CAP)
-        hi = NJS_CAP[d]
-        lo = q(stats, d, "njs", "p10", default=8)
-        tg["njs"] = float(min(hi, 22, max(lo, 8, round(tg["njs"] + 0.6 * push))))
+        tg["njs"] = float(round(tg["njs"] + 0.6 * push))
         tg["reaction_ms"] = min(1500.0, max(450.0, tg["reaction_ms"] * 0.97 ** push))
-    if njs_max:                                             # (never faster than the song's level above)
-        tg["njs"] = min(tg["njs"], njs_max)
+    # (in the difficulty's range, a step faster than the level below and slower than the one above)
+    tg["njs"] = njs_in_range(d, tg["njs"], njs_min, njs_max)
     tg["reaction_ms"] = reaction_in_range(tg["njs"], tg["reaction_ms"])      # (the wiki's jump: bsmap)
     return tg
 
@@ -3113,6 +3115,13 @@ def build_one_saber_levels(a: A.Audio, beats, bpm: float, wanted: list[str], sta
                     evened[d] = way * k
                 if not short(rated[d]):
                     break
+    prev = None                                             # (each a step faster than the one below: bsmap.NJS_RANGE)
+    for d in sorted(out, key=lambda x: DIFF_RANK[x]):
+        lv = out[d]
+        new = njs_in_range(d, lv.njs, prev)
+        if abs(new - lv.njs) > 1e-6:
+            lv.offset, lv.njs = jump_for_speed(bpm, lv.njs, lv.offset, new), new
+        prev = lv.njs
     for d, lv in out.items():
         add_one_saber_elements(lv, a, beats, bpm, stats, seed, with_elements)
     if info is not None:
@@ -3205,7 +3214,7 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
                  lyrics: list | None = None, pace: float = 0.0, hook_offset: float = 0.0,
                  njs_above: dict | None = None, saved_lyrics_move: float = 0.0, neighbour_sps: dict | None = None,
                  music_type: str | None = None, instrumental: bool = False, finish_ladder: bool = False,
-                 on_grid=False, tempo_map: bool = False, beat_map=None):
+                 on_grid=False, tempo_map: bool = False, beat_map=None, njs_below: dict | None = None):
     """Audio file -> (audio, bpm, beats, song, {difficulty: Level}). Writes nothing.
 
     independent=True (default): every level is built directly from the audio with that
@@ -3220,8 +3229,9 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
     in order whatever the human mapper's idea of "Hard" or "Expert" was.
     neighbour_sps: {difficulty: swings a second} of those levels: a new level is then also no
     busier than a harder one of them and busier than an easier one, while its rating keeps it in order.
-    njs_above: {difficulty: note speed of the song's next harder level}: a new level is never
-    faster than that.
+    njs_above: {difficulty: note speed of the song's next harder level}, njs_below: {difficulty: of its next
+    easier one}: a new level flies a step slower than the one, faster than the other and than the new levels
+    below it, in its difficulty's range (bsmap.njs_in_range).
     finish_ladder (a new song's levels, not levels built to fill others): once finished, two
     neighbouring levels about the same as rated are parted (even_finished_ladder).
     on_grid: True (a new song): the tracked beats onto the levels' grid (grid_beats), on a tempo map with
@@ -3319,13 +3329,21 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
         """A level's metrics as its file counts its beats (metrics_on_map: on the tempo map it goes on)."""
         return metrics_on_map(song, lv_, beat_map, audio)
 
+    def njs_floor(d: str) -> float | None:
+        """The note speed a new level flies faster than: the fastest level below it, the song's own
+        (njs_below) and those built in this run."""
+        got = [lv_.njs for k, lv_ in levels.items() if DIFF_RANK[k] < DIFF_RANK[d]]
+        if (njs_below or {}).get(d):
+            got.append(njs_below[d])
+        return max(got) if got else None
+
     def build(d: str, push: float = 0.0, speed: float | None = None):
         """push > 0: harder than this difficulty's usual targets (denser, faster); < 0: easier.
         The song's pace (--pace) is added: every level of a song that feels fast (or slow) is a
         step busier (or calmer). speed: the note speed and reaction time of that push instead."""
-        tg = level_targets(stats, d, push + pace, (njs_above or {}).get(d))
+        tg = level_targets(stats, d, push + pace, (njs_above or {}).get(d), njs_floor(d))
         if speed is not None:
-            at = level_targets(stats, d, speed + pace, (njs_above or {}).get(d))
+            at = level_targets(stats, d, speed + pace, (njs_above or {}).get(d), njs_floor(d))
             tg["njs"], tg["reaction_ms"] = at["njs"], at["reaction_ms"]
         return build_level(a, beats, stats, d, random.Random(seed * 100 + DIFF_RANK[d]), bpm, tg, own, bar,
                            whole_share=q(stats, d, "sub_1_frac", default=0.6), figset=figset)
@@ -3614,6 +3632,16 @@ def build_levels(src: Path, wanted: list[str], bpm: float | None = None, seed: i
             m_ = rated_metrics(lv_, a)
             return difficulty.score(m_) or 0.0, m_.get("sps", 0.0)
         even_finished_ladder(levels, finished, measure, pushes, info)
+    # each level a step faster than the one below, in its range (a level built again after the one above it,
+    # as the ladder is evened, can come out faster): its reaction time kept (bsmap.jump_for_speed)
+    for d in sorted(levels, key=lambda x: DIFF_RANK[x]):
+        lv = levels[d]
+        new = njs_in_range(d, lv.njs, njs_floor(d), (njs_above or {}).get(d))
+        if abs(new - lv.njs) > 1e-6:
+            lv.offset = jump_for_speed(bpm, lv.njs, lv.offset, new)
+            if info is not None:
+                info.setdefault("speed_evened", {})[d] = [lv.njs, new]
+            lv.njs = new
     return a, bpm, beats, song, levels
 
 
@@ -3813,6 +3841,7 @@ def build_into(folder: Path, song, args, wanted: list[str], a: A.Audio | None = 
                                                 neighbour_sps=None if args.derived or not stay else stay_sps,
                                                 finish_ladder=not stay,
                                                 njs_above={d: njs_of_next_harder(song, d, wanted) for d in wanted},
+                                                njs_below={d: njs_of_next_easier(song, d, wanted) for d in wanted},
                                                 on_grid=own_grid, beat_map=song if song.regions else None)
     return a, bpm, beats, gsong, levels, info, lyr_shift
 
@@ -4426,6 +4455,17 @@ def main(argv=None):
                                 getattr(args, "game", None))
     report["folder"] = str(folder)
     report.update(named)
+    # the names the song list shows, in letters the game's font has (bsmap.game_text: Cyrillic and Greek in Latin
+    # letters; until 1.9.4 they showed as "?"); the folder keeps its name (the song's play history goes by it)
+    from bsmap import game_text, undrawn
+    for what, old in (("title", title), ("subtitle", subtitle), ("artist", artist)):
+        new = game_text(old)
+        if new != old:
+            report.setdefault("names", []).append(f"the {what} in Latin letters for the game: {old} -> {new}")
+        if undrawn(new):
+            report.setdefault("names", []).append(f"the game shows \"?\" for {undrawn(new)} in the {what} ({new}): pass it "
+                                                  "in Latin letters (--title, --artist)")
+    title, subtitle, artist = game_text(title), game_text(subtitle), game_text(artist)
     if args.dry_run:
         print(json.dumps(report, indent=1))
         return 0
